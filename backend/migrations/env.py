@@ -9,6 +9,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+import app.identity.models  # noqa: F401 - Register identity models in Base.metadata
 from app.core.config import get_settings
 from app.database.base import Base
 from app.database.engine import DatabaseUnavailableError, normalize_database_url
