@@ -6,11 +6,14 @@ and ensure sensitive information and stack traces are never leaked to clients.
 """
 
 import logging
+import re
 from typing import Any
 
+import phonenumbers
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from phonenumbers import NumberParseException
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import redact_sensitive_data
@@ -30,7 +33,158 @@ _SENSITIVE_FIELD_NAMES: tuple[str, ...] = (
     "key",
     "auth",
     "credential",
+    "otp",
+    "pin",
+    "passcode",
 )
+
+# Pattern matching international E.164 phone numbers with mandatory '+' prefix
+_PHONE_PATTERN: re.Pattern[str] = re.compile(r"\+[1-9](?:[\s.-]?\d){6,14}\b")
+
+# Patterns for credentials, secrets, OTPs and tokens in validation error messages
+_CREDENTIAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # Quoted key-value pairs (passwords, secrets, tokens, API keys, OTPs, PINs)
+    (
+        re.compile(
+            r'(?i)(["\']?(?:password|passwd|pwd|secret(?:[_-]?key)?|token|api[_-]?key|'
+            r'access[_-]?token|auth[_-]?token|private[_-]?key|otp(?:[_-]?code)?|pin)["\']?\s*[:=]\s*)'
+            r'(["\'])(?:(?!\2).)*\2'
+        ),
+        r"\1\2***\2",
+    ),
+    # Unquoted key-value pairs (passwords, secrets, tokens, API keys, OTPs, PINs)
+    (
+        re.compile(
+            r"(?i)\b(password|passwd|pwd|secret(?:[_-]?key)?|token|api[_-]?key|"
+            r"access[_-]?token|auth[_-]?token|private[_-]?key|otp(?:[_-]?code)?|pin)(\s*[:=]\s*)"
+            r"([^\s,;}{\x22\x27\]\[]+)"
+        ),
+        r"\1\2***",
+    ),
+    # Mention of OTP code with digits (e.g. "OTP 123456", "OTP code 123456", "otp: 123456")
+    (
+        re.compile(r"(?i)\b(otp(?:\s+code)?\s*[:#-]?\s*)(\d{4,10})\b"),
+        r"\1***",
+    ),
+]
+
+
+def _extract_country_calling_code(digits: list[str]) -> str | None:
+    """Identify an ITU-T E.164 country calling code from leading digits.
+
+    Returns the identified country calling code (e.g. '+1', '+7', '+44', '+351')
+    if it matches a valid, safely recognized code in libphonenumber metadata;
+    otherwise returns None to signal unidentifiable calling code.
+    """
+    if not digits or digits[0] not in "123456789":
+        return None
+
+    d_str = "".join(digits)
+
+    # 1-digit ITU country calling codes: +1 (NANP) and +7 (Russia / Kazakhstan)
+    if digits[0] in ("1", "7"):
+        return f"+{digits[0]}"
+
+    # 3-digit ITU country calling codes (e.g., +351 Portugal, +880 Bangladesh, +977 Nepal)
+    if len(d_str) >= 3 and int(d_str[:3]) in phonenumbers.COUNTRY_CODE_TO_REGION_CODE:
+        return f"+{d_str[:3]}"
+
+    # 2-digit ITU country calling codes (e.g., +44 UK, +49 Germany, +91 India)
+    if len(d_str) >= 2 and int(d_str[:2]) in phonenumbers.COUNTRY_CODE_TO_REGION_CODE:
+        return f"+{d_str[:2]}"
+
+    return None
+
+
+def _mask_phone_match(match: re.Match[str]) -> str:
+    """Mask subscriber digits in an international phone number while retaining country code."""
+    raw = match.group(0)
+    try:
+        parsed = phonenumbers.parse(raw.strip(), None)
+        if phonenumbers.is_valid_number(parsed):
+            country_code = parsed.country_code
+            national_str = str(parsed.national_number)
+            suffix = national_str[-4:] if len(national_str) >= 4 else national_str
+            return f"+{country_code}***{suffix}"
+    except NumberParseException:
+        logger.debug(
+            "Failed to parse phone candidate with libphonenumber; falling back to generic masking"
+        )
+
+    # Fallback masking if libphonenumber parsing fails or number is invalid
+    digits = [c for c in raw if c.isdigit()]
+    if len(digits) < 7:
+        return raw
+
+    suffix = "".join(digits[-4:])
+    country_code = _extract_country_calling_code(digits)
+    if country_code:
+        return f"{country_code}***{suffix}"
+    return f"+***{suffix}"
+
+
+def _mask_phone_in_text(text: str) -> str:
+    """Find and mask all international phone numbers in text."""
+    return _PHONE_PATTERN.sub(_mask_phone_match, text)
+
+
+def _sanitize_text(
+    text: str,
+    raw_input: Any = None,
+    is_sensitive: bool = False,
+) -> str:
+    """Sanitize text to redact credentials, secrets, OTPs, phone numbers, and sensitive input."""
+    if not isinstance(text, str):
+        return text
+
+    sanitized = text
+
+    # If the error originated from a sensitive field, redact the raw submitted value if echoed
+    if is_sensitive and raw_input is not None:
+        raw_str = str(raw_input).strip()
+        if len(raw_str) >= 2:
+            sanitized = sanitized.replace(raw_str, "***")
+        elif len(raw_str) == 1:
+            sanitized = re.sub(rf"\b{re.escape(raw_str)}\b", "***", sanitized)
+
+    # Redact connection URLs, Bearer tokens, and credential key-value pairs using WP4 utility
+    sanitized = redact_sensitive_data(sanitized)
+
+    # Redact credentials, secrets, and OTP patterns
+    for pattern, replacement in _CREDENTIAL_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+
+    # Mask international phone numbers
+    sanitized = _mask_phone_in_text(sanitized)
+
+    return sanitized
+
+
+def _sanitize_ctx_value(
+    val: Any,
+    raw_input: Any = None,
+    is_sensitive: bool = False,
+) -> Any:
+    """Ensure context value is JSON-serializable and sanitized against information leakage."""
+    if isinstance(val, Exception):
+        return _sanitize_text(str(val), raw_input=raw_input, is_sensitive=is_sensitive)
+    if isinstance(val, str):
+        return _sanitize_text(val, raw_input=raw_input, is_sensitive=is_sensitive)
+    if isinstance(val, (int, float, bool)) or val is None:
+        return val
+    if isinstance(val, dict):
+        return {
+            k: _sanitize_ctx_value(
+                sub_val, raw_input=raw_input, is_sensitive=is_sensitive
+            )
+            for k, sub_val in val.items()
+        }
+    if isinstance(val, (list, tuple, set)):
+        return [
+            _sanitize_ctx_value(item, raw_input=raw_input, is_sensitive=is_sensitive)
+            for item in val
+        ]
+    return _sanitize_text(str(val), raw_input=raw_input, is_sensitive=is_sensitive)
 
 
 def _sanitize_validation_errors(
@@ -39,7 +193,8 @@ def _sanitize_validation_errors(
     """Sanitize validation errors to avoid leaking sensitive submitted values.
 
     Masks input values for fields whose names match sensitive keywords and
-    redacts embedded credentials from string error inputs.
+    redacts embedded credentials, OTPs, phone numbers, and secrets from error
+    messages and context objects while guaranteeing JSON serializability.
     """
     sanitized: list[dict[str, Any]] = []
     for error in errors:
@@ -51,10 +206,27 @@ def _sanitize_validation_errors(
             for part in loc
         )
 
+        raw_input = error.get("input")
+
         if is_sensitive and "input" in error_copy:
             error_copy["input"] = "***"
         elif "input" in error_copy and isinstance(error_copy["input"], str):
-            error_copy["input"] = redact_sensitive_data(error_copy["input"])
+            error_copy["input"] = _sanitize_text(error_copy["input"])
+
+        if "msg" in error_copy and isinstance(error_copy["msg"], str):
+            error_copy["msg"] = _sanitize_text(
+                error_copy["msg"],
+                raw_input=raw_input,
+                is_sensitive=is_sensitive,
+            )
+
+        if "ctx" in error_copy and isinstance(error_copy["ctx"], dict):
+            ctx_copy = dict(error_copy["ctx"])
+            for k, v in ctx_copy.items():
+                ctx_copy[k] = _sanitize_ctx_value(
+                    v, raw_input=raw_input, is_sensitive=is_sensitive
+                )
+            error_copy["ctx"] = ctx_copy
 
         sanitized.append(error_copy)
     return sanitized
