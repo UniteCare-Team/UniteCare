@@ -7,7 +7,7 @@ except for DATABASE_URL which is mapped without prefix.
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,6 +38,43 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
+
+    # WP5-C Mobile OTP Authentication Settings
+    otp_length: int = Field(default=6, ge=4, le=10)
+    otp_expiry_seconds: int = Field(default=300, ge=60, le=3600)  # 5 minutes
+    otp_max_attempts: int = Field(default=5, ge=1, le=10)
+    otp_resend_cooldown_seconds: int = Field(default=30, ge=10, le=600)
+    otp_rate_limit_per_phone_window: int = Field(default=5, ge=1, le=100)
+    otp_rate_limit_window_minutes: int = Field(default=15, ge=1, le=1440)
+    otp_rate_limit_daily: int = Field(default=10, ge=1, le=200)
+    otp_rate_limit_source_daily: int = Field(default=30, ge=1, le=500)
+    otp_delivery_provider: str = Field(default="unavailable")
+    otp_delivery_timeout_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
+    otp_hmac_secret: str = Field(
+        default="unitecare-dev-otp-hmac-secret-change-in-prod-secure-key",
+        validation_alias=AliasChoices(
+            "OTP_HMAC_SECRET",
+            "UNITECARE_OTP_HMAC_SECRET",
+        ),
+        repr=False,
+        exclude=True,
+    )
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> Settings:
+        """Reject insecure default secrets in production."""
+        if self.is_production:
+            insecure_secret = "unitecare-dev-otp-hmac-secret-change-in-prod-secure-key"
+            if (
+                not self.otp_hmac_secret
+                or self.otp_hmac_secret == insecure_secret
+                or len(self.otp_hmac_secret) < 32
+            ):
+                raise ValueError(
+                    "Insecure or missing OTP_HMAC_SECRET in production environment. "
+                    "A secure secret of at least 32 characters is required."
+                )
+        return self
 
     @property
     def is_production(self) -> bool:
