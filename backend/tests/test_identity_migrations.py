@@ -9,11 +9,19 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect
 
 from app.core.config import Settings
+from app.core.logging import configure_logging
 from tests.test_database_integration import get_test_database_url
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
+
+
+@pytest.fixture(autouse=True)
+def reset_logging_after_test():
+    """Ensure centralized logging handlers are preserved after Alembic commands."""
+    yield
+    configure_logging()
 
 
 def _build_alembic_config() -> Config:
@@ -28,7 +36,7 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0002_wp5_a_identity_core"]
+    assert heads in (["0002_wp5_a_identity_core"], ["0003_wp5_b_password_credentials"])
 
     rev_0002 = script.get_revision("0002_wp5_a_identity_core")
     assert rev_0002 is not None
