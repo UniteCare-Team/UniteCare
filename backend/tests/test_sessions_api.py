@@ -170,6 +170,67 @@ def test_get_session_metadata_cookie_succeeds(
     assert response.json()["client_type"] == "web"
 
 
+@pytest.mark.parametrize(
+    ("stored_client_type", "transport"),
+    [
+        (ClientType.WEB, "bearer"),
+        (ClientType.ANDROID, "cookie"),
+        (ClientType.API, "bearer"),
+        (ClientType.API, "cookie"),
+    ],
+)
+def test_session_rejects_transport_mismatch(
+    session_api_app: FastAPI,
+    session_api_db: Session,
+    stored_client_type: ClientType,
+    transport: str,
+) -> None:
+    """A session must only be used through its persisted client transport."""
+    raw_token, _, _ = _create_user_and_session(
+        session_api_db, client_type=stored_client_type
+    )
+
+    headers = {}
+    cookies = {}
+
+    if transport == "bearer":
+        headers["Authorization"] = f"Bearer {raw_token}"
+    else:
+        cookies["uc_session"] = raw_token
+
+    response = TestClient(session_api_app).get(
+        "/auth/session",
+        headers=headers,
+        cookies=cookies,
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "client type" in response.json()["detail"].lower()
+
+
+def test_mismatched_bearer_does_not_fall_back_to_valid_cookie(
+    session_api_app: FastAPI,
+    session_api_db: Session,
+) -> None:
+    """A mismatched Bearer token must not fall back to a valid Web cookie."""
+    web_token, _, _ = _create_user_and_session(
+        session_api_db, client_type=ClientType.WEB
+    )
+    android_token, _, _ = _create_user_and_session(
+        session_api_db,
+        email="android.fallback@example.com",
+        client_type=ClientType.ANDROID,
+    )
+
+    response = TestClient(session_api_app).get(
+        "/auth/session",
+        headers={"Authorization": f"Bearer {web_token}"},
+        cookies={"uc_session": android_token},
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
 def test_logout_current_session_bearer_auth(
     session_api_app: FastAPI,
     session_api_db: Session,

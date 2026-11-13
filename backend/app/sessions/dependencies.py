@@ -71,6 +71,28 @@ def get_current_session(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
+    # Bind the request transport to the client type persisted when the session was issued.
+    try:
+        session_client_type = ClientType(session_record.client_type)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session client type is invalid.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+
+    # The generic interactive dependency supports Web cookies and Android Bearer tokens.
+    # API sessions require a separately defined API authentication transport.
+    if (
+        session_client_type == ClientType.API
+        or session_client_type != client_type
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session client type does not match request transport.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     # 3. Defense-in-Depth CSRF Enforcement for Cookie-Authenticated State-Changing Requests
     if not is_bearer_auth and request.method in ("POST", "PUT", "PATCH", "DELETE"):
         _enforce_csrf(request, session_record.id, settings)
@@ -78,7 +100,7 @@ def get_current_session(
     return CurrentSessionContext(
         principal=principal,
         session_id=session_record.id,
-        client_type=client_type,
+        client_type=session_client_type,
     )
 
 

@@ -368,13 +368,42 @@ def test_production_settings_reject_empty_csrf_origins() -> None:
 
 def test_csrf_bearer_token_exempt_from_csrf_checks(
     csrf_test_app: FastAPI,
-    test_user_session: tuple[str, str, SessionService],
+    csrf_db: Session,
 ) -> None:
-    """Bearer authorization header (mobile/API) is strictly exempt from CSRF checks."""
-    raw_token, _, _ = test_user_session
+    """Android Bearer authorization is exempt from cookie-based CSRF checks."""
+    id_svc = IdentityService(csrf_db)
+    user, identifier = id_svc.create_user_with_identifier(
+        IdentifierType.EMAIL,
+        "csrf.bearer.user@example.com",
+        is_verified=True,
+    )
+    id_svc.grant_role(user.id, RoleCode.DONOR, ScopeType.PLATFORM)
+    csrf_db.flush()
+
+    principal = id_svc.build_authenticated_principal(
+        user.id,
+        auth_method=AuthMethod.PASSWORD,
+        assurance_level=AuthAssuranceLevel.AAL1,
+        mfa_verified=False,
+        verified_identifier=identifier,
+    )
+
+    sink = TestingTokenSink()
+    service = SessionService(csrf_db)
+    service.issue_session(
+        principal,
+        client_type=ClientType.ANDROID,
+        transport_sink=sink,
+    )
+    csrf_db.flush()
+    sink.publish_after_commit()
+
+    raw_token = sink.published_token
+    assert raw_token is not None
+
     client = TestClient(csrf_test_app)
 
-    # State-changing POST with Authorization Bearer header, NO Origin, NO CSRF cookies
+    # State-changing POST with Android Bearer token, NO Origin, NO CSRF cookies.
     response = client.post(
         "/protected-mutation",
         headers={"Authorization": f"Bearer {raw_token}"},
