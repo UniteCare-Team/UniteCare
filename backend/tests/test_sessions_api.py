@@ -68,7 +68,8 @@ def session_api_app(session_api_db: Session) -> FastAPI:
 
     app.dependency_overrides[get_db] = lambda: session_api_db
     app.dependency_overrides[get_settings] = lambda: Settings(
-        otp_hmac_secret="api-test-secret-key-at-least-32-chars-long",
+        csrf_secret_key="api-test-secret-key-at-least-32-chars-long",
+        csrf_trusted_origins=["http://localhost:3000"],
     )
     return app
 

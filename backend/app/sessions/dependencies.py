@@ -82,34 +82,110 @@ def get_current_session(
     )
 
 
+def _normalize_origin(
+    value: str,
+    *,
+    allow_referer_path: bool = False,
+) -> str | None:
+    """Normalize an HTTP(S) origin without accepting arbitrary URL components."""
+    if not value or value != value.strip():
+        return None
+
+    try:
+        parsed = urlparse(value)
+        scheme = parsed.scheme.lower()
+
+        if scheme not in {"http", "https"}:
+            return None
+
+        if (
+            not parsed.netloc
+            or parsed.netloc.endswith(":")
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return None
+
+        if (
+            not allow_referer_path
+            and (
+                parsed.path not in {"", "/"}
+                or parsed.query
+                or parsed.fragment
+            )
+        ):
+            return None
+
+        hostname = parsed.hostname
+        if not hostname:
+            return None
+
+        hostname = hostname.encode("idna").decode("ascii").lower()
+        port = parsed.port
+
+        if ":" in hostname:
+            hostname = f"[{hostname}]"
+
+        default_port = 80 if scheme == "http" else 443
+        authority = hostname
+
+        if port is not None and port != default_port:
+            authority = f"{hostname}:{port}"
+
+        return f"{scheme}://{authority}"
+
+    except (ValueError, UnicodeError):
+        return None
+
+
 def _enforce_csrf(request: Request, session_id, settings: Settings) -> None:
-    """Validate Origin/Referer headers and double-submit CSRF token."""
+    """Validate configured origin trust and session-bound double-submit CSRF."""
+    secret_key = settings.csrf_secret_key
+    trusted_origins = settings.csrf_trusted_origins
+
+    # Configuration errors must never fall back to another secret or origin list.
+    if (
+        not isinstance(secret_key, str)
+        or len(secret_key) < 32
+        or not isinstance(trusted_origins, list)
+        or not trusted_origins
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CSRF protection is not configured.",
+        )
+
+    normalized_trusted_origins = [
+        _normalize_origin(origin) if isinstance(origin, str) else None
+        for origin in trusted_origins
+    ]
+
+    if any(origin is None for origin in normalized_trusted_origins):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CSRF protection is not configured.",
+        )
+
     origin = request.headers.get("Origin")
     referer = request.headers.get("Referer")
 
-    trusted_origins = getattr(settings, "cors_allowed_origins", None) or [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-    ]
-
-    request_origin: str | None = None
     if origin:
-        request_origin = origin.rstrip("/")
+        request_origin = _normalize_origin(origin)
     elif referer:
-        parsed = urlparse(referer)
-        request_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
+        request_origin = _normalize_origin(referer, allow_referer_path=True)
+    else:
+        request_origin = None
 
-    if not request_origin or request_origin not in [
-        o.rstrip("/") for o in trusted_origins
-    ]:
+    if (
+        not request_origin
+        or request_origin not in normalized_trusted_origins
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF origin validation failed: untrusted or missing Origin/Referer.",
         )
 
-    # Double-submit token validation
+    # Double-submit token validation.
     csrf_header = request.headers.get("X-CSRF-Token")
     csrf_cookie = request.cookies.get("uc_csrf_token")
 
@@ -123,18 +199,13 @@ def _enforce_csrf(request: Request, session_id, settings: Settings) -> None:
             detail="CSRF token validation failed: mismatched or missing token.",
         )
 
-    # Validate signature binding to current session ID
-    secret_key = (
-        getattr(settings, "session_secret_key", None)
-        or getattr(settings, "secret_key", None)
-        or getattr(settings, "otp_hmac_secret", None)
-        or "unitecare-dev-secret-key-minimum-32-chars-long"
-    )
+    # Validate signature binding to the current session ID.
     if not validate_csrf_token(csrf_header, session_id, secret_key):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF token signature invalid or does not bind to current session.",
         )
+
 
 
 def get_current_principal(

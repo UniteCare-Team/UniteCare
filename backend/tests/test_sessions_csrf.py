@@ -83,7 +83,8 @@ def csrf_test_app(csrf_db: Session) -> FastAPI:
 
     app.dependency_overrides[get_db] = lambda: csrf_db
     app.dependency_overrides[get_settings] = lambda: Settings(
-        otp_hmac_secret="csrf-test-secret-key-at-least-32-chars-long",
+        csrf_secret_key="csrf-test-secret-key-at-least-32-chars-long",
+        csrf_trusted_origins=["http://localhost:3000"],
     )
     return app
 
@@ -162,6 +163,57 @@ def test_csrf_post_untrusted_origin_fails(
     )
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert "untrusted or missing Origin/Referer" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "malicious_origin",
+    [
+        "http://localhost:3000.evil.com",
+        "http://localhost:3000@evil.com",
+        "http://localhost:3000:444",
+        "http://localhost:",
+        "http://localhost:3000/path",
+        "https://localhost:3000",
+    ],
+)
+def test_csrf_rejects_deceptive_origins(
+    csrf_test_app: FastAPI,
+    test_user_session: tuple[str, str, SessionService],
+    malicious_origin: str,
+) -> None:
+    """Origin validation must reject deceptive hosts, ports, schemes and paths."""
+    raw_token, _, _ = test_user_session
+
+    response = TestClient(csrf_test_app).post(
+        "/protected-mutation",
+        headers={"Origin": malicious_origin},
+        cookies={"uc_session": raw_token},
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert "CSRF origin validation failed" in response.json()["detail"]
+
+
+def test_csrf_rejects_malformed_configured_origin(
+    csrf_test_app: FastAPI,
+    test_user_session: tuple[str, str, SessionService],
+) -> None:
+    """Malformed trusted-origin configuration must fail closed."""
+    raw_token, _, _ = test_user_session
+
+    csrf_test_app.dependency_overrides[get_settings] = lambda: Settings(
+        csrf_secret_key="csrf-test-secret-key-at-least-32-chars-long",
+        csrf_trusted_origins=["http://localhost:3000/unexpected-path"],
+    )
+
+    response = TestClient(csrf_test_app).post(
+        "/protected-mutation",
+        headers={"Origin": "http://localhost:3000"},
+        cookies={"uc_session": raw_token},
+    )
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["detail"] == "CSRF protection is not configured."
 
 
 def test_csrf_post_missing_csrf_token_header_fails(
@@ -246,6 +298,72 @@ def test_csrf_post_valid_bound_token_succeeds(
     )
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["status"] == "mutated"
+
+
+def test_csrf_missing_secret_fails_closed(
+    csrf_test_app: FastAPI,
+    test_user_session: tuple[str, str, SessionService],
+) -> None:
+    """Missing dedicated CSRF secret must not fall back to the OTP secret."""
+    raw_token, _, _ = test_user_session
+
+    csrf_test_app.dependency_overrides[get_settings] = lambda: Settings(
+        csrf_secret_key=None,
+        csrf_trusted_origins=["http://localhost:3000"],
+    )
+
+    response = TestClient(csrf_test_app).post(
+        "/protected-mutation",
+        headers={"Origin": "http://localhost:3000"},
+        cookies={"uc_session": raw_token},
+    )
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["detail"] == "CSRF protection is not configured."
+
+
+def test_csrf_empty_trusted_origins_fails_closed(
+    csrf_test_app: FastAPI,
+    test_user_session: tuple[str, str, SessionService],
+) -> None:
+    """An empty trusted-origin list must not enable implicit localhost trust."""
+    raw_token, _, _ = test_user_session
+
+    csrf_test_app.dependency_overrides[get_settings] = lambda: Settings(
+        csrf_secret_key="csrf-test-secret-key-at-least-32-chars-long",
+        csrf_trusted_origins=[],
+    )
+
+    response = TestClient(csrf_test_app).post(
+        "/protected-mutation",
+        headers={"Origin": "http://localhost:3000"},
+        cookies={"uc_session": raw_token},
+    )
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["detail"] == "CSRF protection is not configured."
+
+
+def test_production_settings_reject_missing_csrf_secret() -> None:
+    """Production settings require a dedicated CSRF signing secret."""
+    with pytest.raises(ValueError, match="CSRF_SECRET_KEY"):
+        Settings(
+            environment="production",
+            otp_hmac_secret="valid-production-otp-secret-" + "x" * 20,
+            csrf_secret_key=None,
+            csrf_trusted_origins=["https://app.example.com"],
+        )
+
+
+def test_production_settings_reject_empty_csrf_origins() -> None:
+    """Production settings require explicitly configured trusted origins."""
+    with pytest.raises(ValueError, match="CSRF_TRUSTED_ORIGINS"):
+        Settings(
+            environment="production",
+            otp_hmac_secret="valid-production-otp-secret-" + "x" * 20,
+            csrf_secret_key="valid-production-csrf-secret-" + "x" * 20,
+            csrf_trusted_origins=[],
+        )
 
 
 def test_csrf_bearer_token_exempt_from_csrf_checks(
