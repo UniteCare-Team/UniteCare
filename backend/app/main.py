@@ -58,6 +58,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=settings.openapi_url,
     )
 
+    # Ensure injected dependencies use this app instance's settings.
+    app.dependency_overrides[get_settings] = lambda: settings
+
     # Register centralized exception handlers via WP4 interface
     if register_exception_handlers is not None:
         register_exception_handlers(app)

@@ -9,8 +9,10 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+import app.auth.models
 import app.auth.otp.models
-import app.identity.models  # noqa: F401 - Register identity models in Base.metadata
+import app.identity.models
+import app.sessions.models  # noqa: F401 - Register session models in Base.metadata
 from app.core.config import get_settings
 from app.database.base import Base
 from app.database.engine import DatabaseUnavailableError, normalize_database_url
@@ -20,7 +22,7 @@ config = context.config
 
 # Interpret the config file for Python logging
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Metadata object for autogenerate and schema comparison support
 target_metadata = Base.metadata
