@@ -12,6 +12,7 @@ Validates:
 
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -288,3 +289,204 @@ def test_invitation_setup_expired_token_rejected(db_session: Session) -> None:
 
     with pytest.raises(InvitationError):
         svc.setup_invited_password(raw_token, "ValidPassword123!")
+
+
+def test_invitation_setup_fails_closed_in_production_without_validator(
+    db_session: Session,
+) -> None:
+    """In production, invitation setup must fail closed when authoritative WP6 validator is absent."""
+    user, ident = _setup_invited_user_and_identifier(
+        db_session, "prod_inv@unitecare.org"
+    )
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
+    reset_repo = PasswordResetTokenRepository(db_session)
+    hasher = PasswordHasher()
+
+    raw_token = "invite_prod_missing_validator"
+    reset_repo.create_token(
+        user_id=user.id,
+        verified_identifier_id=ident.id,
+        token_hash=hash_token(raw_token),
+        expires_at=datetime.now(UTC) + timedelta(hours=48),
+        token_type="invitation",
+    )
+
+    prod_settings = MagicMock()
+    prod_settings.is_production = True
+    svc = InvitationPasswordService(
+        session=db_session,
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
+        reset_token_repo=reset_repo,
+        invitation_validator=None,
+        settings=prod_settings,
+    )
+
+    with pytest.raises(
+        InvitationError, match="Authoritative WP6 invitation service is not configured"
+    ):
+        svc.setup_invited_password(raw_token, "ValidPassword123!")
+
+
+def test_invitation_setup_invalid_token_rejected(db_session: Session) -> None:
+    """Non-existent invitation token is rejected."""
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
+    reset_repo = PasswordResetTokenRepository(db_session)
+    hasher = PasswordHasher()
+
+    svc = InvitationPasswordService(
+        session=db_session,
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
+        reset_token_repo=reset_repo,
+    )
+
+    with pytest.raises(InvitationError, match="not found"):
+        svc.setup_invited_password("completely_nonexistent_token", "ValidPassword123!")
+
+
+def test_invitation_setup_already_consumed_rejected(db_session: Session) -> None:
+    """Already consumed token cannot be redeemed a second time."""
+    user, ident = _setup_invited_user_and_identifier(
+        db_session, "consumed_inv@unitecare.org"
+    )
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
+    reset_repo = PasswordResetTokenRepository(db_session)
+    hasher = PasswordHasher()
+
+    raw_token = "invite_already_consumed"
+    tok = reset_repo.create_token(
+        user_id=user.id,
+        verified_identifier_id=ident.id,
+        token_hash=hash_token(raw_token),
+        expires_at=datetime.now(UTC) + timedelta(hours=48),
+        token_type="invitation",
+    )
+    reset_repo.consume_token(tok)
+    db_session.flush()
+
+    svc = InvitationPasswordService(
+        session=db_session,
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
+        reset_token_repo=reset_repo,
+    )
+
+    with pytest.raises(InvitationError, match="already been consumed"):
+        svc.setup_invited_password(raw_token, "ValidPassword123!")
+
+
+def test_invitation_setup_wrong_user_identifier_rejected(db_session: Session) -> None:
+    """Rejects invitation where identifier does not belong to the invited user."""
+    user1, _ident1 = _setup_invited_user_and_identifier(
+        db_session, "user1@unitecare.org"
+    )
+    _user2, ident2 = _setup_invited_user_and_identifier(
+        db_session, "user2@unitecare.org"
+    )
+
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
+    reset_repo = PasswordResetTokenRepository(db_session)
+    hasher = PasswordHasher()
+
+    # Token points to user1, but identifier id of user2
+    raw_token = "invite_mismatched_user"
+    reset_repo.create_token(
+        user_id=user1.id,
+        verified_identifier_id=ident2.id,
+        token_hash=hash_token(raw_token),
+        expires_at=datetime.now(UTC) + timedelta(hours=48),
+        token_type="invitation",
+    )
+
+    svc = InvitationPasswordService(
+        session=db_session,
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
+        reset_token_repo=reset_repo,
+    )
+
+    with pytest.raises(InvitationError, match="does not belong to the target user"):
+        svc.setup_invited_password(raw_token, "ValidPassword123!")
+
+
+def test_invitation_setup_wrong_identifier_type_rejected(db_session: Session) -> None:
+    """Rejects invitation when identifier is PHONE instead of EMAIL."""
+    user, ident = _setup_invited_user_and_identifier(
+        db_session, "+919876543210", ident_type=IdentifierType.PHONE
+    )
+
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
+    reset_repo = PasswordResetTokenRepository(db_session)
+    hasher = PasswordHasher()
+
+    raw_token = "invite_phone_type"
+    reset_repo.create_token(
+        user_id=user.id,
+        verified_identifier_id=ident.id,
+        token_hash=hash_token(raw_token),
+        expires_at=datetime.now(UTC) + timedelta(hours=48),
+        token_type="invitation",
+    )
+
+    svc = InvitationPasswordService(
+        session=db_session,
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
+        reset_token_repo=reset_repo,
+    )
+
+    with pytest.raises(InvitationError, match="associated with an email identifier"):
+        svc.setup_invited_password(raw_token, "ValidPassword123!")
+
+
+def test_invitation_setup_transaction_rollback_on_failure(db_session: Session) -> None:
+    """If credential initialization fails, the caller's rollback leaves database uncorrupted."""
+    user, ident = _setup_invited_user_and_identifier(
+        db_session, "rollback_test@unitecare.org"
+    )
+
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
+    reset_repo = PasswordResetTokenRepository(db_session)
+    hasher = PasswordHasher()
+
+    raw_token = "invite_rollback"
+    reset_repo.create_token(
+        user_id=user.id,
+        verified_identifier_id=ident.id,
+        token_hash=hash_token(raw_token),
+        expires_at=datetime.now(UTC) + timedelta(hours=48),
+        token_type="invitation",
+    )
+    db_session.commit()
+
+    svc = InvitationPasswordService(
+        session=db_session,
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
+        reset_token_repo=reset_repo,
+    )
+
+    # Attempt with invalid password policy (<12 chars)
+    with pytest.raises(PasswordPolicyViolationError):
+        svc.setup_invited_password(raw_token, "short")
+
+    db_session.rollback()
+
+    # Verify no credential was created and token remains unconsumed
+    assert pwd_repo.get_password_credential(user.id) is None
+    refreshed_tok = reset_repo.get_by_hash(hash_token(raw_token))
+    assert refreshed_tok is not None
+    assert refreshed_tok.is_consumed is False

@@ -88,30 +88,20 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices(
             "UNITECARE_RATE_LIMIT_HMAC_SECRET", "RATE_LIMIT_HMAC_SECRET"
-    # WP5-C Mobile OTP Authentication Settings
-    otp_length: int = Field(default=6, ge=4, le=10)
-    otp_expiry_seconds: int = Field(default=300, ge=60, le=3600)  # 5 minutes
-    otp_max_attempts: int = Field(default=5, ge=1, le=10)
-    otp_resend_cooldown_seconds: int = Field(default=30, ge=10, le=600)
-    otp_rate_limit_per_phone_window: int = Field(default=5, ge=1, le=100)
-    otp_rate_limit_window_minutes: int = Field(default=15, ge=1, le=1440)
-    otp_rate_limit_daily: int = Field(default=10, ge=1, le=200)
-    otp_rate_limit_source_daily: int = Field(default=30, ge=1, le=500)
-    otp_delivery_provider: str = Field(default="unavailable")
-    otp_delivery_timeout_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
-    otp_hmac_secret: str = Field(
-        default="unitecare-dev-otp-hmac-secret-change-in-prod-secure-key",
-        validation_alias=AliasChoices(
-            "OTP_HMAC_SECRET",
-            "UNITECARE_OTP_HMAC_SECRET",
         ),
         repr=False,
         exclude=True,
     )
-    trusted_proxies: list[str] = Field(default_factory=list)
+    trusted_proxies: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("UNITECARE_TRUSTED_PROXIES", "TRUSTED_PROXIES"),
+    )
 
     # Email Delivery Backend Selection
-    email_backend: str = "console"  # "console", "memory", "smtp"
+    email_backend: str = Field(
+        default="console",
+        validation_alias=AliasChoices("UNITECARE_EMAIL_BACKEND", "EMAIL_BACKEND"),
+    )
 
     # WP5-C Mobile OTP Authentication Settings
     otp_length: int = Field(default=6, ge=4, le=10)
@@ -122,7 +112,12 @@ class Settings(BaseSettings):
     otp_rate_limit_window_minutes: int = Field(default=15, ge=1, le=1440)
     otp_rate_limit_daily: int = Field(default=10, ge=1, le=200)
     otp_rate_limit_source_daily: int = Field(default=30, ge=1, le=500)
-    otp_delivery_provider: str = Field(default="unavailable")
+    otp_delivery_provider: str = Field(
+        default="unavailable",
+        validation_alias=AliasChoices(
+            "UNITECARE_OTP_DELIVERY_PROVIDER", "OTP_DELIVERY_PROVIDER"
+        ),
+    )
     otp_delivery_timeout_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
     otp_hmac_secret: str = Field(
         default="unitecare-dev-otp-hmac-secret-change-in-prod-secure-key",
@@ -137,10 +132,16 @@ class Settings(BaseSettings):
     # WP5-D Session CSRF Protection
     csrf_secret_key: str | None = Field(
         default=None,
+        validation_alias=AliasChoices("UNITECARE_CSRF_SECRET_KEY", "CSRF_SECRET_KEY"),
         repr=False,
         exclude=True,
     )
-    csrf_trusted_origins: list[str] = Field(default_factory=list)
+    csrf_trusted_origins: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_CSRF_TRUSTED_ORIGINS", "CSRF_TRUSTED_ORIGINS"
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
@@ -211,6 +212,17 @@ class Settings(BaseSettings):
                     "cannot be used in production."
                 )
 
+            if self.otp_delivery_provider.strip().lower() in (
+                "unavailable",
+                "mock",
+                "test",
+                "",
+            ):
+                raise ValueError(
+                    f"Production configuration error: Real OTP delivery provider required in production, "
+                    f"got '{self.otp_delivery_provider}'."
+                )
+
         return self
 
     def get_mfa_key_ring(self) -> dict[str, bytes]:
@@ -238,23 +250,6 @@ class Settings(BaseSettings):
                 f"MFA key version '{target_version}' not found in active key ring."
             )
         return ring[target_version]
-
-
-    @model_validator(mode="after")
-    def validate_production_secrets(self) -> Settings:
-        """Reject insecure default secrets in production."""
-        if self.is_production:
-            insecure_secret = "unitecare-dev-otp-hmac-secret-change-in-prod-secure-key"
-            if (
-                not self.otp_hmac_secret
-                or self.otp_hmac_secret == insecure_secret
-                or len(self.otp_hmac_secret) < 32
-            ):
-                raise ValueError(
-                    "Insecure or missing OTP_HMAC_SECRET in production environment. "
-                    "A secure secret of at least 32 characters is required."
-                )
-        return self
 
     @property
     def is_production(self) -> bool:

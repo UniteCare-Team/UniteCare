@@ -1,0 +1,80 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, "fix/**", "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Lint, Type Check & Test
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: unitecare_test_user
+          POSTGRES_PASSWORD: testunitecare@123
+          POSTGRES_DB: unitecare_test_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Set up Python
+        run: |
+          uv python install 3.14
+
+      - name: Install dependencies
+        run: |
+          cd backend
+          uv sync --all-groups
+
+      - name: Verify Python compilation
+        run: |
+          cd backend
+          uv run python -m compileall app
+
+      - name: Run Ruff Lint
+        run: |
+          cd backend
+          uv run ruff check .
+
+      - name: Run Ruff Format Check
+        run: |
+          cd backend
+          uv run ruff format --check .
+
+      - name: Verify Alembic Single Migration Head
+        run: |
+          cd backend
+          HEADS=$(uv run alembic heads)
+          echo "$HEADS"
+          HEAD_COUNT=$(echo "$HEADS" | grep -v '^$' | wc -l)
+          if [ "$HEAD_COUNT" -ne 1 ]; then
+            echo "Error: Multiple Alembic heads detected! Expected exactly 1 head."
+            exit 1
+          fi
+          echo "$HEADS" | grep "0005_wp5_d_sessions"
+
+      - name: Run Pytest Test Suite
+        env:
+          TEST_DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+        run: |
+          cd backend
+          uv run pytest -v

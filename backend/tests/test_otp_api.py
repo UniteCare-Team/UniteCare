@@ -195,7 +195,6 @@ def test_login_flow_endpoint(
     assert body["mfa_verified"] is False
     assert "field_reporter" in body["roles"]
     assert body["session"] is not None
-    assert body["session"]["auth_method"] == "otp"
     assert body["session"]["auth_method"] == "session"
     assert body["session"]["original_auth_method"] == "otp"
     assert isinstance(body["access_token"], str)
