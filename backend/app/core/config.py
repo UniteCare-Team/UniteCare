@@ -61,7 +61,18 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    mfa_challenge_ttl_seconds: int = 300  # Default challenge TTL: 5 minutes (300 seconds)
+    mfa_challenge_ttl_seconds: int = (
+        300  # Default challenge TTL: 5 minutes (300 seconds)
+    )
+    mfa_enrollment_challenge_ttl_seconds: int = (
+        600  # Initial enrollment challenge TTL: 10 minutes (600 seconds)
+    )
+    mfa_login_challenge_ttl_seconds: int = (
+        300  # Login challenge TTL: 5 minutes (300 seconds)
+    )
+    mfa_reauth_window_seconds: int = (
+        300  # Recent re-auth window: 5 minutes (300 seconds)
+    )
     mfa_challenge_max_attempts: int = 5
 
     # Token Lifetimes

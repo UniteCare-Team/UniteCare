@@ -290,7 +290,10 @@ class MfaChallenge(Base):
     @property
     def is_expired(self) -> bool:
         """Return True if the challenge has expired."""
-        return _utcnow() >= self.expires_at
+        exp = self.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        return _utcnow() >= exp
 
     @property
     def is_consumed(self) -> bool:
@@ -444,7 +447,10 @@ class PasswordResetToken(Base):
     @property
     def is_expired(self) -> bool:
         """Return True if the token has expired."""
-        return _utcnow() >= self.expires_at
+        exp = self.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        return _utcnow() >= exp
 
     @property
     def is_consumed(self) -> bool:

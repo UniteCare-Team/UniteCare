@@ -23,6 +23,7 @@ import argon2
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from app.auth.exceptions import PasswordPolicyViolationError
 from app.core.config import Settings, get_settings
 
 CROCKFORD_BASE32: Final[str] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -302,3 +303,26 @@ def hash_token(raw_token: str) -> str:
     Used strictly for cryptographically random tokens (MFA challenge, reset, invite).
     """
     return hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
+
+
+def validate_password_policy(
+    password: str,
+    *,
+    min_length: int = 12,
+    max_length: int = 128,
+) -> None:
+    """Validate password conforms to minimum 12, maximum 128 character policy.
+
+    Spaces and passphrases allowed. No silent trimming or truncation.
+    Raises PasswordPolicyViolationError on failure.
+    """
+    if not isinstance(password, str):
+        raise PasswordPolicyViolationError("Password must be a valid string.")
+    if len(password) < min_length:
+        raise PasswordPolicyViolationError(
+            f"Password must be at least {min_length} characters in length."
+        )
+    if len(password) > max_length:
+        raise PasswordPolicyViolationError(
+            f"Password cannot exceed {max_length} characters in length."
+        )
