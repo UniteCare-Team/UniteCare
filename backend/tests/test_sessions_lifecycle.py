@@ -17,8 +17,10 @@ from app.identity import (
     RoleCode,
     ScopeType,
 )
+from app.identity.contracts import ScopeContext
 from app.sessions.enums import ClientType, SessionRevocationReason
 from app.sessions.exceptions import (
+    InvalidActiveScopeError,
     MissingTransportSinkError,
     SessionExpiredError,
     SessionRevokedError,
@@ -271,3 +273,184 @@ def test_missing_transport_sink_fails_closed(db_session: Session) -> None:
         service.issue_session(
             principal, client_type=ClientType.WEB, transport_sink=None
         )
+
+
+def test_issue_session_accepts_exact_active_scope(db_session: Session) -> None:
+    """A current role grant permits its exact scope to become the active session scope."""
+    id_svc = IdentityService(db_session)
+    user, identifier = id_svc.create_user_with_identifier(
+        IdentifierType.EMAIL,
+        "scope.valid@example.com",
+        is_verified=True,
+    )
+    organization_id = __import__("uuid").uuid4()
+    scope = ScopeContext(
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=organization_id,
+    )
+    id_svc.grant_role(
+        user.id,
+        RoleCode.NGO_HQ_ADMIN,
+        ScopeType.ORGANIZATION,
+        scope_id=organization_id,
+    )
+    db_session.flush()
+
+    principal = id_svc.build_authenticated_principal(
+        user.id,
+        auth_method=AuthMethod.PASSWORD,
+        verified_identifier=identifier,
+    )
+
+    service = SessionService(db_session)
+    sink = TestingTokenSink()
+    result = service.issue_session(
+        principal,
+        client_type=ClientType.WEB,
+        transport_sink=sink,
+        active_scope=scope,
+    )
+
+    metadata = service.get_session_metadata(result.session_id)
+    assert metadata is not None
+    assert metadata.active_scope == scope
+
+
+def test_issue_session_rejects_ungranted_active_scope(
+    db_session: Session,
+) -> None:
+    """A role grant for one organization cannot authorize another organization."""
+    id_svc = IdentityService(db_session)
+    user, identifier = id_svc.create_user_with_identifier(
+        IdentifierType.EMAIL,
+        "scope.unauthorized@example.com",
+        is_verified=True,
+    )
+    granted_organization_id = __import__("uuid").uuid4()
+    requested_organization_id = __import__("uuid").uuid4()
+
+    id_svc.grant_role(
+        user.id,
+        RoleCode.NGO_HQ_ADMIN,
+        ScopeType.ORGANIZATION,
+        scope_id=granted_organization_id,
+    )
+    db_session.flush()
+
+    principal = id_svc.build_authenticated_principal(
+        user.id,
+        auth_method=AuthMethod.PASSWORD,
+        verified_identifier=identifier,
+    )
+
+    requested_scope = ScopeContext(
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=requested_organization_id,
+    )
+
+    with pytest.raises(InvalidActiveScopeError):
+        SessionService(db_session).issue_session(
+            principal,
+            client_type=ClientType.WEB,
+            transport_sink=TestingTokenSink(),
+            active_scope=requested_scope,
+        )
+
+
+def test_issue_session_rejects_scope_after_grant_revocation(
+    db_session: Session,
+) -> None:
+    """A stale principal cannot use a role grant that has since been revoked."""
+    id_svc = IdentityService(db_session)
+    user, identifier = id_svc.create_user_with_identifier(
+        IdentifierType.EMAIL,
+        "scope.revoked@example.com",
+        is_verified=True,
+    )
+    organization_id = __import__("uuid").uuid4()
+    scope = ScopeContext(
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=organization_id,
+    )
+
+    id_svc.grant_role(
+        user.id,
+        RoleCode.NGO_HQ_ADMIN,
+        ScopeType.ORGANIZATION,
+        scope_id=organization_id,
+    )
+    db_session.flush()
+
+    # Build the principal while the grant is still active.
+    principal = id_svc.build_authenticated_principal(
+        user.id,
+        auth_method=AuthMethod.PASSWORD,
+        verified_identifier=identifier,
+    )
+
+    id_svc.revoke_role(
+        user.id,
+        RoleCode.NGO_HQ_ADMIN,
+        ScopeType.ORGANIZATION,
+        scope_id=organization_id,
+    )
+    db_session.flush()
+
+    with pytest.raises(InvalidActiveScopeError):
+        SessionService(db_session).issue_session(
+            principal,
+            client_type=ClientType.WEB,
+            transport_sink=TestingTokenSink(),
+            active_scope=scope,
+        )
+
+
+def test_issue_session_accepts_scope_from_any_current_role(
+    db_session: Session,
+) -> None:
+    """Any one of multiple current grants may authorize the exact requested scope."""
+    id_svc = IdentityService(db_session)
+    user, identifier = id_svc.create_user_with_identifier(
+        IdentifierType.EMAIL,
+        "scope.multiple.roles@example.com",
+        is_verified=True,
+    )
+    organization_id = __import__("uuid").uuid4()
+    branch_id = __import__("uuid").uuid4()
+
+    id_svc.grant_role(
+        user.id,
+        RoleCode.NGO_HQ_ADMIN,
+        ScopeType.ORGANIZATION,
+        scope_id=organization_id,
+    )
+    id_svc.grant_role(
+        user.id,
+        RoleCode.FINANCE_MANAGER,
+        ScopeType.BRANCH,
+        scope_id=branch_id,
+    )
+    db_session.flush()
+
+    principal = id_svc.build_authenticated_principal(
+        user.id,
+        auth_method=AuthMethod.PASSWORD,
+        verified_identifier=identifier,
+    )
+
+    branch_scope = ScopeContext(
+        scope_type=ScopeType.BRANCH,
+        scope_id=branch_id,
+    )
+
+    service = SessionService(db_session)
+    result = service.issue_session(
+        principal,
+        client_type=ClientType.WEB,
+        transport_sink=TestingTokenSink(),
+        active_scope=branch_scope,
+    )
+
+    metadata = service.get_session_metadata(result.session_id)
+    assert metadata is not None
+    assert metadata.active_scope == branch_scope

@@ -74,7 +74,7 @@ def get_current_session(
     # Bind the request transport to the client type persisted when the session was issued.
     try:
         session_client_type = ClientType(session_record.client_type)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session client type is invalid.",
@@ -83,10 +83,7 @@ def get_current_session(
 
     # The generic interactive dependency supports Web cookies and Android Bearer tokens.
     # API sessions require a separately defined API authentication transport.
-    if (
-        session_client_type == ClientType.API
-        or session_client_type != client_type
-    ):
+    if session_client_type == ClientType.API or session_client_type != client_type:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session client type does not match request transport.",
@@ -128,13 +125,8 @@ def _normalize_origin(
         ):
             return None
 
-        if (
-            not allow_referer_path
-            and (
-                parsed.path not in {"", "/"}
-                or parsed.query
-                or parsed.fragment
-            )
+        if not allow_referer_path and (
+            parsed.path not in {"", "/"} or parsed.query or parsed.fragment
         ):
             return None
 
@@ -156,7 +148,7 @@ def _normalize_origin(
 
         return f"{scheme}://{authority}"
 
-    except (ValueError, UnicodeError):
+    except ValueError, UnicodeError:
         return None
 
 
@@ -198,10 +190,7 @@ def _enforce_csrf(request: Request, session_id, settings: Settings) -> None:
     else:
         request_origin = None
 
-    if (
-        not request_origin
-        or request_origin not in normalized_trusted_origins
-    ):
+    if not request_origin or request_origin not in normalized_trusted_origins:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF origin validation failed: untrusted or missing Origin/Referer.",
@@ -227,7 +216,6 @@ def _enforce_csrf(request: Request, session_id, settings: Settings) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF token signature invalid or does not bind to current session.",
         )
-
 
 
 def get_current_principal(

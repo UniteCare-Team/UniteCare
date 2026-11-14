@@ -17,6 +17,7 @@ from app.sessions.enums import ClientType, SessionRevocationReason
 from app.sessions.exceptions import (
     CSRFOriginMismatchError,
     CSRFValidationError,
+    InvalidActiveScopeError,
     InvalidSessionTokenError,
     MissingTransportSinkError,
     MissingVerifiedIdentifierError,
@@ -50,6 +51,7 @@ __all__ = [
     "ClientSessionResponse",
     "ClientType",
     "CurrentSessionContext",
+    "InvalidActiveScopeError",
     "InvalidSessionTokenError",
     "MissingTransportSinkError",
     "MissingVerifiedIdentifierError",

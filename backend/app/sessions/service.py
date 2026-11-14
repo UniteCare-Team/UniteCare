@@ -24,6 +24,7 @@ from app.sessions.contracts import (
 )
 from app.sessions.enums import ClientType, SessionRevocationReason
 from app.sessions.exceptions import (
+    InvalidActiveScopeError,
     InvalidSessionTokenError,
     MissingTransportSinkError,
     MissingVerifiedIdentifierError,
@@ -128,6 +129,22 @@ class SessionService:
             raise SessionRevokedError(
                 f"Cannot issue session for account in '{principal.status.value}' standing."
             )
+
+        # A requested active scope must match a currently active role grant.
+        # Do not trust principal.grants here because the supplied principal may be stale.
+        if active_scope is not None:
+            if not isinstance(active_scope, ScopeContext) or not isinstance(
+                active_scope.scope_type, ScopeType
+            ):
+                raise InvalidActiveScopeError(
+                    "The requested active scope has an invalid structure."
+                )
+
+            current_grants = self._id_service.list_role_grants(principal.user_id)
+            if not any(grant.scope == active_scope for grant in current_grants):
+                raise InvalidActiveScopeError(
+                    "The user has no current active role grant for the requested scope."
+                )
 
         idle_duration, absolute_duration = self._resolve_session_durations(
             principal, client_type

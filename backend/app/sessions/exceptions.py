@@ -17,6 +17,10 @@ class SessionRevokedError(SessionError):
     """Raised when an authenticated session has been explicitly revoked."""
 
 
+class InvalidActiveScopeError(SessionError):
+    """Raised when session issuance requests a scope without a current active role grant."""
+
+
 class MissingTransportSinkError(SessionError):
     """Raised when session issuance is attempted without a valid TokenTransportSink."""
 
