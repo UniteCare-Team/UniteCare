@@ -28,6 +28,7 @@ from app.auth.security import (
     hash_token,
     validate_password_policy,
 )
+from app.core.config import Settings, get_settings
 from app.identity import (
     IdentifierType,
     IdentityService,
@@ -47,6 +48,7 @@ class InvitationPasswordService:
         reset_token_repo: PasswordResetTokenRepository | None = None,
         invitation_validator: InvitationValidator | None = None,
         audit_logger: SecurityAuditLogger | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self._session = session
         self._identity_service = identity_service
@@ -57,6 +59,7 @@ class InvitationPasswordService:
         )
         self._invitation_validator = invitation_validator
         self._audit_logger = audit_logger
+        self._settings = settings or get_settings()
 
     def setup_invited_password(
         self,
@@ -83,6 +86,10 @@ class InvitationPasswordService:
             user_id = token_data.user_id
             identifier_id = token_data.identifier_id
         else:
+            if self._settings.is_production:
+                raise InvitationError(
+                    "Authoritative WP6 invitation service is not configured in production. Failing closed."
+                )
             token_hash = hash_token(raw_token)
             token = self._reset_token_repo.get_by_hash(token_hash, for_update=True)
             if token is None or token.token_type != "invitation":

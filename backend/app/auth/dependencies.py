@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.change_service import PasswordChangeService
 from app.auth.contracts import (
+    InvitationValidator,
     NotificationDispatcher,
     SecurityAuditLogger,
     SessionIssuer,
@@ -118,6 +119,7 @@ def get_session_revoker(
 
 _notification_dispatcher_instance: NotificationDispatcher | None = None
 _audit_logger_instance: SecurityAuditLogger | None = None
+_invitation_validator_instance: InvitationValidator | None = None
 
 
 def get_notification_dispatcher() -> NotificationDispatcher | None:
@@ -128,6 +130,11 @@ def get_notification_dispatcher() -> NotificationDispatcher | None:
 def get_audit_logger() -> SecurityAuditLogger | None:
     """FastAPI dependency for security auditing interface."""
     return _audit_logger_instance
+
+
+def get_invitation_validator() -> InvitationValidator | None:
+    """FastAPI dependency for WP6 invitation validator interface."""
+    return _invitation_validator_instance
 
 
 # ==============================================================================
@@ -232,6 +239,10 @@ def get_invitation_password_service(
         PasswordResetTokenRepository, Depends(get_reset_token_repo)
     ],
     audit_logger: Annotated[SecurityAuditLogger | None, Depends(get_audit_logger)],
+    invitation_validator: Annotated[
+        InvitationValidator | None, Depends(get_invitation_validator)
+    ] = None,
+    settings: Annotated[Settings, Depends(get_settings)] = None,
 ) -> InvitationPasswordService:
     """FastAPI dependency for InvitationPasswordService."""
     return InvitationPasswordService(
@@ -240,7 +251,9 @@ def get_invitation_password_service(
         password_repo=password_repo,
         password_hasher=password_hasher,
         reset_token_repo=reset_token_repo,
+        invitation_validator=invitation_validator,
         audit_logger=audit_logger,
+        settings=settings,
     )
 
 

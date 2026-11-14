@@ -22,22 +22,32 @@ def _build_alembic_config() -> Config:
     return cfg
 
 
-def test_alembic_revision_chain_head_is_wp5_c() -> None:
-    """Verify that WP5-C migration head descends directly from WP5-A."""
+def test_alembic_revision_chain_wp5_c_ancestry() -> None:
+    """Verify that WP5-C migration revision descends directly from WP5-A."""
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
-    heads = script.get_heads()
-    assert heads == ["0003_wp5_c_otp_challenges"]
+    rev_0003 = script.get_revision("0003_wp5_c_otp_challenges")
+    assert rev_0003 is not None
+    assert rev_0003.down_revision == "0002_wp5_a_identity_core"
+
+
 def test_alembic_revision_chain_has_merged_auth_head() -> None:
-    """Verify the merged head retains the WP5-C branch descended from WP5-A."""
+    """Verify the merged head retains the WP5-C branch joined by WP5-D."""
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
     assert heads == ["0005_wp5_d_sessions"]
 
-    rev_0003 = script.get_revision("0003_wp5_c_otp_challenges")
-    assert rev_0003 is not None
-    assert rev_0003.down_revision == "0002_wp5_a_identity_core"
+    rev_0005 = script.get_revision("0005_wp5_d_sessions")
+    assert rev_0005 is not None
+    assert rev_0005.down_revision == "0004_wp5_bc_auth_merge"
+
+    rev_0004 = script.get_revision("0004_wp5_bc_auth_merge")
+    assert rev_0004 is not None
+    assert set(rev_0004.down_revision) == {
+        "0003_wp5_b_password_credentials",
+        "0003_wp5_c_otp_challenges",
+    }
 
 
 def test_alembic_offline_sql_generation_wp5_c(

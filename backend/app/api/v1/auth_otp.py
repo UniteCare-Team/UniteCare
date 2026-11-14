@@ -1,11 +1,6 @@
 """Mobile OTP Authentication API endpoints for UniteCare (WP5-C)."""
 
 from typing import Annotated, Any
-from uuid import UUID
-
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy.orm import Session
-
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,7 +21,6 @@ from app.auth.otp.exceptions import (
     RateLimitExceededError,
     RecoveryAuthorizationUnavailableError,
     ResendCooldownActiveError,
-    SessionServiceUnavailableError,
     SMSDeliveryError,
 )
 from app.auth.otp.schemas import (
@@ -44,7 +38,6 @@ from app.auth.otp.schemas import (
 )
 from app.auth.otp.service import OTPService
 from app.database.session import get_db
-from app.identity.contracts import ScopeContext
 from app.identity.contracts import AuthenticatedPrincipal, ScopeContext
 from app.identity.exceptions import (
     AccountStatusBlockedError,
@@ -66,34 +59,6 @@ def get_otp_service(db: Annotated[Session, Depends(get_db)]) -> OTPService:
     return OTPService(session=db)
 
 
-def get_current_authenticated_user_id(
-    request: Request,
-    x_user_id: Annotated[str | None, Header(alias="X-User-ID")] = None,
-) -> UUID:
-    """Extract authenticated user ID from request state or testing header.
-
-    Fails closed when no authenticated identity is present.
-    """
-    # 1. Inspect request state populated by future WP5-D middleware
-    principal = getattr(request.state, "principal", None)
-    if principal is not None and hasattr(principal, "user_id"):
-        return principal.user_id
-
-    # 2. Support explicit test header when provided
-    if x_user_id:
-        try:
-            return UUID(x_user_id)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid X-User-ID header format.",
-            ) from exc
-
-    # Fail closed: authenticated identity required
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authenticated session required for this operation. WP5-D integration required.",
-    )
 def _issue_android_session(
     principal: AuthenticatedPrincipal,
     session_service: SessionService,
@@ -260,7 +225,6 @@ def login_with_otp(
             provided_otp=payload.otp_code,
             active_scope=active_scope,
         )
-        service._session.commit()
     except ChallengeNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -282,6 +246,7 @@ def login_with_otp(
             detail="OTP challenge has already been consumed or invalidated.",
         ) from exc
     except InvalidOTPError as exc:
+        service._session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid OTP code. {exc.attempts_remaining} attempts remaining.",
@@ -302,21 +267,6 @@ def login_with_otp(
             detail=str(exc),
         ) from exc
 
-    # Session issuance delegated to WP5-D (fails closed if unconfigured)
-    session_data: dict[str, Any] | None = None
-    try:
-        session_result = service.issue_session_for_principal(principal)
-        session_data = {
-            "session_id": str(session_result.session_id),
-            "auth_method": session_result.auth_method,
-            "original_auth_method": session_result.original_auth_method,
-            "assurance_level": session_result.assurance_level,
-            "mfa_verified": session_result.mfa_verified,
-        }
-    except SessionServiceUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
     # OTP challenge consumption and session creation commit atomically.
     try:
         session_data, access_token = _issue_android_session(
@@ -371,7 +321,6 @@ def register_with_otp(
             scope_id=payload.scope_id,
             jurisdiction_code=payload.jurisdiction_code,
         )
-        service._session.commit()
     except ChallengeNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -393,6 +342,7 @@ def register_with_otp(
             detail="OTP challenge has already been consumed.",
         ) from exc
     except InvalidOTPError as exc:
+        service._session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid OTP code. {exc.attempts_remaining} attempts remaining.",
@@ -428,21 +378,6 @@ def register_with_otp(
             detail=str(exc),
         ) from exc
 
-    # Session issuance delegated to WP5-D
-    session_data: dict[str, Any] | None = None
-    try:
-        session_result = service.issue_session_for_principal(principal)
-        session_data = {
-            "session_id": str(session_result.session_id),
-            "auth_method": session_result.auth_method,
-            "original_auth_method": session_result.original_auth_method,
-            "assurance_level": session_result.assurance_level,
-            "mfa_verified": session_result.mfa_verified,
-        }
-    except SessionServiceUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
     # Identity, role grant, OTP consumption and session commit atomically.
     try:
         session_data, access_token = _issue_android_session(
@@ -483,7 +418,6 @@ def request_phone_change(
     request: Request,
     response: Response,
     service: Annotated[OTPService, Depends(get_otp_service)],
-    user_id: Annotated[UUID, Depends(get_current_authenticated_user_id)],
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
 ) -> OTPRequestResponse:
     """Request OTP to verify a new phone number for an authenticated user."""
@@ -491,7 +425,6 @@ def request_phone_change(
 
     try:
         challenge = service.request_phone_change(
-            user_id=user_id,
             user_id=principal.user_id,
             new_phone=payload.new_phone,
             request_source_fingerprint=fingerprint,
@@ -546,13 +479,11 @@ def request_phone_change(
 def verify_phone_change(
     payload: PhoneChangeVerifyPayload,
     service: Annotated[OTPService, Depends(get_otp_service)],
-    user_id: Annotated[UUID, Depends(get_current_authenticated_user_id)],
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
 ) -> PhoneChangeResponse:
     """Verify phone change OTP and promote the new number."""
     try:
         identifier = service.verify_phone_change(
-            user_id=user_id,
             user_id=principal.user_id,
             challenge_id=payload.challenge_id,
             provided_otp=payload.otp_code,
@@ -579,6 +510,7 @@ def verify_phone_change(
             detail="OTP challenge has already been consumed.",
         ) from exc
     except InvalidOTPError as exc:
+        service._session.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid OTP code. {exc.attempts_remaining} attempts remaining.",
