@@ -7,19 +7,15 @@ Provides clean wiring of:
 - Consumer interfaces for WP5-D sessions, notifications, and security auditing.
 """
 
-from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.auth.change_service import PasswordChangeService
 from app.auth.contracts import (
-    CurrentSessionContext,
     NotificationDispatcher,
     SecurityAuditLogger,
-    SessionHandoffResult,
     SessionIssuer,
     SessionRevoker,
 )
@@ -34,15 +30,24 @@ from app.auth.repository import (
 from app.auth.reset_service import PasswordResetService
 from app.auth.security import PasswordHasher
 from app.auth.service import PasswordAuthService
+from app.auth.session_adapter import (
+    WP5DSessionIssuerAdapter,
+    WP5DSessionRevokerAdapter,
+)
 from app.core.config import Settings, get_settings
 from app.database.session import get_db
-from app.identity import (
-    AccountStatusBlockedError,
-    AuthAssuranceLevel,
-    AuthenticatedPrincipal,
-    AuthMethod,
-    IdentityService,
+from app.identity import AuthenticatedPrincipal, IdentityService
+from app.sessions.contracts import CurrentSessionContext
+from app.sessions.dependencies import (
+    get_current_principal as get_wp5d_current_principal,
 )
+from app.sessions.dependencies import (
+    get_current_session as get_wp5d_current_session,
+)
+from app.sessions.dependencies import (
+    get_session_service as get_wp5d_session_service,
+)
+from app.sessions.service import SessionService
 
 # ==============================================================================
 # Security Primitives & Repositories
@@ -93,58 +98,26 @@ def get_rate_limiter(
 
 
 # ==============================================================================
-# WP5-D Integration Seams (Default Implementations)
+# WP5-D Session Integration
 # ==============================================================================
 
 
-class DefaultSessionIssuer:
-    """Default WP5-D session issuer integration seam."""
-
-    def issue_session(
-        self,
-        principal: AuthenticatedPrincipal,
-        *,
-        client_type: str | None = None,
-        transport_sink: object | None = None,
-    ) -> SessionHandoffResult:
-        import uuid
-
-        session_id = f"sess_{uuid.uuid4().hex}"
-        return SessionHandoffResult(
-            session_id=session_id,
-            principal=principal,
-            expires_at=datetime.now(UTC),
-            transport_payload={"session_id": session_id},
-        )
+def get_session_issuer(
+    service: Annotated[SessionService, Depends(get_wp5d_session_service)],
+) -> SessionIssuer:
+    """Provide the real WP5-D session issuer through the WP5-B contract."""
+    return WP5DSessionIssuerAdapter(service)
 
 
-class DefaultSessionRevoker:
-    """Default WP5-D session revoker integration seam."""
-
-    def revoke_user_sessions(
-        self,
-        user_id: UUID,
-        *,
-        reason: str = "security_event",
-        except_session_id: str | None = None,
-    ) -> int:
-        return 1
+def get_session_revoker(
+    service: Annotated[SessionService, Depends(get_wp5d_session_service)],
+) -> SessionRevoker:
+    """Provide the real WP5-D session revoker through the WP5-B contract."""
+    return WP5DSessionRevokerAdapter(service)
 
 
-_session_issuer_instance: SessionIssuer = DefaultSessionIssuer()
-_session_revoker_instance: SessionRevoker = DefaultSessionRevoker()
 _notification_dispatcher_instance: NotificationDispatcher | None = None
 _audit_logger_instance: SecurityAuditLogger | None = None
-
-
-def get_session_issuer() -> SessionIssuer:
-    """FastAPI dependency for session issuance interface."""
-    return _session_issuer_instance
-
-
-def get_session_revoker() -> SessionRevoker:
-    """FastAPI dependency for session revocation interface."""
-    return _session_revoker_instance
 
 
 def get_notification_dispatcher() -> NotificationDispatcher | None:
@@ -285,74 +258,14 @@ def get_client_ip(request: Request) -> str | None:
 
 
 def get_current_session_context(
-    x_session_id: Annotated[str | None, Header()] = None,
-    x_user_id: Annotated[str | None, Header()] = None,
+    context: Annotated[CurrentSessionContext, Depends(get_wp5d_current_session)],
 ) -> CurrentSessionContext:
-    """Extract trusted current session context from incoming request.
-
-    Consumed by authenticated operations like password change.
-    """
-    if not x_session_id or not x_user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Active session required.",
-        )
-    try:
-        user_uuid = UUID(x_user_id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid session user context.",
-        ) from exc
-
-    return CurrentSessionContext(
-        session_id=x_session_id,
-        user_id=user_uuid,
-    )
+    """Return the validated WP5-D session context."""
+    return context
 
 
 def get_current_principal(
-    current_session: Annotated[
-        CurrentSessionContext, Depends(get_current_session_context)
-    ],
-    identity_service: Annotated[IdentityService, Depends(get_identity_service)],
-    x_assurance_level: Annotated[str | None, Header()] = None,
-    x_mfa_verified: Annotated[str | None, Header()] = None,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_wp5d_current_principal)],
 ) -> AuthenticatedPrincipal:
-    """Resolve current AuthenticatedPrincipal from active session context."""
-    user = identity_service.get_user(current_session.user_id)
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account not eligible to authenticate.",
-        )
-    try:
-        identity_service.ensure_account_can_authenticate(user)
-    except AccountStatusBlockedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account not eligible to authenticate.",
-        ) from exc
-
-    # Determine assurance level
-    aal = (
-        AuthAssuranceLevel.AAL2
-        if x_assurance_level == "aal2"
-        else AuthAssuranceLevel.AAL1
-    )
-    mfa_verified = x_mfa_verified == "true" or aal == AuthAssuranceLevel.AAL2
-
-    identifiers = identity_service.repository.list_user_identifiers(user.id)
-    primary_ident = next(
-        (i for i in identifiers if i.is_verified and i.is_primary), None
-    )
-    if primary_ident is None:
-        primary_ident = next((i for i in identifiers if i.is_verified), None)
-
-    return identity_service.build_authenticated_principal(
-        user_id=user.id,
-        auth_method=AuthMethod.PASSWORD,
-        assurance_level=aal,
-        mfa_verified=mfa_verified,
-        verified_identifier=primary_ident,
-    )
+    """Return the principal reconstructed and validated by WP5-D."""
+    return principal

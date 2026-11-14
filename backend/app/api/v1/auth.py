@@ -9,21 +9,25 @@ Exposes endpoints for:
 - NGO Administrator invitation password setup.
 """
 
+from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth.change_service import PasswordChangeService
 from app.auth.contracts import (
-    CurrentSessionContext,
     MfaAuthCompleted,
     MfaEnrollmentCompleted,
     MfaRequired,
     MfaVerificationFailed,
     PasswordAuthCompleted,
     ReauthContext,
+    SessionHandoffResult,
     SessionIssuer,
+    SessionRevoker,
 )
 from app.auth.dependencies import (
     get_client_ip,
@@ -37,6 +41,7 @@ from app.auth.dependencies import (
     get_password_reset_service,
     get_rate_limiter,
     get_session_issuer,
+    get_session_revoker,
 )
 from app.auth.exceptions import (
     AssuranceLevelRequiredError,
@@ -76,14 +81,124 @@ from app.auth.schemas import (
     SessionResponseSchema,
 )
 from app.auth.service import PasswordAuthService
+from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity import (
     AuthenticatedPrincipal,
     ScopeContext,
     ScopeType,
 )
+from app.sessions.contracts import CurrentSessionContext
+from app.sessions.enums import ClientType
+from app.sessions.exceptions import SessionError
+from app.sessions.tokens import generate_csrf_token
+from app.sessions.transport import WebCookieTransportSink
 
 router = APIRouter()
+
+
+def _issue_web_session(
+    principal: AuthenticatedPrincipal,
+    session_issuer: SessionIssuer,
+    session_revoker: SessionRevoker,
+    response: Response,
+    session: Session,
+    settings: Settings,
+) -> SessionHandoffResult:
+    """Issue a Web session and publish its cookies only after database commit."""
+    secret_key = settings.csrf_secret_key
+    trusted_origins = settings.csrf_trusted_origins
+
+    if (
+        not isinstance(secret_key, str)
+        or len(secret_key) < 32
+        or not isinstance(trusted_origins, list)
+        or not trusted_origins
+        or any(
+            not isinstance(origin, str) or not origin.strip()
+            for origin in trusted_origins
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CSRF protection is not configured.",
+        )
+
+    sink = WebCookieTransportSink(response, max_age_seconds=1)
+
+    try:
+        handoff = session_issuer.issue_session(
+            principal,
+            client_type=ClientType.WEB,
+            transport_sink=sink,
+        )
+
+        if handoff.absolute_expires_at is None:
+            raise RuntimeError(
+                "Issued session did not include an absolute expiry timestamp."
+            )
+
+        expires_at = handoff.absolute_expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+
+        max_age_seconds = max(
+            1,
+            int((expires_at - datetime.now(UTC)).total_seconds()),
+        )
+        sink.set_max_age_seconds(max_age_seconds)
+
+        csrf_token = generate_csrf_token(UUID(handoff.session_id), secret_key)
+
+        # The session and its mandatory audit events commit before either cookie is published.
+        session.commit()
+    except Exception:
+        sink.discard()
+        session.rollback()
+        raise
+
+    try:
+        sink.publish_after_commit()
+        response.set_cookie(
+            key="uc_csrf_token",
+            value=csrf_token,
+            max_age=max_age_seconds,
+            httponly=False,
+            secure=True,
+            samesite="lax",
+            path="/",
+        )
+    except Exception as exc:
+        response.delete_cookie(
+            key="uc_session",
+            path="/",
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        response.delete_cookie(
+            key="uc_csrf_token",
+            path="/",
+            secure=True,
+            httponly=False,
+            samesite="lax",
+        )
+
+        try:
+            session_revoker.revoke_session(
+                handoff.session_id,
+                reason="security_rotation",
+            )
+            session.commit()
+        except SQLAlchemyError, RuntimeError, SessionError:
+            session.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to establish the authenticated session.",
+        ) from exc
+
+    return handoff
 
 
 # ==============================================================================
@@ -100,12 +215,15 @@ router = APIRouter()
 def login_with_password(
     payload: PasswordLoginRequest,
     request: Request,
+    response: Response,
     auth_service: Annotated[PasswordAuthService, Depends(get_password_auth_service)],
     mfa_service: Annotated[MfaService, Depends(get_mfa_service)],
     mfa_repo: Annotated[MfaRepository, Depends(get_mfa_repo)],
     session_issuer: Annotated[SessionIssuer, Depends(get_session_issuer)],
+    session_revoker: Annotated[SessionRevoker, Depends(get_session_revoker)],
     rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
     session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> PasswordLoginResponse:
     """Authenticate a user using email and password.
 
@@ -146,8 +264,14 @@ def login_with_password(
 
     # Case 1: Non-Platform Admin single-factor authentication complete
     if isinstance(result, PasswordAuthCompleted):
-        handoff = session_issuer.issue_session(result.principal)
-        session.commit()
+        handoff = _issue_web_session(
+            result.principal,
+            session_issuer,
+            session_revoker,
+            response,
+            session,
+            settings,
+        )
         return PasswordLoginResponse(
             mfa_required=False,
             session=SessionResponseSchema(
@@ -196,9 +320,12 @@ def login_with_password(
 )
 def confirm_mfa_enrollment(
     payload: MfaEnrollConfirmRequest,
+    response: Response,
     mfa_service: Annotated[MfaService, Depends(get_mfa_service)],
     session_issuer: Annotated[SessionIssuer, Depends(get_session_issuer)],
+    session_revoker: Annotated[SessionRevoker, Depends(get_session_revoker)],
     session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> MfaEnrollConfirmResponse:
     """Confirm initial TOTP enrollment with first 6-digit code and generate recovery codes."""
     try:
@@ -225,8 +352,14 @@ def confirm_mfa_enrollment(
         )
 
     assert isinstance(result, MfaEnrollmentCompleted)
-    handoff = session_issuer.issue_session(result.principal)
-    session.commit()
+    handoff = _issue_web_session(
+        result.principal,
+        session_issuer,
+        session_revoker,
+        response,
+        session,
+        settings,
+    )
     return MfaEnrollConfirmResponse(
         success=True,
         session=SessionResponseSchema(
@@ -248,9 +381,12 @@ def confirm_mfa_enrollment(
 )
 def verify_mfa_login(
     payload: MfaLoginVerifyRequest,
+    response: Response,
     mfa_service: Annotated[MfaService, Depends(get_mfa_service)],
     session_issuer: Annotated[SessionIssuer, Depends(get_session_issuer)],
+    session_revoker: Annotated[SessionRevoker, Depends(get_session_revoker)],
     session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> MfaVerifyResponse:
     """Verify normal TOTP login challenge code and issue AAL2 session."""
     try:
@@ -279,8 +415,14 @@ def verify_mfa_login(
         )
 
     assert isinstance(result, MfaAuthCompleted)
-    handoff = session_issuer.issue_session(result.principal)
-    session.commit()
+    handoff = _issue_web_session(
+        result.principal,
+        session_issuer,
+        session_revoker,
+        response,
+        session,
+        settings,
+    )
     return MfaVerifyResponse(
         success=True,
         session=SessionResponseSchema(
@@ -301,9 +443,12 @@ def verify_mfa_login(
 )
 def verify_mfa_recovery_code(
     payload: MfaRecoveryVerifyRequest,
+    response: Response,
     mfa_service: Annotated[MfaService, Depends(get_mfa_service)],
     session_issuer: Annotated[SessionIssuer, Depends(get_session_issuer)],
+    session_revoker: Annotated[SessionRevoker, Depends(get_session_revoker)],
     session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> MfaVerifyResponse:
     """Verify a single-use backup recovery code during MFA login challenge."""
     try:
@@ -332,8 +477,14 @@ def verify_mfa_recovery_code(
         )
 
     assert isinstance(result, MfaAuthCompleted)
-    handoff = session_issuer.issue_session(result.principal)
-    session.commit()
+    handoff = _issue_web_session(
+        result.principal,
+        session_issuer,
+        session_revoker,
+        response,
+        session,
+        settings,
+    )
     return MfaVerifyResponse(
         success=True,
         session=SessionResponseSchema(

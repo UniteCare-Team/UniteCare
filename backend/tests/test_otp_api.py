@@ -196,6 +196,10 @@ def test_login_flow_endpoint(
     assert "field_reporter" in body["roles"]
     assert body["session"] is not None
     assert body["session"]["auth_method"] == "otp"
+    assert body["session"]["auth_method"] == "session"
+    assert body["session"]["original_auth_method"] == "otp"
+    assert isinstance(body["access_token"], str)
+    assert len(body["access_token"]) >= 32
 
 
 def test_login_wrong_otp_returns_400(
@@ -279,6 +283,8 @@ def test_register_endpoint(
     assert data["scope_type"] == "platform"
     assert data["phone"] == phone
     assert data["session"] is not None
+    assert isinstance(data["access_token"], str)
+    assert len(data["access_token"]) >= 32
 
 
 def test_register_privileged_role_forbidden(
@@ -322,6 +328,10 @@ def test_phone_change_endpoints(
     api_db_session.commit()
 
     # Request without auth fails with 401
+    id_svc.grant_role(user.id, RoleCode.FIELD_REPORTER, ScopeType.PLATFORM)
+    api_db_session.commit()
+
+    # Requests without a session or with only a forged user ID fail with 401.
     unauth_resp = client.post(
         "/api/v1/auth/otp/phone-change/request",
         json={"new_phone": "+919876543211"},
@@ -330,6 +340,33 @@ def test_phone_change_endpoints(
 
     # Request with auth succeeds
     auth_headers = {"X-User-ID": str(user.id)}
+    forged_header_resp = client.post(
+        "/api/v1/auth/otp/phone-change/request",
+        json={"new_phone": "+919876543211"},
+        headers={"X-User-ID": str(user.id)},
+    )
+    assert forged_header_resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+    # Authenticate through OTP and use the issued opaque Android bearer token.
+    login_request = client.post(
+        "/api/v1/auth/otp/request",
+        json={"phone": "+919876543210", "purpose": "login"},
+    )
+    assert login_request.status_code == status.HTTP_200_OK
+    login_otp = mock_delivery.last_otp
+    assert login_otp is not None
+
+    login_resp = client.post(
+        "/api/v1/auth/otp/login",
+        json={
+            "challenge_id": login_request.json()["challenge_id"],
+            "otp_code": login_otp,
+        },
+    )
+    assert login_resp.status_code == status.HTTP_200_OK
+    access_token = login_resp.json()["access_token"]
+    auth_headers = {"Authorization": f"Bearer {access_token}"}
+
     req_resp = client.post(
         "/api/v1/auth/otp/phone-change/request",
         json={"new_phone": "+919876543211"},

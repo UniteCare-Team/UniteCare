@@ -6,6 +6,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.auth.dependencies import get_current_principal
 from app.auth.otp.exceptions import (
     ChallengeAlreadyConsumedError,
     ChallengeExpiredError,
@@ -39,12 +45,18 @@ from app.auth.otp.schemas import (
 from app.auth.otp.service import OTPService
 from app.database.session import get_db
 from app.identity.contracts import ScopeContext
+from app.identity.contracts import AuthenticatedPrincipal, ScopeContext
 from app.identity.exceptions import (
     AccountStatusBlockedError,
     DuplicateIdentifierError,
     DuplicateRoleGrantError,
     UserNotFoundError,
 )
+from app.sessions.dependencies import get_session_service
+from app.sessions.enums import ClientType, SessionRevocationReason
+from app.sessions.exceptions import SessionError
+from app.sessions.service import SessionService
+from app.sessions.transport import MobileMemoryTokenSink
 
 router = APIRouter()
 
@@ -82,6 +94,49 @@ def get_current_authenticated_user_id(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authenticated session required for this operation. WP5-D integration required.",
     )
+def _issue_android_session(
+    principal: AuthenticatedPrincipal,
+    session_service: SessionService,
+    db: Session,
+) -> tuple[dict[str, Any], str]:
+    """Commit OTP work and WP5-D session together; release token only afterward."""
+    sink = MobileMemoryTokenSink()
+
+    try:
+        result = session_service.issue_session(
+            principal,
+            client_type=ClientType.ANDROID,
+            transport_sink=sink,
+        )
+        db.commit()
+    except Exception:
+        sink.discard()
+        db.rollback()
+        raise
+
+    try:
+        sink.publish_after_commit()
+        access_token = sink.extract_token_for_response()
+    except Exception:
+        # Compensate if the database committed but token publication failed.
+        try:
+            session_service.revoke_session(
+                result.session_id,
+                reason=SessionRevocationReason.SECURITY_ROTATION,
+            )
+            db.commit()
+        except SQLAlchemyError, RuntimeError, SessionError:
+            db.rollback()
+        raise
+
+    metadata = {
+        "session_id": str(result.session_id),
+        "auth_method": result.auth_method,
+        "original_auth_method": result.original_auth_method,
+        "assurance_level": result.assurance_level,
+        "mfa_verified": result.mfa_verified,
+    }
+    return metadata, access_token
 
 
 def _extract_source_fingerprint(
@@ -187,6 +242,8 @@ def request_otp(
 def login_with_otp(
     payload: OTPVerifyPayload,
     service: Annotated[OTPService, Depends(get_otp_service)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> OTPLoginResponse:
     """Verify OTP and authenticate the user."""
     active_scope: ScopeContext | None = None
@@ -260,6 +317,15 @@ def login_with_otp(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
+    # OTP challenge consumption and session creation commit atomically.
+    try:
+        session_data, access_token = _issue_android_session(
+            principal, session_service, db
+        )
+    except SessionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Session issuance is temporarily unavailable.",
         ) from exc
 
     role_codes = [g.role_code.value for g in principal.grants]
@@ -273,6 +339,7 @@ def login_with_otp(
         is_restricted=principal.is_restricted,
         roles=role_codes,
         session=session_data,
+        access_token=access_token,
     )
 
 
@@ -291,6 +358,8 @@ def login_with_otp(
 def register_with_otp(
     payload: OTPRegisterPayload,
     service: Annotated[OTPService, Depends(get_otp_service)],
+    session_service: Annotated[SessionService, Depends(get_session_service)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> OTPRegisterResponse:
     """Register or acquire capabilities using a verified OTP challenge."""
     try:
@@ -374,6 +443,15 @@ def register_with_otp(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
+    # Identity, role grant, OTP consumption and session commit atomically.
+    try:
+        session_data, access_token = _issue_android_session(
+            principal, session_service, db
+        )
+    except SessionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Session issuance is temporarily unavailable.",
         ) from exc
 
     return OTPRegisterResponse(
@@ -384,6 +462,7 @@ def register_with_otp(
         role_code=payload.role_code.value,
         scope_type=payload.scope_type.value,
         session=session_data,
+        access_token=access_token,
     )
 
 
@@ -405,6 +484,7 @@ def request_phone_change(
     response: Response,
     service: Annotated[OTPService, Depends(get_otp_service)],
     user_id: Annotated[UUID, Depends(get_current_authenticated_user_id)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
 ) -> OTPRequestResponse:
     """Request OTP to verify a new phone number for an authenticated user."""
     fingerprint = _extract_source_fingerprint(request)
@@ -412,6 +492,7 @@ def request_phone_change(
     try:
         challenge = service.request_phone_change(
             user_id=user_id,
+            user_id=principal.user_id,
             new_phone=payload.new_phone,
             request_source_fingerprint=fingerprint,
         )
@@ -466,11 +547,13 @@ def verify_phone_change(
     payload: PhoneChangeVerifyPayload,
     service: Annotated[OTPService, Depends(get_otp_service)],
     user_id: Annotated[UUID, Depends(get_current_authenticated_user_id)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
 ) -> PhoneChangeResponse:
     """Verify phone change OTP and promote the new number."""
     try:
         identifier = service.verify_phone_change(
             user_id=user_id,
+            user_id=principal.user_id,
             challenge_id=payload.challenge_id,
             provided_otp=payload.otp_code,
         )

@@ -33,6 +33,8 @@ from app.identity import (
     ScopeType,
 )
 from app.main import create_app
+from app.sessions.models import UserSession
+from app.sessions.transport import WebCookieTransportSink
 
 
 @pytest.fixture
@@ -67,6 +69,8 @@ def test_app_and_session(sqlite_engine: Engine):
         is_development=True,
         mfa_encryption_keys={"v1": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
         mfa_current_key_version="v1",
+        csrf_secret_key="auth-api-test-csrf-secret-key-at-least-32-chars",
+        csrf_trusted_origins=["https://testserver"],
     )
     app = create_app(settings)
 
@@ -79,7 +83,7 @@ def test_app_and_session(sqlite_engine: Engine):
 
     app.dependency_overrides[get_db] = _get_test_db
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="https://testserver")
     try:
         yield client, setup_session
     finally:
@@ -139,6 +143,100 @@ def test_api_login_ngo_owner_success(test_app_and_session) -> None:
     assert data["session"] is not None
     assert data["session"]["assurance_level"] == "aal1"
     assert data["session"]["mfa_verified"] is False
+
+    set_cookie_headers = res.headers.get_list("set-cookie")
+    session_cookie = next(
+        value for value in set_cookie_headers if value.startswith("uc_session=")
+    )
+    csrf_cookie = next(
+        value for value in set_cookie_headers if value.startswith("uc_csrf_token=")
+    )
+    assert "httponly" in session_cookie.lower()
+    assert "secure" in session_cookie.lower()
+    assert "samesite=lax" in session_cookie.lower()
+    assert "secure" in csrf_cookie.lower()
+    assert "httponly" not in csrf_cookie.lower()
+
+    # NGO Owner Web sessions have a 7-day absolute lifetime.
+    max_age = int(
+        next(
+            part.split("=", 1)[1]
+            for part in session_cookie.split(";")
+            if "max-age=" in part.lower()
+        )
+    )
+    assert 604000 <= max_age <= 604800
+
+
+def test_web_cookie_publish_failure_revokes_only_new_session(
+    test_app_and_session,
+    monkeypatch,
+) -> None:
+    client, session = test_app_and_session
+    email = "compensation@unitecare.org"
+    password = "CorrectPassword123!"
+    user, _ = _create_user(session, email, password, role=RoleCode.NGO_OWNER)
+
+    # Establish a pre-existing valid session first.
+    first_response = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert first_response.status_code == 200
+
+    session.expire_all()
+    existing_sessions = session.query(UserSession).filter_by(user_id=user.id).all()
+    assert len(existing_sessions) == 1
+    existing_session_id = existing_sessions[0].id
+    assert existing_sessions[0].revoked_at is None
+
+    # Simulate a partial publication failure: the session cookie is written
+    # to the response, then the transport reports a failure.
+    original_publish = WebCookieTransportSink.publish_after_commit
+
+    def publish_then_fail(sink) -> None:
+        original_publish(sink)
+        raise RuntimeError("simulated post-publication failure")
+
+    monkeypatch.setattr(
+        WebCookieTransportSink,
+        "publish_after_commit",
+        publish_then_fail,
+    )
+
+    failed_response = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert failed_response.status_code == 503
+    assert failed_response.json()["detail"] == (
+        "Unable to establish the authenticated session."
+    )
+
+    # The 503 response must not expose either session cookie.
+    # FastAPI creates a separate HTTPException response, so cookies staged
+    # on the injected Response are not included in that error response.
+    cookie_headers = failed_response.headers.get_list("set-cookie")
+    assert not any(
+        value.lower().startswith(("uc_session=", "uc_csrf_token="))
+        for value in cookie_headers
+    )
+
+    # Only the newly issued session is revoked; the old one stays active.
+    session.expire_all()
+    sessions = session.query(UserSession).filter_by(user_id=user.id).all()
+    assert len(sessions) == 2
+
+    existing_session = session.get(UserSession, existing_session_id)
+    assert existing_session is not None
+    assert existing_session.revoked_at is None
+
+    newly_issued_sessions = [
+        item for item in sessions if item.id != existing_session_id
+    ]
+    assert len(newly_issued_sessions) == 1
+    assert newly_issued_sessions[0].revoked_at is not None
+    assert newly_issued_sessions[0].revocation_reason == "security_rotation"
 
 
 def test_api_login_invalid_password_returns_401(test_app_and_session) -> None:
@@ -236,16 +334,23 @@ def test_api_password_reset_confirm_flow(test_app_and_session) -> None:
 def test_api_password_change_success(test_app_and_session) -> None:
     client, session = test_app_and_session
     old_pwd = "OldPassword123!"
-    user, _ = _create_user(
-        session, "change_api@unitecare.org", old_pwd, role=RoleCode.NGO_OWNER
+    _create_user(session, "change_api@unitecare.org", old_pwd, role=RoleCode.NGO_OWNER)
+
+    login_res = client.post(
+        "/api/v1/auth/login",
+        json={"email": "change_api@unitecare.org", "password": old_pwd},
     )
+    assert login_res.status_code == 200
+    assert client.cookies.get("uc_session")
+    csrf_token = client.cookies.get("uc_csrf_token")
+    assert csrf_token
 
     new_pwd = "NewPassword123456!"
     res = client.post(
         "/api/v1/auth/password-change",
         headers={
-            "x-session-id": "session_change_test",
-            "x-user-id": str(user.id),
+            "Origin": "https://testserver",
+            "X-CSRF-Token": csrf_token,
         },
         json={"current_password": old_pwd, "new_password": new_pwd},
     )
