@@ -97,6 +97,7 @@ class OTPLoginResponse(BaseModel):
     is_restricted: bool = False
     roles: list[str]
     session: dict[str, Any] | None = None
+    access_token: str
 
 
 class OTPRegisterPayload(BaseModel):
@@ -147,6 +148,7 @@ class OTPRegisterResponse(BaseModel):
     role_code: str
     scope_type: str
     session: dict[str, Any] | None = None
+    access_token: str
 
 
 class PhoneChangeRequestPayload(BaseModel):

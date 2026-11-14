@@ -118,6 +118,14 @@ class Settings(BaseSettings):
         exclude=True,
     )
 
+    # WP5-D Session CSRF Protection
+    csrf_secret_key: str | None = Field(
+        default=None,
+        repr=False,
+        exclude=True,
+    )
+    csrf_trusted_origins: list[str] = Field(default_factory=list)
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
         """Reject insecure default secrets in production."""
@@ -132,6 +140,18 @@ class Settings(BaseSettings):
                     "Insecure or missing OTP_HMAC_SECRET in production environment. "
                     "A secure secret of at least 32 characters is required."
                 )
+
+            if not self.csrf_secret_key or len(self.csrf_secret_key) < 32:
+                raise ValueError(
+                    "Missing or insecure CSRF_SECRET_KEY in production. "
+                    "A secure secret of at least 32 characters is required."
+                )
+
+            if not self.csrf_trusted_origins:
+                raise ValueError(
+                    "CSRF_TRUSTED_ORIGINS must be configured in production."
+                )
+
         return self
 
     @model_validator(mode="after")

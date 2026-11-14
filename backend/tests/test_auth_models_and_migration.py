@@ -302,7 +302,7 @@ def test_alembic_revision_chain_includes_0003() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0004_wp5_bc_auth_merge"]
+    assert heads == ["0005_wp5_d_sessions"]
 
     rev_0003 = script.get_revision("0003_wp5_b_password_credentials")
     assert rev_0003 is not None

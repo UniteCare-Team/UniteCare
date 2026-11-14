@@ -11,7 +11,8 @@ from sqlalchemy import create_engine, pool
 
 import app.auth.models
 import app.auth.otp.models
-import app.identity.models  # noqa: F401 - Register identity models in Base.metadata
+import app.identity.models
+import app.sessions.models  # noqa: F401 - Register session models in Base.metadata
 from app.core.config import get_settings
 from app.database.base import Base
 from app.database.engine import DatabaseUnavailableError, normalize_database_url

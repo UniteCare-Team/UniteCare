@@ -15,7 +15,6 @@ from typing import Final
 from sqlalchemy.orm import Session
 
 from app.auth.contracts import (
-    CurrentSessionContext,
     PasswordChangeResult,
     SecurityAuditLogger,
     SessionRevoker,
@@ -39,6 +38,7 @@ from app.identity import (
     IdentityService,
     RoleCode,
 )
+from app.sessions.contracts import CurrentSessionContext
 
 PASSWORD_CHANGE_ALLOWED_ROLES: Final[frozenset[RoleCode]] = frozenset(
     {

@@ -16,7 +16,6 @@ from app.auth.otp.delivery import MockSMSDeliveryProvider
 from app.auth.otp.eligibility import MockVolunteerEligibilityProvider
 from app.auth.otp.recovery import MockRecoveryAuthorizer
 from app.auth.otp.service import OTPService
-from app.auth.otp.session_handoff import MockSessionIssuer
 from app.core.config import Settings
 from app.database.base import Base
 from app.database.session import get_db
@@ -65,11 +64,6 @@ def mock_membership() -> MockVolunteerEligibilityProvider:
 
 
 @pytest.fixture
-def mock_session_issuer() -> MockSessionIssuer:
-    return MockSessionIssuer()
-
-
-@pytest.fixture
 def mock_recovery_authorizer() -> MockRecoveryAuthorizer:
     return MockRecoveryAuthorizer()
 
@@ -79,7 +73,6 @@ def otp_app(
     api_session_factory: sessionmaker[Session],
     mock_delivery: MockSMSDeliveryProvider,
     mock_membership: MockVolunteerEligibilityProvider,
-    mock_session_issuer: MockSessionIssuer,
     mock_recovery_authorizer: MockRecoveryAuthorizer,
 ) -> FastAPI:
     """Create a FastAPI app with overridden dependencies."""
@@ -107,7 +100,6 @@ def otp_app(
             settings=settings,
             delivery_provider=mock_delivery,
             membership_provider=mock_membership,
-            session_issuer=mock_session_issuer,
             recovery_authorizer=mock_recovery_authorizer,
         )
 
@@ -195,7 +187,10 @@ def test_login_flow_endpoint(
     assert body["mfa_verified"] is False
     assert "field_reporter" in body["roles"]
     assert body["session"] is not None
-    assert body["session"]["auth_method"] == "otp"
+    assert body["session"]["auth_method"] == "session"
+    assert body["session"]["original_auth_method"] == "otp"
+    assert isinstance(body["access_token"], str)
+    assert len(body["access_token"]) >= 32
 
 
 def test_login_wrong_otp_returns_400(
@@ -279,6 +274,8 @@ def test_register_endpoint(
     assert data["scope_type"] == "platform"
     assert data["phone"] == phone
     assert data["session"] is not None
+    assert isinstance(data["access_token"], str)
+    assert len(data["access_token"]) >= 32
 
 
 def test_register_privileged_role_forbidden(
@@ -319,17 +316,43 @@ def test_phone_change_endpoints(
         is_verified=True,
         is_primary=True,
     )
+    id_svc.grant_role(user.id, RoleCode.FIELD_REPORTER, ScopeType.PLATFORM)
     api_db_session.commit()
 
-    # Request without auth fails with 401
+    # Requests without a session or with only a forged user ID fail with 401.
     unauth_resp = client.post(
         "/api/v1/auth/otp/phone-change/request",
         json={"new_phone": "+919876543211"},
     )
     assert unauth_resp.status_code == status.HTTP_401_UNAUTHORIZED
 
-    # Request with auth succeeds
-    auth_headers = {"X-User-ID": str(user.id)}
+    forged_header_resp = client.post(
+        "/api/v1/auth/otp/phone-change/request",
+        json={"new_phone": "+919876543211"},
+        headers={"X-User-ID": str(user.id)},
+    )
+    assert forged_header_resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+    # Authenticate through OTP and use the issued opaque Android bearer token.
+    login_request = client.post(
+        "/api/v1/auth/otp/request",
+        json={"phone": "+919876543210", "purpose": "login"},
+    )
+    assert login_request.status_code == status.HTTP_200_OK
+    login_otp = mock_delivery.last_otp
+    assert login_otp is not None
+
+    login_resp = client.post(
+        "/api/v1/auth/otp/login",
+        json={
+            "challenge_id": login_request.json()["challenge_id"],
+            "otp_code": login_otp,
+        },
+    )
+    assert login_resp.status_code == status.HTTP_200_OK
+    access_token = login_resp.json()["access_token"]
+    auth_headers = {"Authorization": f"Bearer {access_token}"}
+
     req_resp = client.post(
         "/api/v1/auth/otp/phone-change/request",
         json={"new_phone": "+919876543211"},

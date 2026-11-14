@@ -7,6 +7,7 @@ from fastapi import APIRouter
 
 from app.api.v1.auth import router as auth_router
 from app.api.v1.auth_otp import router as auth_otp_router
+from app.api.v1.auth_session import router as auth_session_router
 from app.api.v1.health import router as health_router
 
 router = APIRouter()
@@ -14,6 +15,7 @@ router = APIRouter()
 router.include_router(health_router, prefix="/health", tags=["Health"])
 router.include_router(auth_router, prefix="/auth", tags=["Auth"])
 router.include_router(auth_otp_router, prefix="/auth/otp", tags=["Mobile OTP Auth"])
+router.include_router(auth_session_router, prefix="/auth", tags=["Sessions"])
 
 # Alias for explicit import conventions
 api_v1_router = router

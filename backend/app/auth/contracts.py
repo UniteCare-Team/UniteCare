@@ -97,6 +97,7 @@ class SessionHandoffResult:
     principal: AuthenticatedPrincipal
     expires_at: datetime | None = None
     transport_payload: dict[str, object] | None = None
+    absolute_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,12 +128,21 @@ class SessionIssuer(Protocol):
 class SessionRevoker(Protocol):
     """Consumer interface for WP5-D session revocation."""
 
+    def revoke_session(
+        self,
+        session_id: UUID | str,
+        *,
+        reason: str = "security_event",
+    ) -> None:
+        """Revoke one specific session by its ID."""
+        ...
+
     def revoke_user_sessions(
         self,
         user_id: UUID,
         *,
         reason: str = "security_event",
-        except_session_id: str | None = None,
+        except_session_id: UUID | str | None = None,
     ) -> int:
         """Revoke all or other active sessions for a user."""
         ...
