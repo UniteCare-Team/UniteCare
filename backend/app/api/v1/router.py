@@ -14,6 +14,8 @@ router = APIRouter()
 
 router.include_router(health_router, prefix="/health", tags=["Health"])
 router.include_router(auth_router, prefix="/auth", tags=["Auth"])
+# Register mobile OTP authentication endpoints (WP5-C)
+router.include_router(auth_otp_router, prefix="/auth/otp", tags=["Mobile OTP Auth"])
 router.include_router(auth_otp_router, prefix="/auth/otp", tags=["Mobile OTP Auth"])
 router.include_router(auth_session_router, prefix="/auth", tags=["Sessions"])
 

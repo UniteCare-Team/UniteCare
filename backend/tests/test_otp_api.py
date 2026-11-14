@@ -16,6 +16,7 @@ from app.auth.otp.delivery import MockSMSDeliveryProvider
 from app.auth.otp.eligibility import MockVolunteerEligibilityProvider
 from app.auth.otp.recovery import MockRecoveryAuthorizer
 from app.auth.otp.service import OTPService
+from app.auth.otp.session_handoff import MockSessionIssuer
 from app.core.config import Settings
 from app.database.base import Base
 from app.database.session import get_db
@@ -64,6 +65,11 @@ def mock_membership() -> MockVolunteerEligibilityProvider:
 
 
 @pytest.fixture
+def mock_session_issuer() -> MockSessionIssuer:
+    return MockSessionIssuer()
+
+
+@pytest.fixture
 def mock_recovery_authorizer() -> MockRecoveryAuthorizer:
     return MockRecoveryAuthorizer()
 
@@ -73,6 +79,7 @@ def otp_app(
     api_session_factory: sessionmaker[Session],
     mock_delivery: MockSMSDeliveryProvider,
     mock_membership: MockVolunteerEligibilityProvider,
+    mock_session_issuer: MockSessionIssuer,
     mock_recovery_authorizer: MockRecoveryAuthorizer,
 ) -> FastAPI:
     """Create a FastAPI app with overridden dependencies."""
@@ -100,6 +107,7 @@ def otp_app(
             settings=settings,
             delivery_provider=mock_delivery,
             membership_provider=mock_membership,
+            session_issuer=mock_session_issuer,
             recovery_authorizer=mock_recovery_authorizer,
         )
 
@@ -187,6 +195,7 @@ def test_login_flow_endpoint(
     assert body["mfa_verified"] is False
     assert "field_reporter" in body["roles"]
     assert body["session"] is not None
+    assert body["session"]["auth_method"] == "otp"
     assert body["session"]["auth_method"] == "session"
     assert body["session"]["original_auth_method"] == "otp"
     assert isinstance(body["access_token"], str)
@@ -316,6 +325,9 @@ def test_phone_change_endpoints(
         is_verified=True,
         is_primary=True,
     )
+    api_db_session.commit()
+
+    # Request without auth fails with 401
     id_svc.grant_role(user.id, RoleCode.FIELD_REPORTER, ScopeType.PLATFORM)
     api_db_session.commit()
 
@@ -326,6 +338,8 @@ def test_phone_change_endpoints(
     )
     assert unauth_resp.status_code == status.HTTP_401_UNAUTHORIZED
 
+    # Request with auth succeeds
+    auth_headers = {"X-User-ID": str(user.id)}
     forged_header_resp = client.post(
         "/api/v1/auth/otp/phone-change/request",
         json={"new_phone": "+919876543211"},
