@@ -9,6 +9,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.auth_otp import router as auth_otp_router
 from app.api.v1.auth_session import router as auth_session_router
 from app.api.v1.health import router as health_router
+from app.api.v1.lifecycle import router as lifecycle_router
 
 router = APIRouter()
 
@@ -17,6 +18,7 @@ router.include_router(auth_router, prefix="/auth", tags=["Auth"])
 # Register mobile OTP authentication endpoints (WP5-C)
 router.include_router(auth_otp_router, prefix="/auth/otp", tags=["Mobile OTP Auth"])
 router.include_router(auth_session_router, prefix="/auth", tags=["Sessions"])
+router.include_router(lifecycle_router, prefix="/lifecycle", tags=["Lifecycle"])
 
 # Alias for explicit import conventions
 api_v1_router = router
