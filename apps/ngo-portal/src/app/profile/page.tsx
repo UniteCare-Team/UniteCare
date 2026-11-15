@@ -108,27 +108,29 @@ export default function OrganizationProfilePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {!isEditing ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setIsEditing(true)}
-                disabled={authLoading || !organization}
-              >
-                Edit Permitted Fields
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setIsEditing(false);
-                  setErrorMessage(null);
-                }}
-                disabled={isSaving}
-              >
-                Cancel
-              </Button>
+            {organization?.capabilities?.can_update_profile && (
+              !isEditing ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setIsEditing(true)}
+                  disabled={authLoading || !organization}
+                >
+                  Edit Permitted Fields
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setIsEditing(false);
+                    setErrorMessage(null);
+                  }}
+                  disabled={isSaving}
+                >
+                  Cancel
+                </Button>
+              )
             )}
           </div>
         </div>

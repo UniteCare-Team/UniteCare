@@ -12,12 +12,14 @@ import {
 } from './errors.js';
 import type {
   Branch,
+  BranchCapabilities,
   BranchCreateInput,
   BranchListResponse,
   BranchOperationalStatus,
   BranchStatusUpdateInput,
   BranchUpdateInput,
   Organization,
+  OrganizationCapabilities,
   OrganizationCategory,
   OrganizationListResponse,
   OrganizationStatus,
@@ -163,6 +165,10 @@ export class ApiClient {
       return this.request<OrganizationSummary>(`/api/v1/organizations/${organizationId}/summary`);
     },
 
+    getCapabilities: async (organizationId: string): Promise<OrganizationCapabilities> => {
+      return this.request<OrganizationCapabilities>(`/api/v1/organizations/${organizationId}/capabilities`);
+    },
+
     getBranches: async (
       organizationId: string,
       query?: {
@@ -212,6 +218,10 @@ export class ApiClient {
 
     get: async (branchId: string): Promise<Branch> => {
       return this.request<Branch>(`/api/v1/branches/${branchId}`);
+    },
+
+    getCapabilities: async (branchId: string): Promise<BranchCapabilities> => {
+      return this.request<BranchCapabilities>(`/api/v1/branches/${branchId}/capabilities`);
     },
 
     update: async (branchId: string, input: BranchUpdateInput): Promise<Branch> => {

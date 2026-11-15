@@ -1091,3 +1091,244 @@ def test_branch_status_transition_matrix_governance(
     )
     assert r_plat_inact.status_code == status.HTTP_200_OK
     assert r_plat_inact.json()["operational_status"] == "inactive"
+
+
+def test_server_computed_ui_capabilities_matrix(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Validate server-computed UI capabilities across the full 7-scenario matrix and enforce direct API rejection."""
+    # Setup test organizations:
+    # 1. Org Alpha with legal registration_number
+    org_with_reg = Organization(
+        name="Reg Corp NGO",
+        slug="reg-corp-ngo",
+        registration_number="REG-ALPHA-1234",
+    )
+    # 2. Org Beta with registration_number = None (e.g. pending paperwork)
+    org_without_reg = Organization(
+        name="Pending Reg NGO",
+        slug="pending-reg-ngo",
+        registration_number=None,
+    )
+    api_db.add_all([org_with_reg, org_without_reg])
+    api_db.commit()
+
+    b_with_reg = OrganizationBranch(
+        organization_id=org_with_reg.id,
+        name="Reg Branch",
+        branch_code="REG-BR-1",
+        operational_status="active",
+    )
+    b_without_reg = OrganizationBranch(
+        organization_id=org_without_reg.id,
+        name="Pending Branch",
+        branch_code="PEND-BR-1",
+        operational_status="active",
+    )
+    b_without_reg_sibling = OrganizationBranch(
+        organization_id=org_without_reg.id,
+        name="Pending Sibling Branch",
+        branch_code="PEND-BR-2",
+        operational_status="active",
+    )
+    api_db.add_all([b_with_reg, b_without_reg, b_without_reg_sibling])
+    api_db.commit()
+
+    # =========================================================================
+    # SCENARIO 1: HQ Admin with registration_number populated
+    # =========================================================================
+    c_hq1, h_hq1, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_with_reg.id)],
+    )
+    r_org1 = c_hq1.get(f"/api/v1/organizations/{org_with_reg.id}", headers=h_hq1)
+    assert r_org1.status_code == status.HTTP_200_OK
+    caps_org1 = r_org1.json()["capabilities"]
+    assert caps_org1["can_view_branches"] is True
+    assert caps_org1["can_create_branches"] is True
+    assert caps_org1["can_update_profile"] is True
+    assert caps_org1["can_view_full_summary"] is True
+
+    # Dedicated capabilities endpoint
+    r_org1_caps = c_hq1.get(
+        f"/api/v1/organizations/{org_with_reg.id}/capabilities", headers=h_hq1
+    )
+    assert r_org1_caps.status_code == status.HTTP_200_OK
+    assert r_org1_caps.json() == caps_org1
+
+    r_br1 = c_hq1.get(f"/api/v1/branches/{b_with_reg.id}", headers=h_hq1)
+    assert r_br1.status_code == status.HTTP_200_OK
+    caps_br1 = r_br1.json()["capabilities"]
+    assert caps_br1["can_update"] is True
+    assert caps_br1["can_manage_structural_fields"] is True
+    assert "standby" in caps_br1["allowed_status_transitions"]
+    assert "temporarily_closed" in caps_br1["allowed_status_transitions"]
+
+    # =========================================================================
+    # SCENARIO 2: HQ Admin whose organization does NOT yet have registration_number
+    # Proves permission is NOT inferred from registration_number!
+    # =========================================================================
+    c_hq2, h_hq2, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[
+            (RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_without_reg.id)
+        ],
+    )
+    r_org2 = c_hq2.get(f"/api/v1/organizations/{org_without_reg.id}", headers=h_hq2)
+    assert r_org2.status_code == status.HTTP_200_OK
+    assert r_org2.json()["registration_number"] is None
+    caps_org2 = r_org2.json()["capabilities"]
+    assert caps_org2["can_view_branches"] is True
+    assert caps_org2["can_create_branches"] is True
+    assert caps_org2["can_update_profile"] is True
+    assert caps_org2["can_view_full_summary"] is True
+
+    r_br2 = c_hq2.get(f"/api/v1/branches/{b_without_reg.id}", headers=h_hq2)
+    assert r_br2.status_code == status.HTTP_200_OK
+    caps_br2 = r_br2.json()["capabilities"]
+    assert caps_br2["can_update"] is True
+    assert caps_br2["can_manage_structural_fields"] is True
+    assert "standby" in caps_br2["allowed_status_transitions"]
+    assert "temporarily_closed" in caps_br2["allowed_status_transitions"]
+
+    # =========================================================================
+    # SCENARIO 3: Branch Admin reading parent organization (sanitized profile)
+    # =========================================================================
+    c_br_admin, h_br_admin, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b_without_reg.id)],
+    )
+    r_org_sanitized = c_br_admin.get(
+        f"/api/v1/organizations/{org_without_reg.id}", headers=h_br_admin
+    )
+    assert r_org_sanitized.status_code == status.HTTP_200_OK
+    caps_sanitized = r_org_sanitized.json()["capabilities"]
+    assert caps_sanitized["can_view_branches"] is True
+    assert caps_sanitized["can_create_branches"] is False
+    assert caps_sanitized["can_update_profile"] is False
+    assert caps_sanitized["can_view_full_summary"] is False
+
+    # =========================================================================
+    # SCENARIO 4: Branch Admin on assigned branch vs sibling branch
+    # =========================================================================
+    # On assigned branch:
+    r_br_assigned = c_br_admin.get(
+        f"/api/v1/branches/{b_without_reg.id}", headers=h_br_admin
+    )
+    assert r_br_assigned.status_code == status.HTTP_200_OK
+    caps_assigned = r_br_assigned.json()["capabilities"]
+    assert caps_assigned["can_update"] is True
+    assert caps_assigned["can_manage_structural_fields"] is False
+    assert caps_assigned["allowed_status_transitions"] == ["standby"]
+
+    # Dedicated branch capabilities endpoint
+    r_br_caps_ep = c_br_admin.get(
+        f"/api/v1/branches/{b_without_reg.id}/capabilities", headers=h_br_admin
+    )
+    assert r_br_caps_ep.status_code == status.HTTP_200_OK
+    assert r_br_caps_ep.json() == caps_assigned
+
+    # On sibling branch: branch admin is strictly forbidden from viewing details or capabilities
+    r_br_sibling = c_br_admin.get(
+        f"/api/v1/branches/{b_without_reg_sibling.id}", headers=h_br_admin
+    )
+    assert r_br_sibling.status_code == status.HTTP_403_FORBIDDEN
+
+    r_br_sibling_caps = c_br_admin.get(
+        f"/api/v1/branches/{b_without_reg_sibling.id}/capabilities",
+        headers=h_br_admin,
+    )
+    assert r_br_sibling_caps.status_code == status.HTTP_403_FORBIDDEN
+
+    # =========================================================================
+    # SCENARIO 5: Platform Admin
+    # =========================================================================
+    c_plat, h_plat, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)],
+    )
+    r_org_plat = c_plat.get(
+        f"/api/v1/organizations/{org_without_reg.id}", headers=h_plat
+    )
+    assert r_org_plat.status_code == status.HTTP_200_OK
+    caps_plat_org = r_org_plat.json()["capabilities"]
+    assert caps_plat_org["can_view_branches"] is True
+    assert caps_plat_org["can_create_branches"] is True
+    assert caps_plat_org["can_update_profile"] is True
+    assert caps_plat_org["can_view_full_summary"] is True
+
+    r_br_plat = c_plat.get(f"/api/v1/branches/{b_without_reg.id}", headers=h_plat)
+    assert r_br_plat.status_code == status.HTTP_200_OK
+    caps_plat_br = r_br_plat.json()["capabilities"]
+    assert caps_plat_br["can_update"] is True
+    assert caps_plat_br["can_manage_structural_fields"] is True
+    assert "standby" in caps_plat_br["allowed_status_transitions"]
+    assert "temporarily_closed" in caps_plat_br["allowed_status_transitions"]
+    assert "inactive" in caps_plat_br["allowed_status_transitions"]
+
+    # =========================================================================
+    # SCENARIO 6: Restricted account
+    # =========================================================================
+    c_restr, h_restr, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[
+            (RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_without_reg.id)
+        ],
+        account_status=AccountStatus.RESTRICTED,
+    )
+    r_org_restr = c_restr.get(
+        f"/api/v1/organizations/{org_without_reg.id}", headers=h_restr
+    )
+    assert r_org_restr.status_code == status.HTTP_200_OK
+    caps_restr = r_org_restr.json()["capabilities"]
+    assert caps_restr["can_create_branches"] is False
+    assert caps_restr["can_update_profile"] is False
+
+    r_br_restr = c_restr.get(f"/api/v1/branches/{b_without_reg.id}", headers=h_restr)
+    assert r_br_restr.status_code == status.HTTP_200_OK
+    caps_br_restr = r_br_restr.json()["capabilities"]
+    assert caps_br_restr["can_update"] is False
+    assert caps_br_restr["can_manage_structural_fields"] is False
+    assert caps_br_restr["allowed_status_transitions"] == []
+
+    # =========================================================================
+    # SCENARIO 7: User with no privileges / Volunteer
+    # =========================================================================
+    c_vol, h_vol, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, org_without_reg.id)],
+    )
+    r_org_vol_caps = c_vol.get(
+        f"/api/v1/organizations/{org_without_reg.id}/capabilities", headers=h_vol
+    )
+    assert r_org_vol_caps.status_code == status.HTTP_200_OK
+    caps_vol = r_org_vol_caps.json()
+    assert caps_vol["can_view_branches"] is False
+    assert caps_vol["can_create_branches"] is False
+    assert caps_vol["can_update_profile"] is False
+    assert caps_vol["can_view_full_summary"] is False
+
+    # =========================================================================
+    # SCENARIO 8: Direct API verification of rejected mutations
+    # =========================================================================
+    # Branch admin cannot create branches on parent organization (403 Forbidden)
+    r_create_denied = c_br_admin.post(
+        f"/api/v1/organizations/{org_without_reg.id}/branches",
+        json={"name": "Illegal Branch", "branch_code": "ILLEGAL-01"},
+        headers=h_br_admin,
+    )
+    assert r_create_denied.status_code == status.HTTP_403_FORBIDDEN
+
+    # Branch admin cannot transition status to temporarily_closed (403 Forbidden)
+    r_temp_denied = c_br_admin.patch(
+        f"/api/v1/branches/{b_without_reg.id}/status",
+        json={"operational_status": "temporarily_closed"},
+        headers=h_br_admin,
+    )
+    assert r_temp_denied.status_code == status.HTTP_403_FORBIDDEN

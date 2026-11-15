@@ -87,10 +87,10 @@ function BranchDirectoryContent() {
   }, [fetchBranches]);
 
   useEffect(() => {
-    if (searchParams.get('action') === 'new') {
+    if (searchParams.get('action') === 'new' && organization?.capabilities?.can_create_branches) {
       setIsModalOpen(true);
     }
-  }, [searchParams]);
+  }, [searchParams, organization?.capabilities?.can_create_branches]);
 
   const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,10 +144,12 @@ function BranchDirectoryContent() {
               Operational field offices, regional hubs, and headquarters for {organization?.name || 'organization'}.
             </p>
           </div>
-          <Button variant="primary" size="sm" onClick={() => setIsModalOpen(true)}>
-            <PlusCircle className="w-4 h-4 mr-1.5" />
-            Add New Branch
-          </Button>
+          {organization?.capabilities?.can_create_branches && (
+            <Button variant="primary" size="sm" onClick={() => setIsModalOpen(true)}>
+              <PlusCircle className="w-4 h-4 mr-1.5" />
+              Add New Branch
+            </Button>
+          )}
         </div>
 
         {error && (
@@ -233,12 +235,12 @@ function BranchDirectoryContent() {
                 >
                   Clear Filters
                 </Button>
-              ) : (
+              ) : organization?.capabilities?.can_create_branches ? (
                 <Button variant="primary" size="sm" onClick={() => setIsModalOpen(true)}>
                   <PlusCircle className="w-4 h-4 mr-1.5" />
                   Add First Branch
                 </Button>
-              )}
+              ) : null}
             </CardContent>
           </Card>
         ) : (

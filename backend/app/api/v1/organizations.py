@@ -29,6 +29,7 @@ from app.organizations.schemas import (
     BranchCreate,
     BranchListResponse,
     BranchResponse,
+    OrganizationCapabilities,
     OrganizationCreate,
     OrganizationListResponse,
     OrganizationResponse,
@@ -339,8 +340,13 @@ def list_organization_branches(
             search=search,
             branch_ids=allowed_branch_ids,
         )
+        branch_items = []
+        for b in items:
+            br_resp = BranchResponse.model_validate(b)
+            br_resp.capabilities = service.compute_branch_capabilities(b, principal)
+            branch_items.append(br_resp)
         return BranchListResponse(
-            items=[BranchResponse.model_validate(b) for b in items],
+            items=branch_items,
             total=total,
             skip=skip,
             limit=limit,
@@ -351,6 +357,21 @@ def list_organization_branches(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+
+
+@router.get(
+    "/{organization_id}/capabilities",
+    response_model=OrganizationCapabilities,
+    summary="Get organization capabilities",
+    description="Retrieve server-computed UI capabilities for an organization context.",
+)
+def get_organization_capabilities(
+    organization_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[OrganizationService, Depends(get_organization_service)],
+) -> OrganizationCapabilities:
+    """Retrieve UI capabilities for the target organization."""
+    return service.compute_organization_capabilities(organization_id, principal)
 
 
 @router.post(
@@ -372,7 +393,9 @@ def create_branch(
         enforce_branch_create(principal, organization_id)
         branch = service.create_branch(organization_id, data)
         db.commit()
-        return BranchResponse.model_validate(branch)
+        resp = BranchResponse.model_validate(branch)
+        resp.capabilities = service.compute_branch_capabilities(branch, principal)
+        return resp
     except RestrictedAccountMutationError as exc:
         db.rollback()
         raise HTTPException(
