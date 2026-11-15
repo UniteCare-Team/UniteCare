@@ -135,13 +135,22 @@ def get_audit_logger() -> SecurityAuditLogger | None:
 def get_invitation_validator(
     session: Annotated[Session, Depends(get_db)],
     identity_service: Annotated[IdentityService, Depends(get_identity_service)],
+    settings: Annotated[Settings, Depends(get_settings)] = None,
 ) -> InvitationValidator | None:
     """FastAPI dependency for WP6 invitation validator interface."""
     if _invitation_validator_instance is not None:
         return _invitation_validator_instance
+    from app.governance.dependencies import get_org_validator
     from app.governance.invitation_validator import WP6InvitationValidator
 
-    return WP6InvitationValidator(session=session, identity_service=identity_service)
+    org_validator = get_org_validator(
+        session=session, settings=settings or get_settings()
+    )
+    return WP6InvitationValidator(
+        session=session,
+        identity_service=identity_service,
+        org_validator=org_validator,
+    )
 
 
 # ==============================================================================

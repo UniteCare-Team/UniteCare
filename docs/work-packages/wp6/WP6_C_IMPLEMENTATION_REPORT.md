@@ -153,7 +153,7 @@ All backend workflows are backed by real database persistence, transactional int
 | Backend REST API | `test_governance_api.py` | 5 Passed |
 | Backend 20-Step E2E | `test_governance_e2e_journey.py` | 1 Passed (20 steps) |
 | Live PostgreSQL Integration Suite | `test_governance_postgresql_integration.py` | 9 Passed |
-| Full Backend Test Suite | All backend tests | 394 Passed, 14 Skipped |
+| Full Backend Test Suite | All backend tests | 417 Passed, 0 Failed, 24 Warnings |
 | API Client Package | `client.test.ts` | 5 Passed |
 | NGO Portal Frontend | `administrators.test.ts` | 3 Passed |
 | Android Mobile Foundation | `mobile_auth.test.ts` | 2 Passed |
@@ -173,6 +173,10 @@ All backend workflows are backed by real database persistence, transactional int
 - **P1 — Truthful Mobile Classification:** `apps/android/README.md` explicitly classifies mobile package as a preliminary web-compatible prototype / authentication shell, documenting native compilation as scheduled for WP7/Mobile.
 - **P1 — Live PostgreSQL Integration:** 9 comprehensive live PostgreSQL integration tests validating issuance, SHA-256 token hashing, expiry enforcement, token rotation, revocation, concurrent row locking (`FOR UPDATE`), atomic transaction rollback, cross-org authorization rejection, exact email binding, and real WP5 session integration.
 - **P1 — Single-Parent Migration Coordination:** Avoided competing Alembic heads; documented foreign-key and constraint integration for coordinator Krishnendu.
+- **CI Repair & Test Isolation Hardening:**
+  - **WP6-A Test Schema Scaffolding:** Provided a dedicated test-only schema fixture in `test_governance_postgresql_integration.py` establishing authoritative `organizations` and `organization_branches` tables and check constraints without premature production migrations.
+  - **Strict Dependency-Ordered Teardown:** Implemented non-destructive teardown order (`organization_outbox_events` -> `organization_governance_history` -> `governance_approvals` -> `ownership_transfer_requests` -> `organization_governance_policies` -> `organization_admin_invitations` -> `organization_owners` -> `organization_branches` -> `organizations`) without `DROP CASCADE`, eliminating foreign-key collisions against `users` during subsequent migration tests (`test_identity_migrations.py`).
+  - **Comprehensive Fail-Closed Hardening:** Injected `org_validator` into `WP6InvitationValidator` to ensure unverified organizations or non-operational branches reject invitation validation and consumption even at the WP5 password setup bridge. Enforced active org and valid branch checks on `revoke_invitation`, `get_invitation_details`, and `accept_invitation_for_existing_account`.
 
 - **No Credential Leakage:** Raw invitation tokens and OTPs are never stored in plaintext or logged.
 - **Actor Provenance:** All governance mutations verify the authenticated principal extracted by WP5-D session middleware.

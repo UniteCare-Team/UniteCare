@@ -750,6 +750,8 @@ class GovernanceService:
         if invitation is None:
             raise InvitationNotFoundError(f"Invitation '{invitation_id}' not found.")
 
+        self._ensure_org_active(invitation.organization_id)
+
         if invitation.status != InvitationStatus.PENDING.value:
             raise InvalidInvitationError(
                 f"Cannot revoke invitation in '{invitation.status}' status."
@@ -813,6 +815,30 @@ class GovernanceService:
                 "organization_id": str(invitation.organization_id),
             }
 
+        if not self._org_validator.validate_organization(invitation.organization_id):
+            return {
+                "is_valid": False,
+                "reason": "organization_not_found",
+                "message": "Organization not found.",
+                "organization_id": str(invitation.organization_id),
+            }
+        if not self._org_validator.is_organization_active(invitation.organization_id):
+            return {
+                "is_valid": False,
+                "reason": "organization_inactive",
+                "message": "Organization is inactive or suspended.",
+                "organization_id": str(invitation.organization_id),
+            }
+        if invitation.branch_id is not None and not self._org_validator.validate_branch(
+            invitation.branch_id, invitation.organization_id
+        ):
+            return {
+                "is_valid": False,
+                "reason": "branch_invalid",
+                "message": "Branch is invalid or non-operational.",
+                "organization_id": str(invitation.organization_id),
+            }
+
         # Check if recipient already has an active verified account
         user_and_ident = self._identity.find_user_by_identifier(
             IdentifierType.EMAIL,
@@ -849,6 +875,10 @@ class GovernanceService:
 
         if invitation is None:
             raise InvitationNotFoundError("Invitation token not found.")
+
+        self._ensure_org_active(invitation.organization_id)
+        if invitation.branch_id is not None:
+            self._ensure_branch_valid(invitation.branch_id, invitation.organization_id)
 
         now = _utcnow()
         if invitation.status == InvitationStatus.ACCEPTED.value:
