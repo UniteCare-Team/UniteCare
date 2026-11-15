@@ -198,6 +198,13 @@ class InvitationTokenData:
     email: str
     is_expired: bool = False
     is_consumed: bool = False
+    organization_id: UUID | None = None
+    branch_id: UUID | None = None
+    role_code: str | None = None
+    scope_type: str | None = None
+    scope_id: UUID | None = None
+    expires_at: datetime | None = None
+    invitation_id: UUID | None = None
 
 
 @runtime_checkable
