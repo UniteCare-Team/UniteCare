@@ -69,7 +69,7 @@ def authz_setup(db_session: Session):
     id_svc = IdentityService(db_session)
     repo = GovernanceRepository(db_session)
     events = GovernanceEventEmitter(repo)
-    org_val = DefaultOrganizationValidator()
+    org_val = DefaultOrganizationValidator(allow_all_in_dev=True)
     notifications = ConsoleNotificationDispatcher()
     service = GovernanceService(
         session=db_session,

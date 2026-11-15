@@ -77,8 +77,30 @@ class GovernanceEventEmitter:
         )
 
 
+class FailClosedNotificationDispatcher(NotificationDispatcher):
+    """Production notification dispatcher when external email provider is unconfigured.
+
+    Fails closed and never falsely reports successful delivery. Preserves
+    retryable outbox status in organization_outbox_events.
+    """
+
+    def send_invitation_email(
+        self,
+        *,
+        recipient_email: str,
+        raw_token: str,
+        organization_id: UUID,
+        role_code: str,
+        branch_id: UUID | None = None,
+        personal_message: str | None = None,
+        expires_at: datetime,
+    ) -> bool:
+        """Fail closed without claiming unverified delivery."""
+        return False
+
+
 class ConsoleNotificationDispatcher(NotificationDispatcher):
-    """Development/Testing notification dispatcher tracking dispatches in-memory."""
+    """Testing notification dispatcher tracking dispatches in-memory."""
 
     def __init__(self) -> None:
         self.dispatched_invitations: list[dict[str, object]] = []

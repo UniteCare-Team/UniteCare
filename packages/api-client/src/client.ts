@@ -324,15 +324,20 @@ export class UniteCareApiClient {
   readonly invitations = {
     getDetails: (token: string): Promise<InvitationDetailsResponse> => {
       return this.request<InvitationDetailsResponse>(
-        `/api/v1/invitations/details?token=${encodeURIComponent(token)}`,
+        '/api/v1/invitations/details',
+        {
+          method: 'POST',
+          body: JSON.stringify({ token }),
+        },
       );
     },
 
     accept: (token: string): Promise<AcceptInvitationResponse> => {
       return this.request<AcceptInvitationResponse>(
-        `/api/v1/invitations/accept?token=${encodeURIComponent(token)}`,
+        '/api/v1/invitations/accept',
         {
           method: 'POST',
+          body: JSON.stringify({ token }),
         },
       );
     },

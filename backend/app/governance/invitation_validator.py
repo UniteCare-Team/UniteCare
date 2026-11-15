@@ -82,34 +82,46 @@ class WP6InvitationValidator(InvitationValidator):
         )
         is_consumed = invitation.status == InvitationStatus.ACCEPTED.value
 
-        # Resolve or ensure user_id and identifier_id
-        user_id = invitation.intended_user_id
+        # Resolve exact normalized email identifier binding
+        target_user_id = invitation.intended_user_id
         identifier_id: UUID | None = None
+        user_id: UUID | None = None
 
-        if user_id is not None:
-            user = self._identity.get_user(user_id)
-            if user:
+        # 1. Search for existing user owning the exact email identifier
+        user_and_ident = self._identity.find_user_by_identifier(
+            IdentifierType.EMAIL,
+            invitation.recipient_email,
+            require_verified=False,
+        )
+
+        if user_and_ident is not None:
+            found_user, found_ident = user_and_ident
+            # If invitation had an intended_user_id, it must match the user owning this email
+            if target_user_id is not None and target_user_id != found_user.id:
+                # Identifier conflict / hijacking attempt: reject safely
+                return None
+            user_id = found_user.id
+            identifier_id = found_ident.id
+        else:
+            # No user currently holds this email identifier
+            if target_user_id is not None:
+                # An intended user was designated; verify they hold this exact email
+                user = self._identity.get_user(target_user_id)
+                if user is None:
+                    return None
                 for ident in user.identifiers:
                     if (
                         ident.identifier_type == IdentifierType.EMAIL.value
                         and ident.normalized_value == invitation.recipient_email
                     ):
                         identifier_id = ident.id
+                        user_id = user.id
                         break
-                if identifier_id is None and user.identifiers:
-                    identifier_id = user.identifiers[0].id
-
-        if user_id is None or identifier_id is None:
-            user_and_ident = self._identity.find_user_by_identifier(
-                IdentifierType.EMAIL,
-                invitation.recipient_email,
-                require_verified=False,
-            )
-            if user_and_ident is not None:
-                user, ident = user_and_ident
-                user_id = user.id
-                identifier_id = ident.id
+                # Never fall back to arbitrary first identifier (e.g. phone)
+                if identifier_id is None:
+                    return None
             else:
+                # Provision new unverified user account and email identifier
                 user, ident = self._identity.create_user_with_identifier(
                     identifier_type=IdentifierType.EMAIL,
                     raw_identifier=invitation.recipient_email,
@@ -120,6 +132,9 @@ class WP6InvitationValidator(InvitationValidator):
                 identifier_id = ident.id
                 invitation.intended_user_id = user_id
                 self._session.flush()
+
+        if user_id is None or identifier_id is None:
+            return None
 
         return InvitationTokenData(
             user_id=user_id,
@@ -169,6 +184,18 @@ class WP6InvitationValidator(InvitationValidator):
             if user_and_ident is None:
                 return False
             user_id = user_and_ident[0].id
+        else:
+            # Verify that intended user actually holds the exact email identifier
+            user = self._identity.get_user(user_id)
+            if user is None:
+                return False
+            has_matching_email = any(
+                ident.identifier_type == IdentifierType.EMAIL.value
+                and ident.normalized_value == invitation.recipient_email
+                for ident in user.identifiers
+            )
+            if not has_matching_email:
+                return False
 
         # Mark invitation as accepted
         self._repo.mark_invitation_accepted(

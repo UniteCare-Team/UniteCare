@@ -40,6 +40,7 @@ from app.governance.schemas import (
     ApprovalResponse,
     GovernancePolicyResponse,
     InitiateTransferRequest,
+    InspectInvitationDetailsRequest,
     InvitationCreationResponse,
     InvitationDetailsResponse,
     InvitationListResponse,
@@ -161,19 +162,36 @@ def _transfer_dto_to_response(details) -> OwnershipTransferResponse:
 # =============================================================================
 
 
-@router.get(
+@router.post(
     "/invitations/details",
     response_model=InvitationDetailsResponse,
     summary="Inspect Invitation Details (Public)",
     status_code=status.HTTP_200_OK,
 )
 def get_invitation_details(
-    token: Annotated[str, Query(..., min_length=16, max_length=128)],
+    payload: InspectInvitationDetailsRequest,
     service: Annotated[GovernanceService, Depends(get_governance_service)],
 ) -> InvitationDetailsResponse:
-    """Public landing endpoint to inspect invitation state and org details before redemption."""
-    details = service.get_invitation_details(token)
+    """Public landing endpoint to inspect invitation state and org details before redemption.
+
+    Requires token in request body to prevent credential exposure in access logs and URLs.
+    """
+    details = service.get_invitation_details(payload.token)
     return InvitationDetailsResponse(**details)
+
+
+@router.get(
+    "/invitations/details",
+    summary="Prohibit Query-String Token Transport",
+    status_code=status.HTTP_400_BAD_REQUEST,
+    include_in_schema=False,
+)
+def get_invitation_details_deprecated() -> None:
+    """Prohibit query-string token transport for security."""
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Query-string token transport is prohibited for security. Use POST /api/v1/invitations/details with a JSON request body.",
+    )
 
 
 @router.post(
@@ -287,7 +305,7 @@ def issue_invitation(
 ) -> InvitationCreationResponse:
     """Issue a cryptographically secured administrator invitation."""
     try:
-        invitation, raw_token, delivery_ok = service.issue_invitation(
+        invitation, _raw_token, delivery_ok = service.issue_invitation(
             organization_id=organization_id,
             recipient_email=str(payload.email),
             intended_role=payload.role_code,
@@ -324,7 +342,6 @@ def issue_invitation(
             invitation=inv_resp,
             delivery_success=delivery_ok,
             message="Invitation issued successfully.",
-            raw_token=raw_token,
         )
     except GovernanceError as exc:
         db_session.rollback()
@@ -431,7 +448,7 @@ def resend_invitation(
 ) -> InvitationCreationResponse:
     """Rotate token, extend expiration, and dispatch new invitation notification."""
     try:
-        invitation, raw_token, delivery_ok = service.resend_invitation(
+        invitation, _raw_token, delivery_ok = service.resend_invitation(
             invitation_id=invitation_id,
             actor_user_id=principal.user_id,
         )
@@ -459,7 +476,6 @@ def resend_invitation(
             invitation=inv_resp,
             delivery_success=delivery_ok,
             message="Invitation resent successfully.",
-            raw_token=raw_token,
         )
     except GovernanceError as exc:
         db_session.rollback()

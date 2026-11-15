@@ -87,7 +87,7 @@ def api_test_setup(sqlite_engine: Engine):
     )
     app = create_app(settings)
 
-    org_validator = DefaultOrganizationValidator()
+    org_validator = DefaultOrganizationValidator(allow_all_in_dev=True)
     notification_dispatcher = ConsoleNotificationDispatcher()
 
     app.dependency_overrides[get_org_validator] = lambda: org_validator
@@ -223,7 +223,9 @@ def test_api_issue_and_list_invitations(api_test_setup):
     assert data["invitation"]["recipient_email"] == "new_hq_admin@ngo.org"
     assert data["invitation"]["status"] == "pending"
     invitation_id = data["invitation"]["id"]
-    raw_token = data["raw_token"]
+    assert "raw_token" not in data
+    notifications = api_test_setup["notifications"]
+    raw_token = notifications.get_latest_token_for("new_hq_admin@ngo.org")
     assert raw_token is not None
 
     # 2. List invitations
@@ -238,8 +240,11 @@ def test_api_issue_and_list_invitations(api_test_setup):
     assert get_resp.status_code == 200
     assert get_resp.json()["id"] == invitation_id
 
-    # 4. Public inspection endpoint
-    details_resp = client.get(f"/api/v1/invitations/details?token={raw_token}")
+    # 4. Public inspection endpoint (POST with body; GET rejected with 400 for security)
+    get_rejected_resp = client.get(f"/api/v1/invitations/details?token={raw_token}")
+    assert get_rejected_resp.status_code == 400
+
+    details_resp = client.post("/api/v1/invitations/details", json={"token": raw_token})
     assert details_resp.status_code == 200
     details = details_resp.json()
     assert details["is_valid"] is True
@@ -253,7 +258,8 @@ def test_api_issue_and_list_invitations(api_test_setup):
     assert resend_resp.status_code == 200
     resend_data = resend_resp.json()
     assert resend_data["delivery_success"] is True
-    new_raw_token = resend_data["raw_token"]
+    assert "raw_token" not in resend_data
+    new_raw_token = notifications.get_latest_token_for("new_hq_admin@ngo.org")
     assert new_raw_token != raw_token
 
     # 6. Revoke invitation
@@ -311,7 +317,10 @@ def test_api_existing_account_invitation_acceptance(api_test_setup):
     }
     resp = client.post(f"/api/v1/organizations/{org_id}/invitations", json=payload)
     assert resp.status_code == 201
-    raw_token = resp.json()["raw_token"]
+    assert "raw_token" not in resp.json()
+    notifications = api_test_setup["notifications"]
+    raw_token = notifications.get_latest_token_for("existing_user_accept@ngo.org")
+    assert raw_token is not None
 
     # Now act as the invitee
     holder["principal"] = _make_principal(

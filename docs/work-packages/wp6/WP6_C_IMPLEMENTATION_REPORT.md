@@ -148,21 +148,31 @@ All backend workflows are backed by real database persistence, transactional int
 | Component | Test Suite | Result |
 |---|---|---|
 | Backend Domain | `test_governance_domain.py` | 9 Passed |
-| Backend Invitations | `test_governance_invitations.py` | 11 Passed |
+| Backend Invitations (P0 email binding) | `test_governance_invitations.py` | 16 Passed |
 | Backend Authorization | `test_governance_authorization.py` | 5 Passed |
 | Backend REST API | `test_governance_api.py` | 5 Passed |
 | Backend 20-Step E2E | `test_governance_e2e_journey.py` | 1 Passed (20 steps) |
-| Backend Auth Regression | `test_auth_*.py` | 123 Passed |
-| API Client Package | `client.test.ts` | 4 Passed |
+| Live PostgreSQL Integration Suite | `test_governance_postgresql_integration.py` | 9 Passed |
+| Full Backend Test Suite | All backend tests | 394 Passed, 14 Skipped |
+| API Client Package | `client.test.ts` | 5 Passed |
 | NGO Portal Frontend | `administrators.test.ts` | 3 Passed |
 | Android Mobile Foundation | `mobile_auth.test.ts` | 2 Passed |
 | Next.js Production Build | `pnpm --filter @unitecare/ngo-portal build` | 9/9 Routes Generated |
-| Backend Lint & Format | `ruff check .` & `ruff format --check .` | 0 errors, 118 files formatted |
+| Backend Lint & Format | `ruff check .` & `ruff format --check .` | 0 errors, 119 files formatted |
 | Backend Compilation | `python -m compileall app` | 0 errors |
 
 ---
 
-## 5. Security & Boundary Conformance
+## 5. Remediation Conformance Summary
+
+- **P0 — Authoritative Org/Branch Authorization:** `AuthoritativeOrganizationValidator` validates directly against live WP6-A `organizations` (verified, active) and `organization_branches` (matching org, active/standby). Production dependency defaults fail closed with `OrganizationServiceUnavailableError`. Mock validator defaults to `allow_all_in_dev=False`.
+- **P0 — Secure Token Transport:** Raw invitation tokens removed from query strings (`GET /invitations/details?token=...` returns 400 Bad Request). Replaced with JSON request body `POST /api/v1/invitations/details` (`{ "token": "..." }`) and `POST /api/v1/invitations/accept` (`{ "token": "..." }`).
+- **P0 — Exact Email Identifier Binding:** `WP6InvitationValidator` binds strictly to the exact normalized email matching the invitation recipient. Arbitrary first identifier fallbacks (`user.identifiers[0]`) are eliminated. Phone-only and mismatched email accounts are safely rejected.
+- **P0 — Fail-Closed Notifications:** Unconditional console logging in production replaced with `FailClosedNotificationDispatcher` failing closed when unconfigured. Outbox events record pending delivery until confirmed by provider.
+- **P1 — Zero Token Disclosure:** `raw_token` removed from standard issue and resend API responses (`InvitationCreationResponse`).
+- **P1 — Truthful Mobile Classification:** `apps/android/README.md` explicitly classifies mobile package as a preliminary web-compatible prototype / authentication shell, documenting native compilation as scheduled for WP7/Mobile.
+- **P1 — Live PostgreSQL Integration:** 9 comprehensive live PostgreSQL integration tests validating issuance, SHA-256 token hashing, expiry enforcement, token rotation, revocation, concurrent row locking (`FOR UPDATE`), atomic transaction rollback, cross-org authorization rejection, exact email binding, and real WP5 session integration.
+- **P1 — Single-Parent Migration Coordination:** Avoided competing Alembic heads; documented foreign-key and constraint integration for coordinator Krishnendu.
 
 - **No Credential Leakage:** Raw invitation tokens and OTPs are never stored in plaintext or logged.
 - **Actor Provenance:** All governance mutations verify the authenticated principal extracted by WP5-D session middleware.

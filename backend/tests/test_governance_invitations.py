@@ -85,7 +85,7 @@ def invitation_setup(db_session: Session):
     id_svc = IdentityService(db_session)
     repo = GovernanceRepository(db_session)
     events = GovernanceEventEmitter(repo)
-    org_val = DefaultOrganizationValidator()
+    org_val = DefaultOrganizationValidator(allow_all_in_dev=True)
     notifications = ConsoleNotificationDispatcher()
     service = GovernanceService(
         session=db_session,
@@ -574,3 +574,213 @@ def test_first_time_user_owner_invitation_activates_owner_record(
     owner = invitation_setup["repo"].get_owner(org_id, res.user_id)
     assert owner is not None
     assert owner.status == "active"
+
+
+def test_invitation_validator_rejects_user_with_phone_only_identifier(
+    db_session: Session, invitation_setup
+):
+    """P0: Phone-only accounts must never be bound to email invitations; operations fail closed."""
+    service: GovernanceService = invitation_setup["service"]
+    id_svc: IdentityService = invitation_setup["identity_service"]
+    validator: WP6InvitationValidator = invitation_setup["validator"]
+
+    org_id = uuid4()
+    inviter, _ = _create_user(id_svc, "inviter_phone_test@ngo.org")
+
+    # Issue invitation for specific email
+    inv, raw_token, _ = service.issue_invitation(
+        organization_id=org_id,
+        recipient_email="intended_recipient@ngo.org",
+        intended_role=RoleCode.NGO_HQ_ADMIN,
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=org_id,
+        branch_id=None,
+        invited_by_user_id=inviter.id,
+    )
+
+    # Create a user with ONLY a phone identifier
+    phone_user, _phone_ident = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.PHONE,
+        raw_identifier="+919876543211",
+        is_verified=True,
+        is_primary=True,
+    )
+    db_session.flush()
+
+    # If the invitation's intended_user_id was mistakenly set to the phone user
+    inv.intended_user_id = phone_user.id
+    db_session.flush()
+
+    # validate_invitation must reject safely (return None) rather than binding to phone identifier
+    data = validator.validate_invitation(raw_token)
+    assert data is None
+
+    # consume_invitation must fail safely
+    consumed = validator.consume_invitation(raw_token)
+    assert consumed is False
+
+
+def test_invitation_validator_rejects_user_with_phone_first_and_mismatched_email(
+    db_session: Session, invitation_setup
+):
+    """P0: Account with phone as first identifier and a different email must not hijack invitation."""
+    service: GovernanceService = invitation_setup["service"]
+    id_svc: IdentityService = invitation_setup["identity_service"]
+    validator: WP6InvitationValidator = invitation_setup["validator"]
+
+    org_id = uuid4()
+    inviter, _ = _create_user(id_svc, "inviter_mismatch@ngo.org")
+
+    inv, raw_token, _ = service.issue_invitation(
+        organization_id=org_id,
+        recipient_email="target_recipient@ngo.org",
+        intended_role=RoleCode.NGO_HQ_ADMIN,
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=org_id,
+        branch_id=None,
+        invited_by_user_id=inviter.id,
+    )
+
+    # Create user with primary phone identifier, then add a non-matching email
+    mismatch_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.PHONE,
+        raw_identifier="+919876543212",
+        is_verified=True,
+        is_primary=True,
+    )
+    id_svc.register_identifier(
+        user_id=mismatch_user.id,
+        identifier_type=IdentifierType.EMAIL,
+        raw_value="completely_different@ngo.org",
+        is_verified=True,
+        make_primary=False,
+    )
+    db_session.flush()
+
+    inv.intended_user_id = mismatch_user.id
+    db_session.flush()
+
+    # Must reject safely
+    data = validator.validate_invitation(raw_token)
+    assert data is None
+    assert validator.consume_invitation(raw_token) is False
+
+
+def test_invitation_validator_binds_correct_email_when_first_identifier_is_phone(
+    db_session: Session, invitation_setup
+):
+    """P0: When first identifier is phone, validator must resolve the exact matching email identifier."""
+    service: GovernanceService = invitation_setup["service"]
+    id_svc: IdentityService = invitation_setup["identity_service"]
+    validator: WP6InvitationValidator = invitation_setup["validator"]
+
+    org_id = uuid4()
+    inviter, _ = _create_user(id_svc, "inviter_bind@ngo.org")
+
+    target_email = "matching_person@ngo.org"
+
+    # Create user whose first/primary identifier is a phone number
+    user, phone_ident = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.PHONE,
+        raw_identifier="+919876543213",
+        is_verified=True,
+        is_primary=True,
+    )
+    # Add exact email as secondary identifier
+    email_ident = id_svc.register_identifier(
+        user_id=user.id,
+        identifier_type=IdentifierType.EMAIL,
+        raw_value=target_email,
+        is_verified=True,
+        make_primary=False,
+    )
+    db_session.flush()
+
+    _inv, raw_token, _ = service.issue_invitation(
+        organization_id=org_id,
+        recipient_email=target_email,
+        intended_role=RoleCode.NGO_HQ_ADMIN,
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=org_id,
+        branch_id=None,
+        invited_by_user_id=inviter.id,
+    )
+
+    # validate_invitation must bind to email_ident.id, NEVER phone_ident.id
+    data = validator.validate_invitation(raw_token)
+    assert data is not None
+    assert data.user_id == user.id
+    assert data.identifier_id == email_ident.id
+    assert data.identifier_id != phone_ident.id
+    assert data.email == target_email
+
+
+def test_accept_invitation_existing_account_rejects_phone_only_user(
+    db_session: Session, invitation_setup
+):
+    """P0: accept_invitation_for_existing_account rejects user with phone identifier only."""
+    service: GovernanceService = invitation_setup["service"]
+    id_svc: IdentityService = invitation_setup["identity_service"]
+
+    org_id = uuid4()
+    inviter, _ = _create_user(id_svc, "inviter_existing_phone@ngo.org")
+
+    _, raw_token, _ = service.issue_invitation(
+        organization_id=org_id,
+        recipient_email="invitee_phone_only@ngo.org",
+        intended_role=RoleCode.NGO_HQ_ADMIN,
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=org_id,
+        branch_id=None,
+        invited_by_user_id=inviter.id,
+    )
+
+    phone_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.PHONE,
+        raw_identifier="+919876543214",
+        is_verified=True,
+    )
+    db_session.flush()
+
+    with pytest.raises(UnauthorizedGovernanceActionError) as exc_info:
+        service.accept_invitation_for_existing_account(
+            raw_token=raw_token,
+            authenticated_user_id=phone_user.id,
+        )
+    assert "does not own the verified email" in str(exc_info.value)
+
+
+def test_accept_invitation_existing_account_rejects_unverified_email(
+    db_session: Session, invitation_setup
+):
+    """P0: accept_invitation_for_existing_account rejects user whose email identifier is unverified."""
+    service: GovernanceService = invitation_setup["service"]
+    id_svc: IdentityService = invitation_setup["identity_service"]
+
+    org_id = uuid4()
+    inviter, _ = _create_user(id_svc, "inviter_unverified@ngo.org")
+
+    target_email = "unverified_holder@ngo.org"
+    unverified_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier=target_email,
+        is_verified=False,  # NOT VERIFIED
+    )
+    db_session.flush()
+
+    _, raw_token, _ = service.issue_invitation(
+        organization_id=org_id,
+        recipient_email=target_email,
+        intended_role=RoleCode.NGO_HQ_ADMIN,
+        scope_type=ScopeType.ORGANIZATION,
+        scope_id=org_id,
+        branch_id=None,
+        invited_by_user_id=inviter.id,
+    )
+
+    with pytest.raises(UnauthorizedGovernanceActionError) as exc_info:
+        service.accept_invitation_for_existing_account(
+            raw_token=raw_token,
+            authenticated_user_id=unverified_user.id,
+        )
+    assert "does not own the verified email" in str(exc_info.value)

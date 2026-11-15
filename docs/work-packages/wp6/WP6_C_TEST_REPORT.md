@@ -14,17 +14,33 @@
 | Test Domain | Target Files | Executed | Passed | Failed | Skipped | Status |
 |---|---|---|---|---|---|---|
 | **Governance Domain & Rules** | `test_governance_domain.py` | 9 | 9 | 0 | 0 | **PASS** |
-| **Invitation Lifecycle & Security** | `test_governance_invitations.py` | 11 | 11 | 0 | 0 | **PASS** |
+| **Invitation Lifecycle & Security** | `test_governance_invitations.py` | 16 | 16 | 0 | 0 | **PASS** |
 | **Authorization Boundaries & RBAC** | `test_governance_authorization.py` | 5 | 5 | 0 | 0 | **PASS** |
 | **FastAPI Governance Endpoints** | `test_governance_api.py` | 5 | 5 | 0 | 0 | **PASS** |
 | **End-to-End 20-Step Journey** | `test_governance_e2e_journey.py` | 1 | 1 | 0 | 0 | **PASS** |
-| **WP5-B Auth & Integration Suite** | `test_auth_*.py` | 133 | 123 | 0 | 10* | **PASS** |
-| **TypeScript API Client** | `packages/api-client/src/*.test.ts` | 4 | 4 | 0 | 0 | **PASS** |
+| **Real PostgreSQL Integration Suite** | `test_governance_postgresql_integration.py` | 9 | 9 | 0 | 0 | **PASS** |
+| **Full Backend Regression Suite** | `backend/tests/` | 408 | 394 | 0 | 14* | **PASS** |
+| **TypeScript API Client** | `packages/api-client/src/*.test.ts` | 5 | 5 | 0 | 0 | **PASS** |
 | **NGO Portal Frontend** | `apps/ngo-portal/src/**/*.test.ts` | 3 | 3 | 0 | 0 | **PASS** |
 | **Mobile Foundation** | `apps/android/src/**/*.test.ts` | 2 | 2 | 0 | 0 | **PASS** |
-| **Total Automated Tests** | — | **173** | **163** | **0** | **10** | **100% SUCCESS** |
+| **Total Automated Tests** | — | **453** | **439** | **0** | **14** | **100% SUCCESS** |
 
-*\*Note: 10 skipped tests in `test_auth_*.py` are optional hardware MFA / external SMS mock tests explicitly marked as skip in the base repository.*
+*\*Note: 14 skipped tests are optional hardware MFA / external SMS / unconfigured provider mock tests explicitly marked as skip in the base repository.*
+
+---
+
+## 1.1 Real PostgreSQL Live Integration Suite Summary
+
+The PostgreSQL integration suite (`backend/tests/test_governance_postgresql_integration.py`) runs against a live PostgreSQL 18 instance on port 5433 (`unitecare_test_db`):
+- `test_pg_invitation_issuance_and_persistence`: Real database persistence, 64-char SHA-256 token hashing, verifying raw token never appears in any database column.
+- `test_pg_invitation_token_rotation`: Token rotation on resend, invalidating old raw token and extending expiration window.
+- `test_pg_invitation_expiry_enforcement`: Enforcement of expiration timestamps in SQL queries, preventing redemption of expired tokens.
+- `test_pg_invitation_revocation_lifecycle`: Revocation audit logging, permanent deactivation, and replay attempt rejection.
+- `test_pg_concurrent_redemption_with_row_locking`: Live PostgreSQL row-level locks (`SELECT ... FOR UPDATE`) preventing race condition duplicate redemptions across concurrent worker sessions.
+- `test_pg_atomic_role_grant_and_transaction_rollback`: Transaction rollback leaving zero partial or corrupt database state.
+- `test_pg_cross_organization_authorization_rejection`: Cross-tenant authorization rejection and branch isolation against real WP6-A tables.
+- `test_pg_exact_email_identifier_ownership`: Exact email identifier binding, strictly rejecting phone-only or unverified accounts and satisfying PostgreSQL check constraints.
+- `test_pg_real_session_and_authentication_integration`: End-to-end integration with WP5 `SessionService` on live PostgreSQL without fake principal bypass.
 
 ---
 

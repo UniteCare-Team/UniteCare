@@ -10,8 +10,14 @@ from app.auth.dependencies import get_identity_service
 from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.governance.contracts import NotificationDispatcher, OrganizationValidator
-from app.governance.events import ConsoleNotificationDispatcher, GovernanceEventEmitter
-from app.governance.org_adapter import DefaultOrganizationValidator
+from app.governance.events import (
+    ConsoleNotificationDispatcher,
+    FailClosedNotificationDispatcher,
+    GovernanceEventEmitter,
+)
+from app.governance.org_adapter import (
+    AuthoritativeOrganizationValidator,
+)
 from app.governance.repository import GovernanceRepository
 from app.governance.service import GovernanceService
 from app.identity import AuthenticatedPrincipal, IdentityService, RoleCode, ScopeType
@@ -25,17 +31,24 @@ _org_validator_instance: OrganizationValidator | None = None
 _notification_dispatcher_instance: NotificationDispatcher | None = None
 
 
-def get_org_validator() -> OrganizationValidator:
-    """Dependency injecting organization and branch validator."""
+def get_org_validator(
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> OrganizationValidator:
+    """Dependency injecting authoritative organization and branch validator."""
     if _org_validator_instance is not None:
         return _org_validator_instance
-    return DefaultOrganizationValidator()
+    return AuthoritativeOrganizationValidator(session=session, settings=settings)
 
 
-def get_gov_notification_dispatcher() -> NotificationDispatcher:
+def get_gov_notification_dispatcher(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> NotificationDispatcher:
     """Dependency injecting notification delivery dispatcher."""
     if _notification_dispatcher_instance is not None:
         return _notification_dispatcher_instance
+    if settings.is_production:
+        return FailClosedNotificationDispatcher()
     return ConsoleNotificationDispatcher()
 
 

@@ -18,6 +18,18 @@ Instead:
 2. All models are registered with `Base.metadata` in `backend/migrations/env.py`.
 3. This proposal document provides the exact DDL, constraints, indexes, and ready-to-run Alembic `upgrade()` and `downgrade()` functions for Krishnendu to incorporate into the central WP6 migration chain.
 
+### 1.1 Authoritative WP6-A Foreign Key Integration
+All 7 WP6-C governance tables integrate directly with WP6-A core organization and branch tables (`organizations` and `organization_branches`):
+1. `organization_owners.organization_id REFERENCES organizations(id) ON DELETE RESTRICT`
+2. `organization_admin_invitations.organization_id REFERENCES organizations(id) ON DELETE RESTRICT`
+3. `organization_admin_invitations.branch_id REFERENCES organization_branches(id) ON DELETE RESTRICT`
+4. `ownership_transfer_requests.organization_id REFERENCES organizations(id) ON DELETE RESTRICT`
+5. `organization_governance_policies.organization_id REFERENCES organizations(id) ON DELETE CASCADE`
+6. `organization_governance_history.organization_id REFERENCES organizations(id) ON DELETE RESTRICT`
+7. `organization_outbox_events.organization_id REFERENCES organizations(id) ON DELETE CASCADE`
+
+Krishnendu as core migration coordinator will place the WP6-C migration directly on top of WP6-A (`0006_wp6_a_organization_core`), ensuring all foreign-key targets and indexes exist prior to constraint application. WP6-C creates no branching heads.
+
 ---
 
 ## 2. Table Specifications

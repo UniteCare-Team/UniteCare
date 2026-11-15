@@ -90,15 +90,20 @@ class InvitationResponse(BaseSchema):
 
 
 class InvitationCreationResponse(BaseSchema):
-    """Response returned upon issuing an invitation."""
+    """Response returned upon issuing or resending an invitation.
+
+    Safe metadata only; raw cryptographic tokens are never disclosed in standard API responses.
+    """
 
     invitation: InvitationResponse
     delivery_success: bool
     message: str
-    raw_token: str | None = Field(
-        default=None,
-        description="Populated in development and testing to enable end-to-end verification.",
-    )
+
+
+class InspectInvitationDetailsRequest(BaseSchema):
+    """Request payload to safely inspect invitation details in request body rather than query string."""
+
+    token: str = Field(..., min_length=16, max_length=128)
 
 
 class InvitationListResponse(BaseSchema):

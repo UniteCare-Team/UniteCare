@@ -21,6 +21,10 @@ class OrganizationNotActiveError(GovernanceError):
     """Raised when an administrative operation is attempted on an inactive/suspended organization."""
 
 
+class OrganizationServiceUnavailableError(GovernanceError):
+    """Raised when authoritative WP6-A organization/branch service is unconfigured or unreachable."""
+
+
 class OwnerNotFoundError(GovernanceError):
     """Raised when an organization owner record is not found."""
 

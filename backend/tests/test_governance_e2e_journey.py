@@ -104,7 +104,7 @@ def e2e_test_setup(sqlite_engine: Engine):
     )
     app = create_app(settings)
 
-    org_validator = DefaultOrganizationValidator()
+    org_validator = DefaultOrganizationValidator(allow_all_in_dev=True)
     notification_dispatcher = ConsoleNotificationDispatcher()
 
     app.dependency_overrides[get_org_validator] = lambda: org_validator
@@ -274,8 +274,11 @@ def test_complete_wp6_c_invitation_and_governance_journey(e2e_test_setup):
     raw_token = notifications.get_latest_token_for("priya.sharma@carefoundation.org")
     assert raw_token is not None
 
-    # STEP 8: Open and validate it (Public details landing endpoint)
-    details_resp = client.get(f"/api/v1/invitations/details?token={raw_token}")
+    # STEP 8: Open and validate it (Public details endpoint via POST body)
+    get_fail_resp = client.get(f"/api/v1/invitations/details?token={raw_token}")
+    assert get_fail_resp.status_code == 400
+
+    details_resp = client.post("/api/v1/invitations/details", json={"token": raw_token})
     assert details_resp.status_code == 200
     details = details_resp.json()
     assert details["is_valid"] is True
@@ -372,7 +375,9 @@ def test_complete_wp6_c_invitation_and_governance_journey(e2e_test_setup):
     assert "invalid, expired, or already used" in replay_resp.json()["detail"].lower()
 
     # Also verify public details endpoint marks it already consumed
-    recheck_details = client.get(f"/api/v1/invitations/details?token={raw_token}")
+    recheck_details = client.post(
+        "/api/v1/invitations/details", json={"token": raw_token}
+    )
     assert recheck_details.status_code == 200
     assert recheck_details.json()["is_valid"] is False
     assert recheck_details.json()["reason"] == "already_consumed"

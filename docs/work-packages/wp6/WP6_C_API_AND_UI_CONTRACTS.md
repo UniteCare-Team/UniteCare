@@ -162,14 +162,53 @@ Platform administrator review. Mandatory before ownership transfer completes.
 
 ### 1.5 Public Invitation Endpoints
 
-#### `GET /api/v1/invitations/details?token={raw_token}`
-Returns public details (NGO name, role, scope, expiration) without exposing internal identifiers.
+#### `POST /api/v1/invitations/details`
+Inspects public invitation details (organization name, role, scope, expiration, account existence) securely without leaking credentials into URLs, query parameters, web server access logs, or referer headers.
 
-#### `POST /api/v1/invitations/accept?token={raw_token}`
-Accepts invitation for an authenticated existing account. Verifies recipient email ownership.
+- **Request Body:**
+```json
+{
+  "token": "raw-invitation-token-string"
+}
+```
+- **Response (200 OK):**
+```json
+{
+  "is_valid": true,
+  "is_expired": false,
+  "recipient_email": "invited.admin@unitecare.org",
+  "intended_role": "branch_admin",
+  "scope_type": "branch",
+  "scope_id": "5fa85f64-5717-4562-b3fc-2c963f66afa8",
+  "organization_id": "6fa85f64-5717-4562-b3fc-2c963f66afa9",
+  "branch_id": "5fa85f64-5717-4562-b3fc-2c963f66afa8",
+  "expires_at": "2026-10-22T09:00:00Z",
+  "has_existing_account": false,
+  "requires_password_setup": true
+}
+```
+- *Note:* A deprecated fallback `GET /api/v1/invitations/details?token=...` returns HTTP 400 Bad Request with a clear error payload informing callers that credential transport in query strings is prohibited.
+
+#### `POST /api/v1/invitations/accept`
+Accepts invitation for an authenticated existing account. Verifies recipient email ownership (must match authenticated account's verified email identifier).
+
+- **Request Body:**
+```json
+{
+  "token": "raw-invitation-token-string"
+}
+```
 
 #### `POST /api/v1/auth/invitation/setup-password`
 Redeems token for first-time recipient, validates password policy, initializes Argon2id credentials, verifies email, and activates role grant atomically.
+
+- **Request Body:**
+```json
+{
+  "token": "raw-invitation-token-string",
+  "password": "SecurePassword123!"
+}
+```
 
 ---
 

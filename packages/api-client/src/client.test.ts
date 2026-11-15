@@ -118,3 +118,31 @@ test('UniteCareApiClient - public invitations setupPassword calls correct endpoi
   assert.equal(parsed.token, 'raw_token_xyz');
 });
 
+test('UniteCareApiClient - getDetails uses POST with request body instead of query string', async () => {
+  let requestedUrl = '';
+  let requestedMethod = '';
+  let requestedBody = '';
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestedUrl = String(input);
+    requestedMethod = init?.method || 'GET';
+    requestedBody = String(init?.body);
+    return new Response(
+      JSON.stringify({ is_valid: true, recipient_email: 'invitee@ngo.org' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const client = new UniteCareApiClient({
+    baseUrl: 'https://api.unitecare.org',
+    fetchFn: mockFetch,
+  });
+
+  const res = await client.invitations.getDetails('secure_token_abc');
+  assert.equal(requestedMethod, 'POST');
+  assert.equal(requestedUrl, 'https://api.unitecare.org/api/v1/invitations/details');
+  const parsed = JSON.parse(requestedBody);
+  assert.equal(parsed.token, 'secure_token_abc');
+  assert.equal(res.is_valid, true);
+});
+
