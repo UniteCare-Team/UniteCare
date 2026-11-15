@@ -134,13 +134,14 @@ class OrganizationCreate(OrganizationBaseSchema):
 
 
 class OrganizationUpdate(BaseModel):
-    """Schema for updating permitted organization profile fields.
+    """Schema for updating permitted organization operational profile fields.
 
-    Protected fields (status, verification_status, registration_number, tax_identifier)
-    are intentionally excluded to prevent unauthorized modification.
+    Protected legal identity and verification fields (legal name, status, verification_status,
+    registration_number, tax_identifier) are intentionally excluded and forbidden.
     """
 
-    name: str | None = Field(default=None, min_length=2, max_length=255)
+    model_config = ConfigDict(extra="forbid")
+
     display_name: str | None = Field(default=None, max_length=255)
     category: OrganizationCategory | None = None
     description: str | None = None
@@ -340,6 +341,8 @@ class BranchCreate(BranchBaseSchema):
 
 class BranchUpdate(BaseModel):
     """Schema for updating permitted branch information."""
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=2, max_length=255)
     branch_code: str | None = Field(default=None, min_length=2, max_length=64)

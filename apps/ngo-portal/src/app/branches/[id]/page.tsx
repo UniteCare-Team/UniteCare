@@ -105,9 +105,10 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
     setIsSaving(true);
     setEditError(null);
     try {
+      // Branch code and headquarters status are immutable in standard operational edits
+      const { branch_code: _code, is_headquarters: _hq, ...allowedUpdates } = editFormData;
       const updated = await apiClient.branches.update(branch.id, {
-        ...editFormData,
-        branch_code: editFormData.branch_code?.trim().toUpperCase(),
+        ...allowedUpdates,
         country_code: editFormData.country_code?.trim().toUpperCase() || null,
         latitude: editFormData.latitude ? Number(editFormData.latitude) : null,
         longitude: editFormData.longitude ? Number(editFormData.longitude) : null,
@@ -433,24 +434,22 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
                 onChange={(e) => setEditFormData({ ...editFormData, name: e.target.value })}
               />
               <Input
-                label="Branch Code"
-                required
+                label="Branch Code (Immutable)"
+                disabled
                 value={editFormData.branch_code || ''}
-                onChange={(e) => setEditFormData({ ...editFormData, branch_code: e.target.value })}
+                helperText="Branch identifier codes are permanent and cannot be modified."
               />
             </div>
 
             <div className="flex items-center py-2">
-              <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-500 cursor-not-allowed">
                 <input
                   type="checkbox"
+                  disabled
                   checked={Boolean(editFormData.is_headquarters)}
-                  onChange={(e) =>
-                    setEditFormData({ ...editFormData, is_headquarters: e.target.checked })
-                  }
-                  className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500"
+                  className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 opacity-60 cursor-not-allowed"
                 />
-                <span>Designated Headquarters Branch</span>
+                <span>Designated Headquarters Branch (Managed by Organization HQ)</span>
               </label>
             </div>
 

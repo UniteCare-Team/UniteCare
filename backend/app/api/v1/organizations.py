@@ -51,14 +51,24 @@ def get_my_organization(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     service: Annotated[OrganizationService, Depends(get_organization_service)],
 ) -> OrganizationResponse:
-    """Retrieve caller's primary organization."""
+    """Retrieve caller's primary organization with role-aware data sanitization."""
+    if not (
+        OrganizationAccessPolicy.is_platform_admin(principal)
+        or OrganizationAccessPolicy.get_authorized_organization_ids(principal)
+        or OrganizationAccessPolicy.get_authorized_branch_ids(principal)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrative role required to access organization management.",
+        )
+
     org = service.get_user_primary_organization(principal)
     if org is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No organization associated with current user account.",
         )
-    return OrganizationResponse.model_validate(org)
+    return service.sanitize_organization_for_principal(org, principal)
 
 
 @router.get(
@@ -76,7 +86,7 @@ def list_organizations(
     category: Annotated[OrganizationCategory | None, Query()] = None,
     search: Annotated[str | None, Query()] = None,
 ) -> OrganizationListResponse:
-    """List organizations permitted for the current principal."""
+    """List organizations permitted for the current principal with role-aware sanitization."""
     is_admin = OrganizationAccessPolicy.is_platform_admin(principal)
 
     if not is_admin:
@@ -101,7 +111,7 @@ def list_organizations(
                     continue
                 if search and search.lower() not in o.name.lower():
                     continue
-                orgs.append(OrganizationResponse.model_validate(o))
+                orgs.append(service.sanitize_organization_for_principal(o, principal))
         return OrganizationListResponse(
             items=orgs[skip : skip + limit],
             total=len(orgs),
@@ -117,7 +127,9 @@ def list_organizations(
         search=search,
     )
     return OrganizationListResponse(
-        items=[OrganizationResponse.model_validate(o) for o in items],
+        items=[
+            service.sanitize_organization_for_principal(o, principal) for o in items
+        ],
         total=total,
         skip=skip,
         limit=limit,
@@ -186,7 +198,7 @@ def get_organization_profile(
 
         enforce_organization_read(principal, organization_id, branch_parent_orgs)
         org = service.get_organization(organization_id)
-        return OrganizationResponse.model_validate(org)
+        return service.sanitize_organization_for_principal(org, principal)
     except OrganizationAccessDeniedError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
@@ -215,7 +227,7 @@ def update_organization_profile(
         enforce_organization_update(principal, organization_id)
         org = service.update_organization(organization_id, updates)
         db.commit()
-        return OrganizationResponse.model_validate(org)
+        return service.sanitize_organization_for_principal(org, principal)
     except RestrictedAccountMutationError as exc:
         db.rollback()
         raise HTTPException(
@@ -253,7 +265,16 @@ def get_organization_summary(
                 branch_parent_orgs.add(branch.organization_id)
 
         enforce_organization_read(principal, organization_id, branch_parent_orgs)
-        return service.get_organization_summary(organization_id)
+        summary = service.get_organization_summary(organization_id)
+        sanitized_org = service.sanitize_organization_for_principal(
+            service.get_organization(organization_id), principal
+        )
+        return OrganizationSummaryResponse(
+            organization=sanitized_org,
+            branch_counts=summary.branch_counts,
+            has_headquarters=summary.has_headquarters,
+            headquarters_city=summary.headquarters_city,
+        )
     except OrganizationAccessDeniedError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)

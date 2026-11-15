@@ -82,6 +82,42 @@ class OrganizationAccessPolicy:
         return bool(branch_parent_org_ids and organization_id in branch_parent_org_ids)
 
     @classmethod
+    def can_access_legal_profile(
+        cls,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+    ) -> bool:
+        """Verify principal is authorized to view private legal profile (tax ID, registration details).
+
+        Permitted:
+        - Platform Admins
+        - NGO Owners / NGO HQ Admins for this specific organization
+        Branch administrators, volunteers, and other non-HQ roles are excluded.
+        """
+        if cls.is_platform_admin(principal):
+            return True
+        return organization_id in cls.get_authorized_organization_ids(principal)
+
+    @classmethod
+    def can_manage_branch_structural_fields(
+        cls,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+    ) -> bool:
+        """Verify principal is authorized to alter branch codes or headquarters designation.
+
+        Permitted:
+        - Platform Admins
+        - NGO Owners / NGO HQ Admins for this specific organization
+        Branch administrators cannot change branch codes or headquarters status.
+        """
+        if principal.is_restricted:
+            return False
+        if cls.is_platform_admin(principal):
+            return True
+        return organization_id in cls.get_authorized_organization_ids(principal)
+
+    @classmethod
     def can_update_organization(
         cls,
         principal: AuthenticatedPrincipal,

@@ -100,7 +100,6 @@ export interface BranchListResponse {
 }
 
 export interface OrganizationUpdateInput {
-  name?: string;
   display_name?: string | null;
   category?: OrganizationCategory;
   description?: string | null;

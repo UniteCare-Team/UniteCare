@@ -190,15 +190,30 @@ class OrganizationService:
             if branch:
                 return self._org_repo.get_by_id(branch.organization_id)
 
-        # 3. Check active_scope on principal if set
-        if (
-            principal.active_scope
-            and principal.active_scope.scope_type.value == "organization"
-            and principal.active_scope.scope_id
-        ):
-            return self._org_repo.get_by_id(principal.active_scope.scope_id)
-
+        # Note: Non-admin users (such as volunteers) or arbitrary active scopes
+        # must NOT resolve to an administrative primary organization.
         return None
+
+    def sanitize_organization_for_principal(
+        self,
+        org: Organization,
+        principal: AuthenticatedPrincipal,
+    ) -> OrganizationResponse:
+        """Produce a role-aware OrganizationResponse model.
+
+        NGO Owners, HQ Admins, and Platform Admins receive full legal and tax profile data.
+        Branch administrators and non-HQ callers receive a sanitized profile with private
+        legal/tax data stripped.
+        """
+        if OrganizationAccessPolicy.can_access_legal_profile(principal, org.id):
+            return OrganizationResponse.model_validate(org)
+
+        data = OrganizationResponse.model_validate(org).model_dump()
+        data["registration_number"] = None
+        data["tax_identifier"] = None
+        data["registration_date"] = None
+        data["verified_at"] = None
+        return OrganizationResponse.model_validate(data)
 
     # ------------------------------------------------------------------
     # Branch Lifecycle

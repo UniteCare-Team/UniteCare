@@ -299,3 +299,102 @@ def test_volunteer_user_has_no_organization_admin_privileges() -> None:
 
     with pytest.raises(OrganizationAccessDeniedError):
         enforce_organization_read(volunteer, org_id)
+
+
+def test_legal_profile_access_policy() -> None:
+    """Only Platform Admin and organization HQ Admins/Owners can access sensitive legal/tax profiles."""
+    my_org_id = uuid4()
+    other_org_id = uuid4()
+
+    platform_admin = _build_principal(
+        [(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)]
+    )
+    ngo_owner = _build_principal(
+        [(RoleCode.NGO_OWNER, ScopeType.ORGANIZATION, my_org_id)]
+    )
+    ngo_hq_admin = _build_principal(
+        [(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, my_org_id)]
+    )
+    branch_admin = _build_principal(
+        [(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, uuid4())]
+    )
+    volunteer_org = _build_principal(
+        [(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, my_org_id)]
+    )
+    volunteer_branch = _build_principal(
+        [(RoleCode.VOLUNTEER, ScopeType.BRANCH, uuid4())]
+    )
+
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(platform_admin, my_org_id)
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(ngo_owner, my_org_id) is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(ngo_hq_admin, my_org_id)
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(ngo_hq_admin, other_org_id)
+        is False
+    )
+
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(branch_admin, my_org_id)
+        is False
+    )
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(volunteer_org, my_org_id)
+        is False
+    )
+    assert (
+        OrganizationAccessPolicy.can_access_legal_profile(volunteer_branch, my_org_id)
+        is False
+    )
+
+
+def test_branch_structural_management_policy() -> None:
+    """Branch admins are prohibited from altering structural fields like branch_code or is_headquarters."""
+    org_id = uuid4()
+    branch_id = uuid4()
+
+    platform_admin = _build_principal(
+        [(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)]
+    )
+    ngo_hq_admin = _build_principal(
+        [(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_id)]
+    )
+    branch_admin = _build_principal(
+        [(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, branch_id)]
+    )
+    restricted_hq = _build_principal(
+        [(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_id)],
+        status=AccountStatus.RESTRICTED,
+    )
+
+    assert (
+        OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            platform_admin, org_id
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            ngo_hq_admin, org_id
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            branch_admin, org_id
+        )
+        is False
+    )
+    assert (
+        OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            restricted_hq, org_id
+        )
+        is False
+    )

@@ -87,14 +87,15 @@ def _create_authenticated_client(
     app: FastAPI,
     *,
     role_grants: list[tuple[RoleCode, ScopeType, UUID | None]],
-    email: str = "admin@unitecare.org",
+    email: str | None = None,
     account_status: AccountStatus = AccountStatus.ACTIVE,
 ) -> tuple[TestClient, dict[str, str], UUID]:
     """Helper creating user, granting roles, issuing Android session, returning (client, auth_headers, user_id)."""
+    clean_email = email or f"user-{uuid4().hex[:12]}@unitecare.org"
     id_svc = IdentityService(db)
     user, identifier = id_svc.create_user_with_identifier(
         IdentifierType.EMAIL,
-        email,
+        clean_email,
         status=account_status,
         is_verified=True,
     )
@@ -202,7 +203,7 @@ def test_cross_tenant_isolation_denies_access(
     # 2. Attempt to update Org B profile -> 403 Forbidden
     r_patch_org = client.patch(
         f"/api/v1/organizations/{org_b.id}",
-        json={"name": "Hacked Name"},
+        json={"display_name": "Hacked Name"},
         headers=headers,
     )
     assert r_patch_org.status_code == status.HTTP_403_FORBIDDEN
@@ -255,20 +256,16 @@ def test_update_organization_profile_permitted_fields(
         role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org.id)],
     )
 
-    update_payload = {
+    valid_payload = {
         "display_name": "Friendly Display Name",
         "contact_email": "updated@org.com",
         "contact_phone": "+14155554321",
         "city": "Kolkata",
         "country_code": "IN",
-        # Attempt to forge protected fields:
-        "registration_number": "FORGED-REG-999",
-        "verification_status": "unverified",
-        "status": "suspended",
     }
 
     resp = client.patch(
-        f"/api/v1/organizations/{org.id}", json=update_payload, headers=headers
+        f"/api/v1/organizations/{org.id}", json=valid_payload, headers=headers
     )
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
@@ -280,10 +277,18 @@ def test_update_organization_profile_permitted_fields(
     assert data["city"] == "Kolkata"
     assert data["country_code"] == "IN"
 
-    # Protected fields remain strictly unaltered
+    # Protected legal fields remain strictly intact
     assert data["registration_number"] == "REG-PROTECTED-123"
     assert data["verification_status"] == VerificationStatus.VERIFIED.value
     assert data["status"] == OrganizationStatus.ACTIVE.value
+
+    # Attempting to forge protected fields is rejected with 422 (extra='forbid')
+    forged_resp = client.patch(
+        f"/api/v1/organizations/{org.id}",
+        json={"registration_number": "FORGED-REG-999"},
+        headers=headers,
+    )
+    assert forged_resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 def test_create_and_list_branches_workflow(api_db: Session, api_app: FastAPI) -> None:
@@ -422,10 +427,242 @@ def test_branch_admin_restricted_to_assigned_branch(
     # 6. Attempt to update organization profile -> 403 Forbidden
     r_update_org = client.patch(
         f"/api/v1/organizations/{org.id}",
-        json={"name": "Branch Admin Cannot Change This"},
+        json={"display_name": "Branch Admin Cannot Change This"},
         headers=headers,
     )
     assert r_update_org.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_sensitive_legal_fields_role_aware_exposure(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Verify role-aware data exposure: legal/tax identifiers are sanitized for Branch Admins and inaccessible to volunteers."""
+    from datetime import date
+
+    org = Organization(
+        name="Sensitive NGO",
+        slug="sensitive-ngo",
+        registration_number="REG-LEGAL-777",
+        tax_identifier="TAX-PRIV-888",
+        registration_date=date(2021, 5, 12),
+    )
+    unrelated_org = Organization(name="Other NGO", slug="other-ngo")
+    api_db.add_all([org, unrelated_org])
+    api_db.commit()
+
+    branch = OrganizationBranch(
+        organization_id=org.id,
+        name="Operational Unit",
+        branch_code="OU-01",
+        is_headquarters=True,
+    )
+    api_db.add(branch)
+    api_db.commit()
+
+    # 1. Platform Admin -> Sees full legal information
+    c_plat, h_plat, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)],
+    )
+    r_plat = c_plat.get(f"/api/v1/organizations/{org.id}", headers=h_plat)
+    assert r_plat.status_code == status.HTTP_200_OK
+    assert r_plat.json()["registration_number"] == "REG-LEGAL-777"
+    assert r_plat.json()["tax_identifier"] == "TAX-PRIV-888"
+
+    # 2. NGO Owner -> Sees full legal information
+    c_owner, h_owner, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_OWNER, ScopeType.ORGANIZATION, org.id)],
+    )
+    r_owner = c_owner.get(f"/api/v1/organizations/{org.id}", headers=h_owner)
+    assert r_owner.status_code == status.HTTP_200_OK
+    assert r_owner.json()["registration_number"] == "REG-LEGAL-777"
+    assert r_owner.json()["tax_identifier"] == "TAX-PRIV-888"
+
+    # 3. NGO HQ Admin -> Sees full legal information via /organizations/{id} and /organizations/me
+    c_hq, h_hq, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org.id)],
+    )
+    r_hq_profile = c_hq.get(f"/api/v1/organizations/{org.id}", headers=h_hq)
+    assert r_hq_profile.status_code == status.HTTP_200_OK
+    assert r_hq_profile.json()["registration_number"] == "REG-LEGAL-777"
+    assert r_hq_profile.json()["tax_identifier"] == "TAX-PRIV-888"
+
+    r_hq_me = c_hq.get("/api/v1/organizations/me", headers=h_hq)
+    assert r_hq_me.status_code == status.HTTP_200_OK
+    assert r_hq_me.json()["registration_number"] == "REG-LEGAL-777"
+
+    # 4. Branch Admin -> Permitted to view parent organization context, but sensitive fields are SANITIZED
+    c_branch, h_branch, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, branch.id)],
+    )
+    r_branch_profile = c_branch.get(f"/api/v1/organizations/{org.id}", headers=h_branch)
+    assert r_branch_profile.status_code == status.HTTP_200_OK
+    assert r_branch_profile.json()["registration_number"] is None
+    assert r_branch_profile.json()["tax_identifier"] is None
+    assert r_branch_profile.json()["registration_date"] is None
+    assert r_branch_profile.json()["verified_at"] is None
+    assert r_branch_profile.json()["name"] == "Sensitive NGO"
+
+    r_branch_me = c_branch.get("/api/v1/organizations/me", headers=h_branch)
+    assert r_branch_me.status_code == status.HTTP_200_OK
+    assert r_branch_me.json()["registration_number"] is None
+    assert r_branch_me.json()["tax_identifier"] is None
+
+    # Summary endpoint sanitizes sub-organization for branch admin as well
+    r_branch_sum = c_branch.get(
+        f"/api/v1/organizations/{org.id}/summary", headers=h_branch
+    )
+    assert r_branch_sum.status_code == status.HTTP_200_OK
+    assert r_branch_sum.json()["organization"]["registration_number"] is None
+
+    # 5. Volunteer with organization-scoped grant -> Blocked from administrative /me and organization endpoints
+    c_vol_org, h_vol_org, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, org.id)],
+    )
+    r_vol_org_me = c_vol_org.get("/api/v1/organizations/me", headers=h_vol_org)
+    assert r_vol_org_me.status_code == status.HTTP_403_FORBIDDEN
+
+    r_vol_org_view = c_vol_org.get(f"/api/v1/organizations/{org.id}", headers=h_vol_org)
+    assert r_vol_org_view.status_code == status.HTTP_403_FORBIDDEN
+
+    # 6. Volunteer with branch-scoped grant -> Blocked from administrative endpoints
+    c_vol_br, h_vol_br, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.VOLUNTEER, ScopeType.BRANCH, branch.id)],
+    )
+    r_vol_br_me = c_vol_br.get("/api/v1/organizations/me", headers=h_vol_br)
+    assert r_vol_br_me.status_code == status.HTTP_403_FORBIDDEN
+
+    # 7. Unrelated Organization Admin -> 403 Forbidden
+    c_unrelated, h_unrelated, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, unrelated_org.id)],
+    )
+    r_unrelated = c_unrelated.get(
+        f"/api/v1/organizations/{org.id}", headers=h_unrelated
+    )
+    assert r_unrelated.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_branch_admin_field_level_authorization_blocks_code_and_hq(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Branch admin cannot modify branch_code or is_headquarters via PATCH /branches/{id}."""
+    org = Organization(name="Structural Test Org", slug="struct-org")
+    api_db.add(org)
+    api_db.commit()
+
+    branch = OrganizationBranch(
+        organization_id=org.id,
+        name="Branch Admin Office",
+        branch_code="BR-AUTH-01",
+        is_headquarters=False,
+    )
+    api_db.add(branch)
+    api_db.commit()
+
+    c_branch, h_branch, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, branch.id)],
+    )
+
+    # 1. Attempt to escalate and claim headquarters designation -> 403 Forbidden
+    r_hq_escalate = c_branch.patch(
+        f"/api/v1/branches/{branch.id}",
+        json={"is_headquarters": True},
+        headers=h_branch,
+    )
+    assert r_hq_escalate.status_code == status.HTTP_403_FORBIDDEN
+    assert (
+        "not permitted to modify branch codes or headquarters"
+        in r_hq_escalate.json()["detail"]
+    )
+
+    # 2. Attempt to alter branch_code -> 403 Forbidden
+    r_code_change = c_branch.patch(
+        f"/api/v1/branches/{branch.id}",
+        json={"branch_code": "BR-ROGUE-99"},
+        headers=h_branch,
+    )
+    assert r_code_change.status_code == status.HTTP_403_FORBIDDEN
+
+    # 3. Legitimate operational profile update -> 200 OK
+    r_valid_op = c_branch.patch(
+        f"/api/v1/branches/{branch.id}",
+        json={"city": "Kolkata", "contact_phone": "+919830000000"},
+        headers=h_branch,
+    )
+    assert r_valid_op.status_code == status.HTTP_200_OK
+    assert r_valid_op.json()["city"] == "Kolkata"
+
+    # 4. Attempt to pass immutable organization_id -> 422 Unprocessable Content (extra='forbid')
+    r_org_change = c_branch.patch(
+        f"/api/v1/branches/{branch.id}",
+        json={"organization_id": str(uuid4())},
+        headers=h_branch,
+    )
+    assert r_org_change.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    # 5. NGO HQ Admin permitted to modify branch_code and headquarters
+    c_hq, h_hq, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org.id)],
+    )
+    r_hq_update = c_hq.patch(
+        f"/api/v1/branches/{branch.id}",
+        json={"branch_code": "BR-AUTH-02", "is_headquarters": True},
+        headers=h_hq,
+    )
+    assert r_hq_update.status_code == status.HTTP_200_OK
+    assert r_hq_update.json()["branch_code"] == "BR-AUTH-02"
+    assert r_hq_update.json()["is_headquarters"] is True
+
+
+def test_legal_name_immutable_and_extra_forbid(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Routine operational updates forbid altering legal name or sending unlisted fields."""
+    org = Organization(name="Immutable Legal Name", slug="immutable-legal-org")
+    api_db.add(org)
+    api_db.commit()
+
+    c_hq, h_hq, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org.id)],
+    )
+
+    # 1. Attempting to change legal name 'name' returns 422 Unprocessable Content (extra='forbid')
+    r_legal_name = c_hq.patch(
+        f"/api/v1/organizations/{org.id}",
+        json={"name": "Altered Legal Name"},
+        headers=h_hq,
+    )
+    assert r_legal_name.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    # 2. Updating display_name is permitted -> 200 OK
+    r_display = c_hq.patch(
+        f"/api/v1/organizations/{org.id}",
+        json={"display_name": "Friendly Public Name"},
+        headers=h_hq,
+    )
+    assert r_display.status_code == status.HTTP_200_OK
+    assert r_display.json()["display_name"] == "Friendly Public Name"
+    # Legal name remains completely untouched
+    assert r_display.json()["name"] == "Immutable Legal Name"
 
 
 def test_validation_errors_return_422(api_db: Session, api_app: FastAPI) -> None:

@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.organizations.enums import (
@@ -108,7 +109,15 @@ class OrganizationRepository:
             jurisdiction=jurisdiction.strip() if jurisdiction else None,
         )
         self._session.add(org)
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            orig = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+            if "uq_organizations_slug" in orig or "ix_organizations_slug" in orig:
+                raise DuplicateOrganizationSlugError(
+                    f"Organization with slug '{slug}' already exists."
+                ) from exc
+            raise
         return org
 
     def get_by_id(self, organization_id: UUID) -> Organization | None:
@@ -257,7 +266,19 @@ class BranchRepository:
             coverage_area=coverage_area.strip() if coverage_area else None,
         )
         self._session.add(branch)
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            orig = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+            if "uq_org_branches_one_hq_per_org" in orig:
+                raise HeadquartersAlreadyExistsError(
+                    "Organization already has a designated headquarters branch."
+                ) from exc
+            if "uq_organization_branches_org_branch_code" in orig:
+                raise DuplicateBranchCodeError(
+                    f"Branch with code '{clean_code}' already exists in this organization."
+                ) from exc
+            raise
         return branch
 
     def get_by_id(self, branch_id: UUID) -> OrganizationBranch | None:
@@ -454,7 +475,19 @@ class BranchRepository:
             if hasattr(branch, field):
                 setattr(branch, field, value)
         branch.updated_at = _utcnow()
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            orig = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+            if "uq_org_branches_one_hq_per_org" in orig:
+                raise HeadquartersAlreadyExistsError(
+                    "Organization already has a designated headquarters branch."
+                ) from exc
+            if "uq_organization_branches_org_branch_code" in orig:
+                raise DuplicateBranchCodeError(
+                    "Branch with this code already exists in this organization."
+                ) from exc
+            raise
         return branch
 
     def update_branch_status(

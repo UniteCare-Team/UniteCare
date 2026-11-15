@@ -183,6 +183,18 @@ def update_branch(
     try:
         branch = service.get_branch(branch_id)
         enforce_branch_update(principal, branch)
+
+        # Enforce field-level authorization: branch admins cannot alter branch_code or is_headquarters
+        if (
+            updates.branch_code is not None or updates.is_headquarters is not None
+        ) and not OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            principal, branch.organization_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch administrators are not permitted to modify branch codes or headquarters designation.",
+            )
+
         updated = service.update_branch(branch_id, updates)
         db.commit()
         return BranchResponse.model_validate(updated)

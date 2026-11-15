@@ -226,7 +226,21 @@ class OrganizationBranch(Base):
         ),
         Index("ix_organization_branches_organization_id", "organization_id"),
         Index("ix_organization_branches_operational_status", "operational_status"),
-        Index("ix_organization_branches_is_headquarters", "is_headquarters"),
+        Index(
+            "uq_org_branches_one_hq_per_org",
+            "organization_id",
+            unique=True,
+            postgresql_where=text("is_headquarters = TRUE"),
+            sqlite_where=text("is_headquarters = 1"),
+        ),
+        CheckConstraint(
+            "latitude IS NULL OR (latitude >= -90.0 AND latitude <= 90.0)",
+            name="ck_org_branches_latitude_valid",
+        ),
+        CheckConstraint(
+            "longitude IS NULL OR (longitude >= -180.0 AND longitude <= 180.0)",
+            name="ck_org_branches_longitude_valid",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
