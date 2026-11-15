@@ -17,7 +17,6 @@ from app.organizations.enums import (
 )
 from app.organizations.exceptions import (
     DuplicateBranchCodeError,
-    DuplicateOrganizationRegistrationError,
     DuplicateOrganizationSlugError,
     HeadquartersAlreadyExistsError,
 )
@@ -95,22 +94,38 @@ def test_duplicate_slug_raises_domain_error(repo_session: Session) -> None:
         repo.create_organization(name="Second Org", slug="unique-slug")
 
 
-def test_duplicate_registration_raises_domain_error(repo_session: Session) -> None:
-    """Attempting to create duplicate registration raises DuplicateOrganizationRegistrationError."""
+def test_advisory_duplicate_registration_logging(
+    repo_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Duplicate registration numbers trigger advisory audit notice without hard failure across jurisdictions."""
+    import logging
+
     repo = OrganizationRepository(repo_session)
-    repo.create_organization(
+    org1 = repo.create_organization(
         name="Org Alpha",
         slug="org-alpha",
         registration_number="CHARITY-12345",
+        jurisdiction="US-CA",
     )
     repo_session.flush()
 
-    with pytest.raises(DuplicateOrganizationRegistrationError):
-        repo.create_organization(
+    with caplog.at_level(logging.WARNING):
+        org2 = repo.create_organization(
             name="Org Beta",
             slug="org-beta",
             registration_number="CHARITY-12345",
+            jurisdiction="IN-WB",
         )
+        repo_session.flush()
+
+    assert org1.id != org2.id
+    assert org2.registration_number == "CHARITY-12345"
+    # Verify advisory notice was logged without leaking raw credentials/PII
+    assert any(
+        "Advisory duplicate registration number detected" in r.message
+        for r in caplog.records
+    )
+    assert not any("CHARITY-12345" in r.message for r in caplog.records)
 
 
 def test_list_and_count_organizations(repo_session: Session) -> None:

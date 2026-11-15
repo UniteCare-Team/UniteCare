@@ -91,22 +91,21 @@ def list_branches(
     org_ids = OrganizationAccessPolicy.get_authorized_organization_ids(principal)
     branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
 
-    if organization_id and organization_id not in org_ids:
-        # User requested specific org they are not authorized for
-        return BranchListResponse(items=[], total=0, skip=skip, limit=limit)
-
     all_branches = []
-    # Collect branches from authorized organizations
-    target_orgs = [organization_id] if organization_id else list(org_ids)
-    for o_id in target_orgs:
-        raw, _ = service.list_organization_branches(
-            o_id,
-            skip=0,
-            limit=1000,
-            operational_status=operational_status.value if operational_status else None,
-            search=search,
-        )
-        all_branches.extend(raw)
+    # Collect branches from authorized organizations (if caller holds organization-level admin)
+    if not organization_id or organization_id in org_ids:
+        target_orgs = [organization_id] if organization_id else list(org_ids)
+        for o_id in target_orgs:
+            raw, _ = service.list_organization_branches(
+                o_id,
+                skip=0,
+                limit=1000,
+                operational_status=operational_status.value
+                if operational_status
+                else None,
+                search=search,
+            )
+            all_branches.extend(raw)
 
     # Collect individually authorized branches if not already included
     existing_ids = {b.id for b in all_branches}
@@ -241,7 +240,9 @@ def change_branch_status(
     """Change branch operational status."""
     try:
         branch = service.get_branch(branch_id)
-        enforce_branch_status_update(principal, branch)
+        enforce_branch_status_update(
+            principal, branch, status_update.operational_status
+        )
         updated = service.update_branch_status(
             branch_id, status_update.operational_status
         )

@@ -11,6 +11,7 @@ from uuid import UUID
 
 from app.identity.contracts import AuthenticatedPrincipal
 from app.identity.enums import RoleCode, ScopeType
+from app.organizations.enums import BranchOperationalStatus
 from app.organizations.exceptions import (
     BranchAccessDeniedError,
     OrganizationAccessDeniedError,
@@ -204,19 +205,107 @@ class OrganizationAccessPolicy:
         return branch.id in cls.get_authorized_branch_ids(principal)
 
     @classmethod
+    def get_allowed_branch_ids_for_organization(
+        cls,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        branch_parent_org_map: dict[UUID, UUID] | None = None,
+    ) -> tuple[bool, set[UUID] | None]:
+        """Determine branch directory listing permission and branch-id filtering scope.
+
+        Returns:
+            (is_authorized, allowed_branch_ids)
+            - If Platform Admin: (True, None) -> all branches.
+            - If NGO Owner / HQ Admin for organization_id: (True, None) -> all branches in org.
+            - If Branch Admin with assigned branches in organization_id:
+              (True, set_of_assigned_branch_ids_in_org) -> database-filtered to assigned branches only.
+            - If Branch Admin with NO assigned branches in organization_id:
+              (False, None) -> 403 Forbidden.
+            - If Volunteer or non-admin: (False, None) -> 403 Forbidden.
+        """
+        if cls.is_platform_admin(principal):
+            return True, None
+
+        if organization_id in cls.get_authorized_organization_ids(principal):
+            return True, None
+
+        user_branch_ids = cls.get_authorized_branch_ids(principal)
+        if not user_branch_ids:
+            return False, None
+
+        if branch_parent_org_map:
+            assigned_in_org = {
+                b_id
+                for b_id in user_branch_ids
+                if branch_parent_org_map.get(b_id) == organization_id
+            }
+        else:
+            assigned_in_org = set()
+
+        if assigned_in_org:
+            return True, assigned_in_org
+
+        return False, None
+
+    @classmethod
     def can_change_branch_status(
         cls,
         principal: AuthenticatedPrincipal,
         branch: OrganizationBranch,
+        target_status: BranchOperationalStatus | str = BranchOperationalStatus.STANDBY,
     ) -> bool:
-        """Verify principal is authorized to change a branch's operational status.
+        """Verify principal is authorized to transition branch operational status.
 
-        Permitted:
-        - Platform Admins
-        - NGO Owners / HQ Admins for the parent organization
-        - Branch Admin assigned directly to this branch
+        Role-Based Status Transition Matrix:
+        - Platform Admins: full authority across all operational statuses.
+        - NGO Owners / HQ Admins: can transition branches within their organization
+          between active, standby, and temporarily_closed. Direct transitions to/from
+          inactive (permanent deactivation/closure) are reserved for WP6-D lifecycle governance.
+        - Branch Admins: only permitted self-service transition is active -> standby
+          for their assigned branch. Reactivation (standby -> active) or closure
+          (temporarily_closed / inactive) require organization HQ authorization.
+        - Other roles / cross-tenant / restricted: denied.
         """
-        return cls.can_update_branch(principal, branch)
+        if principal.is_restricted:
+            return False
+
+        if cls.is_platform_admin(principal):
+            return True
+
+        target_val = (
+            target_status.value
+            if isinstance(target_status, BranchOperationalStatus)
+            else str(target_status).lower()
+        )
+        if branch.operational_status is None:
+            curr_val = BranchOperationalStatus.ACTIVE.value
+        elif hasattr(branch.operational_status, "value"):
+            curr_val = branch.operational_status.value
+        else:
+            curr_val = str(branch.operational_status).lower()
+
+        # NGO Owner or HQ Admin for parent organization
+        if branch.organization_id in cls.get_authorized_organization_ids(principal):
+            if (
+                target_val == BranchOperationalStatus.INACTIVE.value
+                or curr_val == BranchOperationalStatus.INACTIVE.value
+            ):
+                return False
+            allowed_hq_statuses = {
+                BranchOperationalStatus.ACTIVE.value,
+                BranchOperationalStatus.STANDBY.value,
+                BranchOperationalStatus.TEMPORARILY_CLOSED.value,
+            }
+            return target_val in allowed_hq_statuses
+
+        # Branch Admin assigned directly to this branch
+        if branch.id in cls.get_authorized_branch_ids(principal):
+            return target_val == BranchOperationalStatus.STANDBY.value and curr_val in (
+                BranchOperationalStatus.ACTIVE.value,
+                BranchOperationalStatus.STANDBY.value,
+            )
+
+        return False
 
 
 def enforce_organization_read(
@@ -292,13 +381,29 @@ def enforce_branch_update(
 def enforce_branch_status_update(
     principal: AuthenticatedPrincipal,
     branch: OrganizationBranch,
+    target_status: BranchOperationalStatus | str = BranchOperationalStatus.STANDBY,
 ) -> None:
-    """Enforce status change permission for a branch."""
+    """Enforce status change permission for a branch according to transition governance."""
     if principal.is_restricted:
         raise RestrictedAccountMutationError(
             "Account is under restricted standing; branch status changes are blocked."
         )
-    if not OrganizationAccessPolicy.can_change_branch_status(principal, branch):
+    if not OrganizationAccessPolicy.can_change_branch_status(
+        principal, branch, target_status
+    ):
+        target_val = (
+            target_status.value
+            if isinstance(target_status, BranchOperationalStatus)
+            else str(target_status).lower()
+        )
+        if branch.operational_status is None:
+            curr_val = BranchOperationalStatus.ACTIVE.value
+        elif hasattr(branch.operational_status, "value"):
+            curr_val = branch.operational_status.value
+        else:
+            curr_val = str(branch.operational_status).lower()
         raise BranchAccessDeniedError(
-            f"User does not have permission to change status for branch '{branch.id}'."
+            f"User does not have permission to transition branch '{branch.id}' "
+            f"from '{curr_val}' to '{target_val}'. Branch administrators may only "
+            f"place active branches on standby; reactivation or closure requires organization HQ authorization."
         )

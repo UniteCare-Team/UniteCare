@@ -256,16 +256,29 @@ def get_organization_summary(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     service: Annotated[OrganizationService, Depends(get_organization_service)],
 ) -> OrganizationSummaryResponse:
-    """Retrieve operational metrics summary for an organization."""
+    """Retrieve operational metrics summary for an organization with role-scoped metrics."""
     try:
-        branch_parent_orgs: set[UUID] = set()
-        for b_id in OrganizationAccessPolicy.get_authorized_branch_ids(principal):
-            branch = service.branch_repo.get_by_id(b_id)
-            if branch:
-                branch_parent_orgs.add(branch.organization_id)
+        user_branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
+        branch_parent_map: dict[UUID, UUID] = {}
+        for b_id in user_branch_ids:
+            b = service.branch_repo.get_by_id(b_id)
+            if b:
+                branch_parent_map[b_id] = b.organization_id
 
-        enforce_organization_read(principal, organization_id, branch_parent_orgs)
-        summary = service.get_organization_summary(organization_id)
+        is_auth, allowed_branch_ids = (
+            OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+                principal, organization_id, branch_parent_map
+            )
+        )
+        if not is_auth:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User does not have permission to view summary for this organization.",
+            )
+
+        summary = service.get_organization_summary(
+            organization_id, allowed_branch_ids=allowed_branch_ids
+        )
         sanitized_org = service.sanitize_organization_for_principal(
             service.get_organization(organization_id), principal
         )
@@ -275,10 +288,8 @@ def get_organization_summary(
             has_headquarters=summary.has_headquarters,
             headquarters_city=summary.headquarters_city,
         )
-    except OrganizationAccessDeniedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-        ) from exc
+    except HTTPException:
+        raise
     except OrganizationNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -300,21 +311,33 @@ def list_organization_branches(
     operational_status: Annotated[str | None, Query()] = None,
     search: Annotated[str | None, Query()] = None,
 ) -> BranchListResponse:
-    """List branches for an organization enforcing tenant isolation."""
+    """List branches for an organization enforcing tenant and branch isolation."""
     try:
-        branch_parent_orgs: set[UUID] = set()
-        for b_id in OrganizationAccessPolicy.get_authorized_branch_ids(principal):
-            branch = service.branch_repo.get_by_id(b_id)
-            if branch:
-                branch_parent_orgs.add(branch.organization_id)
+        user_branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
+        branch_parent_map: dict[UUID, UUID] = {}
+        for b_id in user_branch_ids:
+            b = service.branch_repo.get_by_id(b_id)
+            if b:
+                branch_parent_map[b_id] = b.organization_id
 
-        enforce_organization_read(principal, organization_id, branch_parent_orgs)
+        is_auth, allowed_branch_ids = (
+            OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+                principal, organization_id, branch_parent_map
+            )
+        )
+        if not is_auth:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User does not have permission to view branches for this organization.",
+            )
+
         items, total = service.list_organization_branches(
             organization_id,
             skip=skip,
             limit=limit,
             operational_status=operational_status,
             search=search,
+            branch_ids=allowed_branch_ids,
         )
         return BranchListResponse(
             items=[BranchResponse.model_validate(b) for b in items],
@@ -322,10 +345,8 @@ def list_organization_branches(
             skip=skip,
             limit=limit,
         )
-    except OrganizationAccessDeniedError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
-        ) from exc
+    except HTTPException:
+        raise
     except OrganizationNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

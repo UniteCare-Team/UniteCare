@@ -5,6 +5,7 @@ operational summaries, and caller-owned transactions.
 """
 
 import re
+from collections.abc import Collection
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -149,25 +150,42 @@ class OrganizationService:
     def get_organization_summary(
         self,
         organization_id: UUID,
+        allowed_branch_ids: Collection[UUID] | None = None,
     ) -> OrganizationSummaryResponse:
-        """Compile an organizational summary including operational branch metrics and HQ context."""
+        """Compile an organizational summary including operational branch metrics and HQ context.
+
+        If allowed_branch_ids is specified, branch metrics and HQ context are strictly scoped
+        to those authorized branches, ensuring sibling operational metrics are not exposed.
+        """
         org = self.get_organization(organization_id)
-        status_counts = self._branch_repo.get_branch_status_summary(organization_id)
+        status_counts = self._branch_repo.get_branch_status_summary(
+            organization_id, branch_ids=allowed_branch_ids
+        )
         hq = self._branch_repo.get_headquarters_branch(organization_id)
 
-        has_hq = hq is not None or bool(org.city and org.address_line1)
-        hq_city = hq.city if hq else org.city
+        if allowed_branch_ids is not None:
+            has_hq = hq is not None and hq.id in allowed_branch_ids
+            hq_city = hq.city if (hq and hq.id in allowed_branch_ids) else None
+        else:
+            has_hq = hq is not None or bool(org.city and org.address_line1)
+            hq_city = hq.city if hq else org.city
+
+        active = status_counts.get(BranchOperationalStatus.ACTIVE.value, 0)
+        standby = status_counts.get(BranchOperationalStatus.STANDBY.value, 0)
+        temporarily_closed = status_counts.get(
+            BranchOperationalStatus.TEMPORARILY_CLOSED.value, 0
+        )
+        inactive = status_counts.get(BranchOperationalStatus.INACTIVE.value, 0)
+        total = active + standby + temporarily_closed + inactive
 
         return OrganizationSummaryResponse(
             organization=OrganizationResponse.model_validate(org),
             branch_counts=BranchStatusBreakdown(
-                active=status_counts.get(BranchOperationalStatus.ACTIVE.value, 0),
-                standby=status_counts.get(BranchOperationalStatus.STANDBY.value, 0),
-                temporarily_closed=status_counts.get(
-                    BranchOperationalStatus.TEMPORARILY_CLOSED.value, 0
-                ),
-                inactive=status_counts.get(BranchOperationalStatus.INACTIVE.value, 0),
-                total=status_counts.get("total", 0),
+                active=active,
+                standby=standby,
+                temporarily_closed=temporarily_closed,
+                inactive=inactive,
+                total=total,
             ),
             has_headquarters=has_hq,
             headquarters_city=hq_city,
@@ -262,8 +280,9 @@ class OrganizationService:
         limit: int = 50,
         operational_status: str | None = None,
         search: str | None = None,
+        branch_ids: Collection[UUID] | None = None,
     ) -> tuple[list[OrganizationBranch], int]:
-        """List branches for an organization with total count."""
+        """List branches for an organization with total count, optionally scoped to allowed branch_ids."""
         # Verify parent organization exists
         self.get_organization(organization_id)
 
@@ -274,12 +293,14 @@ class OrganizationService:
                 limit=limit,
                 operational_status=operational_status,
                 search=search,
+                branch_ids=branch_ids,
             )
         )
         total = self._branch_repo.count_branches_by_organization(
             organization_id,
             operational_status=operational_status,
             search=search,
+            branch_ids=branch_ids,
         )
         return items, total
 

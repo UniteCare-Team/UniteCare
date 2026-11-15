@@ -58,12 +58,17 @@ UniteCare follows a strict organizational hierarchy:
 
 | Principal Role | Organization Scope | Branch Scope | Permitted Actions & Data Visibility |
 |---|---|---|---|
-| `platform_admin` | Platform-wide | Platform-wide | Full read and write on all organizations and branches; full visibility of sensitive legal/tax identifiers. |
-| `ngo_owner` / `ngo_hq_admin` | Authorized `organization_id` | All branches of own organization | Read/update own organization permitted profile fields; access sensitive legal/tax profile; create/update/status-change branches; change branch codes and HQ status. |
-| `branch_admin` | Parent `organization_id` (read-only) | Assigned `branch_id` | Read sanitized parent organization profile (sensitive fields `registration_number`, `tax_identifier`, etc. are stripped); read and update operational details of assigned branch; change branch status. **Prohibited** from altering `branch_code`, `is_headquarters`, or parent organization profile. |
-| `volunteer` / other non-admin | Assigned scope | Assigned scope | **No administrative privileges**: Blocked from accessing `/api/v1/organizations/me` or `/api/v1/organizations/{id}` (HTTP 403 Forbidden). |
+| `platform_admin` | Platform-wide | Platform-wide | Full read and write on all organizations and branches; full visibility of sensitive legal/tax identifiers; full organizational summary aggregates. |
+| `ngo_owner` / `ngo_hq_admin` | Authorized `organization_id` | All branches of own organization | Read/update own organization permitted profile fields; access sensitive legal/tax profile; full organizational summary aggregates; create branches; change branch codes and HQ status; manage branch operational transitions (`active`, `standby`, `temporarily_closed`). |
+| `branch_admin` | Parent `organization_id` (read-only) | Assigned `branch_id`(s) | Read sanitized parent organization profile (sensitive fields `registration_number`, `tax_identifier`, etc. are stripped); branch directory listing strictly scoped at database level to assigned branches only (`total` reflects assigned count only; sibling branches never returned); branch-scoped operational summary (sibling branches excluded from counts); read and update operational details of assigned branch. **Status Transitions:** Only self-service `active -> standby` on assigned branch; reactivation (`standby -> active`) or closure requires HQ authorization. **Prohibited** from altering `branch_code`, `is_headquarters`, or parent organization profile. |
+| `volunteer` / other non-admin | Assigned scope | Assigned scope | **No administrative privileges**: Blocked from accessing `/api/v1/organizations/me`, `/api/v1/organizations/{id}/summary`, or organizational branch directories (HTTP 403 Forbidden). |
 | `restricted` standing | Same as above | Same as above | **Read-only**: All state-modifying actions (`POST`, `PATCH`, `PUT`, `DELETE`) are strictly blocked (`RestrictedAccountMutationError` / HTTP 403). |
 | Cross-tenant caller | Unauthorized | Unauthorized | **HTTP 403 Forbidden**: Cross-tenant data access is blocked. |
+
+### Registration Number Duplicate Policy
+- Organization legal registration numbers are subject to an **advisory duplicate check** at repository creation.
+- Formats and namespaces vary across jurisdictions; therefore, no hard database-level global unique constraint is imposed on `registration_number`.
+- When an existing organization with the same registration number is identified, an advisory compliance warning is recorded in the audit log (referencing entity IDs only, without exposing raw registration numbers or tax identifiers) while permitting organization creation to proceed.
 
 ---
 
@@ -73,16 +78,19 @@ UniteCare follows a strict organizational hierarchy:
 - `GET /me`: Retrieve authenticated administrator's primary organization profile (role-aware sanitization). Requires administrative role.
 - `GET /{organization_id}`: Retrieve organization profile (role-aware sanitization; sensitive fields visible only to Platform Admin and own NGO HQ Admin / Owner).
 - `PATCH /{organization_id}`: Update permitted operational profile fields (`extra="forbid"`, legal name `name` is immutable; editable: display_name, category, description, mission, contact, address, operating areas; protected: status, verification_status, registration_number, tax_identifier).
-- `GET /{organization_id}/summary`: Retrieve operational summary (branch status counts, HQ status, sanitized sub-organization).
-- `GET /{organization_id}/branches`: List branches for an organization.
-- `POST /{organization_id}/branches`: Create a branch in an organization.
+- `GET /{organization_id}/summary`: Retrieve operational summary. Platform Admin and HQ Admin receive full organizational metrics. Branch Admin receives a branch-limited summary scoped strictly to their assigned branch(es), ensuring sibling operational numbers are not leaked. Non-administrative roles receive 403 Forbidden.
+- `GET /{organization_id}/branches`: List branches for an organization. Platform Admin and HQ Admin view all organization branches. Branch Admin views only their explicitly assigned branch(es) via database-level filtering (`total` reflects assigned branches only; sibling branches are not returned). Non-administrative roles receive 403 Forbidden.
+- `POST /{organization_id}/branches`: Create a branch in an organization (HQ Admin / Platform Admin only).
 - `GET /`: List organizations (Platform Admins see all; NGO Admins see their assigned orgs with role-aware sanitization).
 
 ### Branches (`/api/v1/branches`)
 - `GET /`: List authorized branches for the caller.
 - `GET /{branch_id}`: Retrieve detailed branch profile.
 - `PATCH /{branch_id}`: Update permitted operational details (`extra="forbid"`). Modifying `branch_code` or `is_headquarters` requires elevated privileges (NGO Owner / HQ Admin / Platform Admin; forbidden for Branch Admin).
-- `PATCH /{branch_id}/status`: Change branch operational status (`active`, `standby`, `temporarily_closed`, `inactive`).
+- `PATCH /{branch_id}/status`: Change branch operational status governed by role transition matrix:
+  - **Branch Admin**: Self-service `active -> standby` only on assigned branch. Reactivation or closure returns 403 Forbidden.
+  - **NGO HQ Admin / Owner**: Transitions between `active`, `standby`, and `temporarily_closed`. Transition to `inactive` (permanent deactivation) is reserved for WP6-D lifecycle governance.
+  - **Platform Admin**: Full status transition authority.
 
 ---
 

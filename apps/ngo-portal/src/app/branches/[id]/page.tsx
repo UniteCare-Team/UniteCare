@@ -18,6 +18,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
+import { useAuth } from '@/lib/auth-context';
 import { apiClient } from '@/lib/api';
 import type { Branch, BranchOperationalStatus, BranchUpdateInput } from '@unitecare/api-client';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
@@ -32,6 +33,9 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
   const resolvedParams = use(params);
   const branchId = resolvedParams.id;
   const router = useRouter();
+  const { organization } = useAuth();
+  // HQ Admins receive populated registration profile; Branch Admins receive sanitized nulls
+  const isHQAdmin = Boolean(organization?.registration_number);
 
   const [branch, setBranch] = useState<Branch | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -340,40 +344,69 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
                       <Button
                         variant={branch.operational_status === 'active' ? 'primary' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'active'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'active' ||
+                          !isHQAdmin
+                        }
                         onClick={() => handleStatusChange('active')}
                         className="text-xs"
+                        title={
+                          !isHQAdmin
+                            ? 'Reactivation requires Organization Headquarters authorization'
+                            : 'Set branch operational'
+                        }
                       >
                         Active
                       </Button>
                       <Button
                         variant={branch.operational_status === 'standby' ? 'secondary' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'standby'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'standby' ||
+                          (!isHQAdmin && branch.operational_status !== 'active')
+                        }
                         onClick={() => handleStatusChange('standby')}
                         className="text-xs"
+                        title="Place branch on standby"
                       >
                         Standby
                       </Button>
                       <Button
                         variant={branch.operational_status === 'temporarily_closed' ? 'secondary' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'temporarily_closed'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'temporarily_closed' ||
+                          !isHQAdmin
+                        }
                         onClick={() => handleStatusChange('temporarily_closed')}
                         className="text-xs"
+                        title={
+                          !isHQAdmin
+                            ? 'Operational closure requires Organization Headquarters authorization'
+                            : 'Mark temporarily closed'
+                        }
                       >
                         Temp Closed
                       </Button>
                       <Button
                         variant={branch.operational_status === 'inactive' ? 'danger' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'inactive'}
+                        disabled
                         onClick={() => handleStatusChange('inactive')}
-                        className="text-xs"
+                        className="text-xs opacity-50 cursor-not-allowed"
+                        title="Permanent deactivation is governed by lifecycle workflow (WP6-D)"
                       >
                         Inactive
                       </Button>
                     </div>
+                    <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                      {!isHQAdmin
+                        ? 'Branch administrators may only transition active branches to standby. Reactivation and operational closure require organization headquarters authorization.'
+                        : 'Operational status transitions (Active, Standby, Temp Closed) are managed at the organization level. Permanent deactivation is governed by WP6-D.'}
+                    </p>
                   </div>
                 </CardContent>
               </Card>

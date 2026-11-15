@@ -403,14 +403,30 @@ def test_branch_admin_restricted_to_assigned_branch(
     assert r_update_assigned.status_code == status.HTTP_200_OK
     assert r_update_assigned.json()["contact_phone"] == "+919876543210"
 
-    # 3. Change status of assigned branch -> 200 OK
-    r_status = client.patch(
+    # 3. Status transition governance: Branch admin CANNOT set temporarily_closed (403)
+    r_temp_closed = client.patch(
         f"/api/v1/branches/{b_assigned.id}/status",
         json={"operational_status": "temporarily_closed"},
         headers=headers,
     )
-    assert r_status.status_code == status.HTTP_200_OK
-    assert r_status.json()["operational_status"] == "temporarily_closed"
+    assert r_temp_closed.status_code == status.HTTP_403_FORBIDDEN
+
+    # Branch admin CAN place active branch on standby (200 OK)
+    r_standby = client.patch(
+        f"/api/v1/branches/{b_assigned.id}/status",
+        json={"operational_status": "standby"},
+        headers=headers,
+    )
+    assert r_standby.status_code == status.HTTP_200_OK
+    assert r_standby.json()["operational_status"] == "standby"
+
+    # Branch admin CANNOT self-reactivate standby branch to active (403)
+    r_reactivate = client.patch(
+        f"/api/v1/branches/{b_assigned.id}/status",
+        json={"operational_status": "active"},
+        headers=headers,
+    )
+    assert r_reactivate.status_code == status.HTTP_403_FORBIDDEN
 
     # 4. Attempt to read sibling branch -> 403 Forbidden
     r_sibling = client.get(f"/api/v1/branches/{b_sibling.id}", headers=headers)
@@ -700,3 +716,378 @@ def test_validation_errors_return_422(api_db: Session, api_app: FastAPI) -> None
         headers=headers,
     )
     assert r3.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+
+def test_branch_directory_authorization_and_isolation(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Validate branch directory isolation, pagination totals, and multi-branch grant support."""
+    org_alpha = Organization(
+        name="Alpha Relief",
+        slug="alpha-relief",
+        registration_number="ALPHA-REG-101",
+    )
+    org_beta = Organization(
+        name="Beta Medical",
+        slug="beta-medical",
+        registration_number="BETA-REG-202",
+    )
+    api_db.add_all([org_alpha, org_beta])
+    api_db.commit()
+
+    # Org Alpha has HQ, Branch 1, Branch 2
+    b_hq = OrganizationBranch(
+        organization_id=org_alpha.id,
+        name="Alpha HQ Branch",
+        branch_code="ALPHA-HQ",
+        is_headquarters=True,
+    )
+    b_alpha1 = OrganizationBranch(
+        organization_id=org_alpha.id,
+        name="Alpha Branch One",
+        branch_code="ALPHA-BR-1",
+        is_headquarters=False,
+    )
+    b_alpha2 = OrganizationBranch(
+        organization_id=org_alpha.id,
+        name="Alpha Branch Two",
+        branch_code="ALPHA-BR-2",
+        is_headquarters=False,
+    )
+    # Org Beta has one branch
+    b_beta = OrganizationBranch(
+        organization_id=org_beta.id,
+        name="Beta Branch One",
+        branch_code="BETA-BR-1",
+        is_headquarters=False,
+    )
+    api_db.add_all([b_hq, b_alpha1, b_alpha2, b_beta])
+    api_db.commit()
+
+    # 1. Single Branch Admin assigned only to Alpha Branch One
+    c_single, h_single, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b_alpha1.id)],
+    )
+
+    # 1a. Can list assigned branch
+    r_single = c_single.get(
+        f"/api/v1/organizations/{org_alpha.id}/branches", headers=h_single
+    )
+    assert r_single.status_code == status.HTTP_200_OK
+    data_single = r_single.json()
+    assert len(data_single["items"]) == 1
+    assert data_single["items"][0]["id"] == str(b_alpha1.id)
+    assert data_single["items"][0]["branch_code"] == "ALPHA-BR-1"
+
+    # 1b. Total is strictly 1 (cannot infer sibling branch count through total)
+    assert data_single["total"] == 1
+
+    # 1c. Sibling branches (ALPHA-HQ, ALPHA-BR-2) do not appear in list
+    item_codes = [b["branch_code"] for b in data_single["items"]]
+    assert "ALPHA-HQ" not in item_codes
+    assert "ALPHA-BR-2" not in item_codes
+
+    # 1d. Cannot access Org Beta branches (403 Forbidden)
+    r_beta_access = c_single.get(
+        f"/api/v1/organizations/{org_beta.id}/branches", headers=h_single
+    )
+    assert r_beta_access.status_code == status.HTTP_403_FORBIDDEN
+
+    # 1e. Can read sanitized parent organization profile
+    r_org_profile = c_single.get(
+        f"/api/v1/organizations/{org_alpha.id}", headers=h_single
+    )
+    assert r_org_profile.status_code == status.HTTP_200_OK
+    assert r_org_profile.json()["registration_number"] is None
+
+    # 2. Multi-Branch Admin assigned to both Branch One and Branch Two in Org Alpha
+    c_multi, h_multi, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[
+            (RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b_alpha1.id),
+            (RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b_alpha2.id),
+        ],
+    )
+    r_multi = c_multi.get(
+        f"/api/v1/organizations/{org_alpha.id}/branches", headers=h_multi
+    )
+    assert r_multi.status_code == status.HTTP_200_OK
+    data_multi = r_multi.json()
+    assert len(data_multi["items"]) == 2
+    assert data_multi["total"] == 2
+    multi_codes = {b["branch_code"] for b in data_multi["items"]}
+    assert multi_codes == {"ALPHA-BR-1", "ALPHA-BR-2"}
+    assert "ALPHA-HQ" not in multi_codes
+
+    # 3. Volunteer role: No organizational branch directory access
+    c_vol, h_vol, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, org_alpha.id)],
+    )
+    r_vol = c_vol.get(f"/api/v1/organizations/{org_alpha.id}/branches", headers=h_vol)
+    assert r_vol.status_code == status.HTTP_403_FORBIDDEN
+
+    # 4. NGO HQ Admin: Can view all branches and full total
+    c_hq, h_hq, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_alpha.id)],
+    )
+    r_hq = c_hq.get(f"/api/v1/organizations/{org_alpha.id}/branches", headers=h_hq)
+    assert r_hq.status_code == status.HTTP_200_OK
+    data_hq = r_hq.json()
+    assert len(data_hq["items"]) == 3
+    assert data_hq["total"] == 3
+
+
+def test_organization_summary_scope_and_metrics_isolation(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Validate organization summary scope: HQ gets full aggregate, branch admin gets branch-limited metrics."""
+    org = Organization(
+        name="Global Hope NGO",
+        slug="global-hope-ngo",
+        registration_number="REG-HOPE-999",
+        city="Kolkata",
+        address_line1="Park Street",
+    )
+    other_org = Organization(
+        name="Other NGO",
+        slug="other-ngo",
+    )
+    api_db.add_all([org, other_org])
+    api_db.commit()
+
+    # Org has 1 active HQ, 1 active branch, 1 standby branch, 1 temporarily closed branch (total = 4)
+    b_hq = OrganizationBranch(
+        organization_id=org.id,
+        name="Hope HQ",
+        branch_code="HOPE-HQ",
+        is_headquarters=True,
+        operational_status="active",
+        city="Kolkata",
+    )
+    b_active = OrganizationBranch(
+        organization_id=org.id,
+        name="Hope Field Office",
+        branch_code="HOPE-FLD",
+        is_headquarters=False,
+        operational_status="active",
+    )
+    b_standby = OrganizationBranch(
+        organization_id=org.id,
+        name="Hope Standby Depot",
+        branch_code="HOPE-DEP",
+        is_headquarters=False,
+        operational_status="standby",
+    )
+    b_closed = OrganizationBranch(
+        organization_id=org.id,
+        name="Hope Closed Site",
+        branch_code="HOPE-CLS",
+        is_headquarters=False,
+        operational_status="temporarily_closed",
+    )
+    api_db.add_all([b_hq, b_active, b_standby, b_closed])
+    api_db.commit()
+
+    # 1. Platform Admin gets full organizational summary
+    c_plat, h_plat, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)],
+    )
+    r_plat = c_plat.get(f"/api/v1/organizations/{org.id}/summary", headers=h_plat)
+    assert r_plat.status_code == status.HTTP_200_OK
+    d_plat = r_plat.json()
+    assert d_plat["branch_counts"]["total"] == 4
+    assert d_plat["branch_counts"]["active"] == 2
+    assert d_plat["branch_counts"]["standby"] == 1
+    assert d_plat["branch_counts"]["temporarily_closed"] == 1
+    assert d_plat["has_headquarters"] is True
+    assert d_plat["headquarters_city"] == "Kolkata"
+    assert d_plat["organization"]["registration_number"] == "REG-HOPE-999"
+
+    # 2. NGO HQ Admin gets full organizational summary
+    c_hq, h_hq, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org.id)],
+    )
+    r_hq = c_hq.get(f"/api/v1/organizations/{org.id}/summary", headers=h_hq)
+    assert r_hq.status_code == status.HTTP_200_OK
+    d_hq = r_hq.json()
+    assert d_hq["branch_counts"]["total"] == 4
+    assert d_hq["branch_counts"]["active"] == 2
+    assert d_hq["branch_counts"]["standby"] == 1
+    assert d_hq["branch_counts"]["temporarily_closed"] == 1
+    assert d_hq["has_headquarters"] is True
+    assert d_hq["organization"]["registration_number"] == "REG-HOPE-999"
+
+    # 3. Branch Admin assigned ONLY to b_standby
+    c_branch, h_branch, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b_standby.id)],
+    )
+    r_branch = c_branch.get(f"/api/v1/organizations/{org.id}/summary", headers=h_branch)
+    assert r_branch.status_code == status.HTTP_200_OK
+    d_branch = r_branch.json()
+    # Branch counts strictly reflect only the assigned branch
+    assert d_branch["branch_counts"]["total"] == 1
+    assert d_branch["branch_counts"]["active"] == 0
+    assert d_branch["branch_counts"]["standby"] == 1
+    assert d_branch["branch_counts"]["temporarily_closed"] == 0
+    # Headquarters status is scoped: since assigned branch is not HQ, has_headquarters is False
+    assert d_branch["has_headquarters"] is False
+    # Parent organization profile is sanitized
+    assert d_branch["organization"]["registration_number"] is None
+
+    # 4. Cross-organization Admin: Denied
+    c_cross, h_cross, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, other_org.id)],
+    )
+    r_cross = c_cross.get(f"/api/v1/organizations/{org.id}/summary", headers=h_cross)
+    assert r_cross.status_code == status.HTTP_403_FORBIDDEN
+
+    # 5. Volunteer: Denied
+    c_vol, h_vol, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, org.id)],
+    )
+    r_vol = c_vol.get(f"/api/v1/organizations/{org.id}/summary", headers=h_vol)
+    assert r_vol.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_branch_status_transition_matrix_governance(
+    api_db: Session, api_app: FastAPI
+) -> None:
+    """Validate role-based status transition rules, standby action, and WP6-D boundaries."""
+    org = Organization(name="Relief Society", slug="relief-soc")
+    api_db.add(org)
+    api_db.commit()
+
+    b1 = OrganizationBranch(
+        organization_id=org.id,
+        name="Branch Active",
+        branch_code="REL-ACT-1",
+        operational_status="active",
+    )
+    b_sibling = OrganizationBranch(
+        organization_id=org.id,
+        name="Branch Sibling",
+        branch_code="REL-SIB-1",
+        operational_status="active",
+    )
+    api_db.add_all([b1, b_sibling])
+    api_db.commit()
+
+    # 1. Branch Admin for b1
+    c_branch, h_branch, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b1.id)],
+    )
+
+    # Branch admin placing active branch on standby: allowed (200 OK)
+    r_standby = c_branch.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "standby"},
+        headers=h_branch,
+    )
+    assert r_standby.status_code == status.HTTP_200_OK
+    assert r_standby.json()["operational_status"] == "standby"
+
+    # Branch admin reactivating branch: blocked (403 Forbidden)
+    r_reactivate = c_branch.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "active"},
+        headers=h_branch,
+    )
+    assert r_reactivate.status_code == status.HTTP_403_FORBIDDEN
+
+    # Branch admin setting temporarily closed: blocked (403 Forbidden)
+    r_close = c_branch.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "temporarily_closed"},
+        headers=h_branch,
+    )
+    assert r_close.status_code == status.HTTP_403_FORBIDDEN
+
+    # Branch admin deactivating branch (inactive): blocked (403 Forbidden)
+    r_deact = c_branch.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "inactive"},
+        headers=h_branch,
+    )
+    assert r_deact.status_code == status.HTTP_403_FORBIDDEN
+
+    # Branch admin altering status of sibling branch: blocked (403 Forbidden)
+    r_sib = c_branch.patch(
+        f"/api/v1/branches/{b_sibling.id}/status",
+        json={"operational_status": "standby"},
+        headers=h_branch,
+    )
+    assert r_sib.status_code == status.HTTP_403_FORBIDDEN
+
+    # 2. NGO HQ Admin
+    c_hq, h_hq, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org.id)],
+    )
+
+    # HQ reactivates standby branch: allowed (200 OK)
+    r_hq_react = c_hq.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "active"},
+        headers=h_hq,
+    )
+    assert r_hq_react.status_code == status.HTTP_200_OK
+    assert r_hq_react.json()["operational_status"] == "active"
+
+    # HQ transitions to temporarily closed: allowed (200 OK)
+    r_hq_temp = c_hq.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "temporarily_closed"},
+        headers=h_hq,
+    )
+    assert r_hq_temp.status_code == status.HTTP_200_OK
+    assert r_hq_temp.json()["operational_status"] == "temporarily_closed"
+
+    # HQ reactivates from temporarily closed: allowed (200 OK)
+    r_hq_react2 = c_hq.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "active"},
+        headers=h_hq,
+    )
+    assert r_hq_react2.status_code == status.HTTP_200_OK
+
+    # HQ directly deactivating to inactive: blocked (403 Forbidden, reserved for WP6-D)
+    r_hq_inact = c_hq.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "inactive"},
+        headers=h_hq,
+    )
+    assert r_hq_inact.status_code == status.HTTP_403_FORBIDDEN
+
+    # 3. Platform Admin can transition to inactive
+    c_plat, h_plat, _ = _create_authenticated_client(
+        api_db,
+        api_app,
+        role_grants=[(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)],
+    )
+    r_plat_inact = c_plat.patch(
+        f"/api/v1/branches/{b1.id}/status",
+        json={"operational_status": "inactive"},
+        headers=h_plat,
+    )
+    assert r_plat_inact.status_code == status.HTTP_200_OK
+    assert r_plat_inact.json()["operational_status"] == "inactive"

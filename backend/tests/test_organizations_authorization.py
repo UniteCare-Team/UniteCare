@@ -398,3 +398,226 @@ def test_branch_structural_management_policy() -> None:
         )
         is False
     )
+
+
+def test_can_change_branch_status_transition_matrix() -> None:
+    """Validate fine-grained status transition matrix across roles and lifecycle boundaries."""
+    from app.organizations.enums import BranchOperationalStatus
+
+    org_id = uuid4()
+    other_org_id = uuid4()
+    b_assigned_id = uuid4()
+    b_sibling_id = uuid4()
+
+    branch_active = OrganizationBranch(
+        id=b_assigned_id,
+        organization_id=org_id,
+        name="Assigned Active",
+        branch_code="BR-ACT",
+        operational_status=BranchOperationalStatus.ACTIVE.value,
+    )
+    branch_standby = OrganizationBranch(
+        id=b_assigned_id,
+        organization_id=org_id,
+        name="Assigned Standby",
+        branch_code="BR-SBY",
+        operational_status=BranchOperationalStatus.STANDBY.value,
+    )
+    branch_sibling = OrganizationBranch(
+        id=b_sibling_id,
+        organization_id=org_id,
+        name="Sibling Active",
+        branch_code="BR-SIB",
+        operational_status=BranchOperationalStatus.ACTIVE.value,
+    )
+    branch_other_org = OrganizationBranch(
+        id=uuid4(),
+        organization_id=other_org_id,
+        name="Other Org Branch",
+        branch_code="BR-OTH",
+        operational_status=BranchOperationalStatus.ACTIVE.value,
+    )
+
+    platform_admin = _build_principal(
+        [(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)]
+    )
+    ngo_hq_admin = _build_principal(
+        [(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_id)]
+    )
+    branch_admin = _build_principal(
+        [(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b_assigned_id)]
+    )
+    restricted_hq = _build_principal(
+        [(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_id)],
+        status=AccountStatus.RESTRICTED,
+    )
+    volunteer = _build_principal([(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, org_id)])
+
+    # 1. Branch Admin: only active -> standby on assigned branch is permitted
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            branch_admin, branch_active, BranchOperationalStatus.STANDBY
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            branch_admin, branch_standby, BranchOperationalStatus.STANDBY
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            branch_admin, branch_standby, BranchOperationalStatus.ACTIVE
+        )
+        is False
+    )  # Cannot reactivate
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            branch_admin, branch_active, BranchOperationalStatus.TEMPORARILY_CLOSED
+        )
+        is False
+    )  # Cannot close
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            branch_admin, branch_active, BranchOperationalStatus.INACTIVE
+        )
+        is False
+    )  # Cannot deactivate
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            branch_admin, branch_sibling, BranchOperationalStatus.STANDBY
+        )
+        is False
+    )  # Sibling branch blocked
+
+    # 2. NGO HQ Admin: can manage active, standby, temp_closed; inactive reserved for WP6-D
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            ngo_hq_admin, branch_active, BranchOperationalStatus.STANDBY
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            ngo_hq_admin, branch_standby, BranchOperationalStatus.ACTIVE
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            ngo_hq_admin, branch_active, BranchOperationalStatus.TEMPORARILY_CLOSED
+        )
+        is True
+    )
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            ngo_hq_admin, branch_active, BranchOperationalStatus.INACTIVE
+        )
+        is False
+    )  # Inactive requires WP6-D / platform admin
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            ngo_hq_admin, branch_other_org, BranchOperationalStatus.STANDBY
+        )
+        is False
+    )  # Cross-org blocked
+
+    # 3. Platform Admin: full authority
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            platform_admin, branch_active, BranchOperationalStatus.INACTIVE
+        )
+        is True
+    )
+
+    # 4. Restricted & Volunteer: strictly False
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            restricted_hq, branch_active, BranchOperationalStatus.STANDBY
+        )
+        is False
+    )
+    assert (
+        OrganizationAccessPolicy.can_change_branch_status(
+            volunteer, branch_active, BranchOperationalStatus.STANDBY
+        )
+        is False
+    )
+
+
+def test_get_allowed_branch_ids_for_organization() -> None:
+    """Verify branch directory permission resolution and database filtering scope."""
+    org_id = uuid4()
+    other_org_id = uuid4()
+    b1_id = uuid4()
+    b2_id = uuid4()
+    other_b_id = uuid4()
+
+    branch_map = {
+        b1_id: org_id,
+        b2_id: org_id,
+        other_b_id: other_org_id,
+    }
+
+    platform_admin = _build_principal(
+        [(RoleCode.PLATFORM_ADMIN, ScopeType.PLATFORM, None)]
+    )
+    ngo_hq_admin = _build_principal(
+        [(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_id)]
+    )
+    branch_admin_single = _build_principal(
+        [(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b1_id)]
+    )
+    branch_admin_multi = _build_principal(
+        [
+            (RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b1_id),
+            (RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, b2_id),
+        ]
+    )
+    branch_admin_other_org = _build_principal(
+        [(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, other_b_id)]
+    )
+    volunteer = _build_principal([(RoleCode.VOLUNTEER, ScopeType.ORGANIZATION, org_id)])
+
+    # Platform Admin: authorized for all branches
+    auth, allowed = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+        platform_admin, org_id, branch_map
+    )
+    assert auth is True
+    assert allowed is None
+
+    # HQ Admin: authorized for all branches in org
+    auth, allowed = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+        ngo_hq_admin, org_id, branch_map
+    )
+    assert auth is True
+    assert allowed is None
+
+    # Single Branch Admin: authorized with branch filter
+    auth, allowed = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+        branch_admin_single, org_id, branch_map
+    )
+    assert auth is True
+    assert allowed == {b1_id}
+
+    # Multi Branch Admin: authorized with both branches in filter
+    auth, allowed = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+        branch_admin_multi, org_id, branch_map
+    )
+    assert auth is True
+    assert allowed == {b1_id, b2_id}
+
+    # Branch Admin from another org: denied
+    auth, allowed = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+        branch_admin_other_org, org_id, branch_map
+    )
+    assert auth is False
+    assert allowed is None
+
+    # Volunteer: denied
+    auth, allowed = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+        volunteer, org_id, branch_map
+    )
+    assert auth is False
+    assert allowed is None

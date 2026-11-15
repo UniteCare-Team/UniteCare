@@ -5,7 +5,8 @@ Repositories NEVER call session.commit() or session.rollback().
 Application services and API route handlers own transaction boundaries.
 """
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Collection, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
@@ -22,11 +23,12 @@ from app.organizations.enums import (
 )
 from app.organizations.exceptions import (
     DuplicateBranchCodeError,
-    DuplicateOrganizationRegistrationError,
     DuplicateOrganizationSlugError,
     HeadquartersAlreadyExistsError,
 )
 from app.organizations.models import Organization, OrganizationBranch
+
+logger = logging.getLogger(__name__)
 
 
 def _utcnow() -> datetime:
@@ -74,11 +76,15 @@ class OrganizationRepository:
                 f"Organization with slug '{slug}' already exists."
             )
 
+        # Advisory duplicate detection: record audit warning without hard rejection or logging PII
         if registration_number:
             existing_reg = self.get_by_registration_number(registration_number)
             if existing_reg is not None:
-                raise DuplicateOrganizationRegistrationError(
-                    f"Organization with registration number '{registration_number}' already exists."
+                logger.warning(
+                    "Advisory duplicate registration number detected during organization creation; "
+                    "recording notice for compliance review (existing_org_id=%s, new_org_slug=%s)",
+                    existing_reg.id,
+                    slug,
                 )
 
         org = Organization(
@@ -313,11 +319,14 @@ class BranchRepository:
         limit: int = 50,
         operational_status: str | None = None,
         search: str | None = None,
+        branch_ids: Collection[UUID] | None = None,
     ) -> Sequence[OrganizationBranch]:
         """List branches for an organization with optional filtering and pagination."""
         stmt = select(OrganizationBranch).where(
             OrganizationBranch.organization_id == organization_id
         )
+        if branch_ids is not None:
+            stmt = stmt.where(OrganizationBranch.id.in_(branch_ids))
         if operational_status:
             stmt = stmt.where(
                 OrganizationBranch.operational_status == operational_status
@@ -347,11 +356,14 @@ class BranchRepository:
         *,
         operational_status: str | None = None,
         search: str | None = None,
+        branch_ids: Collection[UUID] | None = None,
     ) -> int:
         """Count branches for an organization matching criteria."""
         stmt = select(func.count(OrganizationBranch.id)).where(
             OrganizationBranch.organization_id == organization_id
         )
+        if branch_ids is not None:
+            stmt = stmt.where(OrganizationBranch.id.in_(branch_ids))
         if operational_status:
             stmt = stmt.where(
                 OrganizationBranch.operational_status == operational_status
@@ -367,16 +379,19 @@ class BranchRepository:
             )
         return self._session.scalar(stmt) or 0
 
-    def get_branch_status_summary(self, organization_id: UUID) -> dict[str, int]:
+    def get_branch_status_summary(
+        self,
+        organization_id: UUID,
+        branch_ids: Collection[UUID] | None = None,
+    ) -> dict[str, int]:
         """Get counts of branches grouped by operational status for an organization."""
-        stmt = (
-            select(
-                OrganizationBranch.operational_status,
-                func.count(OrganizationBranch.id),
-            )
-            .where(OrganizationBranch.organization_id == organization_id)
-            .group_by(OrganizationBranch.operational_status)
-        )
+        stmt = select(
+            OrganizationBranch.operational_status,
+            func.count(OrganizationBranch.id),
+        ).where(OrganizationBranch.organization_id == organization_id)
+        if branch_ids is not None:
+            stmt = stmt.where(OrganizationBranch.id.in_(branch_ids))
+        stmt = stmt.group_by(OrganizationBranch.operational_status)
         results = self._session.execute(stmt).all()
         summary = {
             BranchOperationalStatus.ACTIVE.value: 0,
