@@ -1,0 +1,87 @@
+"""Organizations and branches module for UniteCare (WP6-A)."""
+
+from app.organizations.authorization import (
+    OrganizationAccessPolicy,
+    enforce_branch_create,
+    enforce_branch_read,
+    enforce_branch_status_update,
+    enforce_branch_update,
+    enforce_organization_read,
+    enforce_organization_update,
+)
+from app.organizations.enums import (
+    BranchOperationalStatus,
+    OrganizationCategory,
+    OrganizationStatus,
+    VerificationStatus,
+)
+from app.organizations.exceptions import (
+    BranchAccessDeniedError,
+    BranchNotFoundError,
+    DuplicateBranchCodeError,
+    DuplicateOrganizationRegistrationError,
+    DuplicateOrganizationSlugError,
+    HeadquartersAlreadyExistsError,
+    InvalidBranchOperationalStatusError,
+    OrganizationAccessDeniedError,
+    OrganizationError,
+    OrganizationNotFoundError,
+    RestrictedAccountMutationError,
+)
+from app.organizations.models import Organization, OrganizationBranch
+from app.organizations.repository import BranchRepository, OrganizationRepository
+from app.organizations.schemas import (
+    BranchCreate,
+    BranchListResponse,
+    BranchResponse,
+    BranchStatusBreakdown,
+    BranchStatusUpdate,
+    BranchUpdate,
+    OrganizationCreate,
+    OrganizationListResponse,
+    OrganizationResponse,
+    OrganizationSummaryResponse,
+    OrganizationUpdate,
+)
+from app.organizations.service import OrganizationService
+
+__all__ = [
+    "BranchAccessDeniedError",
+    "BranchCreate",
+    "BranchListResponse",
+    "BranchNotFoundError",
+    "BranchOperationalStatus",
+    "BranchRepository",
+    "BranchResponse",
+    "BranchStatusBreakdown",
+    "BranchStatusUpdate",
+    "BranchUpdate",
+    "DuplicateBranchCodeError",
+    "DuplicateOrganizationRegistrationError",
+    "DuplicateOrganizationSlugError",
+    "HeadquartersAlreadyExistsError",
+    "InvalidBranchOperationalStatusError",
+    "Organization",
+    "OrganizationAccessDeniedError",
+    "OrganizationAccessPolicy",
+    "OrganizationBranch",
+    "OrganizationCategory",
+    "OrganizationCreate",
+    "OrganizationError",
+    "OrganizationListResponse",
+    "OrganizationNotFoundError",
+    "OrganizationRepository",
+    "OrganizationResponse",
+    "OrganizationService",
+    "OrganizationStatus",
+    "OrganizationSummaryResponse",
+    "OrganizationUpdate",
+    "RestrictedAccountMutationError",
+    "VerificationStatus",
+    "enforce_branch_create",
+    "enforce_branch_read",
+    "enforce_branch_status_update",
+    "enforce_branch_update",
+    "enforce_organization_read",
+    "enforce_organization_update",
+]

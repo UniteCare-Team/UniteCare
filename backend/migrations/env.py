@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, pool
 import app.auth.models
 import app.auth.otp.models
 import app.identity.models
+import app.organizations.models
 import app.sessions.models  # noqa: F401 - Register session models in Base.metadata
 from app.core.config import get_settings
 from app.database.base import Base
