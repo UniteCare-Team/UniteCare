@@ -138,7 +138,14 @@ class ApplicationReviewService:
 
         # Activate organization in Organization Core if available
         if app.organization_id and self._org_core is not None:
-            self._org_core.activate_organization(app.organization_id)
+            try:
+                self._org_core.activate_organization(
+                    app.organization_id,
+                    reviewer_user_id=reviewer_user_id,
+                    applicant_user_id=app.applicant_user_id,
+                )
+            except TypeError:
+                self._org_core.activate_organization(app.organization_id)
 
         # Dispatch notifications
         if self._notifications is not None:

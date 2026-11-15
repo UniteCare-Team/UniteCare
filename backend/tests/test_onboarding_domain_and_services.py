@@ -131,7 +131,7 @@ class MockOrgCoreAdapter:
         self.draft_orgs[org_id] = kwargs
         return org_id
 
-    def activate_organization(self, organization_id) -> None:
+    def activate_organization(self, organization_id, **kwargs) -> None:
         self.activated_orgs.append(organization_id)
 
     def get_organization(self, organization_id):

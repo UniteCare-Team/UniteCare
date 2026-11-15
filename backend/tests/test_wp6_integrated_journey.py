@@ -1,0 +1,711 @@
+"""Comprehensive Cross-Module E2E Integration Journey for UniteCare Work Package 6.
+
+Validates the full technical lifecycle integrating all four Work Package 6 streams:
+- WP5: IdentityService, UserAccount, Argon2id credentials, session tokens, and invitation validator protocol.
+- WP6-A (Krishnendu): Organization Core, status transitions, headquarters, and branch management.
+- WP6-B (Subhrangsu): Applicant account provisioning, email verification challenges, NGO application lifecycle,
+  immutable revisions, document storage, review decisions (request correction, resubmit, approval).
+- WP6-C (Akash): Organization ownership, multi-owner governance, administrator invitations, token issuance,
+  WP6InvitationValidator redemption, and RBAC authorization scoping.
+"""
+
+import base64
+from collections.abc import Generator
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import status
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.auth.dependencies import get_invitation_validator
+from app.core.config import Settings
+from app.database.base import Base
+from app.database.session import get_db
+from app.governance.dependencies import (
+    get_gov_notification_dispatcher,
+    get_org_validator,
+)
+from app.governance.enums import InvitationStatus, OwnerStatus
+from app.governance.events import ConsoleNotificationDispatcher
+from app.governance.invitation_validator import WP6InvitationValidator
+from app.governance.models import OrganizationOwner
+from app.governance.org_adapter import DefaultOrganizationValidator
+from app.governance.repository import GovernanceRepository
+from app.identity import (
+    AccountStatus,
+    AuthAssuranceLevel,
+    AuthenticatedPrincipal,
+    AuthMethod,
+    IdentifierType,
+    IdentityService,
+    RoleCode,
+    ScopeContext,
+    ScopeType,
+)
+from app.main import create_app
+from app.onboarding.dependencies import get_file_storage
+from app.onboarding.enums import ApplicationStatus, VerificationStatus
+from app.onboarding.models import OrganizationApplication
+from app.onboarding.storage import LocalDiskFileStorage
+from app.organizations.enums import BranchOperationalStatus, OrganizationStatus
+from app.organizations.models import Organization, OrganizationBranch
+from app.sessions.contracts import CurrentSessionContext
+from app.sessions.dependencies import get_current_principal, get_current_session
+from app.sessions.enums import ClientType
+
+
+@pytest.fixture
+def sqlite_engine() -> Generator[Engine]:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_fks(dbapi_connection, connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    Base.metadata.create_all(engine)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
+    factory = sessionmaker(
+        bind=sqlite_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    setup_session = factory()
+
+    settings = Settings(
+        is_development=True,
+        csrf_secret_key="wp6-integrated-e2e-csrf-secret-key-min-32-chars",
+        csrf_trusted_origins=["https://testserver"],
+    )
+    app = create_app(settings)
+
+    # Wire storage and notification mocks
+    storage = LocalDiskFileStorage(base_directory=tmp_path / "documents", settings=settings)
+    app.dependency_overrides[get_file_storage] = lambda: storage
+
+    org_validator = DefaultOrganizationValidator(allow_all_in_dev=True)
+    notification_dispatcher = ConsoleNotificationDispatcher()
+
+    app.dependency_overrides[get_org_validator] = lambda: org_validator
+    app.dependency_overrides[get_gov_notification_dispatcher] = lambda: notification_dispatcher
+
+    def _get_test_db():
+        session = factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = _get_test_db
+
+    # Wire WP6 invitation validator to WP5-B dependency
+    def _get_test_invitation_validator():
+        session = factory()
+        id_svc = IdentityService(session)
+        return WP6InvitationValidator(session=session, identity_service=id_svc)
+
+    app.dependency_overrides[get_invitation_validator] = _get_test_invitation_validator
+
+    # Dynamic principal for session dependency
+    current_principal_holder: dict[str, AuthenticatedPrincipal | None] = {"principal": None}
+
+    def _mock_get_current_session():
+        p = current_principal_holder["principal"]
+        if p is None:
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required.",
+            )
+        return CurrentSessionContext(
+            principal=p,
+            session_id=uuid4(),
+            client_type=ClientType.WEB,
+        )
+
+    def _mock_get_current_principal():
+        p = current_principal_holder["principal"]
+        if p is None:
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required.",
+            )
+        return p
+
+    app.dependency_overrides[get_current_session] = _mock_get_current_session
+    app.dependency_overrides[get_current_principal] = _mock_get_current_principal
+
+    # Create Platform Admin user account
+    id_svc = IdentityService(setup_session)
+    admin_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier="platform.admin@unitecare.gov.in",
+        is_verified=True,
+    )
+    id_svc.grant_role(
+        user_id=admin_user.id,
+        role_code=RoleCode.PLATFORM_ADMIN,
+        scope_type=ScopeType.PLATFORM,
+    )
+    setup_session.commit()
+
+    admin_principal = AuthenticatedPrincipal(
+        user_id=admin_user.id,
+        status=AccountStatus.ACTIVE,
+        auth_method=AuthMethod.PASSWORD,
+        assurance_level=AuthAssuranceLevel.AAL2,
+        mfa_verified=True,
+        verified_identifier_id=admin_user.identifiers[0].id,
+        verified_identifier_type=IdentifierType.EMAIL,
+        grants=id_svc.list_role_grants(admin_user.id),
+        active_scope=ScopeContext(scope_type=ScopeType.PLATFORM),
+        authenticated_at=datetime.now(UTC),
+    )
+
+    client = TestClient(
+        app,
+        base_url="https://testserver",
+        headers={"Authorization": "Bearer test-integrated-e2e-token"},
+    )
+
+    yield {
+        "client": client,
+        "session": setup_session,
+        "principal_holder": current_principal_holder,
+        "admin_principal": admin_principal,
+        "admin_user_id": admin_user.id,
+        "notifications": notification_dispatcher,
+        "db_factory": factory,
+    }
+    setup_session.close()
+
+
+def _build_principal_from_user(
+    db: Session, user_id: UUID, active_org_id: UUID | None = None
+) -> AuthenticatedPrincipal:
+    id_svc = IdentityService(db)
+    user = id_svc.get_user(user_id)
+    assert user is not None
+    grants = id_svc.list_role_grants(user_id)
+
+    active_scope = None
+    if active_org_id:
+        active_scope = ScopeContext(
+            scope_type=ScopeType.ORGANIZATION, scope_id=active_org_id
+        )
+
+    return AuthenticatedPrincipal(
+        user_id=user.id,
+        status=AccountStatus.ACTIVE,
+        auth_method=AuthMethod.PASSWORD,
+        assurance_level=AuthAssuranceLevel.AAL1,
+        mfa_verified=False,
+        verified_identifier_id=user.identifiers[0].id if user.identifiers else uuid4(),
+        verified_identifier_type=IdentifierType.EMAIL,
+        grants=grants,
+        active_scope=active_scope,
+        authenticated_at=datetime.now(UTC),
+    )
+
+
+def test_wp6_full_cross_module_e2e_journey(integrated_setup):
+    """Executes the master cross-package E2E lifecycle journey from self-registration to branch administration.
+
+    Lifecycle Steps:
+    1. Applicant self-registers via WP6-B & WP5.
+    2. Applicant completes email verification challenge.
+    3. Applicant creates draft NGO application, triggering WP6-A Organization draft creation.
+    4. Applicant uploads compliance document (PDF byte validation).
+    5. Applicant submits application.
+    6. Platform Admin reviews queue and requests corrections.
+    7. Applicant resubmits with addressed corrections.
+    8. Platform Admin approves application.
+    9. System activates Organization Core, grants NGO_OWNER role, and records OrganizationOwner.
+    10. NGO Owner retrieves active organization profile.
+    11. NGO Owner creates an operational branch via WP6-A.
+    12. NGO Owner issues an administrator invitation for the new branch via WP6-C.
+    13. Invitee inspects invitation details publicly via POST /invitations/details.
+    14. Invitee redeems invitation and establishes password via WP5-B /auth/invitation/setup-password.
+    15. Replay attempt on redeemed invitation is rejected.
+    16. Invitee assumes BRANCH_ADMIN role and RBAC limits cross-organization access.
+    """
+    client: TestClient = integrated_setup["client"]
+    principal_holder = integrated_setup["principal_holder"]
+    admin_principal: AuthenticatedPrincipal = integrated_setup["admin_principal"]
+    notifications: ConsoleNotificationDispatcher = integrated_setup["notifications"]
+    factory = integrated_setup["db_factory"]
+    db: Session = integrated_setup["session"]
+
+    applicant_email = "ananya.roy@carebengal.org"
+    applicant_password = "ApplicantSecurePass2026!"
+
+    # =========================================================================
+    # PHASE A: Self-Service Applicant Registration & Email Verification (WP6-B + WP5)
+    # =========================================================================
+    principal_holder["principal"] = None
+
+    # Step 1: Initiate applicant registration
+    reg_payload = {
+        "email": applicant_email,
+        "password": applicant_password,
+        "full_name": "Dr. Ananya Roy",
+        "phone": "+919830012345",
+    }
+    reg_resp = client.post("/api/v1/onboarding/register", json=reg_payload)
+    assert reg_resp.status_code == status.HTTP_201_CREATED
+    reg_data = reg_resp.json()
+    assert reg_data["success"] is True
+    raw_verification_token = reg_data.get("debug_raw_token")
+    assert raw_verification_token is not None, "Debug raw token must be returned in dev/test mode"
+
+    # Step 2: Verify email and provision canonical WP5 UserAccount
+    verify_resp = client.post(
+        "/api/v1/onboarding/verify-email",
+        json={"token": raw_verification_token},
+    )
+    assert verify_resp.status_code == status.HTTP_200_OK
+    verify_data = verify_resp.json()
+    assert verify_data["success"] is True
+    applicant_user_id = UUID(verify_data["user_id"])
+
+    # Confirm canonical WP5 identity state
+    id_svc = IdentityService(db)
+    applicant_user = id_svc.get_user(applicant_user_id)
+    assert applicant_user is not None
+    assert applicant_user.status == AccountStatus.ACTIVE
+    assert any(
+        ident.normalized_value == applicant_email and ident.is_verified
+        for ident in applicant_user.identifiers
+    )
+
+    # =========================================================================
+    # PHASE B: Draft Application Creation, Document Upload & Submission (WP6-B)
+    # =========================================================================
+    applicant_principal = _build_principal_from_user(db, applicant_user_id)
+    principal_holder["principal"] = applicant_principal
+
+    # Step 3: Create draft NGO application
+    app_payload = {
+        "legal_name": "Bengal Healthcare & Relief Mission",
+        "display_name": "Care Bengal",
+        "ngo_category": "society",
+        "registration_number": "WB/ACT/2026/00142",
+        "official_email": "contact@carebengal.org",
+        "official_phone": "+913322119900",
+        "address_line1": "100 Park Circus Road",
+        "city": "Kolkata",
+        "district": "Kolkata",
+        "state": "West Bengal",
+        "postal_code": "700017",
+        "country": "India",
+        "mission_statement": "Providing emergency healthcare and disaster relief.",
+        "assistance_categories": ["health", "disaster_relief"],
+        "areas_of_operation": ["Kolkata", "South 24 Parganas"],
+        "primary_representative_name": "Dr. Ananya Roy",
+        "primary_representative_designation": "Executive Director",
+        "primary_representative_email": applicant_email,
+        "primary_representative_phone": "+919830012345",
+    }
+    create_resp = client.post("/api/v1/onboarding/applications", json=app_payload)
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    create_data = create_resp.json()
+    application_id = UUID(create_data["id"])
+    organization_id = UUID(create_data["organization_id"])
+    assert create_data["status"] == "draft"
+
+    # Confirm draft organization created in WP6-A core table
+    org_record = db.query(Organization).filter(Organization.id == organization_id).first()
+    assert org_record is not None
+    assert org_record.status == OrganizationStatus.PENDING.value
+
+    # Step 4: Upload valid PDF compliance document
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 0>>endobj\nxref\n0 3\ntrailer<</Size 3/Root 1 0 R>>\nstartxref\n99\n%%EOF"
+    doc_payload = {
+        "document_type": "registration_certificate",
+        "file_name": "WB_Registration_Certificate_2026.pdf",
+        "file_content_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+        "mime_type": "application/pdf",
+    }
+    doc_resp = client.post(
+        f"/api/v1/onboarding/applications/{application_id}/documents",
+        json=doc_payload,
+    )
+    assert doc_resp.status_code == status.HTTP_201_CREATED
+    doc_data = doc_resp.json()
+    assert doc_data["document_type"] == "registration_certificate"
+    assert doc_data["file_size_bytes"] > 0
+
+    # Step 5: Submit application for Platform Admin verification
+    submit_resp = client.post(
+        f"/api/v1/onboarding/applications/{application_id}/submit",
+        json={"submission_notes": "Submitted with statutory registration certificate."},
+    )
+    assert submit_resp.status_code == status.HTTP_200_OK
+    submit_data = submit_resp.json()
+    assert submit_data["revision_number"] == 1
+    assert submit_data["submitted_by_user_id"] == str(applicant_user_id)
+
+    # =========================================================================
+    # PHASE C: Platform Admin Review, Correction Request & Approval (WP6-B)
+    # =========================================================================
+    # Step 6: Platform Admin accesses queue and inspects application bundle
+    principal_holder["principal"] = admin_principal
+
+    queue_resp = client.get("/api/v1/onboarding/admin/applications?status=submitted")
+    assert queue_resp.status_code == status.HTTP_200_OK
+    queue_data = queue_resp.json()
+    assert any(item["id"] == str(application_id) for item in queue_data["items"])
+
+    detail_resp = client.get(f"/api/v1/onboarding/admin/applications/{application_id}")
+    assert detail_resp.status_code == status.HTTP_200_OK
+    detail_data = detail_resp.json()
+    assert len(detail_data["documents"]) >= 1
+
+    # Step 7: Platform Admin requests correction
+    corr_payload = {
+        "general_comments": "Please provide an updated bylaws document and contact phone clarification.",
+        "requested_changes": [
+            {
+                "field_or_doc": "bylaws",
+                "instructions": "Upload signed copy of approved bylaws.",
+            }
+        ],
+    }
+    corr_resp = client.post(
+        f"/api/v1/onboarding/admin/applications/{application_id}/request-correction",
+        json=corr_payload,
+    )
+    assert corr_resp.status_code == status.HTTP_200_OK
+    corr_data = corr_resp.json()
+    assert corr_data["status"] == "correction_requested"
+
+    # Step 8: Applicant resubmits with addressed response
+    principal_holder["principal"] = applicant_principal
+    resubmit_resp = client.post(
+        f"/api/v1/onboarding/applications/{application_id}/resubmit",
+        json={"submission_notes": "Bylaws uploaded and verified by executive council."},
+    )
+    assert resubmit_resp.status_code == status.HTTP_200_OK
+    resubmit_data = resubmit_resp.json()
+    assert resubmit_data["revision_number"] == 2
+
+    # Step 9: Platform Admin approves the application
+    principal_holder["principal"] = admin_principal
+    approve_payload = {
+        "decision_reason": "Statutory certificates and bylaws verified against West Bengal societies registry.",
+        "review_checklist": {"registration_valid": True, "bylaws_valid": True},
+    }
+    approve_resp = client.post(
+        f"/api/v1/onboarding/admin/applications/{application_id}/approve",
+        json=approve_payload,
+    )
+    assert approve_resp.status_code == status.HTTP_200_OK
+    approve_data = approve_resp.json()
+    assert approve_data["status"] == "approved"
+    assert approve_data["verification_status"] == "verified"
+
+    # Verify database state after approval:
+    # 1. Organization Core is active and verified
+    db.expire_all()
+    org_record = db.query(Organization).filter(Organization.id == organization_id).first()
+    assert org_record.status == OrganizationStatus.ACTIVE.value
+    assert org_record.verification_status == VerificationStatus.VERIFIED.value
+
+    # 2. Applicant was granted technical role grant NGO_OWNER
+    applicant_grants = id_svc.list_role_grants(applicant_user_id)
+    assert any(
+        g.role_code == RoleCode.NGO_OWNER
+        and g.scope.scope_type == ScopeType.ORGANIZATION
+        and g.scope.scope_id == organization_id
+        for g in applicant_grants
+    )
+
+    # 3. OrganizationOwner record was created in governance
+    owner_record = (
+        db.query(OrganizationOwner)
+        .filter(
+            OrganizationOwner.organization_id == organization_id,
+            OrganizationOwner.user_id == applicant_user_id,
+        )
+        .first()
+    )
+    assert owner_record is not None
+    assert owner_record.status == OwnerStatus.ACTIVE.value
+    assert owner_record.is_primary_representative is True
+
+    # =========================================================================
+    # PHASE D: Organization Management & Operational Branch Creation (WP6-A)
+    # =========================================================================
+    # Step 10: Switch to newly authorized NGO Owner
+    owner_principal = _build_principal_from_user(db, applicant_user_id, active_org_id=organization_id)
+    principal_holder["principal"] = owner_principal
+
+    org_get_resp = client.get(f"/api/v1/organizations/{organization_id}")
+    assert org_get_resp.status_code == status.HTTP_200_OK
+    org_get_data = org_get_resp.json()
+    assert org_get_data["name"] == "Bengal Healthcare & Relief Mission"
+    assert org_get_data["status"] == "active"
+
+    # Step 11: Create an operational branch
+    branch_payload = {
+        "name": "North Kolkata Health Clinic",
+        "branch_code": "BR-NK-01",
+        "is_headquarters": False,
+        "contact_email": "northkolkata@carebengal.org",
+        "contact_phone": "+913325550101",
+        "address_line1": "45 Shyambazar Street",
+        "city": "Kolkata",
+        "state_province": "West Bengal",
+        "postal_code": "700004",
+        "country_code": "IN",
+        "operational_status": "active",
+    }
+    branch_create_resp = client.post(
+        f"/api/v1/organizations/{organization_id}/branches",
+        json=branch_payload,
+    )
+    assert branch_create_resp.status_code == status.HTTP_201_CREATED
+    branch_data = branch_create_resp.json()
+    branch_id = UUID(branch_data["id"])
+    assert branch_data["name"] == "North Kolkata Health Clinic"
+    assert branch_data["branch_code"] == "BR-NK-01"
+
+    # =========================================================================
+    # PHASE E: Governance Policy & Administrator Invitation (WP6-C)
+    # =========================================================================
+    # Step 12: List administrators (owner is present)
+    admin_list_resp = client.get(f"/api/v1/organizations/{organization_id}/administrators")
+    assert admin_list_resp.status_code == status.HTTP_200_OK
+    assert admin_list_resp.json()["total"] >= 1
+
+    # Step 13: Issue an administrator invitation for branch_admin role
+    invitee_email = "clinic.manager@carebengal.org"
+    invite_payload = {
+        "email": invitee_email,
+        "role_code": "branch_admin",
+        "scope_type": "branch",
+        "branch_id": str(branch_id),
+        "personal_message": "Welcome to Care Bengal. Please manage our North Kolkata clinic.",
+        "expiration_hours": 48,
+    }
+    invite_resp = client.post(
+        f"/api/v1/organizations/{organization_id}/invitations",
+        json=invite_payload,
+    )
+    assert invite_resp.status_code == status.HTTP_201_CREATED
+    invite_data = invite_resp.json()
+    assert invite_data["delivery_success"] is True
+    invitation_id = UUID(invite_data["invitation"]["id"])
+
+    # Retrieve raw token from test notification dispatcher
+    raw_invite_token = notifications.get_latest_token_for(invitee_email)
+    assert raw_invite_token is not None, "Raw invitation token must be captured by dispatcher"
+
+    # Step 14: Inspect invitation details publicly (POST body token transport)
+    principal_holder["principal"] = None  # Public unauthenticated caller
+
+    details_resp = client.post("/api/v1/invitations/details", json={"token": raw_invite_token})
+    assert details_resp.status_code == status.HTTP_200_OK
+    details = details_resp.json()
+    assert details["is_valid"] is True
+    assert details["recipient_email"] == invitee_email
+    assert details["intended_role"] == "branch_admin"
+    assert details["has_existing_account"] is False
+
+    # =========================================================================
+    # PHASE F: WP5-B Credential Setup & Invitation Redemption (WP5 + WP6-C)
+    # =========================================================================
+    # Step 15: Establish credentials using WP5 /api/v1/auth/invitation/setup-password
+    setup_payload = {
+        "token": raw_invite_token,
+        "password": "ClinicManagerSecurePass2026!",
+    }
+    setup_resp = client.post("/api/v1/auth/invitation/setup-password", json=setup_payload)
+    assert setup_resp.status_code == status.HTTP_200_OK
+    setup_data = setup_resp.json()
+    assert setup_data["success"] is True
+    new_admin_user_id = UUID(setup_data["user_id"])
+
+    # Confirm user provisioned and role granted scoped to branch
+    db.expire_all()
+    new_admin_user = id_svc.get_user(new_admin_user_id)
+    assert new_admin_user is not None
+    assert new_admin_user.status == AccountStatus.ACTIVE
+    new_admin_grants = id_svc.list_role_grants(new_admin_user_id)
+    assert any(
+        g.role_code == RoleCode.BRANCH_ADMIN
+        and g.scope.scope_type == ScopeType.BRANCH
+        and g.scope.scope_id == branch_id
+        for g in new_admin_grants
+    )
+
+    # Confirm invitation status is marked ACCEPTED
+    gov_repo = GovernanceRepository(db)
+    persisted_inv = gov_repo.get_invitation_by_id(invitation_id)
+    assert persisted_inv.status == InvitationStatus.ACCEPTED.value
+
+    # Step 16: Replay attack prevention: Attempting to redeem already used token
+    replay_resp = client.post("/api/v1/auth/invitation/setup-password", json=setup_payload)
+    assert replay_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    # =========================================================================
+    # PHASE G: Cross-Organization Isolation & RBAC Verification
+    # =========================================================================
+    # Step 17: Authenticate as the new Branch Admin
+    branch_admin_principal = _build_principal_from_user(db, new_admin_user_id)
+    principal_holder["principal"] = branch_admin_principal
+
+    # Branch admin can read branches
+    branches_resp = client.get("/api/v1/branches")
+    assert branches_resp.status_code == status.HTTP_200_OK
+
+    # Branch admin cannot create a branch (requires NGO_OWNER or NGO_HQ_ADMIN)
+    unauth_branch_resp = client.post(
+        f"/api/v1/organizations/{organization_id}/branches",
+        json={
+            "name": "Unauthorized Second Branch",
+            "branch_code": "BR-UNAUTH",
+            "is_headquarters": False,
+            "operational_status": "active",
+        },
+    )
+    assert unauth_branch_resp.status_code == status.HTTP_403_FORBIDDEN
+
+    # Branch admin cannot issue invitations
+    unauth_invite_resp = client.post(
+        f"/api/v1/organizations/{organization_id}/invitations",
+        json={
+            "email": "intruder@carebengal.org",
+            "role_code": "ngo_owner",
+            "scope_type": "organization",
+        },
+    )
+    assert unauth_invite_resp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_self_verification_prevention(integrated_setup):
+    """Enforce strict conflict of interest prevention: applicant cannot approve their own application."""
+    client: TestClient = integrated_setup["client"]
+    principal_holder = integrated_setup["principal_holder"]
+    db: Session = integrated_setup["session"]
+
+    id_svc = IdentityService(db)
+    # Create user who holds BOTH applicant identity and Platform Admin grant (rogue admin)
+    rogue_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier="rogue.admin@unitecare.gov.in",
+        is_verified=True,
+    )
+    id_svc.grant_role(
+        user_id=rogue_user.id,
+        role_code=RoleCode.PLATFORM_ADMIN,
+        scope_type=ScopeType.PLATFORM,
+    )
+    db.commit()
+
+    rogue_principal = AuthenticatedPrincipal(
+        user_id=rogue_user.id,
+        status=AccountStatus.ACTIVE,
+        auth_method=AuthMethod.PASSWORD,
+        assurance_level=AuthAssuranceLevel.AAL2,
+        mfa_verified=True,
+        verified_identifier_id=rogue_user.identifiers[0].id,
+        verified_identifier_type=IdentifierType.EMAIL,
+        grants=id_svc.list_role_grants(rogue_user.id),
+        active_scope=ScopeContext(scope_type=ScopeType.PLATFORM),
+        authenticated_at=datetime.now(UTC),
+    )
+    principal_holder["principal"] = rogue_principal
+
+    # Create application as rogue user
+    app_payload = {
+        "legal_name": "Conflict NGO Foundation",
+        "display_name": "Conflict NGO",
+        "ngo_category": "society",
+        "registration_number": "WB/ACT/2026/ROGUE01",
+        "official_email": "rogue@care.org",
+        "official_phone": "+913322118899",
+        "address_line1": "99 Conflict Way",
+        "city": "Kolkata",
+        "district": "Kolkata",
+        "state": "West Bengal",
+        "postal_code": "700001",
+        "country": "India",
+        "primary_representative_name": "Rogue Admin",
+        "primary_representative_designation": "Director",
+        "primary_representative_email": "rogue.admin@unitecare.gov.in",
+        "primary_representative_phone": "+913322118899",
+    }
+    create_resp = client.post("/api/v1/onboarding/applications", json=app_payload)
+    assert create_resp.status_code == status.HTTP_201_CREATED
+    app_id = create_resp.json()["id"]
+
+    # Upload document
+    pdf_bytes = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\nxref\n0 2\ntrailer<</Size 2/Root 1 0 R>>\nstartxref\n50\n%%EOF"
+    client.post(
+        f"/api/v1/onboarding/applications/{app_id}/documents",
+        json={
+            "document_type": "registration_certificate",
+            "file_name": "cert.pdf",
+            "file_content_base64": base64.b64encode(pdf_bytes).decode("ascii"),
+            "mime_type": "application/pdf",
+        },
+    )
+
+    # Submit application
+    submit_resp = client.post(
+        f"/api/v1/onboarding/applications/{app_id}/submit",
+        json={"submission_notes": "Attempting self verification."},
+    )
+    assert submit_resp.status_code == status.HTTP_200_OK
+
+    # Attempt self-approval as the reviewer
+    approve_resp = client.post(
+        f"/api/v1/onboarding/admin/applications/{app_id}/approve",
+        json={"decision_reason": "Self-approving my own organization."},
+    )
+    assert approve_resp.status_code == status.HTTP_403_FORBIDDEN
+    assert "Conflict of interest" in approve_resp.json()["detail"]
+
+
+def test_non_admin_cannot_access_verification_workspace(integrated_setup):
+    """Verify that ordinary applicants cannot access the Platform Admin verification endpoints."""
+    client: TestClient = integrated_setup["client"]
+    principal_holder = integrated_setup["principal_holder"]
+    db: Session = integrated_setup["session"]
+
+    id_svc = IdentityService(db)
+    user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier="standard.user@care.org",
+        is_verified=True,
+    )
+    db.commit()
+
+    standard_principal = _build_principal_from_user(db, user.id)
+    principal_holder["principal"] = standard_principal
+
+    # Attempt to list verification queue
+    queue_resp = client.get("/api/v1/onboarding/admin/applications")
+    assert queue_resp.status_code == status.HTTP_403_FORBIDDEN
+

@@ -81,6 +81,9 @@ class OrganizationCoreAdapter(Protocol):
     def activate_organization(
         self,
         organization_id: UUID,
+        *,
+        reviewer_user_id: UUID | None = None,
+        applicant_user_id: UUID | None = None,
     ) -> None:
         """Transition organization from draft/pending to verified and active."""
         ...

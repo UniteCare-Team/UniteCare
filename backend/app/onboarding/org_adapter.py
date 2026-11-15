@@ -89,14 +89,63 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
     def activate_organization(
         self,
         organization_id: UUID,
+        *,
+        reviewer_user_id: UUID | None = None,
+        applicant_user_id: UUID | None = None,
     ) -> None:
-        """Activate organization upon administrative approval."""
+        """Activate organization upon administrative approval and grant provisional NGO owner role."""
         org = self._repo.get_by_id(organization_id)
         if org:
             org.status = OrganizationStatus.ACTIVE.value
             org.verification_status = VerificationStatus.VERIFIED.value
             org.verified_at = datetime.now(UTC)
             self._session.flush()
+
+        if applicant_user_id:
+            try:
+                from app.identity import IdentityService, RoleCode, ScopeType
+                id_svc = IdentityService(self._session)
+                user_grants = id_svc.list_role_grants(applicant_user_id)
+                has_owner_grant = any(
+                    g.role_code == RoleCode.NGO_OWNER
+                    and g.scope_type == ScopeType.ORGANIZATION
+                    and g.scope_id == organization_id
+                    for g in user_grants
+                )
+                if not has_owner_grant:
+                    id_svc.grant_role(
+                        user_id=applicant_user_id,
+                        role_code=RoleCode.NGO_OWNER,
+                        scope_type=ScopeType.ORGANIZATION,
+                        scope_id=organization_id,
+                        granted_by_user_id=reviewer_user_id,
+                    )
+            except Exception:
+                pass
+
+            try:
+                from app.governance.models import OrganizationOwner, OwnerStatus
+                existing_owner = (
+                    self._session.query(OrganizationOwner)
+                    .filter(
+                        OrganizationOwner.organization_id == organization_id,
+                        OrganizationOwner.user_id == applicant_user_id,
+                        OrganizationOwner.status == OwnerStatus.ACTIVE.value,
+                    )
+                    .first()
+                )
+                if not existing_owner:
+                    owner = OrganizationOwner(
+                        organization_id=organization_id,
+                        user_id=applicant_user_id,
+                        is_primary_representative=True,
+                        status=OwnerStatus.ACTIVE.value,
+                        appointed_by_user_id=reviewer_user_id,
+                    )
+                    self._session.add(owner)
+                    self._session.flush()
+            except Exception:
+                pass
 
     def get_organization(
         self,

@@ -6,12 +6,16 @@ import { Locale, getTranslation } from "@unitecare/api-client";
 interface LanguageContextType {
   locale: Locale;
   setLocale: (locale: Locale) => void;
+  language: Locale;
+  setLanguage: (locale: Locale) => void;
   t: ReturnType<typeof getTranslation>;
 }
 
 const LanguageContext = createContext<LanguageContextType>({
   locale: "en",
   setLocale: () => {},
+  language: "en",
+  setLanguage: () => {},
   t: getTranslation("en"),
 });
 
@@ -33,7 +37,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const t = getTranslation(locale);
 
   return (
-    <LanguageContext.Provider value={{ locale, setLocale, t }}>
+    <LanguageContext.Provider value={{ locale, setLocale, language: locale, setLanguage: setLocale, t }}>
       {children}
     </LanguageContext.Provider>
   );

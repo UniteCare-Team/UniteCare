@@ -41,6 +41,7 @@ import type {
   OrganizationUpdateInput,
   OwnershipTransferDTO,
   PaginatedApplications,
+  PasswordLoginResponse,
   RemoveOwnerRequest,
   ResendInvitationRequest,
   ResendInvitationResponse,
@@ -205,11 +206,13 @@ export class UniteCareApiClient {
 
   async listBranches(organizationId: string, params: {
     operational_status?: string;
+    search?: string;
     skip?: number;
     limit?: number;
   } = {}): Promise<BranchListResponse> {
     const qs = new URLSearchParams();
     if (params.operational_status) qs.set('operational_status', params.operational_status);
+    if (params.search) qs.set('search', params.search);
     if (params.skip !== undefined) qs.set('skip', String(params.skip));
     if (params.limit !== undefined) qs.set('limit', String(params.limit));
     const query = qs.toString();
@@ -537,8 +540,85 @@ export class UniteCareApiClient {
   }
 
   // ============================================================================
+  // WP5 Authentication & Session Methods
+  // ============================================================================
+
+  async login(payload: { email: string; password: string; client_type?: string; scope?: any }): Promise<PasswordLoginResponse> {
+    return this.request<PasswordLoginResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async verifyMfa(payload: { challenge_token: string; code?: string; totp_code?: string }): Promise<any> {
+    const body = {
+      challenge_token: payload.challenge_token,
+      totp_code: payload.code || payload.totp_code,
+    };
+    return this.request<any>('/auth/mfa/login/verify', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async verifyMfaRecovery(payload: { challenge_token: string; recovery_code?: string; code?: string }): Promise<any> {
+    const body = {
+      challenge_token: payload.challenge_token,
+      recovery_code: payload.recovery_code || payload.code,
+    };
+    return this.request<any>('/auth/mfa/recovery/verify', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async logout(): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>('/auth/logout', {
+      method: 'POST',
+    });
+  }
+
+  async getSession(): Promise<SessionMetadata> {
+    return this.request<SessionMetadata>('/auth/session', {
+      method: 'GET',
+    });
+  }
+
+  async requestPasswordReset(payload: { email: string }): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>('/auth/password-reset/request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async confirmPasswordReset(payload: { token: string; new_password: string }): Promise<{ success: boolean; message: string }> {
+    return this.request<{ success: boolean; message: string }>('/auth/password-reset/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // ============================================================================
   // Sub-namespace accessors for backwards compatibility with WP6-A and WP6-C
   // ============================================================================
+
+  public get auth() {
+    return {
+      login: (payload: { email: string; password: string; client_type?: string }) => this.login(payload),
+      logout: () => this.logout(),
+      getSession: () => this.getSession(),
+      requestPasswordReset: (payload: { email: string }) => this.requestPasswordReset(payload),
+      confirmPasswordReset: (payload: { token: string; new_password: string }) => this.confirmPasswordReset(payload),
+    };
+  }
+
+  public get invitations() {
+    return {
+      getDetails: (token: string) => this.getInvitationDetails(token),
+      setupPassword: (payload: { token: string; password: string }) => this.setupInvitedPassword(payload),
+      accept: (token: string) => this.acceptInvitation({ token }),
+    };
+  }
 
   public get organizations() {
     return {
@@ -547,6 +627,8 @@ export class UniteCareApiClient {
       getMe: () => this.request<Organization>('/organizations/me', { method: 'GET' }),
       getSummary: (id: string) => this.getOrganizationSummary(id),
       update: (id: string, input: OrganizationUpdateInput) => this.updateOrganization(id, input),
+      getBranches: (orgId: string, params?: Parameters<typeof this.listBranches>[1]) => this.listBranches(orgId, params),
+      createBranch: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),
     };
   }
 
@@ -558,15 +640,35 @@ export class UniteCareApiClient {
         return this.request<Branch>(`/branches/${branchId}`, { method: 'GET' });
       },
       create: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),
-      update: (orgId: string, branchId: string, input: BranchUpdateInput) => this.updateBranch(orgId, branchId, input),
-      updateStatus: (orgId: string, branchId: string, input: BranchStatusUpdateInput) => this.updateBranchStatus(orgId, branchId, input),
+      update: (arg1: string, arg2: any, arg3?: any): Promise<Branch> => {
+        if (arg3 !== undefined) {
+          return this.updateBranch(arg1, arg2, arg3);
+        }
+        return this.request<Branch>(`/branches/${arg1}`, {
+          method: 'PATCH',
+          body: JSON.stringify(arg2),
+        });
+      },
+      updateStatus: (arg1: string, arg2: any, arg3?: any): Promise<Branch> => {
+        if (arg3 !== undefined) {
+          return this.updateBranchStatus(arg1, arg2, arg3);
+        }
+        const body = typeof arg2 === 'string' ? { operational_status: arg2 } : arg2;
+        return this.request<Branch>(`/branches/${arg1}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+      },
     };
   }
 
   public get governance() {
     return {
       listAdministrators: (orgId: string, status?: string, scopeType?: string) => this.listAdministrators(orgId, status, scopeType),
-      revokeAdministrator: (orgId: string, userId: string, reason?: string) => this.revokeAdministrator(orgId, userId, reason),
+      revokeAdministrator: (orgId: string, userId: string, ...rest: any[]) => {
+        const reason = typeof rest[0] === 'string' && rest.length === 1 ? rest[0] : undefined;
+        return this.revokeAdministrator(orgId, userId, reason);
+      },
       listInvitations: (orgId: string, status?: string) => this.listInvitations(orgId, status),
       getInvitation: (orgId: string, id: string) => this.getInvitation(orgId, id),
       issueInvitation: (orgId: string, payload: InviteAdministratorRequest) => this.issueInvitation(orgId, payload),

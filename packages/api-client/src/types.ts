@@ -187,7 +187,7 @@ export interface BranchListResponse {
 export interface OrganizationUpdateInput {
   name?: string;
   display_name?: string | null;
-  category?: OrganizationCategory;
+  category?: OrganizationCategory | string;
   description?: string | null;
   mission_statement?: string | null;
   contact_email?: string | null;
@@ -682,4 +682,12 @@ export interface SetupInvitedPasswordResponse {
   success: boolean;
   message: string;
   user_id: string;
+}
+
+export interface PasswordLoginResponse {
+  mfa_required?: boolean;
+  status?: string;
+  session?: any;
+  challenge_token?: string | null;
+  message?: string;
 }
