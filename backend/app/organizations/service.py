@@ -1,0 +1,290 @@
+"""Domain service orchestrating organization and branch lifecycle (WP6-A).
+
+Coordinates repository persistence, slug generation, uniqueness checks,
+operational summaries, and caller-owned transactions.
+"""
+
+import re
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from app.identity.contracts import AuthenticatedPrincipal
+from app.organizations.authorization import OrganizationAccessPolicy
+from app.organizations.enums import (
+    BranchOperationalStatus,
+)
+from app.organizations.exceptions import (
+    BranchNotFoundError,
+    OrganizationNotFoundError,
+)
+from app.organizations.models import Organization, OrganizationBranch
+from app.organizations.repository import BranchRepository, OrganizationRepository
+from app.organizations.schemas import (
+    BranchCreate,
+    BranchStatusBreakdown,
+    BranchUpdate,
+    OrganizationCreate,
+    OrganizationResponse,
+    OrganizationSummaryResponse,
+    OrganizationUpdate,
+)
+
+
+def _slugify(text: str) -> str:
+    """Generate a clean URL slug from text."""
+    clean = re.sub(r"[^\w\s-]", "", text.lower())
+    clean = re.sub(r"[-\s]+", "-", clean).strip("-")
+    return clean or "organization"
+
+
+class OrganizationService:
+    """Organization domain service."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self._org_repo = OrganizationRepository(session)
+        self._branch_repo = BranchRepository(session)
+
+    @property
+    def org_repo(self) -> OrganizationRepository:
+        return self._org_repo
+
+    @property
+    def branch_repo(self) -> BranchRepository:
+        return self._branch_repo
+
+    # ------------------------------------------------------------------
+    # Organization Lifecycle
+    # ------------------------------------------------------------------
+
+    def create_organization(self, data: OrganizationCreate) -> Organization:
+        """Create a new organization with slug resolution."""
+        slug = data.slug or _slugify(data.name)
+
+        # Handle duplicate slug collision by appending suffix if not explicitly provided
+        if not data.slug and self._org_repo.get_by_slug(slug) is not None:
+            counter = 1
+            while self._org_repo.get_by_slug(f"{slug}-{counter}") is not None:
+                counter += 1
+            slug = f"{slug}-{counter}"
+
+        return self._org_repo.create_organization(
+            name=data.name,
+            slug=slug,
+            category=data.category,
+            display_name=data.display_name,
+            description=data.description,
+            mission_statement=data.mission_statement,
+            registration_number=data.registration_number,
+            tax_identifier=data.tax_identifier,
+            registration_date=data.registration_date,
+            contact_email=data.contact_email,
+            contact_phone=data.contact_phone,
+            website_url=data.website_url,
+            address_line1=data.address_line1,
+            address_line2=data.address_line2,
+            city=data.city,
+            state_province=data.state_province,
+            postal_code=data.postal_code,
+            country_code=data.country_code,
+            operating_areas=data.operating_areas,
+            jurisdiction=data.jurisdiction,
+        )
+
+    def get_organization(self, organization_id: UUID) -> Organization:
+        """Retrieve organization by UUID or raise OrganizationNotFoundError."""
+        org = self._org_repo.get_by_id(organization_id)
+        if org is None:
+            raise OrganizationNotFoundError(
+                f"Organization '{organization_id}' does not exist."
+            )
+        return org
+
+    def get_organization_by_slug(self, slug: str) -> Organization:
+        """Retrieve organization by slug or raise OrganizationNotFoundError."""
+        org = self._org_repo.get_by_slug(slug)
+        if org is None:
+            raise OrganizationNotFoundError(f"Organization '{slug}' does not exist.")
+        return org
+
+    def update_organization(
+        self,
+        organization_id: UUID,
+        updates: OrganizationUpdate,
+    ) -> Organization:
+        """Update permitted profile fields on an organization."""
+        org = self.get_organization(organization_id)
+        update_dict = updates.model_dump(exclude_unset=True)
+        if not update_dict:
+            return org
+        return self._org_repo.update_organization(org, **update_dict)
+
+    def list_organizations(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 50,
+        status: str | None = None,
+        category: str | None = None,
+        search: str | None = None,
+    ) -> tuple[list[Organization], int]:
+        """List organizations with total count."""
+        items = list(
+            self._org_repo.list_organizations(
+                skip=skip,
+                limit=limit,
+                status=status,
+                category=category,
+                search=search,
+            )
+        )
+        total = self._org_repo.count_organizations(
+            status=status,
+            category=category,
+            search=search,
+        )
+        return items, total
+
+    def get_organization_summary(
+        self,
+        organization_id: UUID,
+    ) -> OrganizationSummaryResponse:
+        """Compile an organizational summary including operational branch metrics and HQ context."""
+        org = self.get_organization(organization_id)
+        status_counts = self._branch_repo.get_branch_status_summary(organization_id)
+        hq = self._branch_repo.get_headquarters_branch(organization_id)
+
+        has_hq = hq is not None or bool(org.city and org.address_line1)
+        hq_city = hq.city if hq else org.city
+
+        return OrganizationSummaryResponse(
+            organization=OrganizationResponse.model_validate(org),
+            branch_counts=BranchStatusBreakdown(
+                active=status_counts.get(BranchOperationalStatus.ACTIVE.value, 0),
+                standby=status_counts.get(BranchOperationalStatus.STANDBY.value, 0),
+                temporarily_closed=status_counts.get(
+                    BranchOperationalStatus.TEMPORARILY_CLOSED.value, 0
+                ),
+                inactive=status_counts.get(BranchOperationalStatus.INACTIVE.value, 0),
+                total=status_counts.get("total", 0),
+            ),
+            has_headquarters=has_hq,
+            headquarters_city=hq_city,
+        )
+
+    def get_user_primary_organization(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> Organization | None:
+        """Resolve the primary organization for an authenticated principal based on grants."""
+        # 1. Check if user holds an organization admin grant
+        org_ids = OrganizationAccessPolicy.get_authorized_organization_ids(principal)
+        if org_ids:
+            return self._org_repo.get_by_id(next(iter(org_ids)))
+
+        # 2. Check if user holds a branch admin grant and find its parent organization
+        branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
+        if branch_ids:
+            branch = self._branch_repo.get_by_id(next(iter(branch_ids)))
+            if branch:
+                return self._org_repo.get_by_id(branch.organization_id)
+
+        # 3. Check active_scope on principal if set
+        if (
+            principal.active_scope
+            and principal.active_scope.scope_type.value == "organization"
+            and principal.active_scope.scope_id
+        ):
+            return self._org_repo.get_by_id(principal.active_scope.scope_id)
+
+        return None
+
+    # ------------------------------------------------------------------
+    # Branch Lifecycle
+    # ------------------------------------------------------------------
+
+    def create_branch(
+        self,
+        organization_id: UUID,
+        data: BranchCreate,
+    ) -> OrganizationBranch:
+        """Create a new branch for an existing organization."""
+        # Verify parent organization exists
+        self.get_organization(organization_id)
+
+        return self._branch_repo.create_branch(
+            organization_id=organization_id,
+            name=data.name,
+            branch_code=data.branch_code,
+            is_headquarters=data.is_headquarters,
+            operational_status=data.operational_status,
+            contact_email=data.contact_email,
+            contact_phone=data.contact_phone,
+            address_line1=data.address_line1,
+            address_line2=data.address_line2,
+            city=data.city,
+            state_province=data.state_province,
+            postal_code=data.postal_code,
+            country_code=data.country_code,
+            latitude=data.latitude,
+            longitude=data.longitude,
+            coverage_area=data.coverage_area,
+        )
+
+    def get_branch(self, branch_id: UUID) -> OrganizationBranch:
+        """Retrieve branch by UUID or raise BranchNotFoundError."""
+        branch = self._branch_repo.get_by_id(branch_id)
+        if branch is None:
+            raise BranchNotFoundError(f"Branch '{branch_id}' does not exist.")
+        return branch
+
+    def list_organization_branches(
+        self,
+        organization_id: UUID,
+        *,
+        skip: int = 0,
+        limit: int = 50,
+        operational_status: str | None = None,
+        search: str | None = None,
+    ) -> tuple[list[OrganizationBranch], int]:
+        """List branches for an organization with total count."""
+        # Verify parent organization exists
+        self.get_organization(organization_id)
+
+        items = list(
+            self._branch_repo.list_branches_by_organization(
+                organization_id,
+                skip=skip,
+                limit=limit,
+                operational_status=operational_status,
+                search=search,
+            )
+        )
+        total = self._branch_repo.count_branches_by_organization(
+            organization_id,
+            operational_status=operational_status,
+            search=search,
+        )
+        return items, total
+
+    def update_branch(
+        self,
+        branch_id: UUID,
+        updates: BranchUpdate,
+    ) -> OrganizationBranch:
+        """Update permitted fields on a branch."""
+        branch = self.get_branch(branch_id)
+        update_dict = updates.model_dump(exclude_unset=True)
+        if not update_dict:
+            return branch
+        return self._branch_repo.update_branch(branch, **update_dict)
+
+    def update_branch_status(
+        self,
+        branch_id: UUID,
+        new_status: BranchOperationalStatus | str,
+    ) -> OrganizationBranch:
+        """Change operational status of a branch."""
+        branch = self.get_branch(branch_id)
+        return self._branch_repo.update_branch_status(branch, new_status)
