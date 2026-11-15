@@ -36,7 +36,7 @@ def test_alembic_revision_chain_has_merged_auth_head() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0006_wp6_a_organization_core"]
+    assert heads == ["0009_wp6_d_lifecycle_and_activity"]
 
     rev_0006 = script.get_revision("0006_wp6_a_organization_core")
     assert rev_0006 is not None

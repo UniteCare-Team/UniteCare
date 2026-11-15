@@ -1,0 +1,219 @@
+"""FastAPI dependency injection and authorization guards for NGO Onboarding (WP6-B)."""
+
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.auth.rate_limit import RateLimiter
+from app.auth.repository import PasswordCredentialRepository
+from app.auth.security import PasswordHasher
+from app.core.config import Settings, get_settings
+from app.database.session import get_db
+from app.identity import (
+    AuthenticatedPrincipal,
+    IdentityService,
+    RoleCode,
+)
+from app.onboarding.applicant_provisioner import OnboardingApplicantProvisioner
+from app.onboarding.contracts import (
+    FileStorageService,
+    OnboardingNotificationDispatcher,
+    OrganizationCoreAdapter,
+)
+from app.onboarding.duplicate_detection import DuplicateDetectionEngine
+from app.onboarding.org_adapter import AuthoritativeOrganizationCoreAdapter
+from app.onboarding.repository import OnboardingRepository
+from app.onboarding.review_service import ApplicationReviewService
+from app.onboarding.service import NgoOnboardingService
+from app.onboarding.storage import LocalDiskFileStorage
+from app.sessions.dependencies import get_current_principal
+
+# ==============================================================================
+# In-memory Notification & Adapter Implementations (Development / Fallback)
+# ==============================================================================
+
+
+class ConsoleOnboardingNotificationDispatcher:
+    """Default local notification dispatcher logging to console/memory."""
+
+    def send_applicant_verification_email(
+        self, *, email: str, full_name: str, raw_token: str, expires_at
+    ) -> bool:
+        return True
+
+    def send_application_submitted_email(
+        self, *, email: str, application_id, legal_name: str
+    ) -> bool:
+        return True
+
+    def send_correction_requested_email(
+        self,
+        *,
+        email: str,
+        application_id,
+        legal_name: str,
+        comments: str,
+        requested_changes,
+    ) -> bool:
+        return True
+
+    def send_application_approved_email(
+        self, *, email: str, application_id, legal_name: str
+    ) -> bool:
+        return True
+
+    def send_application_rejected_email(
+        self, *, email: str, application_id, legal_name: str, reason: str
+    ) -> bool:
+        return True
+
+
+class DefaultSecurityAuditLogger:
+    """Default audit logger interface."""
+
+    def log_auth_event(self, event_name: str, *, user_id=None, details=None) -> None:
+        pass
+
+    def log_audit_event(self, event_name: str, *, user_id=None, details=None) -> None:
+        pass
+
+
+# Global singleton adapters
+_notification_dispatcher = ConsoleOnboardingNotificationDispatcher()
+_audit_logger = DefaultSecurityAuditLogger()
+_org_core_adapter: OrganizationCoreAdapter | None = None
+
+
+def set_notification_dispatcher(dispatcher: OnboardingNotificationDispatcher) -> None:
+    """Set custom notification dispatcher."""
+    global _notification_dispatcher
+    _notification_dispatcher = dispatcher
+
+
+def set_org_core_adapter(adapter: OrganizationCoreAdapter) -> None:
+    """Set custom OrganizationCore adapter."""
+    global _org_core_adapter
+    _org_core_adapter = adapter
+
+
+# ==============================================================================
+# Dependency Factories
+# ==============================================================================
+
+
+def get_onboarding_repo(
+    session: Annotated[Session, Depends(get_db)],
+) -> OnboardingRepository:
+    """Dependency injecting OnboardingRepository."""
+    return OnboardingRepository(session)
+
+
+def get_file_storage(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> FileStorageService:
+    """Dependency injecting private FileStorageService."""
+    return LocalDiskFileStorage(settings=settings)
+
+
+def get_duplicate_engine(
+    session: Annotated[Session, Depends(get_db)],
+) -> DuplicateDetectionEngine:
+    """Dependency injecting DuplicateDetectionEngine."""
+    return DuplicateDetectionEngine(session)
+
+
+def get_applicant_provisioner(
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> OnboardingApplicantProvisioner:
+    """Dependency injecting OnboardingApplicantProvisioner extending WP5."""
+    identity_service = IdentityService(session)
+    password_repo = PasswordCredentialRepository(session)
+    password_hasher = PasswordHasher(settings=settings)
+    rate_limiter = RateLimiter(session, settings=settings)
+
+    return OnboardingApplicantProvisioner(
+        session=session,
+        identity_service=identity_service,
+        password_repo=password_repo,
+        password_hasher=password_hasher,
+        notification_dispatcher=_notification_dispatcher,
+        rate_limiter=rate_limiter,
+        audit_logger=_audit_logger,
+        settings=settings,
+    )
+
+
+def get_onboarding_service(
+    session: Annotated[Session, Depends(get_db)],
+    repo: Annotated[OnboardingRepository, Depends(get_onboarding_repo)],
+    storage: Annotated[FileStorageService, Depends(get_file_storage)],
+    duplicate_engine: Annotated[
+        DuplicateDetectionEngine, Depends(get_duplicate_engine)
+    ],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> NgoOnboardingService:
+    """Dependency injecting NgoOnboardingService."""
+    adapter = _org_core_adapter or AuthoritativeOrganizationCoreAdapter(session)
+    return NgoOnboardingService(
+        repository=repo,
+        storage_service=storage,
+        duplicate_engine=duplicate_engine,
+        organization_core_adapter=adapter,
+        notification_dispatcher=_notification_dispatcher,
+        audit_logger=_audit_logger,
+        settings=settings,
+    )
+
+
+def get_review_service(
+    session: Annotated[Session, Depends(get_db)],
+    repo: Annotated[OnboardingRepository, Depends(get_onboarding_repo)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ApplicationReviewService:
+    """Dependency injecting ApplicationReviewService."""
+    adapter = _org_core_adapter or AuthoritativeOrganizationCoreAdapter(session)
+    return ApplicationReviewService(
+        repository=repo,
+        organization_core_adapter=adapter,
+        notification_dispatcher=_notification_dispatcher,
+        audit_logger=_audit_logger,
+        settings=settings,
+    )
+
+
+# ==============================================================================
+# Authorization Guards
+# ==============================================================================
+
+
+def require_authenticated_applicant(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+) -> AuthenticatedPrincipal:
+    """Ensure the user is authenticated and active."""
+    if not principal.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account status '{principal.status.value}' prohibits this action.",
+        )
+    return principal
+
+
+def require_platform_admin(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+) -> AuthenticatedPrincipal:
+    """Ensure the principal holds Platform Admin role in platform scope."""
+    if not principal.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Account status '{principal.status.value}' prohibits administrative actions.",
+        )
+
+    if not principal.has_role(RoleCode.PLATFORM_ADMIN):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform Admin authorization is required to access verification workspace.",
+        )
+
+    return principal

@@ -1,0 +1,320 @@
+"""Domain service for Platform Admin NGO application review and verification decisions (WP6-B)."""
+
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+from app.auth.contracts import SecurityAuditLogger
+from app.core.config import Settings, get_settings
+from app.onboarding.contracts import (
+    OnboardingNotificationDispatcher,
+    OrganizationCoreAdapter,
+)
+from app.onboarding.enums import (
+    ApplicationStatus,
+    CorrectionStatus,
+    ReviewDecision,
+    VerificationStatus,
+)
+from app.onboarding.models import (
+    ApplicationCorrectionRequest,
+    OrganizationApplication,
+    OrganizationVerificationReview,
+)
+from app.onboarding.repository import OnboardingRepository
+
+
+def _utcnow() -> datetime:
+    """Return timezone-aware current UTC datetime."""
+    return datetime.now(UTC)
+
+
+class ReviewValidationError(Exception):
+    """Raised when review actions or reasons fail validation."""
+
+
+class ReviewAuthorizationError(Exception):
+    """Raised when self-verification or unauthorized review is attempted."""
+
+
+class ApplicationReviewService:
+    """Platform Admin review workspace service."""
+
+    def __init__(
+        self,
+        repository: OnboardingRepository,
+        *,
+        organization_core_adapter: OrganizationCoreAdapter | None = None,
+        notification_dispatcher: OnboardingNotificationDispatcher | None = None,
+        audit_logger: SecurityAuditLogger | None = None,
+        settings: Settings | None = None,
+    ) -> None:
+        self._repo = repository
+        self._org_core = organization_core_adapter
+        self._notifications = notification_dispatcher
+        self._audit_logger = audit_logger
+        self._settings = settings or get_settings()
+
+    def list_applications(
+        self,
+        *,
+        status: str | None = None,
+        category: str | None = None,
+        state: str | None = None,
+        district: str | None = None,
+        search: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[OrganizationApplication], int]:
+        """List applications with server-side pagination and filters."""
+        return self._repo.list_applications(
+            status=status,
+            category=category,
+            state=state,
+            district=district,
+            search=search,
+            page=page,
+            page_size=page_size,
+        )
+
+    def get_application_review_bundle(
+        self,
+        application_id: UUID,
+    ) -> OrganizationApplication:
+        """Retrieve full application bundle for review workspace."""
+        app = self._repo.get_application_by_id(application_id, load_relations=True)
+        if app is None:
+            raise ReviewValidationError("Application not found.")
+        return app
+
+    def approve_application(
+        self,
+        application_id: UUID,
+        reviewer_user_id: UUID,
+        *,
+        decision_reason: str,
+        review_checklist: dict[str, Any] | None = None,
+    ) -> OrganizationApplication:
+        """Approve NGO application and mark organization as verified."""
+        if not decision_reason or not decision_reason.strip():
+            raise ReviewValidationError("A valid approval decision reason is required.")
+
+        app = self._repo.get_application_by_id(application_id, for_update=True)
+        if app is None:
+            raise ReviewValidationError("Application not found.")
+
+        # Hard Rule: Prevent self-verification / applicant approval
+        if app.applicant_user_id == reviewer_user_id:
+            raise ReviewAuthorizationError(
+                "Conflict of interest: Applicants are strictly forbidden from approving their own application."
+            )
+
+        if app.status not in (
+            ApplicationStatus.SUBMITTED.value,
+            ApplicationStatus.UNDER_REVIEW.value,
+        ):
+            raise ReviewValidationError(
+                f"Application in status '{app.status}' cannot be approved. It must be 'submitted' or 'under_review'."
+            )
+
+        latest_rev = self._repo.get_latest_revision(app.id)
+
+        # Transition application and verification states independently
+        app.status = ApplicationStatus.APPROVED.value
+        app.verification_status = VerificationStatus.VERIFIED.value
+        app.reviewed_at = _utcnow()
+        app.updated_at = _utcnow()
+
+        # Create audit review record
+        review = OrganizationVerificationReview(
+            application_id=app.id,
+            revision_id=latest_rev.id if latest_rev else None,
+            reviewer_user_id=reviewer_user_id,
+            decision=ReviewDecision.APPROVE.value,
+            decision_reason=decision_reason.strip(),
+            review_checklist=review_checklist or {},
+        )
+        self._repo.create_review(review)
+
+        # Activate organization in Organization Core if available
+        if app.organization_id and self._org_core is not None:
+            self._org_core.activate_organization(app.organization_id)
+
+        # Dispatch notifications
+        if self._notifications is not None:
+            self._notifications.send_application_approved_email(
+                email=app.official_email,
+                application_id=app.id,
+                legal_name=app.legal_name,
+            )
+
+        # Log audit event
+        if self._audit_logger is not None:
+            self._audit_logger.log_audit_event(
+                "ngo_application_approved",
+                user_id=reviewer_user_id,
+                details={
+                    "application_id": str(app.id),
+                    "organization_id": str(app.organization_id)
+                    if app.organization_id
+                    else None,
+                    "reason": decision_reason.strip(),
+                },
+            )
+
+        return app
+
+    def request_correction(
+        self,
+        application_id: UUID,
+        reviewer_user_id: UUID,
+        *,
+        general_comments: str,
+        requested_changes: list[dict[str, str]],
+    ) -> OrganizationApplication:
+        """Request specific corrections from the applicant."""
+        if not general_comments or not general_comments.strip():
+            raise ReviewValidationError(
+                "General comments explaining the requested corrections are required."
+            )
+        if not requested_changes:
+            raise ReviewValidationError(
+                "At least one itemized correction requirement must be specified."
+            )
+
+        app = self._repo.get_application_by_id(application_id, for_update=True)
+        if app is None:
+            raise ReviewValidationError("Application not found.")
+
+        if app.applicant_user_id == reviewer_user_id:
+            raise ReviewAuthorizationError(
+                "Conflict of interest: Applicants cannot review their own application."
+            )
+
+        if app.status not in (
+            ApplicationStatus.SUBMITTED.value,
+            ApplicationStatus.UNDER_REVIEW.value,
+        ):
+            raise ReviewValidationError(
+                f"Application in status '{app.status}' cannot receive correction requests."
+            )
+
+        latest_rev = self._repo.get_latest_revision(app.id)
+
+        # Transition state
+        app.status = ApplicationStatus.CORRECTION_REQUESTED.value
+        app.reviewed_at = _utcnow()
+        app.updated_at = _utcnow()
+
+        # Create correction request
+        corr_req = ApplicationCorrectionRequest(
+            application_id=app.id,
+            revision_id=latest_rev.id if latest_rev else None,
+            reviewer_user_id=reviewer_user_id,
+            requested_changes=requested_changes,
+            general_comments=general_comments.strip(),
+            status=CorrectionStatus.PENDING.value,
+        )
+        self._repo.create_correction_request(corr_req)
+
+        # Record review entry
+        review = OrganizationVerificationReview(
+            application_id=app.id,
+            revision_id=latest_rev.id if latest_rev else None,
+            reviewer_user_id=reviewer_user_id,
+            decision=ReviewDecision.REQUEST_CORRECTION.value,
+            decision_reason=general_comments.strip(),
+            review_checklist={"requested_changes": requested_changes},
+        )
+        self._repo.create_review(review)
+
+        # Notify applicant
+        if self._notifications is not None:
+            self._notifications.send_correction_requested_email(
+                email=app.official_email,
+                application_id=app.id,
+                legal_name=app.legal_name,
+                comments=general_comments.strip(),
+                requested_changes=requested_changes,
+            )
+
+        if self._audit_logger is not None:
+            self._audit_logger.log_audit_event(
+                "ngo_application_correction_requested",
+                user_id=reviewer_user_id,
+                details={
+                    "application_id": str(app.id),
+                    "correction_items_count": len(requested_changes),
+                },
+            )
+
+        return app
+
+    def reject_application(
+        self,
+        application_id: UUID,
+        reviewer_user_id: UUID,
+        *,
+        rejection_reason: str,
+    ) -> OrganizationApplication:
+        """Formally reject an NGO application with recorded reasoning."""
+        if not rejection_reason or not rejection_reason.strip():
+            raise ReviewValidationError(
+                "A clear formal rejection reason must be provided."
+            )
+
+        app = self._repo.get_application_by_id(application_id, for_update=True)
+        if app is None:
+            raise ReviewValidationError("Application not found.")
+
+        if app.applicant_user_id == reviewer_user_id:
+            raise ReviewAuthorizationError(
+                "Conflict of interest: Applicants cannot reject their own application."
+            )
+
+        if app.status not in (
+            ApplicationStatus.SUBMITTED.value,
+            ApplicationStatus.UNDER_REVIEW.value,
+        ):
+            raise ReviewValidationError(
+                f"Application in status '{app.status}' cannot be rejected."
+            )
+
+        latest_rev = self._repo.get_latest_revision(app.id)
+
+        # Transition state
+        app.status = ApplicationStatus.REJECTED.value
+        app.rejection_reason = rejection_reason.strip()
+        app.reviewed_at = _utcnow()
+        app.updated_at = _utcnow()
+
+        # Record review entry
+        review = OrganizationVerificationReview(
+            application_id=app.id,
+            revision_id=latest_rev.id if latest_rev else None,
+            reviewer_user_id=reviewer_user_id,
+            decision=ReviewDecision.REJECT.value,
+            decision_reason=rejection_reason.strip(),
+        )
+        self._repo.create_review(review)
+
+        # Notify applicant
+        if self._notifications is not None:
+            self._notifications.send_application_rejected_email(
+                email=app.official_email,
+                application_id=app.id,
+                legal_name=app.legal_name,
+                reason=rejection_reason.strip(),
+            )
+
+        if self._audit_logger is not None:
+            self._audit_logger.log_audit_event(
+                "ngo_application_rejected",
+                user_id=reviewer_user_id,
+                details={
+                    "application_id": str(app.id),
+                    "reason": rejection_reason.strip(),
+                },
+            )
+
+        return app

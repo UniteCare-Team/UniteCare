@@ -23,6 +23,9 @@ export class UnauthorizedError extends ApiError {
   }
 }
 
+export const AuthenticationError = UnauthorizedError;
+export type AuthenticationError = UnauthorizedError;
+
 export class ForbiddenError extends ApiError {
   constructor(message = 'Access denied', detail?: string, raw?: unknown) {
     super(403, message, detail, raw);
