@@ -80,7 +80,9 @@ class ClosureReadinessBlockedError(LifecycleError):
 
     code = "closure_readiness_blocked"
 
-    def __init__(self, entity_type: str, entity_id: str, blocking_reasons: list[str]) -> None:
+    def __init__(
+        self, entity_type: str, entity_id: str, blocking_reasons: list[str]
+    ) -> None:
         reasons_str = "; ".join(blocking_reasons)
         super().__init__(
             f"Cannot close {entity_type} '{entity_id}'. Outstanding obligations or errors: {reasons_str}"

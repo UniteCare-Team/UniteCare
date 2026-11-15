@@ -57,7 +57,11 @@ class ActivityEvent:
     @property
     def target_scope(self) -> str:
         """Return human-readable scope label."""
-        return f"branch:{self.branch_id}" if self.branch_id else f"org:{self.organization_id}"
+        return (
+            f"branch:{self.branch_id}"
+            if self.branch_id
+            else f"org:{self.organization_id}"
+        )
 
 
 @dataclass
@@ -96,7 +100,9 @@ class ActivityClock:
 
         if event.is_qualifying:
             # Advance clock only if occurred_at is newer or equal
-            self.last_meaningful_activity_at = max(event.occurred_at, self.last_meaningful_activity_at)
+            self.last_meaningful_activity_at = max(
+                event.occurred_at, self.last_meaningful_activity_at
+            )
             return True
 
         return False

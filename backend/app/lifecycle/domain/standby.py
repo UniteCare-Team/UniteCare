@@ -57,7 +57,9 @@ class StandbyRecord:
             raise ValueError("as_of must be timezone-aware.")
         return self.is_active and eval_time >= self.expires_at
 
-    def resume(self, resumed_at: datetime, reason: str = "Resumed by administrator") -> None:
+    def resume(
+        self, resumed_at: datetime, reason: str = "Resumed by administrator"
+    ) -> None:
         """Manually resume operations before scheduled expiration."""
         if not self.is_active:
             raise ValueError(f"Cannot resume standby in status '{self.status}'.")
@@ -85,9 +87,16 @@ class StandbyRecord:
     ) -> None:
         """Request a duration extension for this standby period."""
         if not self.is_active:
-            raise StandbyExtensionNotAllowedError("Cannot extend an inactive standby period.")
-        if self.extension_requested_days is not None and self.extension_approved is None:
-            raise StandbyExtensionNotAllowedError("An extension request is already pending review.")
+            raise StandbyExtensionNotAllowedError(
+                "Cannot extend an inactive standby period."
+            )
+        if (
+            self.extension_requested_days is not None
+            and self.extension_approved is None
+        ):
+            raise StandbyExtensionNotAllowedError(
+                "An extension request is already pending review."
+            )
         if days <= 0 or days > max_extension_days:
             raise StandbyDurationExceededError(
                 f"Extension days must be between 1 and {max_extension_days} days. Requested: {days}."
@@ -109,7 +118,9 @@ class StandbyRecord:
         if self.extension_requested_days is None:
             raise StandbyExtensionNotAllowedError("No extension request is pending.")
         if self.extension_approved is not None:
-            raise StandbyExtensionNotAllowedError("This extension request has already been reviewed.")
+            raise StandbyExtensionNotAllowedError(
+                "This extension request has already been reviewed."
+            )
 
         rev_time = reviewed_at or datetime.now(UTC)
         self.extension_approved = approved

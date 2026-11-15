@@ -117,7 +117,9 @@ class TestLifecycleAuthorizationBoundaries:
         branch_1 = uuid4()
         branch_2 = uuid4()
 
-        branch_admin = build_principal(RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, branch_1)
+        branch_admin = build_principal(
+            RoleCode.BRANCH_ADMIN, ScopeType.BRANCH, branch_1
+        )
 
         # Authorized for Branch 1
         assert can_view_lifecycle(branch_admin, org_id, branch_1) is True

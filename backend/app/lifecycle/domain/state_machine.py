@@ -144,7 +144,10 @@ class OrganizationStateMachine:
             )
 
         # Rule: closing requires closure readiness
-        if target_state == OrganizationLifecycleState.CLOSED and not ctx.is_closure_ready:
+        if (
+            target_state == OrganizationLifecycleState.CLOSED
+            and not ctx.is_closure_ready
+        ):
             raise InvalidLifecycleTransitionError(
                 entity_type="Organization",
                 current_state=current_state.value,

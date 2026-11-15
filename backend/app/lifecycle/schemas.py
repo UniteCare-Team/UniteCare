@@ -21,45 +21,68 @@ class ActivityEventRequest(BaseModel):
 
     event_id: str = Field(..., description="Unique idempotency ID for deduplication")
     organization_id: UUID = Field(..., description="Target organization ID")
-    branch_id: UUID | None = Field(None, description="Target branch ID if branch-scoped")
+    branch_id: UUID | None = Field(
+        None, description="Target branch ID if branch-scoped"
+    )
     activity_type: ActivityType = Field(..., description="Activity type")
     occurred_at: datetime = Field(..., description="UTC timestamp of the activity")
     actor_id: UUID | None = Field(None, description="Actor who performed the activity")
     source: str = Field("api", description="Originating service or source")
-    metadata: dict[str, Any] = Field(default_factory=dict, description="Arbitrary event metadata")
+    metadata: dict[str, Any] = Field(
+        default_factory=dict, description="Arbitrary event metadata"
+    )
 
 
 class StandbyRequest(BaseModel):
     """Payload to place an entity into standby."""
 
-    duration_days: int = Field(..., ge=1, le=90, description="Requested standby duration in days")
-    reason: str = Field(..., min_length=3, max_length=500, description="Reason for standby")
+    duration_days: int = Field(
+        ..., ge=1, le=90, description="Requested standby duration in days"
+    )
+    reason: str = Field(
+        ..., min_length=3, max_length=500, description="Reason for standby"
+    )
 
 
 class StandbyExtensionRequest(BaseModel):
     """Payload to request a standby duration extension."""
 
-    extension_days: int = Field(..., ge=1, le=90, description="Requested additional days")
-    reason: str = Field(..., min_length=3, max_length=500, description="Justification for extension")
+    extension_days: int = Field(
+        ..., ge=1, le=90, description="Requested additional days"
+    )
+    reason: str = Field(
+        ..., min_length=3, max_length=500, description="Justification for extension"
+    )
 
 
 class StandbyExtensionReviewRequest(BaseModel):
     """Platform Admin decision on a standby extension."""
 
-    approved: bool = Field(..., description="True to approve extension; False to reject")
-    review_notes: str | None = Field(None, max_length=500, description="Optional review notes")
+    approved: bool = Field(
+        ..., description="True to approve extension; False to reject"
+    )
+    review_notes: str | None = Field(
+        None, max_length=500, description="Optional review notes"
+    )
 
 
 class ReactivationSubmissionRequest(BaseModel):
     """Payload to submit a formal reactivation request."""
 
-    entity_id: UUID = Field(..., description="Organization or Branch UUID to reactivate")
-    is_branch: bool = Field(..., description="True if target is a branch; False if organization")
+    entity_id: UUID = Field(
+        ..., description="Organization or Branch UUID to reactivate"
+    )
+    is_branch: bool = Field(
+        ..., description="True if target is a branch; False if organization"
+    )
     updated_information: dict[str, Any] = Field(
-        ..., min_length=1, description="Updated organizational or branch operational details"
+        ...,
+        min_length=1,
+        description="Updated organizational or branch operational details",
     )
     document_reference_ids: list[str] = Field(
-        default_factory=list, description="IDs of updated uploaded verification documents"
+        default_factory=list,
+        description="IDs of updated uploaded verification documents",
     )
 
 
@@ -67,13 +90,17 @@ class ReactivationReviewRequest(BaseModel):
     """Platform Admin decision on a reactivation request."""
 
     approved: bool = Field(..., description="True to approve; False to reject")
-    reason: str = Field(..., min_length=3, max_length=500, description="Decision explanation")
+    reason: str = Field(
+        ..., min_length=3, max_length=500, description="Decision explanation"
+    )
 
 
 class BranchClosureRequest(BaseModel):
     """Payload to initiate branch closure."""
 
-    reason: str = Field(..., min_length=3, max_length=500, description="Reason for closure")
+    reason: str = Field(
+        ..., min_length=3, max_length=500, description="Reason for closure"
+    )
 
 
 # ==============================================================================

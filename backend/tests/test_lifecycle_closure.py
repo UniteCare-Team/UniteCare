@@ -186,7 +186,9 @@ class TestBranchClosureReadiness:
             uuid4(), is_branch=False, active_branches_count=2
         )
         assert assessment.is_closure_ready is False
-        assert any("2 active or open branch(es)" in r for r in assessment.blocking_reasons)
+        assert any(
+            "2 active or open branch(es)" in r for r in assessment.blocking_reasons
+        )
 
         with pytest.raises(ClosureReadinessBlockedError):
             assessment.assert_ready_for_closure()

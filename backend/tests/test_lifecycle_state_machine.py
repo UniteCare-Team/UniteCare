@@ -25,7 +25,10 @@ class TestOrganizationStateMachine:
     @pytest.mark.parametrize(
         ("from_state", "to_state"),
         [
-            (OrganizationLifecycleState.PENDING_ACTIVATION, OrganizationLifecycleState.ACTIVE),
+            (
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+                OrganizationLifecycleState.ACTIVE,
+            ),
             (OrganizationLifecycleState.ACTIVE, OrganizationLifecycleState.STANDBY),
             (OrganizationLifecycleState.ACTIVE, OrganizationLifecycleState.INACTIVE),
             (OrganizationLifecycleState.ACTIVE, OrganizationLifecycleState.SUSPENDED),
@@ -52,20 +55,44 @@ class TestOrganizationStateMachine:
         ("from_state", "to_state"),
         [
             # From pending_activation, only active is allowed
-            (OrganizationLifecycleState.PENDING_ACTIVATION, OrganizationLifecycleState.STANDBY),
-            (OrganizationLifecycleState.PENDING_ACTIVATION, OrganizationLifecycleState.INACTIVE),
-            (OrganizationLifecycleState.PENDING_ACTIVATION, OrganizationLifecycleState.SUSPENDED),
-            (OrganizationLifecycleState.PENDING_ACTIVATION, OrganizationLifecycleState.CLOSED),
+            (
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+                OrganizationLifecycleState.STANDBY,
+            ),
+            (
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+                OrganizationLifecycleState.INACTIVE,
+            ),
+            (
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+                OrganizationLifecycleState.SUSPENDED,
+            ),
+            (
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+                OrganizationLifecycleState.CLOSED,
+            ),
             # From active, cannot jump to pending_activation
-            (OrganizationLifecycleState.ACTIVE, OrganizationLifecycleState.PENDING_ACTIVATION),
+            (
+                OrganizationLifecycleState.ACTIVE,
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+            ),
             # From standby, cannot jump to pending_activation or inactive directly without resuming
-            (OrganizationLifecycleState.STANDBY, OrganizationLifecycleState.PENDING_ACTIVATION),
+            (
+                OrganizationLifecycleState.STANDBY,
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+            ),
             (OrganizationLifecycleState.STANDBY, OrganizationLifecycleState.INACTIVE),
             # From inactive, cannot jump to standby or pending_activation
-            (OrganizationLifecycleState.INACTIVE, OrganizationLifecycleState.PENDING_ACTIVATION),
+            (
+                OrganizationLifecycleState.INACTIVE,
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+            ),
             (OrganizationLifecycleState.INACTIVE, OrganizationLifecycleState.STANDBY),
             # From suspended, cannot jump to standby, inactive, or pending_activation
-            (OrganizationLifecycleState.SUSPENDED, OrganizationLifecycleState.PENDING_ACTIVATION),
+            (
+                OrganizationLifecycleState.SUSPENDED,
+                OrganizationLifecycleState.PENDING_ACTIVATION,
+            ),
             (OrganizationLifecycleState.SUSPENDED, OrganizationLifecycleState.STANDBY),
             (OrganizationLifecycleState.SUSPENDED, OrganizationLifecycleState.INACTIVE),
         ],
@@ -234,7 +261,9 @@ class TestBranchStateMachine:
             is False
         )
         with pytest.raises(TerminalLifecycleStateError):
-            BranchStateMachine.validate_transition(BranchLifecycleState.CLOSED, target_state)
+            BranchStateMachine.validate_transition(
+                BranchLifecycleState.CLOSED, target_state
+            )
 
     def test_branch_must_enter_closure_pending_before_closed(self) -> None:
         """Branch must enter closure_pending before reaching closed."""

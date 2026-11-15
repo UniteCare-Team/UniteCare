@@ -33,7 +33,9 @@ class MockVolunteerChecker:
     def check_volunteers(self, entity_id: UUID, is_branch: bool) -> ClosureCheckResult:
         return ClosureCheckResult(
             check_type=ClosureCheckType.VOLUNTEERS,
-            status=ClosureReadinessStatus.READY if self.count == 0 else ClosureReadinessStatus.BLOCKED,
+            status=ClosureReadinessStatus.READY
+            if self.count == 0
+            else ClosureReadinessStatus.BLOCKED,
             outstanding_count=self.count,
         )
 
@@ -45,7 +47,9 @@ class MockInventoryChecker:
     def check_inventory(self, entity_id: UUID, is_branch: bool) -> ClosureCheckResult:
         return ClosureCheckResult(
             check_type=ClosureCheckType.INVENTORY,
-            status=ClosureReadinessStatus.READY if self.count == 0 else ClosureReadinessStatus.BLOCKED,
+            status=ClosureReadinessStatus.READY
+            if self.count == 0
+            else ClosureReadinessStatus.BLOCKED,
             outstanding_count=self.count,
         )
 
@@ -57,7 +61,9 @@ class MockAssistanceChecker:
     def check_assistance(self, entity_id: UUID, is_branch: bool) -> ClosureCheckResult:
         return ClosureCheckResult(
             check_type=ClosureCheckType.ASSISTANCE,
-            status=ClosureReadinessStatus.READY if self.count == 0 else ClosureReadinessStatus.BLOCKED,
+            status=ClosureReadinessStatus.READY
+            if self.count == 0
+            else ClosureReadinessStatus.BLOCKED,
             outstanding_count=self.count,
         )
 
@@ -222,17 +228,25 @@ class TestLifecycleServiceWorkflows:
         )
 
         # 1. Request closure
-        service.request_branch_closure(branch_id, actor_id, reason="Branch consolidation")
-        assert service.get_lifecycle_record(branch_id).current_state == "closure_pending"
+        service.request_branch_closure(
+            branch_id, actor_id, reason="Branch consolidation"
+        )
+        assert (
+            service.get_lifecycle_record(branch_id).current_state == "closure_pending"
+        )
 
         # 2. Attempt completion while volunteers are active -> blocked
         with pytest.raises(ClosureReadinessBlockedError):
             service.complete_branch_closure(branch_id, actor_id)
-        assert service.get_lifecycle_record(branch_id).current_state == "closure_pending"
+        assert (
+            service.get_lifecycle_record(branch_id).current_state == "closure_pending"
+        )
 
         # 3. Resolve volunteers obligations
         vol_checker.count = 0
-        service.complete_branch_closure(branch_id, actor_id, reason="All obligations clear")
+        service.complete_branch_closure(
+            branch_id, actor_id, reason="All obligations clear"
+        )
         assert service.get_lifecycle_record(branch_id).current_state == "closed"
 
         # 4. Closed branch cannot be transitioned again

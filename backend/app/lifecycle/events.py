@@ -12,7 +12,9 @@ from uuid import UUID
 # Canonical Event Names
 ORGANIZATION_STANDBY_STARTED: Final[str] = "organization.lifecycle.standby_started"
 ORGANIZATION_STANDBY_ENDED: Final[str] = "organization.lifecycle.standby_ended"
-ORGANIZATION_INACTIVITY_WARNING: Final[str] = "organization.lifecycle.inactivity_warning"
+ORGANIZATION_INACTIVITY_WARNING: Final[str] = (
+    "organization.lifecycle.inactivity_warning"
+)
 ORGANIZATION_BECAME_INACTIVE: Final[str] = "organization.lifecycle.became_inactive"
 ORGANIZATION_REACTIVATION_REQUESTED: Final[str] = (
     "organization.lifecycle.reactivation_requested"
@@ -23,7 +25,9 @@ ORGANIZATION_CLOSED: Final[str] = "organization.lifecycle.closed"
 
 BRANCH_STANDBY_STARTED: Final[str] = "organization.branch.lifecycle.standby_started"
 BRANCH_STANDBY_ENDED: Final[str] = "organization.branch.lifecycle.standby_ended"
-BRANCH_INACTIVITY_WARNING: Final[str] = "organization.branch.lifecycle.inactivity_warning"
+BRANCH_INACTIVITY_WARNING: Final[str] = (
+    "organization.branch.lifecycle.inactivity_warning"
+)
 BRANCH_BECAME_INACTIVE: Final[str] = "organization.branch.lifecycle.became_inactive"
 BRANCH_CLOSURE_REQUESTED: Final[str] = "organization.branch.closure_requested"
 BRANCH_CLOSED: Final[str] = "organization.branch.closed"

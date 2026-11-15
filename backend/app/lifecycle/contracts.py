@@ -61,7 +61,9 @@ class LifecycleRepository(Protocol):
         """Check if an activity event has already been recorded."""
         ...
 
-    def get_activity_history(self, entity_id: UUID, limit: int = 50) -> list[ActivityEvent]:
+    def get_activity_history(
+        self, entity_id: UUID, limit: int = 50
+    ) -> list[ActivityEvent]:
         """Fetch recent activity events for an entity."""
         ...
 
@@ -73,7 +75,9 @@ class LifecycleRepository(Protocol):
         """Retrieve a reactivation request by its ID."""
         ...
 
-    def get_latest_reactivation_request(self, entity_id: UUID) -> ReactivationRequest | None:
+    def get_latest_reactivation_request(
+        self, entity_id: UUID
+    ) -> ReactivationRequest | None:
         """Retrieve the most recent reactivation request for an entity."""
         ...
 
@@ -85,7 +89,9 @@ class LifecycleRepository(Protocol):
         """Persist closure assessment."""
         ...
 
-    def get_latest_closure_assessment(self, entity_id: UUID) -> ClosureAssessment | None:
+    def get_latest_closure_assessment(
+        self, entity_id: UUID
+    ) -> ClosureAssessment | None:
         """Fetch most recent closure assessment."""
         ...
 
@@ -97,7 +103,9 @@ class LifecycleRepository(Protocol):
         """Fetch lifecycle event audit history for an entity."""
         ...
 
-    def record_reminder_sent(self, entity_id: UUID, cycle_anchor: datetime, milestone: str) -> None:
+    def record_reminder_sent(
+        self, entity_id: UUID, cycle_anchor: datetime, milestone: str
+    ) -> None:
         """Record that a reminder was sent for a cycle."""
         ...
 

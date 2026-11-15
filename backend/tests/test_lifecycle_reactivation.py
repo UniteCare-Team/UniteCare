@@ -23,7 +23,10 @@ class TestReactivationRequestCreation:
             entity_id=org_id,
             is_branch=False,
             requested_by=user_id,
-            updated_information={"address": "Kolkata, WB", "contact_phone": "+919876543210"},
+            updated_information={
+                "address": "Kolkata, WB",
+                "contact_phone": "+919876543210",
+            },
             document_reference_ids=["doc-pan-123", "doc-reg-456"],
             requested_at=t0,
         )
@@ -40,7 +43,8 @@ class TestReactivationRequestCreation:
     def test_reject_empty_updated_information(self) -> None:
         """Reactivation without updated info must be rejected."""
         with pytest.raises(
-            ReactivationNotAllowedError, match="requires updated organization or branch details"
+            ReactivationNotAllowedError,
+            match="requires updated organization or branch details",
         ):
             create_reactivation_request(
                 entity_id=uuid4(),
@@ -75,7 +79,9 @@ class TestReactivationDecisions:
         )
 
         # 1. WP6-B reverification completed
-        req.complete_reverification(notes="All submitted documents verified with state registry.")
+        req.complete_reverification(
+            notes="All submitted documents verified with state registry."
+        )
         assert req.reverification_completed is True
 
         # 2. Platform Admin reviews and approves
@@ -116,7 +122,9 @@ class TestReactivationDecisions:
             updated_information={"phone": "+919876543210"},
         )
 
-        with pytest.raises(ReactivationNotAllowedError, match="reason must be provided"):
+        with pytest.raises(
+            ReactivationNotAllowedError, match="reason must be provided"
+        ):
             req.reject(reviewer_id=uuid4(), reason="   ")
 
     def test_cannot_modify_already_reviewed_request(self) -> None:

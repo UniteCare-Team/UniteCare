@@ -169,12 +169,16 @@ class LifecycleService:
         # 2. Persist event
         self.repository.record_activity_event(event)
 
-        target_id = event.branch_id if event.is_branch_activity else event.organization_id
+        target_id = (
+            event.branch_id if event.is_branch_activity else event.organization_id
+        )
         rec = self.repository.get_lifecycle_record(target_id)
         if rec is None:
             # Initialize if not present
             if event.is_branch_activity and event.branch_id is not None:
-                rec = self.ensure_branch_initialized(event.branch_id, event.organization_id)
+                rec = self.ensure_branch_initialized(
+                    event.branch_id, event.organization_id
+                )
             else:
                 rec = self.ensure_organization_initialized(event.organization_id)
 
@@ -285,7 +289,10 @@ class LifecycleService:
                 )
 
             # Check if eligible for inactive transition
-            if evaluation.eligible_for_inactive_transition and rec.current_state == "active":
+            if (
+                evaluation.eligible_for_inactive_transition
+                and rec.current_state == "active"
+            ):
                 # Validate transition through domain policy
                 if rec.is_branch:
                     BranchStateMachine.validate_transition(
@@ -399,7 +406,10 @@ class LifecycleService:
                 previous_state=rec.current_state,
                 new_state="standby",
                 reason=reason,
-                details={"duration_days": duration_days, "expires_at": standby.expires_at.isoformat()},
+                details={
+                    "duration_days": duration_days,
+                    "expires_at": standby.expires_at.isoformat(),
+                },
             )
         )
 
@@ -493,7 +503,11 @@ class LifecycleService:
                 )
                 self.repository.save_lifecycle_record(updated_rec)
 
-                evt_name = BRANCH_STANDBY_ENDED if rec.is_branch else ORGANIZATION_STANDBY_ENDED
+                evt_name = (
+                    BRANCH_STANDBY_ENDED
+                    if rec.is_branch
+                    else ORGANIZATION_STANDBY_ENDED
+                )
                 self._publish_and_audit(
                     LifecycleEvent(
                         event_name=evt_name,

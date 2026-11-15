@@ -34,7 +34,9 @@ class StandbyInterval:
         if self.ended_at is not None and self.ended_at < self.started_at:
             raise ValueError("ended_at cannot precede started_at.")
 
-    def duration_within(self, window_start: datetime, window_end: datetime) -> timedelta:
+    def duration_within(
+        self, window_start: datetime, window_end: datetime
+    ) -> timedelta:
         """Calculate overlap duration between this interval and [window_start, window_end]."""
         if window_end <= window_start:
             return timedelta(0)
@@ -131,7 +133,9 @@ def calculate_inactivity(
     paused_td = timedelta(0)
     if standby_intervals:
         for interval in standby_intervals:
-            paused_td += interval.duration_within(last_meaningful_activity_at, eval_time)
+            paused_td += interval.duration_within(
+                last_meaningful_activity_at, eval_time
+            )
 
     effective_td = max(timedelta(0), total_calendar_td - paused_td)
 

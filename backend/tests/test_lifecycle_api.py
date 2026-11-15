@@ -75,6 +75,7 @@ class TestLifecycleApiEndpoints:
 
         app = create_app()
         from app.lifecycle.dependencies import get_lifecycle_service
+
         app.dependency_overrides[get_lifecycle_service] = lambda: service
 
         client = TestClient(app)
@@ -146,7 +147,10 @@ class TestLifecycleApiEndpoints:
         # 1. Place standby
         sb_resp = client.post(
             f"/api/v1/lifecycle/organizations/{org_id}/standby",
-            json={"duration_days": 30, "reason": "Operational pause for inventory audit"},
+            json={
+                "duration_days": 30,
+                "reason": "Operational pause for inventory audit",
+            },
         )
         assert sb_resp.status_code == 200
         assert sb_resp.json()["status"] == "active"
@@ -157,7 +161,9 @@ class TestLifecycleApiEndpoints:
         assert get_resp.json()["current_state"] == "standby"
 
         # 2. Resume standby
-        res_resp = client.post(f"/api/v1/lifecycle/organizations/{org_id}/standby/resume")
+        res_resp = client.post(
+            f"/api/v1/lifecycle/organizations/{org_id}/standby/resume"
+        )
         assert res_resp.status_code == 200
         assert res_resp.json()["current_state"] == "active"
 
@@ -200,7 +206,9 @@ class TestLifecycleApiEndpoints:
         )
         assert resp_org.status_code == 403
 
-    def test_standby_extension_review_requires_platform_admin(self, test_context) -> None:
+    def test_standby_extension_review_requires_platform_admin(
+        self, test_context
+    ) -> None:
         """Standby extension review can only be performed by Platform Admin."""
         client = test_context["client"]
         app = test_context["app"]
@@ -264,7 +272,10 @@ class TestLifecycleApiEndpoints:
             json={
                 "entity_id": str(org_id),
                 "is_branch": False,
-                "updated_information": {"address": "Kolkata HQ", "phone": "+919876543210"},
+                "updated_information": {
+                    "address": "Kolkata HQ",
+                    "phone": "+919876543210",
+                },
                 "document_reference_ids": ["doc-1", "doc-2"],
             },
         )
@@ -316,25 +327,38 @@ class TestLifecycleApiEndpoints:
 
         # 2. Check closure readiness
         # Closure checkers are not configured yet, so fail-closed returns is_closure_ready = False
-        readiness_resp = client.get(f"/api/v1/lifecycle/branches/{branch_id}/closure-readiness")
+        readiness_resp = client.get(
+            f"/api/v1/lifecycle/branches/{branch_id}/closure-readiness"
+        )
         assert readiness_resp.status_code == 200
         assert readiness_resp.json()["is_closure_ready"] is False
         assert len(readiness_resp.json()["blocking_reasons"]) > 0
 
         # Attempting to complete closure when readiness fails -> 409 Conflict!
-        complete_blocked = client.post(f"/api/v1/lifecycle/branches/{branch_id}/closure-complete")
+        complete_blocked = client.post(
+            f"/api/v1/lifecycle/branches/{branch_id}/closure-complete"
+        )
         assert complete_blocked.status_code == 409
 
         # Now configure obligation checkers with 0 outstanding obligations
         class ClearChecker:
             def check_volunteers(self, eid, ib):
-                return ClosureCheckResult(check_type=ClosureCheckType.VOLUNTEERS, status=ClosureReadinessStatus.READY)
+                return ClosureCheckResult(
+                    check_type=ClosureCheckType.VOLUNTEERS,
+                    status=ClosureReadinessStatus.READY,
+                )
 
             def check_inventory(self, eid, ib):
-                return ClosureCheckResult(check_type=ClosureCheckType.INVENTORY, status=ClosureReadinessStatus.READY)
+                return ClosureCheckResult(
+                    check_type=ClosureCheckType.INVENTORY,
+                    status=ClosureReadinessStatus.READY,
+                )
 
             def check_assistance(self, eid, ib):
-                return ClosureCheckResult(check_type=ClosureCheckType.ASSISTANCE, status=ClosureReadinessStatus.READY)
+                return ClosureCheckResult(
+                    check_type=ClosureCheckType.ASSISTANCE,
+                    status=ClosureReadinessStatus.READY,
+                )
 
         checker = ClearChecker()
         service.closure_evaluator = ClosureReadinessEvaluator(
@@ -344,11 +368,15 @@ class TestLifecycleApiEndpoints:
         )
 
         # 3. Check readiness again -> now True!
-        readiness_clear = client.get(f"/api/v1/lifecycle/branches/{branch_id}/closure-readiness")
+        readiness_clear = client.get(
+            f"/api/v1/lifecycle/branches/{branch_id}/closure-readiness"
+        )
         assert readiness_clear.json()["is_closure_ready"] is True
 
         # 4. Complete closure -> 200 OK, branch status becomes closed!
-        complete_ok = client.post(f"/api/v1/lifecycle/branches/{branch_id}/closure-complete")
+        complete_ok = client.post(
+            f"/api/v1/lifecycle/branches/{branch_id}/closure-complete"
+        )
         assert complete_ok.status_code == 200
         assert complete_ok.json()["status"] == "closed"
 
@@ -360,8 +388,12 @@ class TestLifecycleApiEndpoints:
 
         org_1 = uuid4()
         org_2 = uuid4()
-        service.ensure_organization_initialized(org_1, OrganizationLifecycleState.ACTIVE)
-        service.ensure_organization_initialized(org_2, OrganizationLifecycleState.STANDBY)
+        service.ensure_organization_initialized(
+            org_1, OrganizationLifecycleState.ACTIVE
+        )
+        service.ensure_organization_initialized(
+            org_2, OrganizationLifecycleState.STANDBY
+        )
 
         # HQ Admin gets 403
         hq_admin = make_principal(RoleCode.NGO_HQ_ADMIN, ScopeType.ORGANIZATION, org_1)

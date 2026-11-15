@@ -95,7 +95,10 @@ class ClosureAssessment:
                 reasons.append(
                     f"Check '{check_type.value}' failed with error: {result.error_message or 'Provider unavailable'}."
                 )
-            elif result.status == ClosureReadinessStatus.BLOCKED or result.outstanding_count > 0:
+            elif (
+                result.status == ClosureReadinessStatus.BLOCKED
+                or result.outstanding_count > 0
+            ):
                 reasons.append(
                     f"Check '{check_type.value}' has {result.outstanding_count} outstanding obligations: {result.details}."
                 )

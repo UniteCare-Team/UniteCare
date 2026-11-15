@@ -67,10 +67,14 @@ class InMemoryLifecycleRepository(LifecycleRepository):
     def is_event_processed(self, event_id: str) -> bool:
         return event_id in self._processed_event_ids
 
-    def get_activity_history(self, entity_id: UUID, limit: int = 50) -> list[ActivityEvent]:
+    def get_activity_history(
+        self, entity_id: UUID, limit: int = 50
+    ) -> list[ActivityEvent]:
         matching: list[ActivityEvent] = []
         for event in reversed(self._activity_events):
-            target_id = event.branch_id if event.is_branch_activity else event.organization_id
+            target_id = (
+                event.branch_id if event.is_branch_activity else event.organization_id
+            )
             if target_id == entity_id:
                 matching.append(event)
                 if len(matching) >= limit:
@@ -83,7 +87,9 @@ class InMemoryLifecycleRepository(LifecycleRepository):
     def get_reactivation_request(self, request_id: UUID) -> ReactivationRequest | None:
         return self._reactivations.get(request_id)
 
-    def get_latest_reactivation_request(self, entity_id: UUID) -> ReactivationRequest | None:
+    def get_latest_reactivation_request(
+        self, entity_id: UUID
+    ) -> ReactivationRequest | None:
         matching = [
             req for req in self._reactivations.values() if req.entity_id == entity_id
         ]
@@ -101,7 +107,9 @@ class InMemoryLifecycleRepository(LifecycleRepository):
     def save_closure_assessment(self, assessment: ClosureAssessment) -> None:
         self._closure_assessments[assessment.entity_id] = assessment
 
-    def get_latest_closure_assessment(self, entity_id: UUID) -> ClosureAssessment | None:
+    def get_latest_closure_assessment(
+        self, entity_id: UUID
+    ) -> ClosureAssessment | None:
         return self._closure_assessments.get(entity_id)
 
     def record_lifecycle_event(self, event: LifecycleEvent) -> None:

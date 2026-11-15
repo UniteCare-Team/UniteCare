@@ -64,7 +64,15 @@ def _map_lifecycle_error_to_http(exc: LifecycleError) -> HTTPException:
             status_code=status.HTTP_409_CONFLICT,
             detail={"message": str(exc), "blocking_reasons": exc.blocking_reasons},
         )
-    if isinstance(exc, (StandbyDurationExceededError, ReactivationNotAllowedError, StandbyExtensionNotAllowedError, ApprovalRequiredError)):
+    if isinstance(
+        exc,
+        (
+            StandbyDurationExceededError,
+            ReactivationNotAllowedError,
+            StandbyExtensionNotAllowedError,
+            ApprovalRequiredError,
+        ),
+    ):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     if isinstance(exc, DuplicateActivityEventError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
@@ -141,7 +149,9 @@ def get_branch_lifecycle(
         )
 
     try:
-        assert_can_view_lifecycle(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_view_lifecycle(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
     except LifecycleError as exc:
         raise _map_lifecycle_error_to_http(exc) from exc
 
@@ -290,7 +300,9 @@ def place_branch_standby(
         )
 
     try:
-        assert_can_manage_standby(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_manage_standby(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
         standby = service.place_standby(
             entity_id=branch_id,
             is_branch=True,
@@ -327,7 +339,9 @@ def resume_branch_standby(
         )
 
     try:
-        assert_can_manage_standby(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_manage_standby(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
         service.resume_standby(
             entity_id=branch_id,
             actor_id=principal.user_id,
@@ -418,7 +432,11 @@ def review_standby_extension(
 # ==============================================================================
 
 
-@router.post("/reactivations", response_model=ReactivationResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/reactivations",
+    response_model=ReactivationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 def submit_reactivation(
     payload: ReactivationSubmissionRequest,
     service: Annotated[LifecycleService, Depends(get_lifecycle_service)],
@@ -460,7 +478,9 @@ def submit_reactivation(
         raise _map_lifecycle_error_to_http(exc) from exc
 
 
-@router.post("/reactivations/{request_id}/reverify", response_model=ReactivationResponse)
+@router.post(
+    "/reactivations/{request_id}/reverify", response_model=ReactivationResponse
+)
 def complete_reverification(
     request_id: UUID,
     service: Annotated[LifecycleService, Depends(get_lifecycle_service)],
@@ -537,7 +557,9 @@ def request_branch_closure(
         )
 
     try:
-        assert_can_manage_closure(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_manage_closure(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
         service.request_branch_closure(
             branch_id=branch_id,
             actor_id=principal.user_id,
@@ -548,7 +570,9 @@ def request_branch_closure(
         raise _map_lifecycle_error_to_http(exc) from exc
 
 
-@router.get("/branches/{branch_id}/closure-readiness", response_model=ClosureReadinessResponse)
+@router.get(
+    "/branches/{branch_id}/closure-readiness", response_model=ClosureReadinessResponse
+)
 def get_branch_closure_readiness(
     branch_id: UUID,
     service: Annotated[LifecycleService, Depends(get_lifecycle_service)],
@@ -563,7 +587,9 @@ def get_branch_closure_readiness(
         )
 
     try:
-        assert_can_view_lifecycle(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_view_lifecycle(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
     except LifecycleError as exc:
         raise _map_lifecycle_error_to_http(exc) from exc
 
@@ -605,7 +631,9 @@ def complete_branch_closure(
         )
 
     try:
-        assert_can_manage_closure(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_manage_closure(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
         service.complete_branch_closure(
             branch_id=branch_id,
             actor_id=principal.user_id,
@@ -631,7 +659,9 @@ def cancel_branch_closure(
         )
 
     try:
-        assert_can_manage_closure(principal, org_id=rec.organization_id, branch_id=branch_id)
+        assert_can_manage_closure(
+            principal, org_id=rec.organization_id, branch_id=branch_id
+        )
         service.cancel_branch_closure(
             branch_id=branch_id,
             actor_id=principal.user_id,
