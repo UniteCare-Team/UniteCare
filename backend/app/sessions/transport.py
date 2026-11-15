@@ -52,10 +52,17 @@ class BaseStagedTokenSink(ABC):
 class WebCookieTransportSink(BaseStagedTokenSink):
     """Staged sink writing an HttpOnly, Secure, SameSite=Lax cookie strictly post-commit."""
 
-    def __init__(self, response: Response, *, max_age_seconds: int) -> None:
+    def __init__(
+        self,
+        response: Response,
+        *,
+        max_age_seconds: int,
+        secure: bool = True,
+    ) -> None:
         super().__init__()
         self._response = response
         self._max_age = max_age_seconds
+        self._secure = secure
 
     def set_max_age_seconds(self, max_age_seconds: int) -> None:
         """Set the cookie lifetime while the token is staged but unpublished."""
@@ -80,7 +87,7 @@ class WebCookieTransportSink(BaseStagedTokenSink):
             value=token,
             max_age=self._max_age,
             httponly=True,
-            secure=True,
+            secure=self._secure,
             samesite="lax",
             path="/",
         )

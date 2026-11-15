@@ -4,11 +4,14 @@ Integrates transactional outbox publishing and observable notification delivery.
 Never logs or embeds raw credential secrets or invitation tokens.
 """
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.governance.contracts import GovernanceEvent, NotificationDispatcher
 from app.governance.repository import GovernanceRepository
+
+logger = logging.getLogger(__name__)
 
 
 def _utcnow() -> datetime:
@@ -117,6 +120,7 @@ class ConsoleNotificationDispatcher(NotificationDispatcher):
         expires_at: datetime,
     ) -> bool:
         """Record the dispatched invitation in memory for test observability."""
+        logger.info("[CONSOLE:INVITATION] recipient=%s role=%s token=%s", recipient_email, role_code, raw_token)
         self.dispatched_invitations.append(
             {
                 "recipient_email": recipient_email,

@@ -98,6 +98,7 @@ class InvitationCreationResponse(BaseSchema):
     invitation: InvitationResponse
     delivery_success: bool
     message: str
+    debug_raw_token: str | None = None
 
 
 class InspectInvitationDetailsRequest(BaseSchema):

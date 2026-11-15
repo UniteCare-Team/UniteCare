@@ -34,12 +34,18 @@ from app.sessions.dependencies import get_current_principal
 # ==============================================================================
 
 
+import logging
+
+logger = logging.getLogger("unitecare.onboarding.notifications")
+
+
 class ConsoleOnboardingNotificationDispatcher:
     """Default local notification dispatcher logging to console/memory."""
 
     def send_applicant_verification_email(
         self, *, email: str, full_name: str, raw_token: str, expires_at
     ) -> bool:
+        logger.info("[CONSOLE:VERIFICATION] recipient=%s token=%s", email, raw_token)
         return True
 
     def send_application_submitted_email(

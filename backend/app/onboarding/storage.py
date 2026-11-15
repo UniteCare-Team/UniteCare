@@ -16,7 +16,7 @@ ALLOWED_MIME_TYPES = {
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
-class StorageValidationError(Exception):
+class StorageValidationError(ValueError):
     """Raised when file validation fails."""
 
 

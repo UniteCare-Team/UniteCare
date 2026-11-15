@@ -234,8 +234,8 @@ class OnboardingApplicantProvisioner:
                     is_verified=False,
                     make_primary=False,
                 )
-            except InvalidIdentifierError, ValueError:
-                # If optional phone fails normalization, do not break account creation
+            except (InvalidIdentifierError, DuplicateIdentifierError, ValueError):
+                # If optional phone fails normalization or is already registered, do not break account creation
                 if self._audit_logger is not None:
                     self._audit_logger.log_auth_event(
                         "applicant_optional_phone_skipped",

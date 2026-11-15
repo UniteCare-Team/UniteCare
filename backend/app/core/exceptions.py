@@ -210,8 +210,14 @@ def _sanitize_validation_errors(
 
         if is_sensitive and "input" in error_copy:
             error_copy["input"] = "***"
-        elif "input" in error_copy and isinstance(error_copy["input"], str):
-            error_copy["input"] = _sanitize_text(error_copy["input"])
+        elif "input" in error_copy:
+            inp = error_copy["input"]
+            if isinstance(inp, str):
+                error_copy["input"] = _sanitize_text(inp)
+            elif isinstance(inp, (bytes, bytearray)):
+                error_copy["input"] = f"<{len(inp)} bytes>"
+            elif not isinstance(inp, (int, float, bool, list, dict, type(None))):
+                error_copy["input"] = str(inp)
 
         if "msg" in error_copy and isinstance(error_copy["msg"], str):
             error_copy["msg"] = _sanitize_text(

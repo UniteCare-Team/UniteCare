@@ -263,18 +263,18 @@ class Settings(BaseSettings):
 
     @property
     def docs_url(self) -> str | None:
-        """OpenAPI Swagger UI documentation URL (enabled only in development)."""
-        return "/docs" if self.is_development else None
+        """OpenAPI Swagger UI documentation URL (enabled in development and staging)."""
+        return "/docs" if (self.is_development or self.environment.strip().lower() == "staging") else None
 
     @property
     def redoc_url(self) -> str | None:
-        """ReDoc documentation URL (enabled only in development)."""
-        return "/redoc" if self.is_development else None
+        """ReDoc documentation URL (enabled in development and staging)."""
+        return "/redoc" if (self.is_development or self.environment.strip().lower() == "staging") else None
 
     @property
     def openapi_url(self) -> str | None:
-        """OpenAPI schema JSON endpoint URL (enabled only in development)."""
-        return "/openapi.json" if self.is_development else None
+        """OpenAPI schema JSON endpoint URL (enabled in development and staging)."""
+        return "/openapi.json" if (self.is_development or self.environment.strip().lower() == "staging") else None
 
 
 @lru_cache

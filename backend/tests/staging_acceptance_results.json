@@ -1,0 +1,1073 @@
+{
+  "Phase 3: Database & Backend Readiness": {
+    "status": "PASS",
+    "details": "HTTP 200 - {\"status\":\"ready\",\"database\":\"connected\"}",
+    "evidence": {
+      "status": "ready",
+      "database": "connected"
+    }
+  },
+  "Phase 3: OpenAPI Documentation & Route Registration": {
+    "status": "PASS",
+    "details": "Registered 61 OpenAPI endpoints",
+    "evidence": {
+      "route_count": 61
+    }
+  },
+  "Phase 5.1: Applicant Registration": {
+    "status": "PASS",
+    "details": "HTTP 201 for dr.ananya.1794764899@bengalrelief.org",
+    "evidence": {
+      "success": true,
+      "email": "dr.ananya.1794764899@bengalrelief.org",
+      "message": "Verification instructions have been dispatched to your email address.",
+      "debug_raw_token": "H67HxNsnaltc622kaQSTdssB69W-Vf_3nfABXn6ce8A"
+    }
+  },
+  "Phase 5.2: Applicant Email Verification": {
+    "status": "PASS",
+    "details": "HTTP 200 - Verified account created",
+    "evidence": {
+      "success": true,
+      "user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+      "email": "dr.ananya.1794764899@bengalrelief.org",
+      "message": "Your account has been successfully verified and provisioned."
+    }
+  },
+  "Phase 5.3: Applicant Authentication": {
+    "status": "PASS",
+    "details": "HTTP 200 - Session cookie issued: True",
+    "evidence": {
+      "mfa_required": false,
+      "session": {
+        "session_id": "51c0c69a-7f2c-4b5b-a58d-324c76481668",
+        "user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+        "assurance_level": "aal1",
+        "mfa_verified": false
+      },
+      "challenge_token": null,
+      "enrollment_token": null,
+      "totp_uri": null,
+      "message": "Authentication successful."
+    }
+  },
+  "Phase 5.4: Create Draft NGO Application": {
+    "status": "PASS",
+    "details": "HTTP 201 - Application ID 41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+    "evidence": {
+      "app_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+      "status": "draft"
+    }
+  },
+  "Phase 5.5.1: Upload PDF Registration Certificate": {
+    "status": "PASS",
+    "details": "HTTP 201 - Document ID bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+    "evidence": {
+      "id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+      "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+      "document_type": "registration_certificate",
+      "file_name": "registration_certificate.pdf",
+      "file_size_bytes": 77,
+      "mime_type": "application/pdf",
+      "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+      "scan_status": "clean",
+      "verification_status": "pending",
+      "reviewer_notes": null,
+      "created_at": "2026-11-15T17:48:20.105723Z"
+    }
+  },
+  "Phase 5.5.2: Upload PNG Tax Exemption Certificate": {
+    "status": "PASS",
+    "details": "HTTP 201 - Document ID 2462b03d-d60f-4cc0-8646-9dbd957f2127",
+    "evidence": {
+      "id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+      "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+      "document_type": "section_12a_80g",
+      "file_name": "tax_certificate_80g.png",
+      "file_size_bytes": 67,
+      "mime_type": "image/png",
+      "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+      "scan_status": "clean",
+      "verification_status": "pending",
+      "reviewer_notes": null,
+      "created_at": "2026-11-15T17:48:20.138188Z"
+    }
+  },
+  "Phase 5.6: Draft Persistence Across Sessions": {
+    "status": "PASS",
+    "details": "Retrieved persisted draft with 2 uploaded documents (found in /mine list: True)",
+    "evidence": {
+      "id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+      "doc_count": 2
+    }
+  },
+  "Phase 5.7: Submit Application": {
+    "status": "PASS",
+    "details": "HTTP 200 - Revision 1",
+    "evidence": {
+      "id": "ad3f9beb-bf19-4d13-ad42-1ab5692b6fb3",
+      "revision_number": 1,
+      "snapshot_data": {
+        "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+        "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+        "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+        "legal_name": "Bengal Relief & Disaster Management Foundation",
+        "display_name": "Bengal Relief Mission",
+        "ngo_category": "society",
+        "registration_number": "WB/2026/4899",
+        "registration_date": "2020-01-15",
+        "official_email": "contact.1794764899@bengalrelief.org",
+        "official_phone": "+913324567890",
+        "website_url": "https://bengalrelief.org",
+        "address": {
+          "address_line1": "12/A Park Circus Medical Lane",
+          "address_line2": "3rd Floor, Relief House",
+          "city": "Kolkata",
+          "district": "Kolkata",
+          "state": "West Bengal",
+          "postal_code": "700017",
+          "country": "India"
+        },
+        "operational_details": {
+          "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+          "assistance_categories": [
+            "healthcare",
+            "disaster_relief"
+          ],
+          "areas_of_operation": [
+            "Kolkata",
+            "South 24 Parganas",
+            "North 24 Parganas"
+          ]
+        },
+        "representative": {
+          "name": "Dr. Ananya Roy",
+          "designation": "Executive Secretary & Medical Director",
+          "email": "dr.ananya.1794764899@bengalrelief.org",
+          "phone": "+919830012345"
+        },
+        "documents": [
+          {
+            "document_id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+            "document_type": "registration_certificate",
+            "file_name": "registration_certificate.pdf",
+            "file_size_bytes": 77,
+            "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+            "mime_type": "application/pdf"
+          },
+          {
+            "document_id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+            "document_type": "section_12a_80g",
+            "file_name": "tax_certificate_80g.png",
+            "file_size_bytes": 67,
+            "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+            "mime_type": "image/png"
+          }
+        ],
+        "timestamp": "2026-11-15T17:48:20.381214+00:00"
+      },
+      "submitted_by_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+      "submission_notes": "Initial application submission by Bengal Relief Foundation.",
+      "created_at": "2026-11-15T17:48:20.381977Z"
+    }
+  },
+  "Phase 6.1: Platform Admin Password Verification (MFA Required)": {
+    "status": "PASS",
+    "details": "MFA challenge returned: True",
+    "evidence": {
+      "mfa_required": true,
+      "session": null,
+      "challenge_token": "HSRC8JtysHWhl7g3Q-500qvslZMmkaFX8H4gHnJlNGU",
+      "enrollment_token": null,
+      "totp_uri": null,
+      "message": "Platform Administrator MFA verification challenge required."
+    }
+  },
+  "Phase 6.2: Platform Admin MFA Verification (AAL2)": {
+    "status": "PASS",
+    "details": "HTTP 200 - AAL2 Verified: aal2",
+    "evidence": {
+      "success": true,
+      "session": {
+        "session_id": "88972f44-4414-45c0-8605-dd06efd7a981",
+        "user_id": "2f296c4c-1f1c-4331-a4e1-e2aed0fa7218",
+        "assurance_level": "aal2",
+        "mfa_verified": true
+      },
+      "remaining_attempts": null,
+      "is_exhausted": null,
+      "message": "MFA authentication successful."
+    }
+  },
+  "Phase 6.3: Platform Admin Review Queue": {
+    "status": "PASS",
+    "details": "Application 41b8b441-31c8-4687-8c65-f2b13ac8d20e located in pending queue (total pending: 11)",
+    "evidence": {
+      "total": 11
+    }
+  },
+  "Phase 6.4: Application Detail Inspection & Secure Document Download": {
+    "status": "PASS",
+    "details": "Document downloaded cleanly (77 bytes, matched original SHA256)",
+    "evidence": {
+      "content_type": "application/pdf",
+      "size": 77
+    }
+  },
+  "Phase 6.5: Platform Admin Issues Correction Request": {
+    "status": "PASS",
+    "details": "HTTP 200 - Status transitioned to 'correction_requested'",
+    "evidence": {
+      "id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+      "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+      "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+      "status": "correction_requested",
+      "verification_status": "pending",
+      "current_revision_number": 1,
+      "legal_name": "Bengal Relief & Disaster Management Foundation",
+      "display_name": "Bengal Relief Mission",
+      "ngo_category": "society",
+      "registration_number": "WB/2026/4899",
+      "official_email": "contact.1794764899@bengalrelief.org",
+      "official_phone": "+913324567890",
+      "city": "Kolkata",
+      "district": "Kolkata",
+      "state": "West Bengal",
+      "created_at": "2026-11-15T17:48:20.053840Z",
+      "updated_at": "2026-11-15T17:48:20.787509Z",
+      "submitted_at": "2026-11-15T17:48:20.383525Z",
+      "reviewed_at": "2026-11-15T17:48:20.787495Z",
+      "registration_date": "2020-01-15",
+      "website_url": "https://bengalrelief.org",
+      "address_line1": "12/A Park Circus Medical Lane",
+      "address_line2": "3rd Floor, Relief House",
+      "postal_code": "700017",
+      "country": "India",
+      "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+      "assistance_categories": [
+        "healthcare",
+        "disaster_relief"
+      ],
+      "areas_of_operation": [
+        "Kolkata",
+        "South 24 Parganas",
+        "North 24 Parganas"
+      ],
+      "primary_representative_name": "Dr. Ananya Roy",
+      "primary_representative_designation": "Executive Secretary & Medical Director",
+      "primary_representative_email": "dr.ananya.1794764899@bengalrelief.org",
+      "primary_representative_phone": "+919830012345",
+      "rejection_reason": null,
+      "previous_application_id": null,
+      "documents": [
+        {
+          "id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+          "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+          "document_type": "registration_certificate",
+          "file_name": "registration_certificate.pdf",
+          "file_size_bytes": 77,
+          "mime_type": "application/pdf",
+          "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+          "scan_status": "clean",
+          "verification_status": "pending",
+          "reviewer_notes": null,
+          "created_at": "2026-11-15T17:48:20.105723Z"
+        },
+        {
+          "id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+          "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+          "document_type": "section_12a_80g",
+          "file_name": "tax_certificate_80g.png",
+          "file_size_bytes": 67,
+          "mime_type": "image/png",
+          "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+          "scan_status": "clean",
+          "verification_status": "pending",
+          "reviewer_notes": null,
+          "created_at": "2026-11-15T17:48:20.138188Z"
+        }
+      ],
+      "revisions": [
+        {
+          "id": "ad3f9beb-bf19-4d13-ad42-1ab5692b6fb3",
+          "revision_number": 1,
+          "snapshot_data": {
+            "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+            "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+            "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+            "legal_name": "Bengal Relief & Disaster Management Foundation",
+            "display_name": "Bengal Relief Mission",
+            "ngo_category": "society",
+            "registration_number": "WB/2026/4899",
+            "registration_date": "2020-01-15",
+            "official_email": "contact.1794764899@bengalrelief.org",
+            "official_phone": "+913324567890",
+            "website_url": "https://bengalrelief.org",
+            "address": {
+              "address_line1": "12/A Park Circus Medical Lane",
+              "address_line2": "3rd Floor, Relief House",
+              "city": "Kolkata",
+              "district": "Kolkata",
+              "state": "West Bengal",
+              "postal_code": "700017",
+              "country": "India"
+            },
+            "operational_details": {
+              "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+              "assistance_categories": [
+                "healthcare",
+                "disaster_relief"
+              ],
+              "areas_of_operation": [
+                "Kolkata",
+                "South 24 Parganas",
+                "North 24 Parganas"
+              ]
+            },
+            "representative": {
+              "name": "Dr. Ananya Roy",
+              "designation": "Executive Secretary & Medical Director",
+              "email": "dr.ananya.1794764899@bengalrelief.org",
+              "phone": "+919830012345"
+            },
+            "documents": [
+              {
+                "document_id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+                "document_type": "registration_certificate",
+                "file_name": "registration_certificate.pdf",
+                "file_size_bytes": 77,
+                "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+                "mime_type": "application/pdf"
+              },
+              {
+                "document_id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+                "document_type": "section_12a_80g",
+                "file_name": "tax_certificate_80g.png",
+                "file_size_bytes": 67,
+                "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+                "mime_type": "image/png"
+              }
+            ],
+            "timestamp": "2026-11-15T17:48:20.381214+00:00"
+          },
+          "submitted_by_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+          "submission_notes": "Initial application submission by Bengal Relief Foundation.",
+          "created_at": "2026-11-15T17:48:20.381977Z"
+        }
+      ],
+      "reviews": [],
+      "correction_requests": [],
+      "duplicate_candidates": [
+        {
+          "id": "64c1f128-08ef-44ba-a5e9-4e2ac0bcadaa",
+          "matched_application_id": "bd60449c-7016-4fb0-a4ca-3105b6b12606",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.390337Z"
+        },
+        {
+          "id": "11dadf4b-ccdf-4f3e-b456-3a0e07ce3d63",
+          "matched_application_id": "1de61a12-376a-4c64-a8ad-1a6f73790812",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.390342Z"
+        },
+        {
+          "id": "48c7d85c-c852-4484-945f-3320206f606a",
+          "matched_application_id": "75b0d26c-e9e4-49e7-a929-c9fcc4791654",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.390344Z"
+        }
+      ]
+    }
+  },
+  "Phase 6.6: Applicant Resubmission (Revision 2)": {
+    "status": "PASS",
+    "details": "HTTP 200 - Revision 2",
+    "evidence": {
+      "id": "f171a32d-6c22-4906-b5e4-44e9ebd1e945",
+      "revision_number": 2,
+      "snapshot_data": {
+        "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+        "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+        "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+        "legal_name": "Bengal Relief & Disaster Management Foundation",
+        "display_name": "Bengal Relief Mission",
+        "ngo_category": "society",
+        "registration_number": "WB/2026/4899",
+        "registration_date": "2020-01-15",
+        "official_email": "contact.1794764899@bengalrelief.org",
+        "official_phone": "+913324567890",
+        "website_url": "https://bengalrelief.org",
+        "address": {
+          "address_line1": "12/A Park Circus Medical Lane",
+          "address_line2": "3rd Floor, Relief House",
+          "city": "Kolkata",
+          "district": "Kolkata",
+          "state": "West Bengal",
+          "postal_code": "700017",
+          "country": "India"
+        },
+        "operational_details": {
+          "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+          "assistance_categories": [
+            "healthcare",
+            "disaster_relief"
+          ],
+          "areas_of_operation": [
+            "Kolkata",
+            "South 24 Parganas",
+            "North 24 Parganas"
+          ]
+        },
+        "representative": {
+          "name": "Dr. Ananya Roy",
+          "designation": "Executive Secretary & Medical Director",
+          "email": "dr.ananya.1794764899@bengalrelief.org",
+          "phone": "+919830012345"
+        },
+        "documents": [
+          {
+            "document_id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+            "document_type": "registration_certificate",
+            "file_name": "registration_certificate.pdf",
+            "file_size_bytes": 77,
+            "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+            "mime_type": "application/pdf"
+          },
+          {
+            "document_id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+            "document_type": "section_12a_80g",
+            "file_name": "tax_certificate_80g.png",
+            "file_size_bytes": 67,
+            "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+            "mime_type": "image/png"
+          }
+        ],
+        "timestamp": "2026-11-15T17:48:20.859395+00:00"
+      },
+      "submitted_by_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+      "submission_notes": "Replaced registration document with certified copy from West Bengal Registrar of Societies.",
+      "created_at": "2026-11-15T17:48:20.861555Z"
+    }
+  },
+  "Phase 6.7: Platform Admin Approves Application": {
+    "status": "PASS",
+    "details": "HTTP 200 - Organization provisioned: 23a7893a-668f-494d-a684-a7d6e8bb86ea",
+    "evidence": {
+      "id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+      "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+      "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+      "status": "approved",
+      "verification_status": "verified",
+      "current_revision_number": 2,
+      "legal_name": "Bengal Relief & Disaster Management Foundation",
+      "display_name": "Bengal Relief Mission",
+      "ngo_category": "society",
+      "registration_number": "WB/2026/4899",
+      "official_email": "contact.1794764899@bengalrelief.org",
+      "official_phone": "+913324567890",
+      "city": "Kolkata",
+      "district": "Kolkata",
+      "state": "West Bengal",
+      "created_at": "2026-11-15T17:48:20.053840Z",
+      "updated_at": "2026-11-15T17:48:20.900631Z",
+      "submitted_at": "2026-11-15T17:48:20.862700Z",
+      "reviewed_at": "2026-11-15T17:48:20.900625Z",
+      "registration_date": "2020-01-15",
+      "website_url": "https://bengalrelief.org",
+      "address_line1": "12/A Park Circus Medical Lane",
+      "address_line2": "3rd Floor, Relief House",
+      "postal_code": "700017",
+      "country": "India",
+      "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+      "assistance_categories": [
+        "healthcare",
+        "disaster_relief"
+      ],
+      "areas_of_operation": [
+        "Kolkata",
+        "South 24 Parganas",
+        "North 24 Parganas"
+      ],
+      "primary_representative_name": "Dr. Ananya Roy",
+      "primary_representative_designation": "Executive Secretary & Medical Director",
+      "primary_representative_email": "dr.ananya.1794764899@bengalrelief.org",
+      "primary_representative_phone": "+919830012345",
+      "rejection_reason": null,
+      "previous_application_id": null,
+      "documents": [
+        {
+          "id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+          "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+          "document_type": "registration_certificate",
+          "file_name": "registration_certificate.pdf",
+          "file_size_bytes": 77,
+          "mime_type": "application/pdf",
+          "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+          "scan_status": "clean",
+          "verification_status": "pending",
+          "reviewer_notes": null,
+          "created_at": "2026-11-15T17:48:20.105723Z"
+        },
+        {
+          "id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+          "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+          "document_type": "section_12a_80g",
+          "file_name": "tax_certificate_80g.png",
+          "file_size_bytes": 67,
+          "mime_type": "image/png",
+          "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+          "scan_status": "clean",
+          "verification_status": "pending",
+          "reviewer_notes": null,
+          "created_at": "2026-11-15T17:48:20.138188Z"
+        }
+      ],
+      "revisions": [
+        {
+          "id": "f171a32d-6c22-4906-b5e4-44e9ebd1e945",
+          "revision_number": 2,
+          "snapshot_data": {
+            "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+            "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+            "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+            "legal_name": "Bengal Relief & Disaster Management Foundation",
+            "display_name": "Bengal Relief Mission",
+            "ngo_category": "society",
+            "registration_number": "WB/2026/4899",
+            "registration_date": "2020-01-15",
+            "official_email": "contact.1794764899@bengalrelief.org",
+            "official_phone": "+913324567890",
+            "website_url": "https://bengalrelief.org",
+            "address": {
+              "address_line1": "12/A Park Circus Medical Lane",
+              "address_line2": "3rd Floor, Relief House",
+              "city": "Kolkata",
+              "district": "Kolkata",
+              "state": "West Bengal",
+              "postal_code": "700017",
+              "country": "India"
+            },
+            "operational_details": {
+              "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+              "assistance_categories": [
+                "healthcare",
+                "disaster_relief"
+              ],
+              "areas_of_operation": [
+                "Kolkata",
+                "South 24 Parganas",
+                "North 24 Parganas"
+              ]
+            },
+            "representative": {
+              "name": "Dr. Ananya Roy",
+              "designation": "Executive Secretary & Medical Director",
+              "email": "dr.ananya.1794764899@bengalrelief.org",
+              "phone": "+919830012345"
+            },
+            "documents": [
+              {
+                "document_id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+                "document_type": "registration_certificate",
+                "file_name": "registration_certificate.pdf",
+                "file_size_bytes": 77,
+                "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+                "mime_type": "application/pdf"
+              },
+              {
+                "document_id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+                "document_type": "section_12a_80g",
+                "file_name": "tax_certificate_80g.png",
+                "file_size_bytes": 67,
+                "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+                "mime_type": "image/png"
+              }
+            ],
+            "timestamp": "2026-11-15T17:48:20.859395+00:00"
+          },
+          "submitted_by_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+          "submission_notes": "Replaced registration document with certified copy from West Bengal Registrar of Societies.",
+          "created_at": "2026-11-15T17:48:20.861555Z"
+        },
+        {
+          "id": "ad3f9beb-bf19-4d13-ad42-1ab5692b6fb3",
+          "revision_number": 1,
+          "snapshot_data": {
+            "application_id": "41b8b441-31c8-4687-8c65-f2b13ac8d20e",
+            "applicant_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+            "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+            "legal_name": "Bengal Relief & Disaster Management Foundation",
+            "display_name": "Bengal Relief Mission",
+            "ngo_category": "society",
+            "registration_number": "WB/2026/4899",
+            "registration_date": "2020-01-15",
+            "official_email": "contact.1794764899@bengalrelief.org",
+            "official_phone": "+913324567890",
+            "website_url": "https://bengalrelief.org",
+            "address": {
+              "address_line1": "12/A Park Circus Medical Lane",
+              "address_line2": "3rd Floor, Relief House",
+              "city": "Kolkata",
+              "district": "Kolkata",
+              "state": "West Bengal",
+              "postal_code": "700017",
+              "country": "India"
+            },
+            "operational_details": {
+              "mission_statement": "Providing emergency healthcare, medical relief, and disaster rehabilitation across West Bengal.",
+              "assistance_categories": [
+                "healthcare",
+                "disaster_relief"
+              ],
+              "areas_of_operation": [
+                "Kolkata",
+                "South 24 Parganas",
+                "North 24 Parganas"
+              ]
+            },
+            "representative": {
+              "name": "Dr. Ananya Roy",
+              "designation": "Executive Secretary & Medical Director",
+              "email": "dr.ananya.1794764899@bengalrelief.org",
+              "phone": "+919830012345"
+            },
+            "documents": [
+              {
+                "document_id": "bbdc1b8d-32f6-41dd-89c2-c78119f796b1",
+                "document_type": "registration_certificate",
+                "file_name": "registration_certificate.pdf",
+                "file_size_bytes": 77,
+                "checksum_sha256": "68d3dbe223d4659eb030429ecc280a437eb6e9b042a59797cbbd9e16f56c1d56",
+                "mime_type": "application/pdf"
+              },
+              {
+                "document_id": "2462b03d-d60f-4cc0-8646-9dbd957f2127",
+                "document_type": "section_12a_80g",
+                "file_name": "tax_certificate_80g.png",
+                "file_size_bytes": 67,
+                "checksum_sha256": "bf6e855b67618763d38f0cd8c2ab5ea9aed7b28f4475939f040e4e3ac016bedc",
+                "mime_type": "image/png"
+              }
+            ],
+            "timestamp": "2026-11-15T17:48:20.381214+00:00"
+          },
+          "submitted_by_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+          "submission_notes": "Initial application submission by Bengal Relief Foundation.",
+          "created_at": "2026-11-15T17:48:20.381977Z"
+        }
+      ],
+      "reviews": [
+        {
+          "id": "f72f3c21-ba76-4b69-8a70-57d0dc6e8721",
+          "reviewer_user_id": "2f296c4c-1f1c-4331-a4e1-e2aed0fa7218",
+          "decision": "request_correction",
+          "decision_reason": "Please provide an updated registration document with the official Registrar of Societies seal clearly visible.",
+          "review_checklist": {
+            "requested_changes": [
+              {
+                "field_or_doc": "registration_certificate",
+                "instructions": "Re-upload a high-resolution scan showing the seal of the Registrar."
+              }
+            ]
+          },
+          "created_at": "2026-11-15T17:48:20.793660Z"
+        }
+      ],
+      "correction_requests": [
+        {
+          "id": "768d9b7e-0b5a-4645-ba70-e207586d6323",
+          "reviewer_user_id": "2f296c4c-1f1c-4331-a4e1-e2aed0fa7218",
+          "requested_changes": [
+            {
+              "field_or_doc": "registration_certificate",
+              "instructions": "Re-upload a high-resolution scan showing the seal of the Registrar."
+            }
+          ],
+          "general_comments": "Please provide an updated registration document with the official Registrar of Societies seal clearly visible.",
+          "status": "resolved",
+          "created_at": "2026-11-15T17:48:20.791042Z",
+          "resolved_at": "2026-11-15T17:48:20.856717Z"
+        }
+      ],
+      "duplicate_candidates": [
+        {
+          "id": "64c1f128-08ef-44ba-a5e9-4e2ac0bcadaa",
+          "matched_application_id": "bd60449c-7016-4fb0-a4ca-3105b6b12606",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.390337Z"
+        },
+        {
+          "id": "11dadf4b-ccdf-4f3e-b456-3a0e07ce3d63",
+          "matched_application_id": "1de61a12-376a-4c64-a8ad-1a6f73790812",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.390342Z"
+        },
+        {
+          "id": "48c7d85c-c852-4484-945f-3320206f606a",
+          "matched_application_id": "75b0d26c-e9e4-49e7-a929-c9fcc4791654",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.390344Z"
+        },
+        {
+          "id": "7ca9c110-02d0-4ac3-9c7b-6b1bd21fc260",
+          "matched_application_id": "bd60449c-7016-4fb0-a4ca-3105b6b12606",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.867112Z"
+        },
+        {
+          "id": "11130b19-9dbd-4374-87d8-ed56a5e9f0de",
+          "matched_application_id": "1de61a12-376a-4c64-a8ad-1a6f73790812",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.867116Z"
+        },
+        {
+          "id": "95f6286d-a178-4aa9-a5d4-9e473ed18a0b",
+          "matched_application_id": "75b0d26c-e9e4-49e7-a929-c9fcc4791654",
+          "matched_organization_id": null,
+          "match_signals": [
+            {
+              "signal": "legal_name",
+              "target_value": "Bengal Relief & Disaster Management Foundation",
+              "matched_value": "Bengal Relief & Disaster Management Foundation",
+              "weight": 0.85,
+              "description": "Normalized legal name exact match"
+            },
+            {
+              "signal": "official_phone",
+              "target_value": "+913324567890",
+              "matched_value": "+913324567890",
+              "weight": 0.75,
+              "description": "Official contact telephone match"
+            }
+          ],
+          "confidence_score": 0.85,
+          "is_reviewed": false,
+          "resolution_notes": null,
+          "created_at": "2026-11-15T17:48:20.867118Z"
+        }
+      ]
+    }
+  },
+  "Phase 6.8: Self-Verification Conflict-of-Interest Blocked": {
+    "status": "PASS",
+    "details": "HTTP 403 - Appropriately rejected: {\"detail\":\"Conflict of interest: Applicants are strictly forbidden from approving their own application.\"}",
+    "evidence": {
+      "status_code": 403
+    }
+  },
+  "Phase 7.1: Approved Applicant Possesses NGO_OWNER & Accesses Organization Profile": {
+    "status": "PASS",
+    "details": "HTTP 200 - Org: 'Bengal Relief & Disaster Management Foundation', Status: 'active'",
+    "evidence": {
+      "id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+      "name": "Bengal Relief & Disaster Management Foundation",
+      "display_name": "Bengal Relief Mission",
+      "slug": "bengal-relief-mission-10",
+      "category": "other",
+      "description": null,
+      "mission_statement": null,
+      "registration_number": "WB/2026/4899",
+      "tax_identifier": null,
+      "registration_date": null,
+      "status": "active",
+      "verification_status": "verified",
+      "verified_at": "2026-11-15T17:48:20.906218Z",
+      "contact_email": "contact.1794764899@bengalrelief.org",
+      "contact_phone": "+913324567890",
+      "website_url": null,
+      "address_line1": null,
+      "address_line2": null,
+      "city": null,
+      "state_province": null,
+      "postal_code": null,
+      "country_code": "IN",
+      "operating_areas": null,
+      "jurisdiction": null,
+      "created_at": "2026-11-15T17:48:20.050253Z",
+      "updated_at": "2026-11-15T17:48:20.906793Z"
+    }
+  },
+  "Phase 7.2: NGO Owner Creates Operational Branch": {
+    "status": "PASS",
+    "details": "HTTP 201 - Branch ID 66bb0c09-b82f-4e84-ac80-422b6f801686",
+    "evidence": {
+      "id": "66bb0c09-b82f-4e84-ac80-422b6f801686",
+      "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+      "name": "North Kolkata Medical Relief Clinic",
+      "branch_code": "BR-NK-01",
+      "is_headquarters": false,
+      "operational_status": "active",
+      "contact_email": "northclinic.1794764899@bengalrelief.org",
+      "contact_phone": "+913325551234",
+      "address_line1": "45/2 Bidhan Sarani",
+      "address_line2": null,
+      "city": "Kolkata",
+      "state_province": "West Bengal",
+      "postal_code": "700006",
+      "country_code": "IN",
+      "latitude": 22.5851,
+      "longitude": 88.3712,
+      "coverage_area": "North Kolkata, Shyambazar, Bagbazar",
+      "created_at": "2026-11-15T17:48:21.225807Z",
+      "updated_at": "2026-11-15T17:48:21.225809Z"
+    }
+  },
+  "Phase 7.3: Issue Branch Administrator Invitation": {
+    "status": "PASS",
+    "details": "HTTP 201 - Invitation ID da0df5e2-3b95-4272-acde-f0fc70a4bd0c",
+    "evidence": {
+      "invitation": {
+        "id": "da0df5e2-3b95-4272-acde-f0fc70a4bd0c",
+        "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+        "branch_id": "66bb0c09-b82f-4e84-ac80-422b6f801686",
+        "recipient_email": "clinic.admin.1794764899@bengalrelief.org",
+        "intended_role": "branch_admin",
+        "scope_type": "branch",
+        "scope_id": "66bb0c09-b82f-4e84-ac80-422b6f801686",
+        "invited_by_user_id": "f79f74dd-d290-4fe5-948d-62db36b1b4e8",
+        "status": "pending",
+        "expires_at": "2026-11-17T17:48:21.260584Z",
+        "accepted_at": null,
+        "revoked_at": null,
+        "created_at": "2026-11-15T17:48:21.261743Z",
+        "resend_count": 0,
+        "personal_message": "Welcome to Bengal Relief Mission. You have been appointed Branch Administrator for North Kolkata Clinic."
+      },
+      "delivery_success": true,
+      "message": "Invitation issued successfully.",
+      "debug_raw_token": "_ixd2K7W_SANQ3TL9Eej7vgjJUgN0nZ6KX9klOQ_0IU"
+    }
+  },
+  "Phase 7.4: Public Invitation Details Inspection": {
+    "status": "PASS",
+    "details": "HTTP 200 - Intended role: branch_admin, Has account: False",
+    "evidence": {
+      "is_valid": true,
+      "reason": null,
+      "message": null,
+      "invitation_id": "da0df5e2-3b95-4272-acde-f0fc70a4bd0c",
+      "organization_id": "23a7893a-668f-494d-a684-a7d6e8bb86ea",
+      "branch_id": "66bb0c09-b82f-4e84-ac80-422b6f801686",
+      "recipient_email": "clinic.admin.1794764899@bengalrelief.org",
+      "intended_role": "branch_admin",
+      "scope_type": "branch",
+      "scope_id": "66bb0c09-b82f-4e84-ac80-422b6f801686",
+      "expires_at": "2026-11-17T17:48:21.260584+00:00",
+      "has_existing_account": false,
+      "personal_message": "Welcome to Bengal Relief Mission. You have been appointed Branch Administrator for North Kolkata Clinic."
+    }
+  },
+  "Phase 7.5: Invitee Password Setup & Transactional Role Activation": {
+    "status": "PASS",
+    "details": "HTTP 200 - Invitee account credential set and role activated",
+    "evidence": {
+      "success": true,
+      "user_id": "7108f32e-9949-4813-8d0b-349001d9f627",
+      "message": "Account password successfully initialized and email verified."
+    }
+  },
+  "Phase 7.6: Invitee Authenticates with Activated Scoped Role": {
+    "status": "PASS",
+    "details": "HTTP 200 - Session established for new branch admin",
+    "evidence": {
+      "mfa_required": false,
+      "session": {
+        "session_id": "f9b7cda9-30fa-41bf-b2ec-d912348d8858",
+        "user_id": "7108f32e-9949-4813-8d0b-349001d9f627",
+        "assurance_level": "aal1",
+        "mfa_verified": false
+      },
+      "challenge_token": null,
+      "enrollment_token": null,
+      "totp_uri": null,
+      "message": "Authentication successful."
+    }
+  },
+  "Phase 7.7: Invitation Token Replay Rejection": {
+    "status": "PASS",
+    "details": "HTTP 400 - Replay cleanly rejected: {\"detail\":\"Invitation token is invalid, expired, or already used.\"}",
+    "evidence": {
+      "status_code": 400
+    }
+  },
+  "Phase 7.8: Branch Admin Forbidden from Mutating Parent Organization": {
+    "status": "PASS",
+    "details": "HTTP 403 - Appropriately blocked",
+    "evidence": {
+      "status_code": 403
+    }
+  },
+  "Phase 10.1: Invalid Password Authentication Rejection": {
+    "status": "PASS",
+    "details": "HTTP 401 - Correctly rejected with 401 Unauthorized",
+    "evidence": {
+      "status_code": 401
+    }
+  },
+  "Phase 10.2: Invalid Verification Token Rejection": {
+    "status": "PASS",
+    "details": "HTTP 400 - Invalid token rejected",
+    "evidence": {
+      "status_code": 400
+    }
+  },
+  "Phase 10.3: Executable File Upload Rejection": {
+    "status": "PASS",
+    "details": "HTTP 400 - Disallowed file rejected: {\"detail\":\"File extension '.exe' is not permitted. Allowed: .jpeg, .jpg, .pdf, .png.\"}",
+    "evidence": {
+      "status_code": 400
+    }
+  }
+}
