@@ -47,6 +47,8 @@ pnpm-debug.log*
 # Next.js
 .next/
 out/
+next-env.d.ts
+*.tsbuildinfo
 
 # Expo & React Native
 .expo/
