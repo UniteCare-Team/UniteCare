@@ -2,9 +2,9 @@ name: Backend CI
 
 on:
   push:
-    branches: [main, "fix/**", "feature/**"]
+    branches: [main, "fix/**", "feature/**", "integration/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "integration/**"]
 
 jobs:
   test:
@@ -70,7 +70,7 @@ jobs:
             echo "Error: Multiple Alembic heads detected! Expected exactly 1 head."
             exit 1
           fi
-          echo "$HEADS" | grep "0008_wp6_d_lifecycle_persistence"
+          echo "$HEADS" | grep "0011_wp6_d_lifecycle_persistence"
 
       - name: Run Pytest Test Suite
         env:
