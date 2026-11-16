@@ -282,7 +282,7 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
                       </span>
                       <p className="text-slate-700 font-mono flex items-center gap-1.5">
                         <Compass className="w-3.5 h-3.5 text-slate-400" />
-                        {branch.latitude !== null && branch.longitude !== null
+                        {typeof branch.latitude === 'number' && typeof branch.longitude === 'number'
                           ? `${branch.latitude.toFixed(6)}, ${branch.longitude.toFixed(6)}`
                           : 'Coordinates not calibrated'}
                       </p>

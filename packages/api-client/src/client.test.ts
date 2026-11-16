@@ -96,3 +96,51 @@ test('ApiClient maps 404 response to NotFoundError', async () => {
     }
   );
 });
+
+test('ApiClient fetches typed server-computed organization capabilities', async () => {
+  let calledUrl = '';
+  const mockFetch: typeof fetch = async (input) => {
+    calledUrl = String(input);
+    return new Response(
+      JSON.stringify({
+        can_view_branches: true,
+        can_create_branches: true,
+        can_update_profile: true,
+        can_view_full_summary: true,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({ baseUrl: 'https://api.unitecare.test', fetchFn: mockFetch });
+  const caps = await client.organizations.getCapabilities('org-alpha-123');
+
+  assert.equal(calledUrl, 'https://api.unitecare.test/api/v1/organizations/org-alpha-123/capabilities');
+  assert.equal(caps.can_create_branches, true);
+  assert.equal(caps.can_update_profile, true);
+  assert.equal(caps.can_view_branches, true);
+  assert.equal(caps.can_view_full_summary, true);
+});
+
+test('ApiClient fetches typed server-computed branch capabilities', async () => {
+  let calledUrl = '';
+  const mockFetch: typeof fetch = async (input) => {
+    calledUrl = String(input);
+    return new Response(
+      JSON.stringify({
+        can_update: true,
+        can_manage_structural_fields: false,
+        allowed_status_transitions: ['standby'],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({ baseUrl: 'https://api.unitecare.test', fetchFn: mockFetch });
+  const caps = await client.branches.getCapabilities('branch-beta-456');
+
+  assert.equal(calledUrl, 'https://api.unitecare.test/api/v1/branches/branch-beta-456/capabilities');
+  assert.equal(caps.can_update, true);
+  assert.equal(caps.can_manage_structural_fields, false);
+  assert.deepEqual(caps.allowed_status_transitions, ['standby']);
+});
