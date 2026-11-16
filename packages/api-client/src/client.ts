@@ -89,6 +89,8 @@ export class UniteCareApiClient {
       return this.getCsrfTokenFn();
     }
     if (typeof document !== 'undefined') {
+      const matchUc = document.cookie.match(/(?:^|;\s*)uc_csrf_token=([^;]*)/);
+      if (matchUc) return decodeURIComponent(matchUc[1]);
       const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/);
       if (match) return decodeURIComponent(match[1]);
       const matchCsrf = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);

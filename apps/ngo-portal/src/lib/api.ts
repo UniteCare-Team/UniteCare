@@ -4,7 +4,11 @@ import { UniteCareApiClient, ApiClient } from '@unitecare/api-client';
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
-  (typeof window !== 'undefined' ? '' : process.env.BACKEND_API_URL || 'http://localhost:8000');
+  (typeof window !== 'undefined'
+    ? '/api/v1'
+    : process.env.BACKEND_API_URL
+      ? `${process.env.BACKEND_API_URL}/api/v1`
+      : 'http://localhost:8000/api/v1');
 
 export const apiClient = new UniteCareApiClient({
   baseUrl: API_BASE_URL,
