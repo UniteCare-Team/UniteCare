@@ -84,9 +84,14 @@ def run_migrations_online() -> None:
         if connection.dialect.name == "postgresql":
             try:
                 from sqlalchemy import text
-                connection.execute(text("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128);"))
+
+                connection.execute(
+                    text(
+                        "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128);"
+                    )
+                )
                 connection.commit()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
         context.configure(

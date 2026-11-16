@@ -16,7 +16,7 @@ Hardens data integrity for organization branches:
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 # revision identifiers, used by Alembic.
 revision: str = "0010_wp6_a_hq_hardening"
@@ -27,6 +27,12 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Apply partial unique index for headquarters and coordinate bounds constraints."""
+    if not context.is_offline_mode():
+        bind = op.get_bind()
+        insp = sa.inspect(bind)
+        if not insp.has_table("organization_branches"):
+            return
+
     # 1. Drop existing non-unique is_headquarters index if present
     op.execute("DROP INDEX IF EXISTS ix_organization_branches_is_headquarters")
 
@@ -54,7 +60,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Revert partial unique index and coordinate constraints."""
-    # 1. Drop coordinate bounds constraints using batch mode
+    if not context.is_offline_mode():
+        bind = op.get_bind()
+        insp = sa.inspect(bind)
+        if not insp.has_table("organization_branches"):
+            return
+
+    # 1. Drop coordinate bounds constraints using batch mode for SQLite/PostgreSQL compatibility
     with op.batch_alter_table("organization_branches") as batch_op:
         batch_op.drop_constraint(
             "ck_org_branches_longitude_valid",
@@ -66,15 +78,9 @@ def downgrade() -> None:
         )
 
     # 2. Drop partial unique index
-    op.drop_index(
-        "uq_org_branches_one_hq_per_org",
-        table_name="organization_branches",
-    )
+    op.execute("DROP INDEX IF EXISTS uq_org_branches_one_hq_per_org")
 
     # 3. Recreate non-unique is_headquarters index
-    op.create_index(
-        op.f("ix_organization_branches_is_headquarters"),
-        "organization_branches",
-        ["is_headquarters"],
-        unique=False,
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS ix_organization_branches_is_headquarters ON organization_branches (is_headquarters)"
     )

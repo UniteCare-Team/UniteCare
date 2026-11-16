@@ -50,11 +50,10 @@ from app.identity import (
 )
 from app.main import create_app
 from app.onboarding.dependencies import get_file_storage
-from app.onboarding.enums import ApplicationStatus, VerificationStatus
-from app.onboarding.models import OrganizationApplication
+from app.onboarding.enums import VerificationStatus
 from app.onboarding.storage import LocalDiskFileStorage
-from app.organizations.enums import BranchOperationalStatus, OrganizationStatus
-from app.organizations.models import Organization, OrganizationBranch
+from app.organizations.enums import OrganizationStatus
+from app.organizations.models import Organization
 from app.sessions.contracts import CurrentSessionContext
 from app.sessions.dependencies import get_current_principal, get_current_session
 from app.sessions.enums import ClientType
@@ -99,14 +98,18 @@ def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
     app = create_app(settings)
 
     # Wire storage and notification mocks
-    storage = LocalDiskFileStorage(base_directory=tmp_path / "documents", settings=settings)
+    storage = LocalDiskFileStorage(
+        base_directory=tmp_path / "documents", settings=settings
+    )
     app.dependency_overrides[get_file_storage] = lambda: storage
 
     org_validator = DefaultOrganizationValidator(allow_all_in_dev=True)
     notification_dispatcher = ConsoleNotificationDispatcher()
 
     app.dependency_overrides[get_org_validator] = lambda: org_validator
-    app.dependency_overrides[get_gov_notification_dispatcher] = lambda: notification_dispatcher
+    app.dependency_overrides[get_gov_notification_dispatcher] = lambda: (
+        notification_dispatcher
+    )
 
     def _get_test_db():
         session = factory()
@@ -126,12 +129,15 @@ def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
     app.dependency_overrides[get_invitation_validator] = _get_test_invitation_validator
 
     # Dynamic principal for session dependency
-    current_principal_holder: dict[str, AuthenticatedPrincipal | None] = {"principal": None}
+    current_principal_holder: dict[str, AuthenticatedPrincipal | None] = {
+        "principal": None
+    }
 
     def _mock_get_current_session():
         p = current_principal_holder["principal"]
         if p is None:
             from fastapi import HTTPException
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required.",
@@ -146,6 +152,7 @@ def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
         p = current_principal_holder["principal"]
         if p is None:
             from fastapi import HTTPException
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required.",
@@ -253,7 +260,6 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     principal_holder = integrated_setup["principal_holder"]
     admin_principal: AuthenticatedPrincipal = integrated_setup["admin_principal"]
     notifications: ConsoleNotificationDispatcher = integrated_setup["notifications"]
-    factory = integrated_setup["db_factory"]
     db: Session = integrated_setup["session"]
 
     applicant_email = "ananya.roy@carebengal.org"
@@ -276,7 +282,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     reg_data = reg_resp.json()
     assert reg_data["success"] is True
     raw_verification_token = reg_data.get("debug_raw_token")
-    assert raw_verification_token is not None, "Debug raw token must be returned in dev/test mode"
+    assert raw_verification_token is not None, (
+        "Debug raw token must be returned in dev/test mode"
+    )
 
     # Step 2: Verify email and provision canonical WP5 UserAccount
     verify_resp = client.post(
@@ -334,7 +342,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert create_data["status"] == "draft"
 
     # Confirm draft organization created in WP6-A core table
-    org_record = db.query(Organization).filter(Organization.id == organization_id).first()
+    org_record = (
+        db.query(Organization).filter(Organization.id == organization_id).first()
+    )
     assert org_record is not None
     assert org_record.status == OrganizationStatus.PENDING.value
 
@@ -427,7 +437,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     # Verify database state after approval:
     # 1. Organization Core is active and verified
     db.expire_all()
-    org_record = db.query(Organization).filter(Organization.id == organization_id).first()
+    org_record = (
+        db.query(Organization).filter(Organization.id == organization_id).first()
+    )
     assert org_record.status == OrganizationStatus.ACTIVE.value
     assert org_record.verification_status == VerificationStatus.VERIFIED.value
 
@@ -457,7 +469,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     # PHASE D: Organization Management & Operational Branch Creation (WP6-A)
     # =========================================================================
     # Step 10: Switch to newly authorized NGO Owner
-    owner_principal = _build_principal_from_user(db, applicant_user_id, active_org_id=organization_id)
+    owner_principal = _build_principal_from_user(
+        db, applicant_user_id, active_org_id=organization_id
+    )
     principal_holder["principal"] = owner_principal
 
     org_get_resp = client.get(f"/api/v1/organizations/{organization_id}")
@@ -494,7 +508,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     # PHASE E: Governance Policy & Administrator Invitation (WP6-C)
     # =========================================================================
     # Step 12: List administrators (owner is present)
-    admin_list_resp = client.get(f"/api/v1/organizations/{organization_id}/administrators")
+    admin_list_resp = client.get(
+        f"/api/v1/organizations/{organization_id}/administrators"
+    )
     assert admin_list_resp.status_code == status.HTTP_200_OK
     assert admin_list_resp.json()["total"] >= 1
 
@@ -519,12 +535,16 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
 
     # Retrieve raw token from test notification dispatcher
     raw_invite_token = notifications.get_latest_token_for(invitee_email)
-    assert raw_invite_token is not None, "Raw invitation token must be captured by dispatcher"
+    assert raw_invite_token is not None, (
+        "Raw invitation token must be captured by dispatcher"
+    )
 
     # Step 14: Inspect invitation details publicly (POST body token transport)
     principal_holder["principal"] = None  # Public unauthenticated caller
 
-    details_resp = client.post("/api/v1/invitations/details", json={"token": raw_invite_token})
+    details_resp = client.post(
+        "/api/v1/invitations/details", json={"token": raw_invite_token}
+    )
     assert details_resp.status_code == status.HTTP_200_OK
     details = details_resp.json()
     assert details["is_valid"] is True
@@ -540,7 +560,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
         "token": raw_invite_token,
         "password": "ClinicManagerSecurePass2026!",
     }
-    setup_resp = client.post("/api/v1/auth/invitation/setup-password", json=setup_payload)
+    setup_resp = client.post(
+        "/api/v1/auth/invitation/setup-password", json=setup_payload
+    )
     assert setup_resp.status_code == status.HTTP_200_OK
     setup_data = setup_resp.json()
     assert setup_data["success"] is True
@@ -565,7 +587,9 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert persisted_inv.status == InvitationStatus.ACCEPTED.value
 
     # Step 16: Replay attack prevention: Attempting to redeem already used token
-    replay_resp = client.post("/api/v1/auth/invitation/setup-password", json=setup_payload)
+    replay_resp = client.post(
+        "/api/v1/auth/invitation/setup-password", json=setup_payload
+    )
     assert replay_resp.status_code == status.HTTP_400_BAD_REQUEST
 
     # =========================================================================
@@ -708,4 +732,3 @@ def test_non_admin_cannot_access_verification_workspace(integrated_setup):
     # Attempt to list verification queue
     queue_resp = client.get("/api/v1/onboarding/admin/applications")
     assert queue_resp.status_code == status.HTTP_403_FORBIDDEN
-

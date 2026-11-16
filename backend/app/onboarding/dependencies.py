@@ -1,5 +1,9 @@
 """FastAPI dependency injection and authorization guards for NGO Onboarding (WP6-B)."""
 
+# ==============================================================================
+# In-memory Notification & Adapter Implementations (Development / Fallback)
+# ==============================================================================
+import logging
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
@@ -28,13 +32,6 @@ from app.onboarding.review_service import ApplicationReviewService
 from app.onboarding.service import NgoOnboardingService
 from app.onboarding.storage import LocalDiskFileStorage
 from app.sessions.dependencies import get_current_principal
-
-# ==============================================================================
-# In-memory Notification & Adapter Implementations (Development / Fallback)
-# ==============================================================================
-
-
-import logging
 
 logger = logging.getLogger("unitecare.onboarding.notifications")
 

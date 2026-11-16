@@ -120,7 +120,12 @@ class ConsoleNotificationDispatcher(NotificationDispatcher):
         expires_at: datetime,
     ) -> bool:
         """Record the dispatched invitation in memory for test observability."""
-        logger.info("[CONSOLE:INVITATION] recipient=%s role=%s token=%s", recipient_email, role_code, raw_token)
+        logger.info(
+            "[CONSOLE:INVITATION] recipient=%s role=%s token=%s",
+            recipient_email,
+            role_code,
+            raw_token,
+        )
         self.dispatched_invitations.append(
             {
                 "recipient_email": recipient_email,

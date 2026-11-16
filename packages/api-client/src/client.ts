@@ -648,7 +648,6 @@ export class UniteCareApiClient {
       getMe: () => this.request<Organization>('/organizations/me', { method: 'GET' }),
       getSummary: (id: string) => this.getOrganizationSummary(id),
       update: (id: string, input: OrganizationUpdateInput) => this.updateOrganization(id, input),
-      getSummary: (id: string) => this.getOrganizationSummary(id),
       getCapabilities: (id: string) => this.getOrganizationCapabilities(id),
       getBranches: (orgId: string, params?: Parameters<typeof this.listBranches>[1]) => this.listBranches(orgId, params),
       createBranch: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),

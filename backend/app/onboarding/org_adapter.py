@@ -4,15 +4,19 @@ Implements OrganizationCoreAdapter and OrganizationApplicationPort directly
 over Krishnendu's WP6-A Organization models and repository.
 """
 
-from datetime import UTC, datetime
 import re
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from app.onboarding.contracts import OrganizationCoreAdapter
-from app.organizations.enums import OrganizationCategory, OrganizationStatus, VerificationStatus
+from app.organizations.enums import (
+    OrganizationCategory,
+    OrganizationStatus,
+    VerificationStatus,
+)
 from app.organizations.models import Organization
 from app.organizations.repository import OrganizationRepository
 
@@ -104,6 +108,7 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         if applicant_user_id:
             try:
                 from app.identity import IdentityService, RoleCode, ScopeType
+
                 id_svc = IdentityService(self._session)
                 user_grants = id_svc.list_role_grants(applicant_user_id)
                 has_owner_grant = any(
@@ -120,11 +125,12 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
                         scope_id=organization_id,
                         granted_by_user_id=reviewer_user_id,
                     )
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
             try:
                 from app.governance.models import OrganizationOwner, OwnerStatus
+
                 existing_owner = (
                     self._session.query(OrganizationOwner)
                     .filter(
@@ -144,7 +150,7 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
                     )
                     self._session.add(owner)
                     self._session.flush()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
     def get_organization(

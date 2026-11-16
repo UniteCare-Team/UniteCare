@@ -124,10 +124,12 @@ def _issue_web_session(
             detail="CSRF protection is not configured.",
         )
 
-    cookie_secure = (
-        settings.is_production
-        or settings.environment.strip().lower() in {"test", "testing", "development", "dev"}
-    )
+    cookie_secure = settings.is_production or settings.environment.strip().lower() in {
+        "test",
+        "testing",
+        "development",
+        "dev",
+    }
     sink = WebCookieTransportSink(response, max_age_seconds=1, secure=cookie_secure)
 
     try:

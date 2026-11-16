@@ -18,13 +18,27 @@ ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
 DEPENDENT_GOVERNANCE_TABLES = [
+    # WP6-D
+    "branch_closure_readiness_checks",
+    "organization_standby_periods",
+    "organization_activity_logs",
+    # WP6-C
     "organization_outbox_events",
     "organization_governance_history",
+    "organization_governance_policies",
     "governance_approvals",
     "ownership_transfer_requests",
-    "organization_governance_policies",
     "organization_admin_invitations",
     "organization_owners",
+    # WP6-B
+    "duplicate_organization_candidates",
+    "application_correction_requests",
+    "organization_verification_reviews",
+    "organization_documents",
+    "application_revisions",
+    "organization_applications",
+    "applicant_email_verifications",
+    # WP6-A
     "organization_branches",
     "organizations",
 ]

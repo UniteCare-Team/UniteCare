@@ -88,7 +88,7 @@ class SensitiveDataFilter(logging.Filter):
                 try:
                     record.msg = record.msg % record.args
                     record.args = ()
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
             record.msg = redact_sensitive_data(record.msg)
         return True

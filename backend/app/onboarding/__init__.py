@@ -31,7 +31,6 @@ from app.onboarding.enums import (
     ReviewDecision,
     VerificationStatus,
 )
-from app.onboarding.org_adapter import AuthoritativeOrganizationCoreAdapter
 from app.onboarding.models import (
     ApplicantEmailVerificationChallenge,
     ApplicationCorrectionRequest,
@@ -41,6 +40,7 @@ from app.onboarding.models import (
     OrganizationDocument,
     OrganizationVerificationReview,
 )
+from app.onboarding.org_adapter import AuthoritativeOrganizationCoreAdapter
 from app.onboarding.repository import OnboardingRepository
 from app.onboarding.review_service import ApplicationReviewService
 from app.onboarding.service import (
