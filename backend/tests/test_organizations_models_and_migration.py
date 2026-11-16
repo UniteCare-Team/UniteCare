@@ -181,18 +181,17 @@ def test_branch_code_unique_per_organization(db_session: Session) -> None:
 
 
 def test_alembic_single_head_and_ancestry() -> None:
-    """Verify that Alembic has exactly one head which is 0007_wp6_a_hq_hardening."""
+    """Verify that Alembic has one linear head after the unified WP6 migrations."""
     cfg = Config(str(ALEMBIC_INI_PATH))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0008_wp6_d_lifecycle_persistence"]
+    assert heads == ["0011_wp6_d_lifecycle_persistence"]
 
-    rev_0008 = script.get_revision("0008_wp6_d_lifecycle_persistence")
-    assert rev_0008 is not None
-    assert rev_0008.down_revision == "0007_wp6_a_hq_hardening"
-    assert heads == ["0010_wp6_a_hq_hardening"]
+    rev_0011 = script.get_revision("0011_wp6_d_lifecycle_persistence")
+    assert rev_0011 is not None
+    assert rev_0011.down_revision == "0010_wp6_a_hq_hardening"
 
     rev_0010 = script.get_revision("0010_wp6_a_hq_hardening")
     assert rev_0010 is not None
