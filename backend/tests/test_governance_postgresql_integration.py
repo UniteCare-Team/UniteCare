@@ -131,6 +131,15 @@ CREATE TABLE IF NOT EXISTS organization_branches (
 """
 
 GOVERNANCE_AND_SCAFFOLDING_TABLES = [
+    # WP6-D durable lifecycle tables (drop before organization/branch scaffolding)
+    "lifecycle_outbox_messages",
+    "lifecycle_audit_events",
+    "lifecycle_reminder_logs",
+    "lifecycle_closure_assessments",
+    "lifecycle_reactivation_requests",
+    "lifecycle_standby_records",
+    "lifecycle_activity_events",
+    "lifecycle_entity_states",
     # WP6-D
     "branch_closure_readiness_checks",
     "organization_standby_periods",
