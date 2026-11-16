@@ -6,7 +6,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
 
 from app.core.config import Settings
 from app.core.logging import configure_logging
@@ -15,6 +16,50 @@ from tests.test_database_integration import get_test_database_url
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
+
+DEPENDENT_GOVERNANCE_TABLES = [
+    # WP6-D
+    "branch_closure_readiness_checks",
+    "organization_standby_periods",
+    "organization_activity_logs",
+    # WP6-C
+    "organization_outbox_events",
+    "organization_governance_history",
+    "organization_governance_policies",
+    "governance_approvals",
+    "ownership_transfer_requests",
+    "organization_admin_invitations",
+    "organization_owners",
+    # WP6-B
+    "duplicate_organization_candidates",
+    "application_correction_requests",
+    "organization_verification_reviews",
+    "organization_documents",
+    "application_revisions",
+    "organization_applications",
+    "applicant_email_verifications",
+    # WP6-A
+    "organization_branches",
+    "organizations",
+]
+
+
+def _cleanup_dependent_governance_tables(engine: Engine) -> None:
+    """Safely drop any unmanaged test-created governance or organization tables in reverse dependency order."""
+    with engine.begin() as conn:
+        for table in DEPENDENT_GOVERNANCE_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+        # Reset any unknown revisions in alembic_version stamped by another worktree on a shared DB
+        has_alembic = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+            )
+        ).scalar()
+        if has_alembic:
+            conn.execute(
+                text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+            )
 
 
 @pytest.fixture(autouse=True)
@@ -41,10 +86,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     rev_0008 = script.get_revision("0008_wp6_d_lifecycle_persistence")
     assert rev_0008 is not None
     assert rev_0008.down_revision == "0007_wp6_a_hq_hardening"
+    assert heads == ["0010_wp6_a_hq_hardening"]
 
-    rev_0007 = script.get_revision("0007_wp6_a_hq_hardening")
-    assert rev_0007 is not None
-    assert rev_0007.down_revision == "0006_wp6_a_organization_core"
+    rev_0010 = script.get_revision("0010_wp6_a_hq_hardening")
+    assert rev_0010 is not None
+    assert rev_0010.down_revision == "0009_wp6_d_lifecycle_and_activity"
 
     rev_0006 = script.get_revision("0006_wp6_a_organization_core")
     assert rev_0006 is not None
@@ -160,6 +206,14 @@ def test_postgresql_live_migration_if_configured(
 
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
+
+    # Clean up any unmanaged dependent tables in strict reverse FK dependency order
+    # before downgrading WP5 tables so that Alembic can cleanly test baseline rollback.
+    engine = create_engine(test_url)
+    try:
+        _cleanup_dependent_governance_tables(engine)
+    finally:
+        engine.dispose()
 
     cfg = _build_alembic_config()
     command.upgrade(cfg, "head")

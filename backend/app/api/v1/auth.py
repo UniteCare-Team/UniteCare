@@ -124,7 +124,13 @@ def _issue_web_session(
             detail="CSRF protection is not configured.",
         )
 
-    sink = WebCookieTransportSink(response, max_age_seconds=1)
+    cookie_secure = settings.is_production or settings.environment.strip().lower() in {
+        "test",
+        "testing",
+        "development",
+        "dev",
+    }
+    sink = WebCookieTransportSink(response, max_age_seconds=1, secure=cookie_secure)
 
     try:
         handoff = session_issuer.issue_session(
@@ -164,7 +170,7 @@ def _issue_web_session(
             value=csrf_token,
             max_age=max_age_seconds,
             httponly=False,
-            secure=True,
+            secure=cookie_secure,
             samesite="lax",
             path="/",
         )
@@ -172,14 +178,14 @@ def _issue_web_session(
         response.delete_cookie(
             key="uc_session",
             path="/",
-            secure=True,
+            secure=cookie_secure,
             httponly=True,
             samesite="lax",
         )
         response.delete_cookie(
             key="uc_csrf_token",
             path="/",
-            secure=True,
+            secure=cookie_secure,
             httponly=False,
             samesite="lax",
         )

@@ -9,6 +9,10 @@ import {
   GitFork,
   Building2,
   Users,
+  Mail,
+  KeyRound,
+  ShieldAlert,
+  FileText,
   Package,
   HeartHandshake,
   ShieldCheck,
@@ -44,6 +48,39 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       href: '/profile',
       icon: Building2,
       active: pathname === '/profile',
+    },
+    {
+      name: 'Onboarding Applications',
+      href: '/applications',
+      icon: FileText,
+      active: pathname.startsWith('/applications'),
+    },
+  ];
+
+  const governanceNavItems = [
+    {
+      name: 'Administrators',
+      href: '/administrators',
+      icon: Users,
+      active: pathname.startsWith('/administrators'),
+    },
+    {
+      name: 'Invitations',
+      href: '/invitations',
+      icon: Mail,
+      active: pathname.startsWith('/invitations'),
+    },
+    {
+      name: 'Ownership & Transfers',
+      href: '/ownership',
+      icon: KeyRound,
+      active: pathname.startsWith('/ownership'),
+    },
+    {
+      name: 'Governance Policy',
+      href: '/governance/policy',
+      icon: ShieldAlert,
+      active: pathname.startsWith('/governance/policy'),
     },
   ];
 
@@ -98,83 +135,108 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                Organization Context
+                Current NGO
               </p>
-              <h4 className="text-xs font-semibold text-white truncate mt-0.5">
+              <h2 className="text-sm font-semibold text-white truncate mt-0.5">
                 {organization?.display_name || organization?.name || 'Loading organization...'}
-              </h4>
+              </h2>
             </div>
-            {organization && (
+            {organization?.verification_status && (
               <Badge
-                variant={organization.verification_status as any}
-                className="text-[10px] px-1.5 py-0"
+                variant={organization.verification_status === 'verified' ? 'success' : 'warning'}
+                size="sm"
               >
                 {organization.verification_status}
               </Badge>
             )}
           </div>
-          {organization?.city && (
-            <p className="text-[11px] text-slate-400 mt-1 truncate">
-              HQ: {organization.city}, {organization.country_code || ''}
-            </p>
-          )}
         </div>
 
-        {/* Navigation Section */}
-        <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
-          <p className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-            Core Management
-          </p>
-          {mainNavItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.name}
-                href={item.href}
-                onClick={onClose}
-                className={clsx(
-                  'flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors',
-                  item.active
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                )}
-              >
-                <Icon className={clsx('w-4 h-4', item.active ? 'text-white' : 'text-slate-400')} />
-                <span>{item.name}</span>
-              </Link>
-            );
-          })}
+        {/* Navigation List */}
+        <nav className="flex-1 px-3 py-2 space-y-6 overflow-y-auto">
+          {/* Main Navigation */}
+          <div>
+            <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
+              Organization Core
+            </p>
+            <ul className="space-y-1">
+              {mainNavItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li key={item.name}>
+                    <Link
+                      href={item.href}
+                      onClick={onClose}
+                      className={clsx(
+                        'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
+                        item.active
+                          ? 'bg-teal-500/10 text-teal-400 border border-teal-500/20'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                      )}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.name}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
 
-          <div className="pt-6">
-            <p className="px-3 text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
+          {/* Governance Navigation */}
+          <div>
+            <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
+              Governance & Access
+            </p>
+            <ul className="space-y-1">
+              {governanceNavItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li key={item.name}>
+                    <Link
+                      href={item.href}
+                      onClick={onClose}
+                      className={clsx(
+                        'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
+                        item.active
+                          ? 'bg-teal-500/10 text-teal-400 border border-teal-500/20'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                      )}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.name}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Future Roadmap Modules */}
+          <div>
+            <p className="px-3 text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
               Future Modules
             </p>
-            {futureModules.map((item) => {
-              const Icon = item.icon;
-              return (
-                <div
-                  key={item.name}
-                  className="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-500 cursor-not-allowed select-none"
-                  title="Coming in future work packages"
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon className="w-4 h-4 text-slate-600" />
-                    <span>{item.name}</span>
-                  </div>
-                  <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700/60 font-mono">
-                    {item.label}
-                  </span>
-                </div>
-              );
-            })}
+            <ul className="space-y-1">
+              {futureModules.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li key={item.name}>
+                    <div className="flex items-center justify-between px-3 py-2 rounded-lg text-sm text-slate-600 cursor-not-allowed">
+                      <div className="flex items-center gap-3">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.name}</span>
+                      </div>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                        {item.label}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         </nav>
-
-        {/* Footer Info */}
-        <div className="p-4 border-t border-slate-800 text-[11px] text-slate-500 flex items-center justify-between">
-          <span>UniteCare v0.1.0 (WP6-A)</span>
-          <span className="w-2 h-2 rounded-full bg-emerald-500" title="API Connected" />
-        </div>
       </aside>
     </>
   );

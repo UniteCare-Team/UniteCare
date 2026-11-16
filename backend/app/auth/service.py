@@ -105,8 +105,10 @@ class PasswordAuthService:
         user_roles = frozenset(g.role_code for g in grants)
 
         # 5. Check password-login role eligibility
-        eligible_roles = user_roles & PASSWORD_LOGIN_ALLOWED_ROLES
-        if not eligible_roles:
+        # Users possessing role grants must hold at least one administrative password role.
+        # Role-less authenticated accounts (e.g. newly verified NGO onboarding applicants)
+        # are permitted to authenticate to access the onboarding portal.
+        if user_roles and not (user_roles & PASSWORD_LOGIN_ALLOWED_ROLES):
             self._password_hasher.verify_dummy(password)
             raise InvalidCredentialsError(internal_reason="ineligible_role")
 

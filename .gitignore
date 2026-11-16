@@ -36,6 +36,10 @@ htmlcov/
 .tox/
 .nox/
 
+# Storage & Uploads
+storage/
+backend/storage/
+
 # Node.js & Package Managers
 node_modules/
 npm-debug.log*
@@ -47,6 +51,7 @@ pnpm-debug.log*
 # Next.js
 .next/
 out/
+next-env.d.ts
 *.tsbuildinfo
 
 # Expo & React Native

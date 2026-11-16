@@ -11,7 +11,9 @@ from sqlalchemy import create_engine, pool
 
 import app.auth.models
 import app.auth.otp.models
+import app.governance.models
 import app.identity.models
+import app.onboarding.models
 import app.organizations.models
 import app.sessions.models  # noqa: F401 - Register session models in Base.metadata
 from app.core.config import get_settings
@@ -79,6 +81,19 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        if connection.dialect.name == "postgresql":
+            try:
+                from sqlalchemy import text
+
+                connection.execute(
+                    text(
+                        "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128);"
+                    )
+                )
+                connection.commit()
+            except Exception:  # noqa: BLE001, S110
+                pass
+
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

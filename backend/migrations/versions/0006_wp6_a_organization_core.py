@@ -12,7 +12,7 @@ Creates organizations and organization_branches tables for NGO domain:
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 # revision identifiers, used by Alembic.
 revision: str = "0006_wp6_a_organization_core"
@@ -23,6 +23,14 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Create organizations and organization_branches tables, constraints, and indexes."""
+    # Ensure alembic_version can accommodate long revision IDs on PostgreSQL
+    try:
+        op.execute(
+            "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128);"
+        )
+    except Exception:  # noqa: BLE001, S110
+        pass
+
     # ------------------------------------------------------------------
     # 1. organizations
     # ------------------------------------------------------------------
@@ -212,38 +220,27 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop organization_branches and organizations tables."""
-    op.drop_index(
-        op.f("ix_organization_branches_is_headquarters"),
-        table_name="organization_branches",
-    )
-    op.drop_index(
-        op.f("ix_organization_branches_operational_status"),
-        table_name="organization_branches",
-    )
-    op.drop_index(
-        op.f("ix_organization_branches_organization_id"),
-        table_name="organization_branches",
-    )
-    op.drop_table("organization_branches")
+    op.execute("DROP INDEX IF EXISTS ix_organization_branches_is_headquarters")
+    op.execute("DROP INDEX IF EXISTS uq_org_branches_one_hq_per_org")
+    op.execute("DROP INDEX IF EXISTS ix_organization_branches_operational_status")
+    op.execute("DROP INDEX IF EXISTS ix_organization_branches_organization_id")
+    if not context.is_offline_mode():
+        bind = op.get_bind()
+        insp = sa.inspect(bind)
+        if insp.has_table("organization_branches"):
+            op.drop_table("organization_branches")
+    else:
+        op.drop_table("organization_branches")
 
-    op.drop_index(
-        op.f("ix_organizations_registration_number"),
-        table_name="organizations",
-    )
-    op.drop_index(
-        op.f("ix_organizations_category"),
-        table_name="organizations",
-    )
-    op.drop_index(
-        op.f("ix_organizations_verification_status"),
-        table_name="organizations",
-    )
-    op.drop_index(
-        op.f("ix_organizations_status"),
-        table_name="organizations",
-    )
-    op.drop_index(
-        op.f("ix_organizations_slug"),
-        table_name="organizations",
-    )
-    op.drop_table("organizations")
+    op.execute("DROP INDEX IF EXISTS ix_organizations_registration_number")
+    op.execute("DROP INDEX IF EXISTS ix_organizations_category")
+    op.execute("DROP INDEX IF EXISTS ix_organizations_verification_status")
+    op.execute("DROP INDEX IF EXISTS ix_organizations_status")
+    op.execute("DROP INDEX IF EXISTS ix_organizations_slug")
+    if not context.is_offline_mode():
+        bind = op.get_bind()
+        insp = sa.inspect(bind)
+        if insp.has_table("organizations"):
+            op.drop_table("organizations")
+    else:
+        op.drop_table("organizations")

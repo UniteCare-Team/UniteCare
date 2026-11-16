@@ -7,4 +7,17 @@ import { redirect } from 'next/navigation';
  */
 export default function HomePage() {
   redirect('/admin/lifecycle/overview');
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+
+export default function RootPage() {
+  const router = useRouter();
+
+  useEffect(() => {
+    router.replace("/applications");
+  }, [router]);
+
+  return null;
 }
