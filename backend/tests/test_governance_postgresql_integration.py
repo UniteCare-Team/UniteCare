@@ -211,7 +211,7 @@ def pg_engine() -> Generator[Engine]:
             for rev in current_revs:
                 try:
                     is_known = script.get_revision(rev) is not None
-                except (ResolutionError, CommandError, KeyError):
+                except ResolutionError, CommandError, KeyError:
                     is_known = False
                 if not is_known:
                     conn.execute(
