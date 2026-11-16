@@ -18,7 +18,16 @@ ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
 DEPENDENT_GOVERNANCE_TABLES = [
-    # WP6-D
+    # WP6-D full lifecycle persistence (reverse dependency order)
+    "lifecycle_outbox_messages",
+    "lifecycle_audit_events",
+    "lifecycle_reminder_logs",
+    "lifecycle_closure_assessments",
+    "lifecycle_reactivation_requests",
+    "lifecycle_standby_records",
+    "lifecycle_activity_events",
+    "lifecycle_entity_states",
+    # Earlier WP6-D stub migration
     "branch_closure_readiness_checks",
     "organization_standby_periods",
     "organization_activity_logs",
@@ -81,12 +90,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0008_wp6_d_lifecycle_persistence"]
+    assert heads == ["0011_wp6_d_lifecycle_persistence"]
 
-    rev_0008 = script.get_revision("0008_wp6_d_lifecycle_persistence")
-    assert rev_0008 is not None
-    assert rev_0008.down_revision == "0007_wp6_a_hq_hardening"
-    assert heads == ["0010_wp6_a_hq_hardening"]
+    rev_0011 = script.get_revision("0011_wp6_d_lifecycle_persistence")
+    assert rev_0011 is not None
+    assert rev_0011.down_revision == "0010_wp6_a_hq_hardening"
 
     rev_0010 = script.get_revision("0010_wp6_a_hq_hardening")
     assert rev_0010 is not None
