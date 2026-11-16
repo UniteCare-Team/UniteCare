@@ -77,7 +77,15 @@ export class UniteCareApiClient {
     this.bearerToken = options.bearerToken ?? null;
     this.getBearerTokenFn = options.getBearerToken || options.getAuthToken;
     this.getCsrfTokenFn = options.getCsrfToken;
-    this.fetchFn = options.fetchFn || (typeof fetch !== 'undefined' ? fetch : (globalThis as any).fetch);
+    const defaultFetch =
+      typeof window !== 'undefined'
+        ? window.fetch.bind(window)
+        : typeof globalThis !== 'undefined' && (globalThis as any).fetch
+          ? (globalThis as any).fetch.bind(globalThis)
+          : typeof fetch !== 'undefined'
+            ? fetch
+            : (url: any, init: any) => Promise.reject(new Error('Fetch API not available'));
+    this.fetchFn = options.fetchFn || defaultFetch;
   }
 
   setBearerToken(token: string | null): void {

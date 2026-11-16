@@ -118,7 +118,7 @@ function VerifyEmailContent() {
               {(t as any).applicant_email_verification || 'Applicant Email Verification'}
             </h1>
             <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-              Confirm your email address to activate your authorized onboarding account.
+              {(t as any).verify_email_subtitle || 'Confirm your email address to activate your authorized onboarding account.'}
             </p>
           </div>
 
@@ -128,7 +128,7 @@ function VerifyEmailContent() {
               <div className="py-8 text-center space-y-3">
                 <Loader2 className="w-8 h-8 mx-auto animate-spin text-teal-600" />
                 <p className="text-xs font-semibold text-slate-700">
-                  Verifying statutory security token with UniteCare identity service...
+                  {(t as any).loading || 'Verifying statutory security token with UniteCare identity service...'}
                 </p>
               </div>
             )}
@@ -152,10 +152,10 @@ function VerifyEmailContent() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Email Successfully Verified!
+                    {(t as any).verification_complete_title || 'Email Successfully Verified!'}
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Your applicant credentials have been activated. You can now proceed to your NGO onboarding application.
+                    {(t as any).verification_complete_desc || 'Your applicant credentials have been activated. You can now proceed to your NGO onboarding application.'}
                   </p>
                 </div>
 
@@ -164,7 +164,7 @@ function VerifyEmailContent() {
                     href="/register"
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-lg shadow-sm transition-colors"
                   >
-                    <span>Continue NGO Registration</span>
+                    <span>{(t as any).continue_registration || 'Continue NGO Registration'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </Link>
 
@@ -172,7 +172,7 @@ function VerifyEmailContent() {
                     href="/login"
                     className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-lg transition-colors"
                   >
-                    <span>Sign In to NGO Portal</span>
+                    <span>{(t as any).sign_in || 'Sign In to NGO Portal'}</span>
                   </Link>
                 </div>
               </div>
@@ -183,7 +183,7 @@ function VerifyEmailContent() {
               <form onSubmit={handleManualSubmit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Verification Token <span className="text-rose-500">*</span>
+                    {(t as any).verification_token_label || 'Verification Token'} <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
                     <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
@@ -191,7 +191,7 @@ function VerifyEmailContent() {
                       type="text"
                       value={token}
                       onChange={(e) => setToken(e.target.value)}
-                      placeholder="Paste your 32-character verification token"
+                      placeholder={(t as any).verification_token_placeholder || 'Paste your 32-character verification token'}
                       required
                       className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                     />
@@ -207,13 +207,13 @@ function VerifyEmailContent() {
                   className="w-full py-2.5 px-4 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 disabled:opacity-50 flex items-center justify-center gap-2 transition-colors"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Verify Email Address</span>
+                  <span>{(t as any).verify_email_button || 'Verify Email Address'}</span>
                 </button>
 
                 <div className="pt-3 border-t border-slate-200 text-center">
                   <span className="text-[11px] text-slate-500">Need a new applicant account? </span>
                   <Link href="/register" className="text-[11px] font-semibold text-teal-700 hover:underline">
-                    Return to Onboarding
+                    {(t as any).return_to_onboarding || 'Return to Onboarding'}
                   </Link>
                 </div>
               </form>
