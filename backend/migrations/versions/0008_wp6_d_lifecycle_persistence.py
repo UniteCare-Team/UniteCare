@@ -199,7 +199,9 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.PrimaryKeyConstraint("standby_id", name=op.f("pk_lifecycle_standby_records")),
+        sa.PrimaryKeyConstraint(
+            "standby_id", name=op.f("pk_lifecycle_standby_records")
+        ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
             ["organizations.id"],
@@ -600,9 +602,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop lifecycle tables in reverse dependency order."""
-    op.drop_index("ix_lifecycle_outbox_org_status", table_name="lifecycle_outbox_messages")
-    op.drop_index("ix_lifecycle_outbox_status_retry", table_name="lifecycle_outbox_messages")
-    op.drop_index("ix_lifecycle_outbox_messages_event_id", table_name="lifecycle_outbox_messages")
+    op.drop_index(
+        "ix_lifecycle_outbox_org_status", table_name="lifecycle_outbox_messages"
+    )
+    op.drop_index(
+        "ix_lifecycle_outbox_status_retry", table_name="lifecycle_outbox_messages"
+    )
+    op.drop_index(
+        "ix_lifecycle_outbox_messages_event_id", table_name="lifecycle_outbox_messages"
+    )
     op.drop_table("lifecycle_outbox_messages")
 
     op.drop_index("ix_lifecycle_audit_event_name", table_name="lifecycle_audit_events")
