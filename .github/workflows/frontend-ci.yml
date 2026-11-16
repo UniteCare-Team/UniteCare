@@ -2,9 +2,9 @@ name: Frontend CI
 
 on:
   push:
-    branches: [main, "fix/**", "feature/**"]
+    branches: [main, "fix/**", "feature/**", "integration/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "integration/**"]
 
 jobs:
   test:
@@ -35,10 +35,17 @@ jobs:
       - name: Run NGO Portal Tests
         run: pnpm --filter @unitecare/ngo-portal test
 
-      - name: Run TypeScript Type Check
+      - name: Run Platform Admin Tests
+        run: pnpm --filter @unitecare/platform-admin test
+
+      - name: Run TypeScript Type Checks
         run: |
           pnpm --filter @unitecare/api-client exec tsc --noEmit
           pnpm --filter @unitecare/ngo-portal exec tsc --noEmit
+          pnpm --filter @unitecare/platform-admin exec tsc --noEmit
 
       - name: Run NGO Portal Production Build
         run: pnpm --filter @unitecare/ngo-portal build
+
+      - name: Run Platform Admin Production Build
+        run: pnpm --filter @unitecare/platform-admin build
