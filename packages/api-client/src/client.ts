@@ -1,110 +1,326 @@
 /**
- * UniteCare API Client Implementation
- * Strongly typed HTTP client with error unwrapping and cookie-session support.
+ * UniteCare Central HTTP Client with automatic CSRF token propagation and typed error mapping.
  */
 
+import {
+  ApiError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+} from './errors';
 import type {
+  AcceptInvitationRequest,
   AcceptInvitationResponse,
   AdministratorDTO,
   AppointOwnerRequest,
+  Branch,
+  BranchCapabilities,
+  BranchCreateInput,
+  BranchListResponse,
+  BranchOperationalStatus,
+  BranchStatusUpdateInput,
+  BranchUpdateInput,
   GovernancePolicyDTO,
   InitiateTransferRequest,
   InvitationDetailsResponse,
   InvitationDTO,
   InviteAdministratorRequest,
   IssueInvitationResponse,
+  Organization,
+  OrganizationCapabilities,
+  OrganizationCategory,
+  OrganizationListResponse,
   OrganizationOwnerDTO,
+  OrganizationStatus,
+  OrganizationSummary,
+  OrganizationUpdateInput,
   OwnershipTransferDTO,
   RemoveOwnerRequest,
   ResendInvitationRequest,
   ResendInvitationResponse,
   ReviewTransferRequest,
   RevokeInvitationRequest,
+  SessionMetadata,
   SetPrimaryRepresentativeRequest,
   SetupInvitedPasswordRequest,
   SetupInvitedPasswordResponse,
   UpdatePolicyRequest,
 } from './types';
 
-export interface ApiClientConfig {
-  baseUrl: string;
+export { ApiError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError };
+
+export interface ApiClientOptions {
+  baseUrl?: string;
+  getAuthToken?: () => string | null | Promise<string | null>;
+  getCsrfToken?: () => string | null | Promise<string | null>;
   fetchFn?: typeof fetch;
-  getAuthToken?: () => string | null;
 }
 
-export class ApiError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly detail: string,
-    public readonly rawError?: unknown,
-  ) {
-    super(`API Error ${status}: ${detail}`);
-    this.name = 'ApiError';
-  }
-}
+export type ApiClientConfig = ApiClientOptions;
 
-export class UniteCareApiClient {
+export class ApiClient {
   private readonly baseUrl: string;
-  private readonly fetchFn: typeof fetch;
-  private readonly getAuthToken?: () => string | null;
+  private readonly getAuthToken?: () => string | null | Promise<string | null>;
+  private readonly getCsrfToken?: () => string | null | Promise<string | null>;
+  private readonly fetch: typeof fetch;
 
-  constructor(config: ApiClientConfig) {
-    this.baseUrl = config.baseUrl.replace(/\/+$/, '');
-    this.fetchFn = config.fetchFn || globalThis.fetch.bind(globalThis);
-    this.getAuthToken = config.getAuthToken;
+  constructor(options: ApiClientOptions = {}) {
+    this.baseUrl = (options.baseUrl ?? 'http://localhost:8000').replace(/\/+$/, '');
+    this.getAuthToken = options.getAuthToken;
+    this.getCsrfToken = options.getCsrfToken;
+    this.fetch = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
   private async request<T>(
-    endpoint: string,
-    options: RequestInit = {},
+    path: string,
+    methodOrOptions: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | RequestInit = 'GET',
+    body?: unknown,
+    params?: Record<string, string | number | boolean | undefined | null>
   ): Promise<T> {
-    const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    const headers = new Headers(options.headers);
+    let method = 'GET';
+    let requestBody: unknown = undefined;
+    let customHeaders: HeadersInit | undefined = undefined;
 
-    if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
-      headers.set('Content-Type', 'application/json');
+    if (typeof methodOrOptions === 'object' && methodOrOptions !== null) {
+      method = methodOrOptions.method || 'GET';
+      requestBody = methodOrOptions.body;
+      customHeaders = methodOrOptions.headers;
+    } else {
+      method = methodOrOptions;
+      requestBody = body !== undefined ? JSON.stringify(body) : undefined;
     }
-    if (!headers.has('Accept')) {
-      headers.set('Accept', 'application/json');
+
+    let url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+
+    if (params) {
+      const searchParams = new URLSearchParams();
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null) {
+          searchParams.append(key, String(val));
+        }
+      }
+      const qs = searchParams.toString();
+      if (qs) {
+        url += (url.includes('?') ? '&' : '?') + qs;
+      }
+    }
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+
+    if (requestBody !== undefined && typeof requestBody === 'string') {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    if (customHeaders) {
+      if (customHeaders instanceof Headers) {
+        customHeaders.forEach((val, key) => {
+          headers[key] = val;
+        });
+      } else if (Array.isArray(customHeaders)) {
+        for (const [key, val] of customHeaders) {
+          headers[key] = val;
+        }
+      } else {
+        Object.assign(headers, customHeaders);
+      }
     }
 
     if (this.getAuthToken) {
-      const token = this.getAuthToken();
-      if (token && !headers.has('Authorization')) {
-        headers.set('Authorization', `Bearer ${token}`);
+      const token = await this.getAuthToken();
+      if (token && !headers['Authorization']) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
     }
 
-    const response = await this.fetchFn(url, {
-      ...options,
+    // Attach CSRF token on mutating requests if available
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
+      if (this.getCsrfToken) {
+        const csrfToken = await this.getCsrfToken();
+        if (csrfToken && !headers['X-CSRF-Token']) {
+          headers['X-CSRF-Token'] = csrfToken;
+        }
+      } else if (typeof document !== 'undefined') {
+        const match = document.cookie.match(/(?:^|; )uc_csrf_token=([^;]*)/);
+        if (match && match[1] && !headers['X-CSRF-Token']) {
+          headers['X-CSRF-Token'] = decodeURIComponent(match[1]);
+        }
+      }
+    }
+
+    const response = await this.fetch(url, {
+      method,
       headers,
-      credentials: options.credentials || 'include',
+      body: requestBody as BodyInit | null | undefined,
+      credentials: 'include',
     });
 
     if (!response.ok) {
-      let detail = `Request failed with status ${response.status}`;
+      let detail = `Request failed with HTTP status ${response.status}`;
+      let raw: unknown = null;
       try {
-        const errorJson = await response.json();
-        detail = errorJson.detail || errorJson.message || JSON.stringify(errorJson);
+        raw = await response.json();
+        if (typeof raw === 'object' && raw !== null) {
+          const rawObj = raw as Record<string, unknown>;
+          if (rawObj.detail) {
+            detail = typeof rawObj.detail === 'string' ? rawObj.detail : JSON.stringify(rawObj.detail);
+          } else if (rawObj.message) {
+            detail = typeof rawObj.message === 'string' ? rawObj.message : JSON.stringify(rawObj.message);
+          }
+        }
       } catch {
-        const text = await response.text();
-        if (text) detail = text;
+        const text = await response.text().catch(() => '');
+        if (text) {
+          detail = text;
+        }
       }
-      throw new ApiError(response.status, detail);
+
+      const msg = detail || `Request failed with HTTP status ${response.status}`;
+
+      switch (response.status) {
+        case 401:
+          throw new UnauthorizedError(msg, detail, raw);
+        case 403:
+          throw new ForbiddenError(msg, detail, raw);
+        case 404:
+          throw new NotFoundError(msg, detail, raw);
+        case 409:
+          throw new ConflictError(msg, detail, raw);
+        case 422:
+          throw new ValidationError(
+            msg,
+            detail,
+            Array.isArray((raw as any)?.detail) ? (raw as any).detail : undefined,
+            raw
+          );
+        default:
+          throw new ApiError(response.status, msg, detail, raw);
+      }
     }
 
     if (response.status === 204) {
       return undefined as unknown as T;
     }
 
-    return response.json() as Promise<T>;
+    return (await response.json()) as T;
   }
 
   // ============================================================================
-  // Governance & Administrator Management
+  // Organizations API (WP6-A)
   // ============================================================================
 
-  readonly governance = {
+  public readonly organizations = {
+    getMe: async (): Promise<Organization> => {
+      return this.request<Organization>('/api/v1/organizations/me');
+    },
+
+    get: async (organizationId: string): Promise<Organization> => {
+      return this.request<Organization>(`/api/v1/organizations/${organizationId}`);
+    },
+
+    update: async (organizationId: string, input: OrganizationUpdateInput): Promise<Organization> => {
+      return this.request<Organization>(`/api/v1/organizations/${organizationId}`, 'PATCH', input);
+    },
+
+    getSummary: async (organizationId: string): Promise<OrganizationSummary> => {
+      return this.request<OrganizationSummary>(`/api/v1/organizations/${organizationId}/summary`);
+    },
+
+    getCapabilities: async (organizationId: string): Promise<OrganizationCapabilities> => {
+      return this.request<OrganizationCapabilities>(`/api/v1/organizations/${organizationId}/capabilities`);
+    },
+
+    getBranches: async (
+      organizationId: string,
+      query?: {
+        skip?: number;
+        limit?: number;
+        operational_status?: BranchOperationalStatus;
+        search?: string;
+      }
+    ): Promise<BranchListResponse> => {
+      return this.request<BranchListResponse>(
+        `/api/v1/organizations/${organizationId}/branches`,
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    createBranch: async (organizationId: string, input: BranchCreateInput): Promise<Branch> => {
+      return this.request<Branch>(`/api/v1/organizations/${organizationId}/branches`, 'POST', input);
+    },
+
+    list: async (query?: {
+      skip?: number;
+      limit?: number;
+      status?: OrganizationStatus;
+      category?: OrganizationCategory;
+      search?: string;
+    }): Promise<OrganizationListResponse> => {
+      return this.request<OrganizationListResponse>('/api/v1/organizations', 'GET', undefined, query);
+    },
+  };
+
+  // ============================================================================
+  // Branches API (WP6-A)
+  // ============================================================================
+
+  public readonly branches = {
+    list: async (query?: {
+      skip?: number;
+      limit?: number;
+      operational_status?: BranchOperationalStatus;
+      organization_id?: string;
+      search?: string;
+    }): Promise<BranchListResponse> => {
+      return this.request<BranchListResponse>('/api/v1/branches', 'GET', undefined, query);
+    },
+
+    get: async (branchId: string): Promise<Branch> => {
+      return this.request<Branch>(`/api/v1/branches/${branchId}`);
+    },
+
+    getCapabilities: async (branchId: string): Promise<BranchCapabilities> => {
+      return this.request<BranchCapabilities>(`/api/v1/branches/${branchId}/capabilities`);
+    },
+
+    update: async (branchId: string, input: BranchUpdateInput): Promise<Branch> => {
+      return this.request<Branch>(`/api/v1/branches/${branchId}`, 'PATCH', input);
+    },
+
+    updateStatus: async (
+      branchId: string,
+      operational_status: BranchOperationalStatus
+    ): Promise<Branch> => {
+      return this.request<Branch>(`/api/v1/branches/${branchId}/status`, 'PATCH', {
+        operational_status,
+      } as BranchStatusUpdateInput);
+    },
+  };
+
+  // ============================================================================
+  // Auth & Session API (WP6-A)
+  // ============================================================================
+
+  public readonly auth = {
+    getSession: async (): Promise<SessionMetadata> => {
+      return this.request<SessionMetadata>('/api/v1/auth/session');
+    },
+
+    logout: async (): Promise<{ status: string; message: string }> => {
+      return this.request<{ status: string; message: string }>('/api/v1/auth/logout', 'POST');
+    },
+  };
+
+  // ============================================================================
+  // Governance & Administrator Management (WP6-C)
+  // ============================================================================
+
+  public readonly governance = {
     listAdministrators: (
       organizationId: string,
       status?: string,
@@ -318,10 +534,10 @@ export class UniteCareApiClient {
   };
 
   // ============================================================================
-  // Public Invitation Acceptance & Password Setup
+  // Public Invitation Acceptance & Password Setup (WP6-C)
   // ============================================================================
 
-  readonly invitations = {
+  public readonly invitations = {
     getDetails: (token: string): Promise<InvitationDetailsResponse> => {
       return this.request<InvitationDetailsResponse>(
         '/api/v1/invitations/details',
@@ -359,7 +575,7 @@ export class UniteCareApiClient {
   // Mobile OTP Authentication (WP5-C foundation)
   // ============================================================================
 
-  readonly mobileAuth = {
+  public readonly mobileAuth = {
     requestOtp: (phone: string): Promise<{ success: boolean; message: string }> => {
       return this.request<{ success: boolean; message: string }>(
         '/api/v1/auth/otp/request',
@@ -385,3 +601,5 @@ export class UniteCareApiClient {
   };
 }
 
+export const UniteCareApiClient = ApiClient;
+export type UniteCareApiClient = ApiClient;

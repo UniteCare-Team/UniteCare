@@ -1,16 +1,23 @@
+'use client';
+
 /**
  * Client-side API instance for UniteCare NGO Portal
  */
 
-import { UniteCareApiClient } from '@unitecare/api-client';
+import { ApiClient, UniteCareApiClient } from '@unitecare/api-client';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL ||
+  process.env.BACKEND_API_URL ||
+  (typeof window !== 'undefined' ? '' : 'http://localhost:8000');
 
-export const apiClient = new UniteCareApiClient({
+export const apiClient = new ApiClient({
   baseUrl: API_BASE_URL,
 });
 
-// Demo/Simulation context for the college project demonstration
+export { UniteCareApiClient, ApiClient };
+
+// Demo/Simulation context for the college project demonstration (WP6-C)
 export const DEMO_CONTEXT = {
   currentOrgId: '11111111-1111-4111-8111-111111111111',
   currentOrgName: 'Hope Foundation International',
@@ -28,4 +35,3 @@ export const DEMO_CONTEXT = {
     { id: '55555555-5555-4555-8555-555555555555', name: 'Mumbai Western Operations' },
   ],
 };
-
