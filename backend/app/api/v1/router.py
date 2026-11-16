@@ -11,21 +11,30 @@ from app.api.v1.auth_session import router as auth_session_router
 from app.api.v1.branches import router as branches_router
 from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
+from app.api.v1.ngo_onboarding import router as onboarding_router
 from app.api.v1.organizations import router as organizations_router
 
 router = APIRouter()
 
 router.include_router(health_router, prefix="/health", tags=["Health"])
 router.include_router(auth_router, prefix="/auth", tags=["Auth"])
+
 # Register mobile OTP authentication endpoints (WP5-C)
 router.include_router(auth_otp_router, prefix="/auth/otp", tags=["Mobile OTP Auth"])
 router.include_router(auth_session_router, prefix="/auth", tags=["Sessions"])
+
 router.include_router(
     organizations_router, prefix="/organizations", tags=["Organizations"]
 )
 router.include_router(branches_router, prefix="/branches", tags=["Branches"])
-# Register NGO Governance, Ownership, and Invitations endpoints (WP6-C)
+
+# WP6-C: NGO Governance, Ownership, and Invitations
 router.include_router(governance_router, tags=["NGO Governance"])
+
+# WP6-B: NGO Onboarding and Verification
+router.include_router(
+    onboarding_router, prefix="/onboarding", tags=["NGO Onboarding & Verification"]
+)
 
 # Alias for explicit import conventions
 api_v1_router = router

@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiClient, UniteCareApiClient, ApiError } from './client';
-import { ForbiddenError, NotFoundError, UnauthorizedError } from './errors';
+import { ApiClient, UniteCareApiClient } from './client';
+import {
+  ApiError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from './errors';
 
 // ==============================================================================
 // WP6-A Client Tests
@@ -295,4 +300,47 @@ test('UniteCareApiClient - getDetails uses POST with request body instead of que
   const parsed = JSON.parse(requestedBody);
   assert.equal(parsed.token, 'secure_token_abc');
   assert.equal(res.is_valid, true);
+});
+
+// ==============================================================================
+// WP6-B Client Tests
+// ==============================================================================
+
+test('UniteCareApiClient - onboarding createDraft posts payload correctly', async () => {
+  let requestedBody = '';
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestedBody = String(init?.body);
+    return new Response(
+      JSON.stringify({
+        id: 'app-1',
+        legal_name: 'Hope Foundation',
+        status: 'draft',
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const client = new UniteCareApiClient({
+    baseUrl: 'https://api.unitecare.org',
+    fetchFn: mockFetch,
+  });
+
+  const res = await client.onboarding.createDraft({
+    legal_name: 'Hope Foundation',
+    display_name: 'Hope',
+    registration_number: 'WB/2026/01',
+    official_email: 'contact@hope.org',
+    official_phone: '+919876543210',
+    address_line1: '12 Park Street',
+    postal_code: '700016',
+    primary_representative_name: 'John Doe',
+    primary_representative_designation: 'President',
+    primary_representative_email: 'john@hope.org',
+    primary_representative_phone: '+919876543210',
+  });
+
+  assert.equal(res.id, 'app-1');
+  assert.equal(res.legal_name, 'Hope Foundation');
+  assert.match(requestedBody, /"legal_name":"Hope Foundation"/);
 });

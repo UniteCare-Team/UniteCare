@@ -62,12 +62,55 @@ def pg_engine() -> Generator[Engine]:
 def pg_migrated_db(
     pg_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> Generator[Engine]:
-    """Ensure Alembic migration 0003 is applied to PostgreSQL before test execution."""
+    """Ensure Alembic migration is applied to PostgreSQL before test execution."""
     test_url = get_test_database_url()
     assert test_url is not None
 
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
+
+    from sqlalchemy import text
+
+    valid_revs = {
+        "0001_initial_baseline",
+        "0002_wp5_a_identity_core",
+        "0003_wp5_b_password_credentials",
+        "0003_wp5_c_otp_challenges",
+        "0004_wp5_bc_auth_merge",
+        "0005_wp5_d_sessions",
+        "0006_wp6_a_organization_core",
+        "0007_wp6_a_hq_hardening",
+        "0007_wp6_b_onboarding",
+    }
+    with pg_engine.begin() as conn:
+        has_alembic = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+            )
+        ).scalar()
+        if has_alembic:
+            curr = conn.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalar()
+            if curr not in valid_revs:
+                tables_to_clean = [
+                    "duplicate_organization_candidates",
+                    "application_correction_requests",
+                    "organization_verification_reviews",
+                    "organization_documents",
+                    "application_revisions",
+                    "organization_applications",
+                    "applicant_email_verifications",
+                    "organization_branches",
+                    "organizations",
+                ]
+                for tbl in tables_to_clean:
+                    conn.execute(text(f"DROP TABLE IF EXISTS {tbl} CASCADE"))
+                conn.execute(
+                    text(
+                        "UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'"
+                    )
+                )
 
     cfg = _build_alembic_config()
     command.upgrade(cfg, "head")

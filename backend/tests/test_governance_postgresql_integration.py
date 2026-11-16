@@ -131,6 +131,11 @@ CREATE TABLE IF NOT EXISTS organization_branches (
 """
 
 GOVERNANCE_AND_SCAFFOLDING_TABLES = [
+    # WP6-D lifecycle tables
+    "branch_closure_readiness_checks",
+    "organization_standby_periods",
+    "organization_activity_logs",
+    # WP6-C governance tables
     "organization_outbox_events",
     "organization_governance_history",
     "governance_approvals",
@@ -138,16 +143,25 @@ GOVERNANCE_AND_SCAFFOLDING_TABLES = [
     "organization_governance_policies",
     "organization_admin_invitations",
     "organization_owners",
+    # WP6-B onboarding tables
+    "duplicate_organization_candidates",
+    "application_correction_requests",
+    "organization_verification_reviews",
+    "organization_documents",
+    "application_revisions",
+    "organization_applications",
+    "applicant_email_verifications",
+    # WP6-A organization tables
     "organization_branches",
     "organizations",
 ]
 
 
 def _cleanup_governance_and_scaffolding_tables(engine: Engine) -> None:
-    """Drop WP6-C governance and WP6-A test scaffolding tables in strict reverse dependency order without CASCADE."""
+    """Drop WP6-C governance, WP6-B onboarding, and WP6-A scaffolding tables in strict reverse dependency order."""
     with engine.begin() as conn:
         for t in GOVERNANCE_AND_SCAFFOLDING_TABLES:
-            conn.execute(text(f"DROP TABLE IF EXISTS {t}"))
+            conn.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
 
 
 def _create_wp6_a_test_scaffolding(engine: Engine) -> None:

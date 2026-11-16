@@ -17,7 +17,12 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
-DEPENDENT_GOVERNANCE_TABLES = [
+DEPENDENT_WP6_TABLES = [
+    # WP6-D lifecycle tables
+    "branch_closure_readiness_checks",
+    "organization_standby_periods",
+    "organization_activity_logs",
+    # WP6-C governance tables
     "organization_outbox_events",
     "organization_governance_history",
     "governance_approvals",
@@ -25,21 +30,31 @@ DEPENDENT_GOVERNANCE_TABLES = [
     "organization_governance_policies",
     "organization_admin_invitations",
     "organization_owners",
+    # WP6-B onboarding tables
+    "duplicate_organization_candidates",
+    "application_correction_requests",
+    "organization_verification_reviews",
+    "organization_documents",
+    "application_revisions",
+    "organization_applications",
+    "applicant_email_verifications",
+    # WP6-A organization tables
     "organization_branches",
     "organizations",
 ]
 
 
-def _cleanup_dependent_governance_tables(engine: Engine) -> None:
-    """Safely drop any unmanaged test-created governance or organization tables in reverse dependency order."""
+def _cleanup_dependent_wp6_tables(engine: Engine) -> None:
+    """Drop unmanaged WP6 tables in reverse dependency order before migration tests."""
     with engine.begin() as conn:
-        for table in DEPENDENT_GOVERNANCE_TABLES:
-            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+        for table in DEPENDENT_WP6_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
 
-        # Reset any unknown revisions in alembic_version stamped by another worktree on a shared DB
+        # Reset any unknown revision stamped by another worktree on a shared test DB.
         has_alembic = conn.execute(
             text(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
+                "WHERE table_name = 'alembic_version')"
             )
         ).scalar()
         if has_alembic:
@@ -67,7 +82,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0007_wp6_a_hq_hardening"]
+    assert heads == ["0007_wp6_b_onboarding"]
+
+    rev_0007b = script.get_revision("0007_wp6_b_onboarding")
+    assert rev_0007b is not None
+    assert rev_0007b.down_revision == "0007_wp6_a_hq_hardening"
 
     rev_0007 = script.get_revision("0007_wp6_a_hq_hardening")
     assert rev_0007 is not None
@@ -188,11 +207,10 @@ def test_postgresql_live_migration_if_configured(
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
 
-    # Clean up any unmanaged dependent tables in strict reverse FK dependency order
-    # before downgrading WP5 tables so that Alembic can cleanly test baseline rollback.
+    # Clean up unmanaged WP6-dependent tables before testing WP5 rollback.
     engine = create_engine(test_url)
     try:
-        _cleanup_dependent_governance_tables(engine)
+        _cleanup_dependent_wp6_tables(engine)
     finally:
         engine.dispose()
 

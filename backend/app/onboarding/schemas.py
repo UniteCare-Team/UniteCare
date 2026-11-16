@@ -1,0 +1,340 @@
+"""Pydantic schemas for NGO Onboarding and Verification REST API (WP6-B)."""
+
+from datetime import date, datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# ==============================================================================
+# Applicant Account Provisioning Schemas
+# ==============================================================================
+
+
+class ApplicantRegistrationRequest(BaseModel):
+    """Payload to initiate applicant account registration."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    email: str = Field(..., min_length=5, max_length=320)
+    password: str = Field(..., min_length=12, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class ApplicantRegistrationResponse(BaseModel):
+    """Response returned upon applicant registration initiation."""
+
+    success: bool
+    email: str
+    message: str
+    debug_raw_token: str | None = None
+
+
+class ApplicantEmailVerifyRequest(BaseModel):
+    """Payload to verify email token and activate account."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    token: str = Field(..., min_length=16, max_length=256)
+
+
+class ApplicantEmailVerifyResponse(BaseModel):
+    """Response returned upon successful email verification and account creation."""
+
+    success: bool
+    user_id: UUID
+    email: str
+    message: str
+
+
+# ==============================================================================
+# Document Schemas
+# ==============================================================================
+
+
+class DocumentUploadRequest(BaseModel):
+    """Payload to upload a compliance document encoded as base64."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    document_type: str = Field(..., min_length=2, max_length=64)
+    file_name: str = Field(..., min_length=1, max_length=255)
+    file_content_base64: str = Field(..., min_length=1)
+    mime_type: str | None = None
+
+
+class DocumentResponseSchema(BaseModel):
+    """Public metadata for an uploaded compliance document."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    application_id: UUID
+    document_type: str
+    file_name: str
+    file_size_bytes: int
+    mime_type: str
+    checksum_sha256: str
+    scan_status: str
+    verification_status: str
+    reviewer_notes: str | None = None
+    created_at: datetime
+
+
+# ==============================================================================
+# Application Draft and Mutation Schemas
+# ==============================================================================
+
+
+class ApplicationDraftCreateRequest(BaseModel):
+    """Payload to initiate a new draft NGO application."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    legal_name: str = Field(..., min_length=2, max_length=255)
+    display_name: str = Field(..., min_length=2, max_length=255)
+    ngo_category: str = Field(default="society", max_length=64)
+    registration_number: str = Field(..., min_length=2, max_length=128)
+    registration_date: date | None = None
+
+    official_email: str = Field(..., min_length=5, max_length=320)
+    official_phone: str = Field(..., min_length=6, max_length=32)
+    website_url: str | None = Field(default=None, max_length=255)
+
+    address_line1: str = Field(..., min_length=2, max_length=255)
+    address_line2: str | None = Field(default=None, max_length=255)
+    city: str = Field(default="Kolkata", min_length=2, max_length=100)
+    district: str = Field(default="Kolkata", min_length=2, max_length=100)
+    state: str = Field(default="West Bengal", min_length=2, max_length=100)
+    postal_code: str = Field(..., min_length=4, max_length=20)
+    country: str = Field(default="India", min_length=2, max_length=50)
+
+    mission_statement: str | None = None
+    assistance_categories: list[str] = Field(default_factory=list)
+    areas_of_operation: list[str] = Field(default_factory=list)
+
+    primary_representative_name: str = Field(..., min_length=2, max_length=255)
+    primary_representative_designation: str = Field(..., min_length=2, max_length=128)
+    primary_representative_email: str = Field(..., min_length=5, max_length=320)
+    primary_representative_phone: str = Field(..., min_length=6, max_length=32)
+
+    previous_application_id: UUID | None = None
+
+
+class ApplicationDraftUpdateRequest(BaseModel):
+    """Payload to save updates to an in-progress draft or correction."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    legal_name: str | None = None
+    display_name: str | None = None
+    ngo_category: str | None = None
+    registration_number: str | None = None
+    registration_date: date | None = None
+
+    official_email: str | None = None
+    official_phone: str | None = None
+    website_url: str | None = None
+
+    address_line1: str | None = None
+    address_line2: str | None = None
+    city: str | None = None
+    district: str | None = None
+    state: str | None = None
+    postal_code: str | None = None
+    country: str | None = None
+
+    mission_statement: str | None = None
+    assistance_categories: list[str] | None = None
+    areas_of_operation: list[str] | None = None
+
+    primary_representative_name: str | None = None
+    primary_representative_designation: str | None = None
+    primary_representative_email: str | None = None
+    primary_representative_phone: str | None = None
+
+
+class ApplicationSubmitRequest(BaseModel):
+    """Payload to submit application for initial review."""
+
+    submission_notes: str | None = None
+
+
+class ApplicationResubmitRequest(BaseModel):
+    """Payload to resubmit application after addressing requested corrections."""
+
+    submission_notes: str | None = None
+
+
+class ApplicationWithdrawRequest(BaseModel):
+    """Payload to withdraw an in-progress application."""
+
+    reason: str | None = None
+
+
+# ==============================================================================
+# Revisions, Reviews and Corrections
+# ==============================================================================
+
+
+class ApplicationRevisionResponse(BaseModel):
+    """Snapshot data for an immutable application revision."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    revision_number: int
+    snapshot_data: dict[str, Any]
+    submitted_by_user_id: UUID
+    submission_notes: str | None = None
+    created_at: datetime
+
+
+class CorrectionItem(BaseModel):
+    """Itemized correction instructions for a specific field or document."""
+
+    field_or_doc: str
+    instructions: str
+
+
+class CorrectionRequestPayload(BaseModel):
+    """Admin payload to request corrections."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    general_comments: str = Field(..., min_length=5)
+    requested_changes: list[CorrectionItem] = Field(..., min_length=1)
+
+
+class CorrectionRequestResponse(BaseModel):
+    """Public metadata for a correction request."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reviewer_user_id: UUID
+    requested_changes: list[dict[str, str]]
+    general_comments: str
+    status: str
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class VerificationReviewResponse(BaseModel):
+    """Historical verification review record."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reviewer_user_id: UUID
+    decision: str
+    decision_reason: str
+    review_checklist: dict[str, Any] | None = None
+    created_at: datetime
+
+
+class DuplicateCandidateResponse(BaseModel):
+    """Suspected duplicate registration candidate."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    matched_application_id: UUID | None = None
+    matched_organization_id: UUID | None = None
+    match_signals: list[dict[str, Any]]
+    confidence_score: float
+    is_reviewed: bool
+    resolution_notes: str | None = None
+    created_at: datetime
+
+
+# ==============================================================================
+# Platform Admin Review Actions
+# ==============================================================================
+
+
+class ReviewApproveRequest(BaseModel):
+    """Platform admin payload to approve an NGO application."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    decision_reason: str = Field(..., min_length=3)
+    review_checklist: dict[str, Any] | None = None
+
+
+class ReviewRejectRequest(BaseModel):
+    """Platform admin payload to formally reject an application."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    rejection_reason: str = Field(..., min_length=5)
+
+
+# ==============================================================================
+# Application Summary and Detail Responses
+# ==============================================================================
+
+
+class ApplicationSummaryResponse(BaseModel):
+    """Summary representation for listings and search results."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    applicant_user_id: UUID
+    organization_id: UUID | None = None
+    status: str
+    verification_status: str
+    current_revision_number: int
+    legal_name: str
+    display_name: str
+    ngo_category: str
+    registration_number: str
+    official_email: str
+    official_phone: str
+    city: str
+    district: str
+    state: str
+    created_at: datetime
+    updated_at: datetime
+    submitted_at: datetime | None = None
+    reviewed_at: datetime | None = None
+
+
+class ApplicationDetailResponse(ApplicationSummaryResponse):
+    """Comprehensive application bundle for review workspace and applicant status tracking."""
+
+    registration_date: date | None = None
+    website_url: str | None = None
+    address_line1: str
+    address_line2: str | None = None
+    postal_code: str
+    country: str
+    mission_statement: str | None = None
+    assistance_categories: list[str] = Field(default_factory=list)
+    areas_of_operation: list[str] = Field(default_factory=list)
+
+    primary_representative_name: str
+    primary_representative_designation: str
+    primary_representative_email: str
+    primary_representative_phone: str
+
+    rejection_reason: str | None = None
+    previous_application_id: UUID | None = None
+
+    documents: list[DocumentResponseSchema] = Field(default_factory=list)
+    revisions: list[ApplicationRevisionResponse] = Field(default_factory=list)
+    reviews: list[VerificationReviewResponse] = Field(default_factory=list)
+    correction_requests: list[CorrectionRequestResponse] = Field(default_factory=list)
+    duplicate_candidates: list[DuplicateCandidateResponse] = Field(default_factory=list)
+
+
+class PaginatedApplicationsResponse(BaseModel):
+    """Paginated response for review workspace listings."""
+
+    items: list[ApplicationSummaryResponse]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int

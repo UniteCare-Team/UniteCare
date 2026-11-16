@@ -1,10 +1,82 @@
 /**
- * UniteCare API Client Types
- * Aggregates Organization, Branch, Capability, Governance, Identity & Auth Types.
+ * UniteCare API Client - Consolidated Typed Domain Models & DTOs
+ * Integrates WP6-A (Organizations & Branches), WP6-B (Onboarding & Verification),
+ * and WP6-C (Governance, Ownership & Invitations).
  */
 
 // ==============================================================================
-// Organization & Branch Core (WP6-A)
+// 1. Core Identity & Authentication Enums and Models
+// ==============================================================================
+
+export type RoleCode =
+  | 'ngo_owner'
+  | 'ngo_hq_admin'
+  | 'branch_admin'
+  | 'department_operations_manager'
+  | 'finance_manager'
+  | 'platform_admin'
+  | 'volunteer'
+  | 'field_reporter';
+
+export type ScopeType = 'platform' | 'organization' | 'branch';
+export type AccountStatus = 'active' | 'suspended' | 'deactivated';
+export type IdentifierType = 'email' | 'phone';
+
+export interface SessionMetadata {
+  session_id: string;
+  user_id: string;
+  client_type: string;
+  original_auth_method: string;
+  assurance_level: string;
+  mfa_verified: boolean;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface ClientSessionResponse {
+  session_id: string;
+  user_id: string;
+  client_type: string;
+  original_auth_method: string;
+  assurance_level: string;
+  mfa_verified: boolean;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface LoginRequest {
+  identifier?: string;
+  email?: string;
+  phone?: string;
+  password?: string;
+  totp_code?: string;
+  recovery_code?: string;
+}
+
+export interface PasswordResetRequest {
+  email: string;
+}
+
+export interface PasswordResetConfirmRequest {
+  token: string;
+  new_password: string;
+}
+
+export interface InvitationSetupRequest {
+  token: string;
+  password: string;
+}
+
+export interface PasswordLoginResponse {
+  mfa_required?: boolean;
+  status?: string;
+  session?: any;
+  challenge_token?: string | null;
+  message?: string;
+}
+
+// ==============================================================================
+// 2. Organization Core & Branch Types (WP6-A)
 // ==============================================================================
 
 export type OrganizationCategory =
@@ -18,11 +90,32 @@ export type OrganizationCategory =
   | 'environment'
   | 'other';
 
-export type OrganizationStatus = 'active' | 'pending' | 'suspended' | 'inactive';
+export type OrganizationStatus =
+  | 'pending_activation'
+  | 'pending'
+  | 'active'
+  | 'standby'
+  | 'inactive'
+  | 'suspended'
+  | 'closed';
 
-export type VerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+export type VerificationStatus =
+  | 'not_submitted'
+  | 'unverified'
+  | 'pending'
+  | 'verified'
+  | 'reverification_required'
+  | 'rejected'
+  | 'revoked';
 
-export type BranchOperationalStatus = 'active' | 'standby' | 'temporarily_closed' | 'inactive';
+export type BranchOperationalStatus =
+  | 'active'
+  | 'standby'
+  | 'inactive'
+  | 'suspended'
+  | 'closure_pending'
+  | 'closed'
+  | 'temporarily_closed';
 
 export interface OrganizationCapabilities {
   can_view_branches: boolean;
@@ -42,14 +135,14 @@ export interface Organization {
   name: string;
   display_name: string | null;
   slug: string;
-  category: OrganizationCategory;
+  category: OrganizationCategory | string;
   description: string | null;
   mission_statement: string | null;
   registration_number: string | null;
   tax_identifier: string | null;
   registration_date: string | null;
-  status: OrganizationStatus;
-  verification_status: VerificationStatus;
+  status: OrganizationStatus | string;
+  verification_status: VerificationStatus | string;
   verified_at: string | null;
   contact_email: string | null;
   contact_phone: string | null;
@@ -95,7 +188,7 @@ export interface Branch {
   name: string;
   branch_code: string;
   is_headquarters: boolean;
-  operational_status: BranchOperationalStatus;
+  operational_status: BranchOperationalStatus | string;
   contact_email: string | null;
   contact_phone: string | null;
   address_line1: string | null;
@@ -121,7 +214,7 @@ export interface BranchListResponse {
 
 export interface OrganizationUpdateInput {
   display_name?: string | null;
-  category?: OrganizationCategory;
+  category?: OrganizationCategory | string;
   description?: string | null;
   mission_statement?: string | null;
   contact_email?: string | null;
@@ -141,7 +234,7 @@ export interface BranchCreateInput {
   name: string;
   branch_code: string;
   is_headquarters?: boolean;
-  operational_status?: BranchOperationalStatus;
+  operational_status?: BranchOperationalStatus | string;
   contact_email?: string | null;
   contact_phone?: string | null;
   address_line1?: string | null;
@@ -173,39 +266,253 @@ export interface BranchUpdateInput {
 }
 
 export interface BranchStatusUpdateInput {
-  operational_status: BranchOperationalStatus;
+  operational_status: BranchOperationalStatus | string;
 }
 
-export interface SessionMetadata {
-  session_id: string;
+// ==============================================================================
+// 3. Applicant Provisioning & NGO Onboarding Types (WP6-B)
+// ==============================================================================
+
+export type ApplicationStatus =
+  | 'draft'
+  | 'submitted'
+  | 'under_review'
+  | 'correction_requested'
+  | 'approved'
+  | 'rejected'
+  | 'withdrawn';
+
+export type DocumentType =
+  | 'registration_certificate'
+  | 'pan_card'
+  | 'trust_deed'
+  | 'bylaws'
+  | 'tax_exemption_12a_80g'
+  | 'fcra_certificate'
+  | 'annual_report'
+  | 'financial_statement'
+  | 'representative_id'
+  | 'board_resolution'
+  | 'other';
+
+export interface ApplicantRegistrationRequest {
+  email: string;
+  password: string;
+  full_name: string;
+  phone?: string | null;
+}
+
+export interface ApplicantRegistrationResponse {
+  success: boolean;
+  email: string;
+  message: string;
+  debug_raw_token?: string | null;
+}
+
+export interface ApplicantEmailVerifyRequest {
+  token: string;
+}
+
+export interface ApplicantEmailVerifyResponse {
+  success: boolean;
   user_id: string;
-  client_type: string;
-  original_auth_method: string;
-  assurance_level: string;
-  mfa_verified: boolean;
+  email: string;
+  message: string;
+}
+
+export interface ApplicationDraftCreateRequest {
+  legal_name: string;
+  display_name: string;
+  ngo_category?: string;
+  registration_number: string;
+  registration_date?: string | null;
+  official_email: string;
+  official_phone: string;
+  website_url?: string | null;
+  address_line1: string;
+  address_line2?: string | null;
+  city?: string;
+  district?: string;
+  state?: string;
+  postal_code: string;
+  country?: string;
+  mission_statement?: string | null;
+  assistance_categories?: string[];
+  areas_of_operation?: string[];
+  primary_representative_name: string;
+  primary_representative_designation: string;
+  primary_representative_email: string;
+  primary_representative_phone: string;
+}
+
+export interface ApplicationDraftUpdateRequest {
+  legal_name?: string;
+  display_name?: string;
+  ngo_category?: string;
+  registration_number?: string;
+  registration_date?: string | null;
+  official_email?: string;
+  official_phone?: string;
+  website_url?: string | null;
+  address_line1?: string;
+  address_line2?: string | null;
+  city?: string;
+  district?: string;
+  state?: string;
+  postal_code?: string;
+  country?: string;
+  mission_statement?: string | null;
+  assistance_categories?: string[];
+  areas_of_operation?: string[];
+  primary_representative_name?: string;
+  primary_representative_designation?: string;
+  primary_representative_email?: string;
+  primary_representative_phone?: string;
+}
+
+export interface DocumentUploadRequest {
+  document_type: string;
+  file_name: string;
+  file_content_base64: string;
+  mime_type?: string | null;
+}
+
+export interface DocumentResponse {
+  id: string;
+  application_id: string;
+  document_type: DocumentType | string;
+  file_name: string;
+  file_size_bytes: number;
+  mime_type: string;
+  checksum_sha256: string;
+  scan_status: 'pending' | 'clean' | 'flagged';
+  verification_status: 'pending' | 'verified' | 'rejected';
+  reviewer_notes?: string | null;
   created_at: string;
-  expires_at: string;
+}
+
+export interface ApplicationRevision {
+  id: string;
+  revision_number: number;
+  snapshot_data: Record<string, unknown>;
+  submitted_by_user_id: string;
+  submission_notes?: string | null;
+  created_at: string;
+}
+
+export interface CorrectionItem {
+  field_or_doc: string;
+  instructions: string;
+}
+
+export interface CorrectionRequest {
+  id: string;
+  reviewer_user_id: string;
+  requested_changes: CorrectionItem[];
+  general_comments: string;
+  status: 'pending' | 'resolved';
+  created_at: string;
+  resolved_at?: string | null;
+}
+
+export interface VerificationReview {
+  id: string;
+  reviewer_user_id: string;
+  decision: 'approve' | 'reject' | 'request_correction';
+  decision_reason: string;
+  review_checklist?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface DuplicateCandidate {
+  id: string;
+  matched_application_id?: string | null;
+  matched_organization_id?: string | null;
+  match_signals: Array<{
+    signal: string;
+    target_value: string;
+    matched_value: string;
+    weight: number;
+    description: string;
+  }>;
+  confidence_score: number;
+  is_reviewed: boolean;
+  resolution_notes?: string | null;
+  created_at: string;
+}
+
+export interface OnboardingApplicationSummary {
+  id: string;
+  applicant_user_id: string;
+  organization_id?: string | null;
+  status: ApplicationStatus;
+  verification_status: VerificationStatus;
+  current_revision_number: number;
+  legal_name: string;
+  display_name: string;
+  ngo_category: string;
+  registration_number: string;
+  official_email: string;
+  official_phone: string;
+  city: string;
+  district: string;
+  state: string;
+  created_at: string;
+  updated_at: string;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+}
+
+export type ApplicationSummary = OnboardingApplicationSummary;
+
+export interface ApplicationDetail extends OnboardingApplicationSummary {
+  registration_date?: string | null;
+  website_url?: string | null;
+  address_line1: string;
+  address_line2?: string | null;
+  postal_code: string;
+  country: string;
+  mission_statement?: string | null;
+  assistance_categories: string[];
+  areas_of_operation: string[];
+  primary_representative_name: string;
+  primary_representative_designation: string;
+  primary_representative_email: string;
+  primary_representative_phone: string;
+  rejection_reason?: string | null;
+  previous_application_id?: string | null;
+  documents: DocumentResponse[];
+  revisions: ApplicationRevision[];
+  reviews: VerificationReview[];
+  correction_requests: CorrectionRequest[];
+  duplicate_candidates: DuplicateCandidate[];
+}
+
+export interface PaginatedApplications {
+  items: OnboardingApplicationSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface ReviewApproveRequest {
+  decision_reason: string;
+  review_checklist?: Record<string, unknown> | null;
+}
+
+export interface ReviewRejectRequest {
+  rejection_reason: string;
+}
+
+export interface CorrectionRequestPayload {
+  general_comments: string;
+  requested_changes: CorrectionItem[];
 }
 
 // ==============================================================================
-// Governance, Identity & Auth Types (WP6-C)
+// 4. Governance, Ownership & Invitations Types (WP6-C)
 // ==============================================================================
-
-export type RoleCode =
-  | 'ngo_owner'
-  | 'ngo_hq_admin'
-  | 'branch_admin'
-  | 'department_operations_manager'
-  | 'finance_manager'
-  | 'platform_admin'
-  | 'volunteer'
-  | 'field_reporter';
-
-export type ScopeType = 'platform' | 'organization' | 'branch';
-
-export type AccountStatus = 'active' | 'suspended' | 'deactivated';
-
-export type IdentifierType = 'email' | 'phone';
 
 export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
 
@@ -221,11 +528,8 @@ export type TransferStatus =
   | 'cancelled';
 
 export type ApprovalMode = 'single' | 'parallel' | 'quorum' | 'sequential';
-
 export type ApprovalType = 'organization' | 'platform';
-
 export type ApprovalDecision = 'approved' | 'rejected';
-
 export type OwnerStatus = 'active' | 'removed' | 'transferred';
 
 export interface OrganizationOwnerDTO {
