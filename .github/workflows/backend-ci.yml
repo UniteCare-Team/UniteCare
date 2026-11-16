@@ -70,7 +70,7 @@ jobs:
             echo "Error: Multiple Alembic heads detected! Expected exactly 1 head."
             exit 1
           fi
-          echo "$HEADS" | grep "0007_wp6_a_hq_hardening"
+          echo "$HEADS" | grep "0007_wp6_b_onboarding_and_verification"
 
       - name: Run Pytest Test Suite
         env:
