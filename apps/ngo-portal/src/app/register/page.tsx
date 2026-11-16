@@ -454,7 +454,7 @@ function RegisterWizardContent() {
     if (!declarationAccepted) {
       setGlobalError(
         t.declaration_required_error ||
-          'You must affirm and accept the statutory legal declaration before submitting.'
+        'You must affirm and accept the statutory legal declaration before submitting.'
       );
       return;
     }
@@ -478,8 +478,8 @@ function RegisterWizardContent() {
     } catch (err: any) {
       setGlobalError(
         err?.detail ||
-          err?.message ||
-          'Application submission failed. Please verify all mandatory documents and fields.'
+        err?.message ||
+        'Application submission failed. Please verify all mandatory documents and fields.'
       );
     } finally {
       setIsSubmitting(false);

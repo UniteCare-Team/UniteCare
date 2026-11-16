@@ -259,14 +259,14 @@ export class UniteCareApiClient {
   // ============================================================================
 
   async registerApplicant(payload: ApplicantRegistrationRequest): Promise<ApplicantRegistrationResponse> {
-    return this.request<ApplicantRegistrationResponse>('/onboarding/auth/register', {
+    return this.request<ApplicantRegistrationResponse>('/onboarding/register', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   }
 
   async verifyApplicantEmail(payload: ApplicantEmailVerifyRequest): Promise<ApplicantEmailVerifyResponse> {
-    return this.request<ApplicantEmailVerifyResponse>('/onboarding/auth/verify-email', {
+    return this.request<ApplicantEmailVerifyResponse>('/onboarding/verify-email', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
