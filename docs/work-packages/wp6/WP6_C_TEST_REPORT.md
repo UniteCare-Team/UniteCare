@@ -75,19 +75,22 @@ The PostgreSQL integration suite (`backend/tests/test_governance_postgresql_inte
 
 ## 3. Targeted Test Execution Outputs
 
-### Backend Governance Suite:
+### Backend Governance Suite & PostgreSQL Integration Suite:
 ```
-backend/tests/test_governance_api.py .....                                       [ 16%]
-backend/tests/test_governance_authorization.py .....                             [ 32%]
-backend/tests/test_governance_domain.py .........                                [ 61%]
-backend/tests/test_governance_e2e_journey.py .                                   [ 64%]
-backend/tests/test_governance_invitations.py ...........                         [100%]
-======================== 31 passed, 1 warning in 2.83s =========================
+backend/tests/test_governance_domain.py .........                                [ 20%]
+backend/tests/test_governance_authorization.py .....                             [ 31%]
+backend/tests/test_governance_invitations.py ................                    [ 66%]
+backend/tests/test_governance_api.py .....                                       [ 77%]
+backend/tests/test_governance_e2e_journey.py .                                   [ 80%]
+backend/tests/test_governance_postgresql_integration.py .........                [100%]
+======================== 45 passed, 1 warning in 4.76s =========================
 ```
 
-### Auth & Sessions Interoperability:
+### Full PostgreSQL-Backed Backend Test Suite (CI Equivalent):
 ```
-================= 154 passed, 10 skipped, 1 warning in 47.02s ==================
+================= 417 passed, 24 warnings in 80.00s (0:01:20) ==================
+- 0 failed, 0 errors.
+- 100% test pass rate across identity, auth, otp, sessions, migrations, and governance.
 ```
 
 ### TypeScript Packages & Portals:
@@ -96,12 +99,13 @@ backend/tests/test_governance_invitations.py ...........                        
 ✔ UniteCareApiClient - issueInvitation posts payload correctly (2.4ms)
 ✔ UniteCareApiClient - unhandled HTTP errors throw ApiError with detail (2.5ms)
 ✔ UniteCareApiClient - public invitations setupPassword calls correct endpoint (0.7ms)
+✔ UniteCareApiClient - getDetails uses POST with request body instead of query (1.1ms)
 ✔ Mobile Auth: E.164 phone formatting and validation (1.2ms)
 ✔ Mobile Localization: Multilingual translations and parameter interpolation (0.4ms)
 ✔ Frontend Governance: Role and scope compatibility checks (1.3ms)
 ✔ Frontend Governance: Password policy validation rules for invitees (0.3ms)
 ✔ Frontend Governance: Multi-owner sole-owner protection rule (0.1ms)
-ℹ 9 passed, 0 failed across all TypeScript suites.
+ℹ 10 passed, 0 failed across all TypeScript suites.
 ```
 
 ---
@@ -110,6 +114,7 @@ backend/tests/test_governance_invitations.py ...........                        
 
 - `cd backend && uv run python -m compileall app` -> **0 errors**
 - `cd backend && uv run ruff check .` -> **All checks passed! (0 errors)**
-- `cd backend && uv run ruff format --check .` -> **118 files already formatted**
+- `cd backend && uv run ruff format --check .` -> **119 files already formatted**
 - `pnpm -r build` / `next build` -> **9/9 static routes generated and optimized**
+- `pnpm --filter @unitecare/android typecheck` -> **0 errors**
 - `pnpm -r test` -> **0 failed**

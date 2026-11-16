@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.contracts import InvitationTokenData, InvitationValidator
 from app.auth.security import hash_token
+from app.governance.contracts import OrganizationValidator
 from app.governance.enums import InvitationStatus
 from app.governance.events import GovernanceEventEmitter
 from app.governance.repository import GovernanceRepository
@@ -39,11 +40,13 @@ class WP6InvitationValidator(InvitationValidator):
         *,
         repository: GovernanceRepository | None = None,
         event_emitter: GovernanceEventEmitter | None = None,
+        org_validator: OrganizationValidator | None = None,
     ) -> None:
         self._session = session
         self._identity = identity_service
         self._repo = repository or GovernanceRepository(session)
         self._events = event_emitter or GovernanceEventEmitter(self._repo)
+        self._org_validator = org_validator
 
     def validate_invitation(self, raw_token: str) -> InvitationTokenData | None:
         """Validate raw invitation token and return structured InvitationTokenData."""
@@ -74,6 +77,20 @@ class WP6InvitationValidator(InvitationValidator):
         # Check revocation
         if invitation.status == InvitationStatus.REVOKED.value:
             return None
+
+        # Fail-closed organization and branch validation
+        if self._org_validator is not None:
+            if not self._org_validator.is_organization_active(
+                invitation.organization_id
+            ):
+                return None
+            if (
+                invitation.branch_id is not None
+                and not self._org_validator.validate_branch(
+                    invitation.branch_id, invitation.organization_id
+                )
+            ):
+                return None
 
         now = _utcnow()
         is_expired = (
@@ -173,6 +190,20 @@ class WP6InvitationValidator(InvitationValidator):
             return False
         if now >= _as_utc(invitation.expires_at):
             return False
+
+        # Fail-closed organization and branch validation
+        if self._org_validator is not None:
+            if not self._org_validator.is_organization_active(
+                invitation.organization_id
+            ):
+                return False
+            if (
+                invitation.branch_id is not None
+                and not self._org_validator.validate_branch(
+                    invitation.branch_id, invitation.organization_id
+                )
+            ):
+                return False
 
         user_id = invitation.intended_user_id
         if user_id is None:

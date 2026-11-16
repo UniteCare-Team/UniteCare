@@ -14,11 +14,18 @@ Validates against live PostgreSQL database (localhost:5433/unitecare_test_db):
 - Real WP5 session and authentication integration without fake principal replacement.
 """
 
+import os
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from alembic.script.revision import ResolutionError
+from alembic.util.exc import CommandError
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -28,6 +35,7 @@ import app.governance.models
 import app.identity.models
 import app.sessions.models  # noqa: F401
 from app.auth.security import hash_token
+from app.core.config import get_settings
 from app.database.base import Base
 from app.governance.enums import InvitationStatus
 from app.governance.events import ConsoleNotificationDispatcher, GovernanceEventEmitter
@@ -56,6 +64,100 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+# ==============================================================================
+# WP6-A Authoritative Schema Scaffolding (Test-Only Fixture)
+# ==============================================================================
+# This fixture provides the exact schema definition for WP6-A `organizations`
+# and `organization_branches` tables when running tests against an isolated
+# PostgreSQL database prior to upstream merge. It is strictly for testing
+# and does not introduce duplicate production models or migrations.
+
+WP6_A_TEST_SCAFFOLDING_DDL = """
+CREATE TABLE IF NOT EXISTS organizations (
+    id UUID PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    display_name VARCHAR(255),
+    slug VARCHAR(100) NOT NULL UNIQUE,
+    category VARCHAR(64) NOT NULL DEFAULT 'community_development',
+    description TEXT,
+    mission_statement TEXT,
+    registration_number VARCHAR(100),
+    tax_identifier VARCHAR(100),
+    registration_date DATE,
+    status VARCHAR(32) NOT NULL DEFAULT 'active',
+    verification_status VARCHAR(32) NOT NULL DEFAULT 'unverified',
+    verified_at TIMESTAMP WITH TIME ZONE,
+    contact_email VARCHAR(320),
+    contact_phone VARCHAR(32),
+    website_url VARCHAR(512),
+    address_line1 VARCHAR(255),
+    address_line2 VARCHAR(255),
+    city VARCHAR(100),
+    state_province VARCHAR(100),
+    postal_code VARCHAR(32),
+    country_code VARCHAR(2),
+    operating_areas TEXT,
+    jurisdiction VARCHAR(100),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_organizations_organizations_status_valid CHECK (status IN ('active', 'pending', 'suspended', 'inactive')),
+    CONSTRAINT ck_organizations_organizations_verification_status_valid CHECK (verification_status IN ('unverified', 'pending', 'verified', 'rejected')),
+    CONSTRAINT ck_organizations_organizations_category_valid CHECK (category IN ('disaster_relief', 'healthcare', 'education', 'child_welfare', 'community_development', 'food_and_nutrition', 'housing_and_shelter', 'environment', 'other'))
+);
+
+CREATE TABLE IF NOT EXISTS organization_branches (
+    id UUID PRIMARY KEY,
+    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
+    name VARCHAR(255) NOT NULL,
+    branch_code VARCHAR(64) NOT NULL,
+    is_headquarters BOOLEAN NOT NULL DEFAULT FALSE,
+    operational_status VARCHAR(32) NOT NULL DEFAULT 'active',
+    contact_email VARCHAR(320),
+    contact_phone VARCHAR(32),
+    address_line1 VARCHAR(255),
+    address_line2 VARCHAR(255),
+    city VARCHAR(100),
+    state_province VARCHAR(100),
+    postal_code VARCHAR(32),
+    country_code VARCHAR(2),
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    coverage_area VARCHAR(255),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_organization_branches_org_branch_code UNIQUE (organization_id, branch_code),
+    CONSTRAINT ck_organization_branches_organization_branches_operational_status_valid CHECK (operational_status IN ('active', 'standby', 'temporarily_closed', 'inactive'))
+);
+"""
+
+GOVERNANCE_AND_SCAFFOLDING_TABLES = [
+    "organization_outbox_events",
+    "organization_governance_history",
+    "governance_approvals",
+    "ownership_transfer_requests",
+    "organization_governance_policies",
+    "organization_admin_invitations",
+    "organization_owners",
+    "organization_branches",
+    "organizations",
+]
+
+
+def _cleanup_governance_and_scaffolding_tables(engine: Engine) -> None:
+    """Drop WP6-C governance and WP6-A test scaffolding tables in strict reverse dependency order without CASCADE."""
+    with engine.begin() as conn:
+        for t in GOVERNANCE_AND_SCAFFOLDING_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {t}"))
+
+
+def _create_wp6_a_test_scaffolding(engine: Engine) -> None:
+    """Apply test-only schema scaffolding for authoritative WP6-A organizations and branches."""
+    with engine.begin() as conn:
+        for stmt in WP6_A_TEST_SCAFFOLDING_DDL.strip().split(";\n\n"):
+            if stmt.strip():
+                conn.execute(text(stmt.strip()))
+
+
 @pytest.fixture(scope="module")
 def pg_engine() -> Generator[Engine]:
     """Provide a SQLAlchemy Engine bound to TEST_DATABASE_URL, skipping if unset."""
@@ -65,11 +167,64 @@ def pg_engine() -> Generator[Engine]:
             "PostgreSQL integration test skipped: TEST_DATABASE_URL is not configured."
         )
 
+    orig_db_url = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = test_url
+    get_settings.cache_clear()
+
     engine = create_engine(test_url, pool_pre_ping=True)
-    # Ensure all tables for identity, auth, sessions, and governance exist
+
+    # 1. Clean up any leftover tables in reverse dependency order
+    _cleanup_governance_and_scaffolding_tables(engine)
+
+    # 2. Upgrade Alembic to head (WP5 baseline)
+    backend_dir = Path(__file__).resolve().parent.parent
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "migrations"))
+
+    # Safely handle shared development databases where another branch stamped an unknown future revision
+    script = ScriptDirectory.from_config(cfg)
+    with engine.begin() as conn:
+        has_alembic = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+            )
+        ).scalar()
+        if has_alembic:
+            current_revs = [
+                row[0]
+                for row in conn.execute(text("SELECT version_num FROM alembic_version"))
+            ]
+            for rev in current_revs:
+                try:
+                    is_known = script.get_revision(rev) is not None
+                except ResolutionError, CommandError, KeyError:
+                    is_known = False
+                if not is_known:
+                    conn.execute(
+                        text(
+                            "UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'"
+                        )
+                    )
+
+    command.upgrade(cfg, "head")
+
+    # 3. Create authoritative WP6-A test scaffolding
+    _create_wp6_a_test_scaffolding(engine)
+
+    # 4. Create WP6-C governance tables
     Base.metadata.create_all(bind=engine)
-    yield engine
-    engine.dispose()
+
+    try:
+        yield engine
+    finally:
+        # 5. Clean up all governance and scaffolding tables in strict reverse dependency order
+        _cleanup_governance_and_scaffolding_tables(engine)
+        if orig_db_url is not None:
+            os.environ["DATABASE_URL"] = orig_db_url
+        else:
+            os.environ.pop("DATABASE_URL", None)
+        get_settings.cache_clear()
+        engine.dispose()
 
 
 @pytest.fixture
@@ -595,7 +750,19 @@ def test_pg_concurrent_redemption_with_row_locking(pg_engine: Engine):
             ).all()
             assert len(grants) == 1
 
-            # Clean up test rows
+            # Clean up test rows in dependency order
+            verify_session.execute(
+                text(
+                    "DELETE FROM organization_outbox_events WHERE organization_id = :id"
+                ),
+                {"id": org_id},
+            )
+            verify_session.execute(
+                text(
+                    "DELETE FROM organization_governance_history WHERE organization_id = :id"
+                ),
+                {"id": org_id},
+            )
             verify_session.execute(
                 text("DELETE FROM organization_admin_invitations WHERE id = :id"),
                 {"id": inv_id},
@@ -611,6 +778,14 @@ def test_pg_concurrent_redemption_with_row_locking(pg_engine: Engine):
             verify_session.execute(
                 text("DELETE FROM organizations WHERE id = :id"),
                 {"id": org_id},
+            )
+            verify_session.execute(
+                text("DELETE FROM user_identifiers WHERE user_id IN (:u1, :u2)"),
+                {"u1": owner_id, "u2": invitee_id},
+            )
+            verify_session.execute(
+                text("DELETE FROM users WHERE id IN (:u1, :u2)"),
+                {"u1": owner_id, "u2": invitee_id},
             )
             verify_session.commit()
     finally:
