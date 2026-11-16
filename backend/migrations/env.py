@@ -7,7 +7,7 @@ settings, Psycopg 3 URL normalization, and SQLAlchemy declarative metadata.
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import create_engine, inspect, pool
 
 import app.auth.models
 import app.auth.otp.models
@@ -83,17 +83,30 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         if connection.dialect.name == "postgresql":
-            try:
-                from sqlalchemy import text
-
-                connection.execute(
-                    text(
-                        "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128);"
-                    )
+            # The version table does not exist on a fresh database. Inspect it
+            # before altering it so a missing-table error cannot poison the
+            # connection transaction before Alembic creates the table.
+            inspector = inspect(connection)
+            if inspector.has_table("alembic_version"):
+                version_column = next(
+                    (
+                        column
+                        for column in inspector.get_columns("alembic_version")
+                        if column["name"] == "version_num"
+                    ),
+                    None,
                 )
-                connection.commit()
-            except Exception:  # noqa: BLE001, S110
-                pass
+                version_length = (
+                    getattr(version_column["type"], "length", None)
+                    if version_column is not None
+                    else None
+                )
+                if version_column is not None and version_length != 128:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE alembic_version "
+                        "ALTER COLUMN version_num TYPE VARCHAR(128)"
+                    )
+                    connection.commit()
 
         context.configure(
             connection=connection,
