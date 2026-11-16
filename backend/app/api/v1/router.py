@@ -9,6 +9,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.auth_otp import router as auth_otp_router
 from app.api.v1.auth_session import router as auth_session_router
 from app.api.v1.branches import router as branches_router
+from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.organizations import router as organizations_router
 
@@ -23,6 +24,8 @@ router.include_router(
     organizations_router, prefix="/organizations", tags=["Organizations"]
 )
 router.include_router(branches_router, prefix="/branches", tags=["Branches"])
+# Register NGO Governance, Ownership, and Invitations endpoints (WP6-C)
+router.include_router(governance_router, tags=["NGO Governance"])
 
 # Alias for explicit import conventions
 api_v1_router = router

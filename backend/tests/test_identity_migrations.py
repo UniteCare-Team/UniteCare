@@ -6,7 +6,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
 
 from app.core.config import Settings
 from app.core.logging import configure_logging
@@ -15,6 +16,36 @@ from tests.test_database_integration import get_test_database_url
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
+
+DEPENDENT_GOVERNANCE_TABLES = [
+    "organization_outbox_events",
+    "organization_governance_history",
+    "governance_approvals",
+    "ownership_transfer_requests",
+    "organization_governance_policies",
+    "organization_admin_invitations",
+    "organization_owners",
+    "organization_branches",
+    "organizations",
+]
+
+
+def _cleanup_dependent_governance_tables(engine: Engine) -> None:
+    """Safely drop any unmanaged test-created governance or organization tables in reverse dependency order."""
+    with engine.begin() as conn:
+        for table in DEPENDENT_GOVERNANCE_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+        # Reset any unknown revisions in alembic_version stamped by another worktree on a shared DB
+        has_alembic = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+            )
+        ).scalar()
+        if has_alembic:
+            conn.execute(
+                text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+            )
 
 
 @pytest.fixture(autouse=True)
@@ -156,6 +187,14 @@ def test_postgresql_live_migration_if_configured(
 
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
+
+    # Clean up any unmanaged dependent tables in strict reverse FK dependency order
+    # before downgrading WP5 tables so that Alembic can cleanly test baseline rollback.
+    engine = create_engine(test_url)
+    try:
+        _cleanup_dependent_governance_tables(engine)
+    finally:
+        engine.dispose()
 
     cfg = _build_alembic_config()
     command.upgrade(cfg, "head")

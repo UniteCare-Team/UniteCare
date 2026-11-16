@@ -9,8 +9,12 @@ import {
   NotFoundError,
   UnauthorizedError,
   ValidationError,
-} from './errors.js';
+} from './errors';
 import type {
+  AcceptInvitationRequest,
+  AcceptInvitationResponse,
+  AdministratorDTO,
+  AppointOwnerRequest,
   Branch,
   BranchCapabilities,
   BranchCreateInput,
@@ -18,15 +22,34 @@ import type {
   BranchOperationalStatus,
   BranchStatusUpdateInput,
   BranchUpdateInput,
+  GovernancePolicyDTO,
+  InitiateTransferRequest,
+  InvitationDetailsResponse,
+  InvitationDTO,
+  InviteAdministratorRequest,
+  IssueInvitationResponse,
   Organization,
   OrganizationCapabilities,
   OrganizationCategory,
   OrganizationListResponse,
+  OrganizationOwnerDTO,
   OrganizationStatus,
   OrganizationSummary,
   OrganizationUpdateInput,
+  OwnershipTransferDTO,
+  RemoveOwnerRequest,
+  ResendInvitationRequest,
+  ResendInvitationResponse,
+  ReviewTransferRequest,
+  RevokeInvitationRequest,
   SessionMetadata,
-} from './types.js';
+  SetPrimaryRepresentativeRequest,
+  SetupInvitedPasswordRequest,
+  SetupInvitedPasswordResponse,
+  UpdatePolicyRequest,
+} from './types';
+
+export { ApiError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError };
 
 export interface ApiClientOptions {
   baseUrl?: string;
@@ -34,6 +57,8 @@ export interface ApiClientOptions {
   getCsrfToken?: () => string | null | Promise<string | null>;
   fetchFn?: typeof fetch;
 }
+
+export type ApiClientConfig = ApiClientOptions;
 
 export class ApiClient {
   private readonly baseUrl: string;
@@ -50,10 +75,23 @@ export class ApiClient {
 
   private async request<T>(
     path: string,
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET',
+    methodOrOptions: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | RequestInit = 'GET',
     body?: unknown,
     params?: Record<string, string | number | boolean | undefined | null>
   ): Promise<T> {
+    let method = 'GET';
+    let requestBody: unknown = undefined;
+    let customHeaders: HeadersInit | undefined = undefined;
+
+    if (typeof methodOrOptions === 'object' && methodOrOptions !== null) {
+      method = methodOrOptions.method || 'GET';
+      requestBody = methodOrOptions.body;
+      customHeaders = methodOrOptions.headers;
+    } else {
+      method = methodOrOptions;
+      requestBody = body !== undefined ? JSON.stringify(body) : undefined;
+    }
+
     let url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
 
     if (params) {
@@ -73,28 +111,41 @@ export class ApiClient {
       Accept: 'application/json',
     };
 
-    if (body !== undefined) {
+    if (requestBody !== undefined && typeof requestBody === 'string') {
       headers['Content-Type'] = 'application/json';
+    }
+
+    if (customHeaders) {
+      if (customHeaders instanceof Headers) {
+        customHeaders.forEach((val, key) => {
+          headers[key] = val;
+        });
+      } else if (Array.isArray(customHeaders)) {
+        for (const [key, val] of customHeaders) {
+          headers[key] = val;
+        }
+      } else {
+        Object.assign(headers, customHeaders);
+      }
     }
 
     if (this.getAuthToken) {
       const token = await this.getAuthToken();
-      if (token) {
+      if (token && !headers['Authorization']) {
         headers['Authorization'] = `Bearer ${token}`;
       }
     }
 
     // Attach CSRF token on mutating requests if available
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
       if (this.getCsrfToken) {
         const csrfToken = await this.getCsrfToken();
-        if (csrfToken) {
+        if (csrfToken && !headers['X-CSRF-Token']) {
           headers['X-CSRF-Token'] = csrfToken;
         }
       } else if (typeof document !== 'undefined') {
-        // Read uc_csrf_token cookie in browser context if present
         const match = document.cookie.match(/(?:^|; )uc_csrf_token=([^;]*)/);
-        if (match && match[1]) {
+        if (match && match[1] && !headers['X-CSRF-Token']) {
           headers['X-CSRF-Token'] = decodeURIComponent(match[1]);
         }
       }
@@ -103,20 +154,28 @@ export class ApiClient {
     const response = await this.fetch(url, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      credentials: 'include', // Ensures browser sends uc_session HttpOnly cookie
+      body: requestBody as BodyInit | null | undefined,
+      credentials: 'include',
     });
 
     if (!response.ok) {
-      let detail = '';
+      let detail = `Request failed with HTTP status ${response.status}`;
       let raw: unknown = null;
       try {
         raw = await response.json();
-        if (typeof raw === 'object' && raw !== null && 'detail' in raw) {
-          detail = typeof raw.detail === 'string' ? raw.detail : JSON.stringify(raw.detail);
+        if (typeof raw === 'object' && raw !== null) {
+          const rawObj = raw as Record<string, unknown>;
+          if (rawObj.detail) {
+            detail = typeof rawObj.detail === 'string' ? rawObj.detail : JSON.stringify(rawObj.detail);
+          } else if (rawObj.message) {
+            detail = typeof rawObj.message === 'string' ? rawObj.message : JSON.stringify(rawObj.message);
+          }
         }
       } catch {
-        detail = await response.text().catch(() => '');
+        const text = await response.text().catch(() => '');
+        if (text) {
+          detail = text;
+        }
       }
 
       const msg = detail || `Request failed with HTTP status ${response.status}`;
@@ -131,21 +190,26 @@ export class ApiClient {
         case 409:
           throw new ConflictError(msg, detail, raw);
         case 422:
-          throw new ValidationError(msg, detail, Array.isArray((raw as any)?.detail) ? (raw as any).detail : undefined, raw);
+          throw new ValidationError(
+            msg,
+            detail,
+            Array.isArray((raw as any)?.detail) ? (raw as any).detail : undefined,
+            raw
+          );
         default:
           throw new ApiError(response.status, msg, detail, raw);
       }
     }
 
     if (response.status === 204) {
-      return {} as T;
+      return undefined as unknown as T;
     }
 
     return (await response.json()) as T;
   }
 
   // ============================================================================
-  // Organizations API
+  // Organizations API (WP6-A)
   // ============================================================================
 
   public readonly organizations = {
@@ -202,7 +266,7 @@ export class ApiClient {
   };
 
   // ============================================================================
-  // Branches API
+  // Branches API (WP6-A)
   // ============================================================================
 
   public readonly branches = {
@@ -239,7 +303,7 @@ export class ApiClient {
   };
 
   // ============================================================================
-  // Auth & Session API
+  // Auth & Session API (WP6-A)
   // ============================================================================
 
   public readonly auth = {
@@ -251,4 +315,291 @@ export class ApiClient {
       return this.request<{ status: string; message: string }>('/api/v1/auth/logout', 'POST');
     },
   };
+
+  // ============================================================================
+  // Governance & Administrator Management (WP6-C)
+  // ============================================================================
+
+  public readonly governance = {
+    listAdministrators: (
+      organizationId: string,
+      status?: string,
+      scopeType?: string,
+    ): Promise<AdministratorDTO[]> => {
+      const params = new URLSearchParams();
+      if (status) params.append('status', status);
+      if (scopeType) params.append('scope_type', scopeType);
+      const query = params.toString() ? `?${params.toString()}` : '';
+      return this.request<AdministratorDTO[]>(
+        `/api/v1/organizations/${organizationId}/administrators${query}`,
+      );
+    },
+
+    revokeAdministrator: (
+      organizationId: string,
+      userId: string,
+      roleCode: string,
+      scopeType: string,
+      scopeId: string,
+    ): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>(
+        `/api/v1/organizations/${organizationId}/administrators/${userId}/revoke`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            role_code: roleCode,
+            scope_type: scopeType,
+            scope_id: scopeId,
+          }),
+        },
+      );
+    },
+
+    issueInvitation: (
+      organizationId: string,
+      payload: InviteAdministratorRequest,
+    ): Promise<IssueInvitationResponse> => {
+      return this.request<IssueInvitationResponse>(
+        `/api/v1/organizations/${organizationId}/invitations`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    listInvitations: (
+      organizationId: string,
+      status?: string,
+    ): Promise<InvitationDTO[]> => {
+      const query = status ? `?status=${encodeURIComponent(status)}` : '';
+      return this.request<InvitationDTO[]>(
+        `/api/v1/organizations/${organizationId}/invitations${query}`,
+      );
+    },
+
+    getInvitation: (
+      organizationId: string,
+      invitationId: string,
+    ): Promise<InvitationDTO> => {
+      return this.request<InvitationDTO>(
+        `/api/v1/organizations/${organizationId}/invitations/${invitationId}`,
+      );
+    },
+
+    resendInvitation: (
+      organizationId: string,
+      invitationId: string,
+      payload?: ResendInvitationRequest,
+    ): Promise<ResendInvitationResponse> => {
+      return this.request<ResendInvitationResponse>(
+        `/api/v1/organizations/${organizationId}/invitations/${invitationId}/resend`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload || {}),
+        },
+      );
+    },
+
+    revokeInvitation: (
+      organizationId: string,
+      invitationId: string,
+      payload?: RevokeInvitationRequest,
+    ): Promise<InvitationDTO> => {
+      return this.request<InvitationDTO>(
+        `/api/v1/organizations/${organizationId}/invitations/${invitationId}/revoke`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload || {}),
+        },
+      );
+    },
+
+    // Ownership
+    listOwners: (organizationId: string): Promise<OrganizationOwnerDTO[]> => {
+      return this.request<OrganizationOwnerDTO[]>(
+        `/api/v1/organizations/${organizationId}/owners`,
+      );
+    },
+
+    appointOwner: (
+      organizationId: string,
+      payload: AppointOwnerRequest,
+    ): Promise<OrganizationOwnerDTO> => {
+      return this.request<OrganizationOwnerDTO>(
+        `/api/v1/organizations/${organizationId}/owners`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    removeOwner: (
+      organizationId: string,
+      payload: RemoveOwnerRequest,
+    ): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>(
+        `/api/v1/organizations/${organizationId}/owners/remove`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    setPrimaryRepresentative: (
+      organizationId: string,
+      payload: SetPrimaryRepresentativeRequest,
+    ): Promise<OrganizationOwnerDTO> => {
+      return this.request<OrganizationOwnerDTO>(
+        `/api/v1/organizations/${organizationId}/owners/primary`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    // Governance Policy
+    getPolicy: (organizationId: string): Promise<GovernancePolicyDTO> => {
+      return this.request<GovernancePolicyDTO>(
+        `/api/v1/organizations/${organizationId}/governance/policy`,
+      );
+    },
+
+    updatePolicy: (
+      organizationId: string,
+      payload: UpdatePolicyRequest,
+    ): Promise<GovernancePolicyDTO> => {
+      return this.request<GovernancePolicyDTO>(
+        `/api/v1/organizations/${organizationId}/governance/policy`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    // Ownership Transfer
+    initiateTransfer: (
+      organizationId: string,
+      payload: InitiateTransferRequest,
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/api/v1/organizations/${organizationId}/governance/transfers`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    listTransfers: (
+      organizationId: string,
+      status?: string,
+    ): Promise<OwnershipTransferDTO[]> => {
+      const query = status ? `?status=${encodeURIComponent(status)}` : '';
+      return this.request<OwnershipTransferDTO[]>(
+        `/api/v1/organizations/${organizationId}/governance/transfers${query}`,
+      );
+    },
+
+    reviewTransfer: (
+      organizationId: string,
+      transferId: string,
+      payload: ReviewTransferRequest,
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/api/v1/organizations/${organizationId}/governance/transfers/${transferId}/review`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    platformReviewTransfer: (
+      transferId: string,
+      payload: ReviewTransferRequest,
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/api/v1/platform/governance/transfers/${transferId}/review`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+  };
+
+  // ============================================================================
+  // Public Invitation Acceptance & Password Setup (WP6-C)
+  // ============================================================================
+
+  public readonly invitations = {
+    getDetails: (token: string): Promise<InvitationDetailsResponse> => {
+      return this.request<InvitationDetailsResponse>(
+        '/api/v1/invitations/details',
+        {
+          method: 'POST',
+          body: JSON.stringify({ token }),
+        },
+      );
+    },
+
+    accept: (token: string): Promise<AcceptInvitationResponse> => {
+      return this.request<AcceptInvitationResponse>(
+        '/api/v1/invitations/accept',
+        {
+          method: 'POST',
+          body: JSON.stringify({ token }),
+        },
+      );
+    },
+
+    setupPassword: (
+      payload: SetupInvitedPasswordRequest,
+    ): Promise<SetupInvitedPasswordResponse> => {
+      return this.request<SetupInvitedPasswordResponse>(
+        '/api/v1/auth/invitation/setup-password',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+  };
+
+  // ============================================================================
+  // Mobile OTP Authentication (WP5-C foundation)
+  // ============================================================================
+
+  public readonly mobileAuth = {
+    requestOtp: (phone: string): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>(
+        '/api/v1/auth/otp/request',
+        {
+          method: 'POST',
+          body: JSON.stringify({ phone_number: phone }),
+        },
+      );
+    },
+
+    verifyOtp: (
+      phone: string,
+      code: string,
+    ): Promise<{ success: boolean; user_id: string; session_token?: string }> => {
+      return this.request<{ success: boolean; user_id: string; session_token?: string }>(
+        '/api/v1/auth/otp/verify',
+        {
+          method: 'POST',
+          body: JSON.stringify({ phone_number: phone, code }),
+        },
+      );
+    },
+  };
 }
+
+export const UniteCareApiClient = ApiClient;
+export type UniteCareApiClient = ApiClient;

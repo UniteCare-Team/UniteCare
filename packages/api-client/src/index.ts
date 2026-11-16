@@ -1,7 +1,7 @@
 /**
- * Main entry point for @unitecare/api-client
+ * UniteCare API Client - Public Exports
  */
 
-export * from './client.js';
-export * from './errors.js';
-export * from './types.js';
+export * from './types';
+export * from './errors';
+export * from './client';
