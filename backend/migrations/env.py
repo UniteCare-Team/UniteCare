@@ -106,7 +106,11 @@ def run_migrations_online() -> None:
                         "ALTER TABLE alembic_version "
                         "ALTER COLUMN version_num TYPE VARCHAR(128)"
                     )
-                    connection.commit()
+            # Inspector queries also autobegin a SQLAlchemy transaction. Commit
+            # that inspection/optional DDL transaction before Alembic opens its
+            # own migration transaction. This is required on a fresh database
+            # where alembic_version does not exist yet.
+            connection.commit()
 
         context.configure(
             connection=connection,
