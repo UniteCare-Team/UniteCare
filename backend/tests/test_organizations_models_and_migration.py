@@ -187,6 +187,11 @@ def test_alembic_single_head_and_ancestry() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
+    assert heads == ["0008_wp6_d_lifecycle_persistence"]
+
+    rev_0008 = script.get_revision("0008_wp6_d_lifecycle_persistence")
+    assert rev_0008 is not None
+    assert rev_0008.down_revision == "0007_wp6_a_hq_hardening"
     assert heads == ["0010_wp6_a_hq_hardening"]
 
     rev_0010 = script.get_revision("0010_wp6_a_hq_hardening")
