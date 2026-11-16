@@ -105,8 +105,8 @@ class LifecycleRepository(Protocol):
 
     def record_reminder_sent(
         self, entity_id: UUID, cycle_anchor: datetime, milestone: str
-    ) -> None:
-        """Record that a reminder was sent for a cycle."""
+    ) -> bool:
+        """Record that a reminder was sent for a cycle. Returns True if newly claimed."""
         ...
 
     def get_sent_reminders(self, entity_id: UUID, cycle_anchor: datetime) -> set[str]:

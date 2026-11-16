@@ -3,22 +3,24 @@
 from typing import Annotated
 
 from fastapi import Depends
+from sqlalchemy.orm import Session
 
 from app.auth.contracts import SecurityAuditLogger
 from app.auth.dependencies import get_audit_logger
+from app.database.session import get_db
 from app.lifecycle.contracts import LifecycleRepository
 from app.lifecycle.domain.closure import ClosureReadinessEvaluator
-from app.lifecycle.repository import InMemoryLifecycleRepository
 from app.lifecycle.service import LifecycleService
+from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
 
-# Singleton in-memory repository instance for app runtime
-_in_memory_lifecycle_repo = InMemoryLifecycleRepository()
 _default_closure_evaluator = ClosureReadinessEvaluator()
 
 
-def get_lifecycle_repository() -> LifecycleRepository:
-    """Provide LifecycleRepository instance."""
-    return _in_memory_lifecycle_repo
+def get_lifecycle_repository(
+    session: Annotated[Session, Depends(get_db)],
+) -> LifecycleRepository:
+    """Provide request-scoped SqlAlchemyLifecycleRepository instance."""
+    return SqlAlchemyLifecycleRepository(session)
 
 
 def get_closure_evaluator() -> ClosureReadinessEvaluator:

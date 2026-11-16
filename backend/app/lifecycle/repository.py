@@ -122,10 +122,19 @@ class InMemoryLifecycleRepository(LifecycleRepository):
 
     def record_reminder_sent(
         self, entity_id: UUID, cycle_anchor: datetime, milestone: str
-    ) -> None:
+    ) -> bool:
         key = (entity_id, cycle_anchor.isoformat())
+        if milestone in self._sent_reminders[key]:
+            return False
         self._sent_reminders[key].add(milestone)
+        return True
 
     def get_sent_reminders(self, entity_id: UUID, cycle_anchor: datetime) -> set[str]:
         key = (entity_id, cycle_anchor.isoformat())
         return set(self._sent_reminders.get(key, set()))
+
+
+# Export both implementations
+from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
+
+__all__ = ["InMemoryLifecycleRepository", "SqlAlchemyLifecycleRepository"]

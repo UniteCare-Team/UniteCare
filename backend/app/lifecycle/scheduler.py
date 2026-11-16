@@ -1,0 +1,144 @@
+"""Durable background scheduler for periodic lifecycle evaluations and maintenance.
+
+Executes autonomous background tasks independent of HTTP requests or user sessions:
+1. Automatic operational resumption of expired standbys.
+2. Inactivity evaluation, reminder claiming, and day-180 inactivity state transitions.
+3. Transactional session lifecycle management and operational logging.
+4. Robust error handling so failures are captured without crashing the process.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.database.session import get_session_factory
+from app.lifecycle.domain.closure import ClosureReadinessEvaluator
+from app.lifecycle.domain.inactivity import InactivityEvaluation
+from app.lifecycle.service import LifecycleService
+from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
+
+logger = logging.getLogger("unitecare.lifecycle.scheduler")
+
+
+@dataclass
+class SchedulerExecutionResult:
+    """Summary of operations performed during a scheduler cycle."""
+
+    started_at: datetime
+    finished_at: datetime | None = None
+    resumed_standbys: int = 0
+    inactivity_evaluations: list[InactivityEvaluation] = field(default_factory=list)
+    transitions_to_inactive: int = 0
+    reminders_claimed: int = 0
+    errors: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def is_success(self) -> bool:
+        return len(self.errors) == 0
+
+
+class LifecycleScheduler:
+    """Production background worker for lifecycle maintenance."""
+
+    def __init__(
+        self,
+        session_factory: Any | None = None,
+        closure_evaluator: ClosureReadinessEvaluator | None = None,
+    ) -> None:
+        self._session_factory = session_factory or get_session_factory()
+        self._closure_evaluator = closure_evaluator or ClosureReadinessEvaluator()
+
+    def run_once(self, as_of: datetime | None = None) -> SchedulerExecutionResult:
+        """Execute one complete lifecycle maintenance cycle across all entities."""
+        cycle_time = as_of or datetime.now(UTC)
+        result = SchedulerExecutionResult(started_at=cycle_time)
+        logger.info(
+            "Starting lifecycle maintenance cycle at %s", cycle_time.isoformat()
+        )
+
+        session: Session = self._session_factory()
+        try:
+            repo = SqlAlchemyLifecycleRepository(session)
+            service = LifecycleService(
+                repository=repo,
+                closure_evaluator=self._closure_evaluator,
+            )
+
+            # Step 1: Process expired standbys
+            try:
+                resumed = service.process_expired_standbys(as_of=cycle_time)
+                result.resumed_standbys = resumed
+                session.commit()
+                logger.info("Automatically resumed %d expired standbys", resumed)
+            except Exception as exc:
+                session.rollback()
+                logger.exception("Error processing expired standbys")
+                result.errors.append({"stage": "expired_standbys", "error": str(exc)})
+
+            # Step 2: Process 180-day inactivity cycle and reminders
+            try:
+                evaluations = service.process_inactivity_cycle(as_of=cycle_time)
+                result.inactivity_evaluations = evaluations
+                for ev in evaluations:
+                    if ev.due_milestone is not None:
+                        result.reminders_claimed += 1
+                    if ev.eligible_for_inactive_transition:
+                        result.transitions_to_inactive += 1
+                session.commit()
+                logger.info(
+                    "Processed inactivity cycle for %d entities (%d reminders, %d inactive)",
+                    len(evaluations),
+                    result.reminders_claimed,
+                    result.transitions_to_inactive,
+                )
+            except Exception as cycle_exc:
+                session.rollback()
+                logger.exception("Error processing inactivity cycle")
+                result.errors.append(
+                    {"stage": "inactivity_cycle", "error": str(cycle_exc)}
+                )
+
+            # Step 3: Process pending outbox messages
+            try:
+                from app.lifecycle.notifications import (
+                    UnifiedLifecycleNotificationDispatcher,
+                )
+                from app.lifecycle.outbox import LifecycleOutboxService
+
+                outbox_svc = LifecycleOutboxService(session)
+                dispatcher = UnifiedLifecycleNotificationDispatcher()
+                published = outbox_svc.process_outbox(dispatcher=dispatcher)
+                session.commit()
+                if published > 0:
+                    logger.info("Processed and published %d outbox messages", published)
+            except Exception as outbox_exc:
+                session.rollback()
+                logger.exception("Error processing lifecycle outbox")
+                result.errors.append(
+                    {"stage": "outbox_processing", "error": str(outbox_exc)}
+                )
+
+        finally:
+            session.close()
+
+        result.finished_at = datetime.now(UTC)
+        logger.info(
+            "Lifecycle maintenance cycle completed. Resumed: %d, Inactive: %d, Reminders: %d, Errors: %d",
+            result.resumed_standbys,
+            result.transitions_to_inactive,
+            result.reminders_claimed,
+            len(result.errors),
+        )
+        return result
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    scheduler = LifecycleScheduler()
+    res = scheduler.run_once()
+    print(
+        f"Cycle finished in {(res.finished_at - res.started_at).total_seconds():.2f}s, errors={len(res.errors)}"
+    )

@@ -266,27 +266,28 @@ class LifecycleService:
 
             # Check if reminder due
             if evaluation.due_milestone is not None:
-                self.repository.record_reminder_sent(
+                claimed = self.repository.record_reminder_sent(
                     rec.entity_id,
                     rec.last_meaningful_activity_at,
                     evaluation.due_milestone.value,
                 )
-                self._publish_and_audit(
-                    LifecycleEvent(
-                        event_name=ORGANIZATION_INACTIVITY_WARNING,
-                        organization_id=rec.organization_id,
-                        branch_id=rec.entity_id if rec.is_branch else None,
-                        actor_id=None,
-                        previous_state=rec.current_state,
-                        new_state=rec.current_state,
-                        reason=f"Inactivity reminder: {evaluation.due_milestone.value} ({evaluation.remaining_days} days remaining)",
-                        details={
-                            "milestone": evaluation.due_milestone.value,
-                            "remaining_days": evaluation.remaining_days,
-                            "effective_elapsed_days": evaluation.effective_elapsed_days,
-                        },
+                if claimed is not False:
+                    self._publish_and_audit(
+                        LifecycleEvent(
+                            event_name=ORGANIZATION_INACTIVITY_WARNING,
+                            organization_id=rec.organization_id,
+                            branch_id=rec.entity_id if rec.is_branch else None,
+                            actor_id=None,
+                            previous_state=rec.current_state,
+                            new_state=rec.current_state,
+                            reason=f"Inactivity reminder: {evaluation.due_milestone.value} ({evaluation.remaining_days} days remaining)",
+                            details={
+                                "milestone": evaluation.due_milestone.value,
+                                "remaining_days": evaluation.remaining_days,
+                                "effective_elapsed_days": evaluation.effective_elapsed_days,
+                            },
+                        )
                     )
-                )
 
             # Check if eligible for inactive transition
             if (
