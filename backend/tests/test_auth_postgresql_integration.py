@@ -99,7 +99,7 @@ def pg_session(pg_migrated_db: Engine) -> Generator[Session]:
 def test_postgresql_migration_upgrade_and_downgrade_cycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Full migration upgrade 0003, downgrade to 0002, and re-upgrade on PostgreSQL."""
+    """Upgrade the unified migration graph, downgrade to baseline, and re-upgrade."""
     test_url = get_test_database_url()
     if test_url is None:
         pytest.skip(
@@ -111,13 +111,13 @@ def test_postgresql_migration_upgrade_and_downgrade_cycle(
 
     cfg = _build_alembic_config()
 
-    # Ensure upgrade to 0003 head runs cleanly
+    # Apply the complete unified graph, then return to the root baseline.
+    # WP5-A revision 0002 is a branch point (WP5-B and WP5-C); it is not a
+    # valid single downgrade target after the branch merge at 0004.
     command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0001_initial_baseline")
 
-    # Downgrade to 0002_wp5_a_identity_core (drops triggers, functions, and WP5-B tables)
-    command.downgrade(cfg, "0002_wp5_a_identity_core")
-
-    # Re-upgrade to head (re-creates tables, constraints, triggers)
+    # Re-apply all branches and merged work packages from a clean baseline.
     command.upgrade(cfg, "head")
 
 
