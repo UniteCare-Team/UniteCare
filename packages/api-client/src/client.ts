@@ -77,7 +77,15 @@ export class UniteCareApiClient {
     this.bearerToken = options.bearerToken ?? null;
     this.getBearerTokenFn = options.getBearerToken || options.getAuthToken;
     this.getCsrfTokenFn = options.getCsrfToken;
-    this.fetchFn = options.fetchFn || (typeof fetch !== 'undefined' ? fetch : (globalThis as any).fetch);
+    const defaultFetch =
+      typeof window !== 'undefined'
+        ? window.fetch.bind(window)
+        : typeof globalThis !== 'undefined' && (globalThis as any).fetch
+          ? (globalThis as any).fetch.bind(globalThis)
+          : typeof fetch !== 'undefined'
+            ? fetch
+            : (url: any, init: any) => Promise.reject(new Error('Fetch API not available'));
+    this.fetchFn = options.fetchFn || defaultFetch;
   }
 
   setBearerToken(token: string | null): void {
@@ -89,6 +97,8 @@ export class UniteCareApiClient {
       return this.getCsrfTokenFn();
     }
     if (typeof document !== 'undefined') {
+      const matchUc = document.cookie.match(/(?:^|;\s*)uc_csrf_token=([^;]*)/);
+      if (matchUc) return decodeURIComponent(matchUc[1]);
       const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/);
       if (match) return decodeURIComponent(match[1]);
       const matchCsrf = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);
@@ -249,14 +259,14 @@ export class UniteCareApiClient {
   // ============================================================================
 
   async registerApplicant(payload: ApplicantRegistrationRequest): Promise<ApplicantRegistrationResponse> {
-    return this.request<ApplicantRegistrationResponse>('/onboarding/auth/register', {
+    return this.request<ApplicantRegistrationResponse>('/onboarding/register', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   }
 
   async verifyApplicantEmail(payload: ApplicantEmailVerifyRequest): Promise<ApplicantEmailVerifyResponse> {
-    return this.request<ApplicantEmailVerifyResponse>('/onboarding/auth/verify-email', {
+    return this.request<ApplicantEmailVerifyResponse>('/onboarding/verify-email', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

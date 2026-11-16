@@ -73,6 +73,13 @@ router = APIRouter()
     status_code=status.HTTP_201_CREATED,
     summary="Initiate Applicant Registration",
 )
+@router.post(
+    "/auth/register",
+    response_model=ApplicantRegistrationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Initiate Applicant Registration (Alias)",
+    include_in_schema=False,
+)
 def register_applicant(
     payload: ApplicantRegistrationRequest,
     request: Request,
@@ -113,6 +120,13 @@ def register_applicant(
     response_model=ApplicantEmailVerifyResponse,
     status_code=status.HTTP_200_OK,
     summary="Verify Applicant Email and Provision Canonical Account",
+)
+@router.post(
+    "/auth/verify-email",
+    response_model=ApplicantEmailVerifyResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Verify Applicant Email and Provision Canonical Account (Alias)",
+    include_in_schema=False,
 )
 def verify_applicant_email(
     payload: ApplicantEmailVerifyRequest,
