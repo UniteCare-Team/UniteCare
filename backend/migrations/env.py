@@ -13,6 +13,7 @@ import app.auth.models
 import app.auth.otp.models
 import app.governance.models
 import app.identity.models
+import app.lifecycle.models  # noqa: F401 - Register lifecycle tables in Base.metadata
 import app.onboarding.models
 import app.organizations.models
 import app.sessions.models  # noqa: F401 - Register session models in Base.metadata
