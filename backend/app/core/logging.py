@@ -84,6 +84,12 @@ class SensitiveDataFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         """Redact sensitive data from the record message if it is a string."""
         if isinstance(record.msg, str):
+            if record.args:
+                try:
+                    record.msg = record.msg % record.args
+                    record.args = ()
+                except Exception:  # noqa: BLE001, S110
+                    pass
             record.msg = redact_sensitive_data(record.msg)
         return True
 

@@ -36,7 +36,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0007_wp6_a_hq_hardening"]
+    assert heads == ["0007_wp6_b_onboarding_and_verification"]
+
+    rev_0007b = script.get_revision("0007_wp6_b_onboarding_and_verification")
+    assert rev_0007b is not None
+    assert rev_0007b.down_revision == "0007_wp6_a_hq_hardening"
 
     rev_0007 = script.get_revision("0007_wp6_a_hq_hardening")
     assert rev_0007 is not None
@@ -156,6 +160,50 @@ def test_postgresql_live_migration_if_configured(
 
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
+
+    from sqlalchemy import text
+
+    tables_to_clean = [
+        # WP6-D
+        "branch_closure_readiness_checks",
+        "organization_standby_periods",
+        "organization_activity_logs",
+        # WP6-C
+        "organization_outbox_events",
+        "organization_governance_history",
+        "organization_governance_policies",
+        "governance_approvals",
+        "ownership_transfer_requests",
+        "organization_admin_invitations",
+        "organization_owners",
+        # WP6-B
+        "duplicate_organization_candidates",
+        "application_correction_requests",
+        "organization_verification_reviews",
+        "organization_documents",
+        "application_revisions",
+        "organization_applications",
+        "applicant_email_verifications",
+        # WP6-A
+        "organization_branches",
+        "organizations",
+    ]
+    engine = create_engine(test_url)
+    try:
+        with engine.begin() as conn:
+            for tbl in tables_to_clean:
+                conn.execute(text(f"DROP TABLE IF EXISTS {tbl} CASCADE"))
+            has_alembic = conn.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+                )
+            ).scalar()
+            if has_alembic:
+                conn.execute(
+                    text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+                )
+    finally:
+        engine.dispose()
 
     cfg = _build_alembic_config()
     command.upgrade(cfg, "head")

@@ -36,7 +36,11 @@ def test_alembic_revision_chain_has_merged_auth_head() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0007_wp6_a_hq_hardening"]
+    assert heads == ["0007_wp6_b_onboarding_and_verification"]
+
+    rev_0007b = script.get_revision("0007_wp6_b_onboarding_and_verification")
+    assert rev_0007b is not None
+    assert rev_0007b.down_revision == "0007_wp6_a_hq_hardening"
 
     rev_0007 = script.get_revision("0007_wp6_a_hq_hardening")
     assert rev_0007 is not None
