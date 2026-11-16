@@ -45,7 +45,9 @@ export interface ClientSessionResponse {
 }
 
 export interface LoginRequest {
-  identifier: string;
+  identifier?: string;
+  email?: string;
+  phone?: string;
   password?: string;
   totp_code?: string;
   recovery_code?: string;
@@ -65,6 +67,14 @@ export interface InvitationSetupRequest {
   password: string;
 }
 
+export interface PasswordLoginResponse {
+  mfa_required?: boolean;
+  status?: string;
+  session?: any;
+  challenge_token?: string | null;
+  message?: string;
+}
+
 // ==============================================================================
 // 2. Organization Core & Branch Types (WP6-A)
 // ==============================================================================
@@ -82,6 +92,7 @@ export type OrganizationCategory =
 
 export type OrganizationStatus =
   | 'pending_activation'
+  | 'pending'
   | 'active'
   | 'standby'
   | 'inactive'
@@ -90,9 +101,11 @@ export type OrganizationStatus =
 
 export type VerificationStatus =
   | 'not_submitted'
+  | 'unverified'
   | 'pending'
   | 'verified'
   | 'reverification_required'
+  | 'rejected'
   | 'revoked';
 
 export type BranchOperationalStatus =
@@ -696,12 +709,4 @@ export interface SetupInvitedPasswordResponse {
   success: boolean;
   message: string;
   user_id: string;
-}
-
-export interface PasswordLoginResponse {
-  mfa_required?: boolean;
-  status?: string;
-  session?: any;
-  challenge_token?: string | null;
-  message?: string;
 }

@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import type { Organization, SessionMetadata } from '@unitecare/api-client';
 import { apiClient } from './api';
 
-interface AuthContextType {
+export interface AuthContextType {
   session: SessionMetadata | null;
   organization: Organization | null;
   isLoading: boolean;
@@ -13,7 +13,7 @@ interface AuthContextType {
   logout: () => Promise<void>;
 }
 
-const AuthContext = createContext<AuthContextType>({
+export const AuthContext = createContext<AuthContextType>({
   session: null,
   organization: null,
   isLoading: true,

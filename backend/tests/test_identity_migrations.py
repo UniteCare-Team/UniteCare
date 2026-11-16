@@ -6,7 +6,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
 
 from app.core.config import Settings
 from app.core.logging import configure_logging
@@ -15,6 +16,51 @@ from tests.test_database_integration import get_test_database_url
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
+
+DEPENDENT_WP6_TABLES = [
+    # WP6-D lifecycle tables
+    "branch_closure_readiness_checks",
+    "organization_standby_periods",
+    "organization_activity_logs",
+    # WP6-C governance tables
+    "organization_outbox_events",
+    "organization_governance_history",
+    "governance_approvals",
+    "ownership_transfer_requests",
+    "organization_governance_policies",
+    "organization_admin_invitations",
+    "organization_owners",
+    # WP6-B onboarding tables
+    "duplicate_organization_candidates",
+    "application_correction_requests",
+    "organization_verification_reviews",
+    "organization_documents",
+    "application_revisions",
+    "organization_applications",
+    "applicant_email_verifications",
+    # WP6-A organization tables
+    "organization_branches",
+    "organizations",
+]
+
+
+def _cleanup_dependent_wp6_tables(engine: Engine) -> None:
+    """Drop unmanaged WP6 tables in reverse dependency order before migration tests."""
+    with engine.begin() as conn:
+        for table in DEPENDENT_WP6_TABLES:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
+
+        # Reset any unknown revision stamped by another worktree on a shared test DB.
+        has_alembic = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
+                "WHERE table_name = 'alembic_version')"
+            )
+        ).scalar()
+        if has_alembic:
+            conn.execute(
+                text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+            )
 
 
 @pytest.fixture(autouse=True)
@@ -161,49 +207,10 @@ def test_postgresql_live_migration_if_configured(
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
 
-    from sqlalchemy import text
-
-    tables_to_clean = [
-        # WP6-D
-        "branch_closure_readiness_checks",
-        "organization_standby_periods",
-        "organization_activity_logs",
-        # WP6-C
-        "organization_outbox_events",
-        "organization_governance_history",
-        "organization_governance_policies",
-        "governance_approvals",
-        "ownership_transfer_requests",
-        "organization_admin_invitations",
-        "organization_owners",
-        # WP6-B
-        "duplicate_organization_candidates",
-        "application_correction_requests",
-        "organization_verification_reviews",
-        "organization_documents",
-        "application_revisions",
-        "organization_applications",
-        "applicant_email_verifications",
-        # WP6-A
-        "organization_branches",
-        "organizations",
-    ]
+    # Clean up unmanaged WP6-dependent tables before testing WP5 rollback.
     engine = create_engine(test_url)
     try:
-        with engine.begin() as conn:
-            for tbl in tables_to_clean:
-                conn.execute(text(f"DROP TABLE IF EXISTS {tbl} CASCADE"))
-            has_alembic = conn.execute(
-                text(
-                    "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
-                )
-            ).scalar()
-            if has_alembic:
-                conn.execute(
-                    text(
-                        "UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'"
-                    )
-                )
+        _cleanup_dependent_wp6_tables(engine)
     finally:
         engine.dispose()
 

@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, pool
 
 import app.auth.models
 import app.auth.otp.models
+import app.governance.models
 import app.identity.models
 import app.onboarding.models
 import app.organizations.models

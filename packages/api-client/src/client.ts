@@ -1,10 +1,19 @@
 /**
- * Consolidated UniteCare API Client SDK
- * Combines WP6-A (Organizations & Branches), WP6-B (Onboarding & Verification),
- * and WP6-C (Governance, Ownership & Invitations).
+ * UniteCare API Client
+ * Consolidated client integrating WP6-A (Organizations & Branches),
+ * WP6-B (NGO Onboarding & Verification), WP6-C (Governance & Invitations),
+ * and WP5 Authentication.
  */
 
-import { ApiError, AuthenticationError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from './errors.js';
+import {
+  ApiError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+} from './errors';
+
 import type {
   AcceptInvitationRequest,
   AcceptInvitationResponse,
@@ -22,6 +31,7 @@ import type {
   BranchCapabilities,
   BranchCreateInput,
   BranchListResponse,
+  BranchOperationalStatus,
   BranchStatusUpdateInput,
   BranchUpdateInput,
   CorrectionRequestPayload,
@@ -40,6 +50,7 @@ import type {
   OrganizationCategory,
   OrganizationListResponse,
   OrganizationOwnerDTO,
+  OrganizationStatus,
   OrganizationSummary,
   OrganizationUpdateInput,
   OwnershipTransferDTO,
@@ -48,93 +59,157 @@ import type {
   RemoveOwnerRequest,
   ResendInvitationRequest,
   ResendInvitationResponse,
+  RevokeInvitationRequest,
   ReviewApproveRequest,
   ReviewRejectRequest,
   ReviewTransferRequest,
-  RevokeInvitationRequest,
   SessionMetadata,
   SetPrimaryRepresentativeRequest,
   SetupInvitedPasswordRequest,
   SetupInvitedPasswordResponse,
   UpdatePolicyRequest,
-} from './types.js';
+} from './types';
+
+export {
+  ApiError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+};
 
 export interface ApiClientOptions {
   baseUrl?: string;
   bearerToken?: string | null;
-  getBearerToken?: () => string | null;
-  getAuthToken?: () => string | null;
-  getCsrfToken?: () => string | null;
+  getBearerToken?: () => string | null | Promise<string | null>;
+  getAuthToken?: () => string | null | Promise<string | null>;
+  getCsrfToken?: () => string | null | Promise<string | null>;
   fetchFn?: typeof fetch;
 }
 
-export class UniteCareApiClient {
-  private baseUrl: string;
+export type ApiClientConfig = ApiClientOptions;
+
+export class ApiClient {
+  private readonly baseUrl: string;
   private bearerToken: string | null = null;
-  private getBearerTokenFn?: () => string | null;
-  private getCsrfTokenFn?: () => string | null;
-  private fetchFn: typeof fetch;
+  private readonly getAuthToken?: () => string | null | Promise<string | null>;
+  private readonly getCsrfToken?: () => string | null | Promise<string | null>;
+  private readonly fetch: typeof fetch;
 
   constructor(options: ApiClientOptions = {}) {
-    this.baseUrl = (options.baseUrl || (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) || 'http://localhost:8000/api/v1').replace(/\/+$/, '');
+    const rawBase =
+      options.baseUrl ||
+      (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) ||
+      'http://localhost:8000';
+    this.baseUrl = rawBase.replace(/\/+$/, '');
     this.bearerToken = options.bearerToken ?? null;
-    this.getBearerTokenFn = options.getBearerToken || options.getAuthToken;
-    this.getCsrfTokenFn = options.getCsrfToken;
-    const defaultFetch =
-      typeof window !== 'undefined'
-        ? window.fetch.bind(window)
-        : typeof globalThis !== 'undefined' && (globalThis as any).fetch
-          ? (globalThis as any).fetch.bind(globalThis)
-          : typeof fetch !== 'undefined'
-            ? fetch
-            : (url: any, init: any) => Promise.reject(new Error('Fetch API not available'));
-    this.fetchFn = options.fetchFn || defaultFetch;
+    this.getAuthToken = options.getBearerToken ?? options.getAuthToken;
+    this.getCsrfToken = options.getCsrfToken;
+    this.fetch = options.fetchFn ?? globalThis.fetch.bind(globalThis);
   }
 
-  setBearerToken(token: string | null): void {
+  public setBearerToken(token: string | null): void {
     this.bearerToken = token;
   }
 
-  private getCsrfToken(): string | null {
-    if (this.getCsrfTokenFn) {
-      return this.getCsrfTokenFn();
-    }
-    if (typeof document !== 'undefined') {
-      const matchUc = document.cookie.match(/(?:^|;\s*)uc_csrf_token=([^;]*)/);
-      if (matchUc) return decodeURIComponent(matchUc[1]);
-      const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/);
-      if (match) return decodeURIComponent(match[1]);
-      const matchCsrf = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);
-      if (matchCsrf) return decodeURIComponent(matchCsrf[1]);
-    }
-    return null;
-  }
+  public async request<T>(
+    path: string,
+    methodOrOptions: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | RequestInit = 'GET',
+    body?: unknown,
+    params?: Record<string, string | number | boolean | undefined | null>
+  ): Promise<T> {
+    let method = 'GET';
+    let requestBody: unknown = undefined;
+    let customHeaders: HeadersInit | undefined = undefined;
 
-  public async request<T>(endpoint: string, init: RequestInit = {}): Promise<T> {
-    const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
-    const headers = new Headers(init.headers || {});
-
-    if (!headers.has('Accept')) {
-      headers.set('Accept', 'application/json');
+    if (typeof methodOrOptions === 'object' && methodOrOptions !== null) {
+      method = methodOrOptions.method || 'GET';
+      requestBody = methodOrOptions.body;
+      customHeaders = methodOrOptions.headers;
+    } else {
+      method = methodOrOptions;
+      requestBody = body !== undefined ? JSON.stringify(body) : undefined;
     }
 
-    if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
-      headers.set('Content-Type', 'application/json');
+    const cleanBase = this.baseUrl.replace(/\/+$/, '');
+    let cleanPath = path.startsWith('/') ? path : `/${path}`;
+
+    if (cleanBase.endsWith('/api/v1') && cleanPath.startsWith('/api/v1/')) {
+      cleanPath = cleanPath.substring(7);
+    } else if (!cleanBase.endsWith('/api/v1') && !cleanPath.startsWith('/api/v1')) {
+      cleanPath = `/api/v1${cleanPath}`;
     }
 
-    const token = this.bearerToken || (this.getBearerTokenFn ? this.getBearerTokenFn() : null);
-    if (token && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${token}`);
+    let url = `${cleanBase}${cleanPath}`;
+
+    if (params) {
+      const searchParams = new URLSearchParams();
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null) {
+          searchParams.append(key, String(val));
+        }
+      }
+      const qs = searchParams.toString();
+      if (qs) {
+        url += (url.includes('?') ? '&' : '?') + qs;
+      }
     }
 
-    const csrf = this.getCsrfToken();
-    if (csrf && !headers.has('X-CSRF-Token')) {
-      headers.set('X-CSRF-Token', csrf);
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+
+    if (requestBody !== undefined && typeof requestBody === 'string') {
+      headers['Content-Type'] = 'application/json';
     }
 
-    const response = await this.fetchFn(url, {
-      ...init,
+    if (customHeaders) {
+      if (customHeaders instanceof Headers) {
+        customHeaders.forEach((val, key) => {
+          headers[key] = val;
+        });
+      } else if (Array.isArray(customHeaders)) {
+        for (const [key, val] of customHeaders) {
+          headers[key] = val;
+        }
+      } else {
+        Object.assign(headers, customHeaders);
+      }
+    }
+
+    if (this.bearerToken) {
+      if (!headers['Authorization']) {
+        headers['Authorization'] = `Bearer ${this.bearerToken}`;
+      }
+    } else if (this.getAuthToken) {
+      const token = await this.getAuthToken();
+      if (token && !headers['Authorization']) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+    }
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())) {
+      if (this.getCsrfToken) {
+        const csrfToken = await this.getCsrfToken();
+        if (csrfToken && !headers['X-CSRF-Token']) {
+          headers['X-CSRF-Token'] = csrfToken;
+        }
+      } else if (typeof document !== 'undefined') {
+        const match =
+          document.cookie.match(/(?:^|;\s*)uc_csrf_token=([^;]*)/) ||
+          document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/) ||
+          document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);
+        if (match && match[1] && !headers['X-CSRF-Token']) {
+          headers['X-CSRF-Token'] = decodeURIComponent(match[1]);
+        }
+      }
+    }
+
+    const response = await this.fetch(url, {
+      method,
       headers,
+      body: requestBody as BodyInit | null | undefined,
       credentials: 'include',
     });
 
@@ -142,214 +217,626 @@ export class UniteCareApiClient {
       return undefined as unknown as T;
     }
 
-    let data: any = null;
-    const contentType = response.headers.get('content-type');
-    if (contentType && contentType.includes('application/json')) {
-      try {
-        data = await response.json();
-      } catch {
-        data = null;
-      }
-    } else {
+    let detail = `Request failed with HTTP status ${response.status}`;
+    let raw: unknown = null;
+
+    try {
       const text = await response.text();
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = text;
+      if (text) {
+        try {
+          raw = JSON.parse(text);
+        } catch {
+          raw = text;
+        }
       }
+    } catch {
+      raw = null;
+    }
+
+    if (typeof raw === 'object' && raw !== null) {
+      const rawObj = raw as Record<string, unknown>;
+      if (rawObj.detail) {
+        detail = typeof rawObj.detail === 'string' ? rawObj.detail : JSON.stringify(rawObj.detail);
+      } else if (rawObj.message) {
+        detail = typeof rawObj.message === 'string' ? rawObj.message : JSON.stringify(rawObj.message);
+      }
+    } else if (typeof raw === 'string') {
+      detail = raw;
     }
 
     if (!response.ok) {
-      const message = (data && (data.detail || data.message)) || `HTTP ${response.status} Error`;
-      if (response.status === 401) throw new UnauthorizedError(message, data?.detail || message, data);
-      if (response.status === 403) throw new ForbiddenError(message, data?.detail || message, data);
-      if (response.status === 404) throw new NotFoundError(message, data?.detail || message, data);
-      if (response.status === 422 || response.status === 400) throw new ValidationError(message, data?.detail || message, data?.errors || data);
-      throw new ApiError(response.status, message, data?.detail, data);
+      const msg = detail || `Request failed with HTTP status ${response.status}`;
+
+      switch (response.status) {
+        case 401:
+          throw new UnauthorizedError(msg, detail, raw);
+        case 403:
+          throw new ForbiddenError(msg, detail, raw);
+        case 404:
+          throw new NotFoundError(msg, detail, raw);
+        case 409:
+          throw new ConflictError(msg, detail, raw);
+        case 422:
+        case 400:
+          throw new ValidationError(
+            msg,
+            detail,
+            Array.isArray((raw as any)?.detail) ? (raw as any).detail : undefined,
+            raw
+          );
+        default:
+          throw new ApiError(response.status, msg, detail, raw);
+      }
     }
 
-    return data as T;
+    return (raw !== null ? raw : undefined) as T;
   }
 
   // ============================================================================
-  // Session & Auth Operations
+  // Organizations API (WP6-A)
   // ============================================================================
 
-  async getCurrentSession(): Promise<SessionMetadata> {
-    return this.request<SessionMetadata>('/auth/sessions/current', { method: 'GET' });
-  }
+  public readonly organizations = {
+    getMe: async (): Promise<Organization> => {
+      return this.request<Organization>('/organizations/me');
+    },
+
+    get: async (organizationId: string): Promise<Organization> => {
+      return this.request<Organization>(`/organizations/${organizationId}`);
+    },
+
+    update: async (organizationId: string, input: OrganizationUpdateInput): Promise<Organization> => {
+      return this.request<Organization>(`/organizations/${organizationId}`, 'PATCH', input);
+    },
+
+    getSummary: async (organizationId: string): Promise<OrganizationSummary> => {
+      return this.request<OrganizationSummary>(`/organizations/${organizationId}/summary`);
+    },
+
+    getCapabilities: async (organizationId: string): Promise<OrganizationCapabilities> => {
+      return this.request<OrganizationCapabilities>(`/organizations/${organizationId}/capabilities`);
+    },
+
+    getBranches: async (
+      organizationId: string,
+      query?: {
+        skip?: number;
+        limit?: number;
+        operational_status?: BranchOperationalStatus;
+        search?: string;
+      }
+    ): Promise<BranchListResponse> => {
+      return this.request<BranchListResponse>(
+        `/organizations/${organizationId}/branches`,
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    createBranch: async (organizationId: string, input: BranchCreateInput): Promise<Branch> => {
+      return this.request<Branch>(`/organizations/${organizationId}/branches`, 'POST', input);
+    },
+
+    list: async (query?: {
+      skip?: number;
+      limit?: number;
+      status?: OrganizationStatus;
+      category?: OrganizationCategory;
+      search?: string;
+    }): Promise<OrganizationListResponse> => {
+      return this.request<OrganizationListResponse>('/organizations', 'GET', undefined, query);
+    },
+  };
 
   // ============================================================================
-  // WP6-A: Organizations & Branches
+  // Branches API (WP6-A)
   // ============================================================================
 
-  async listOrganizations(params: {
-    category?: string;
-    status?: string;
-    verification_status?: string;
-    search?: string;
-    skip?: number;
-    limit?: number;
-  } = {}): Promise<OrganizationListResponse> {
-    const qs = new URLSearchParams();
-    if (params.category) qs.set('category', params.category);
-    if (params.status) qs.set('status', params.status);
-    if (params.verification_status) qs.set('verification_status', params.verification_status);
-    if (params.search) qs.set('search', params.search);
-    if (params.skip !== undefined) qs.set('skip', String(params.skip));
-    if (params.limit !== undefined) qs.set('limit', String(params.limit));
-    const query = qs.toString();
-    return this.request<OrganizationListResponse>(`/organizations${query ? `?${query}` : ''}`, { method: 'GET' });
-  }
+  public readonly branches = {
+    list: async (query?: {
+      skip?: number;
+      limit?: number;
+      operational_status?: BranchOperationalStatus;
+      organization_id?: string;
+      search?: string;
+    }): Promise<BranchListResponse> => {
+      return this.request<BranchListResponse>('/branches', 'GET', undefined, query);
+    },
 
-  async getOrganization(id: string): Promise<Organization> {
-    return this.request<Organization>(`/organizations/${id}`, { method: 'GET' });
-  }
+    get: async (branchId: string): Promise<Branch> => {
+      return this.request<Branch>(`/branches/${branchId}`);
+    },
 
-  async getOrganizationSummary(id: string): Promise<OrganizationSummary> {
-    return this.request<OrganizationSummary>(`/organizations/${id}/summary`, { method: 'GET' });
-  }
+    getCapabilities: async (branchId: string): Promise<BranchCapabilities> => {
+      return this.request<BranchCapabilities>(`/branches/${branchId}/capabilities`);
+    },
 
-  async getOrganizationCapabilities(organizationId: string): Promise<OrganizationCapabilities> {
-    return this.request<OrganizationCapabilities>(`/organizations/${organizationId}/capabilities`, { method: 'GET' });
-  }
+    update: async (branchId: string, input: BranchUpdateInput): Promise<Branch> => {
+      return this.request<Branch>(`/branches/${branchId}`, 'PATCH', input);
+    },
 
-  async getBranchCapabilities(branchId: string): Promise<BranchCapabilities> {
-    return this.request<BranchCapabilities>(`/branches/${branchId}/capabilities`, { method: 'GET' });
-  }
-
-  async updateOrganization(id: string, input: OrganizationUpdateInput): Promise<Organization> {
-    return this.request<Organization>(`/organizations/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    });
-  }
-
-  async listBranches(organizationId: string, params: {
-    operational_status?: string;
-    search?: string;
-    skip?: number;
-    limit?: number;
-  } = {}): Promise<BranchListResponse> {
-    const qs = new URLSearchParams();
-    if (params.operational_status) qs.set('operational_status', params.operational_status);
-    if (params.search) qs.set('search', params.search);
-    if (params.skip !== undefined) qs.set('skip', String(params.skip));
-    if (params.limit !== undefined) qs.set('limit', String(params.limit));
-    const query = qs.toString();
-    return this.request<BranchListResponse>(`/organizations/${organizationId}/branches${query ? `?${query}` : ''}`, { method: 'GET' });
-  }
-
-  async getBranch(organizationId: string, branchId: string): Promise<Branch> {
-    return this.request<Branch>(`/organizations/${organizationId}/branches/${branchId}`, { method: 'GET' });
-  }
-
-  async createBranch(organizationId: string, input: BranchCreateInput): Promise<Branch> {
-    return this.request<Branch>(`/organizations/${organizationId}/branches`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-
-  async updateBranch(organizationId: string, branchId: string, input: BranchUpdateInput): Promise<Branch> {
-    return this.request<Branch>(`/organizations/${organizationId}/branches/${branchId}`, {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    });
-  }
-
-  async updateBranchStatus(organizationId: string, branchId: string, input: BranchStatusUpdateInput): Promise<Branch> {
-    return this.request<Branch>(`/organizations/${organizationId}/branches/${branchId}/status`, {
-      method: 'PUT',
-      body: JSON.stringify(input),
-    });
-  }
+    updateStatus: async (
+      branchId: string,
+      operational_status: BranchOperationalStatus
+    ): Promise<Branch> => {
+      return this.request<Branch>(`/branches/${branchId}/status`, 'PATCH', {
+        operational_status,
+      } as BranchStatusUpdateInput);
+    },
+  };
 
   // ============================================================================
-  // WP6-B: Applicant Registration & NGO Onboarding
+  // Auth & Session API (WP6-A & WP5)
+  // ============================================================================
+
+  public readonly auth = {
+    getSession: async (): Promise<SessionMetadata> => {
+      return this.request<SessionMetadata>('/auth/session');
+    },
+
+    getCurrentSession: async (): Promise<SessionMetadata> => {
+      return this.request<SessionMetadata>('/auth/session');
+    },
+
+    login: async (payload: {
+      email?: string;
+      identifier?: string;
+      password?: string;
+      client_type?: string;
+      scope?: any;
+    }): Promise<PasswordLoginResponse> => {
+      return this.request<PasswordLoginResponse>('/auth/login', 'POST', payload);
+    },
+
+    logout: async (): Promise<{ status?: string; success?: boolean; message: string }> => {
+      return this.request<{ status?: string; success?: boolean; message: string }>('/auth/logout', 'POST');
+    },
+
+    verifyMfa: async (payload: { challenge_token: string; code?: string; totp_code?: string }): Promise<any> => {
+      return this.request<any>('/auth/mfa/login/verify', 'POST', {
+        challenge_token: payload.challenge_token,
+        totp_code: payload.code || payload.totp_code,
+      });
+    },
+
+    verifyMfaRecovery: async (payload: { challenge_token: string; recovery_code?: string; code?: string }): Promise<any> => {
+      return this.request<any>('/auth/mfa/recovery/verify', 'POST', {
+        challenge_token: payload.challenge_token,
+        recovery_code: payload.recovery_code || payload.code,
+      });
+    },
+
+    requestPasswordReset: async (payload: { email: string }): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>('/auth/password-reset/request', 'POST', payload);
+    },
+
+    confirmPasswordReset: async (payload: { token: string; new_password: string }): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>('/auth/password-reset/confirm', 'POST', payload);
+    },
+  };
+
+  // ============================================================================
+  // Governance & Administrator Management (WP6-C)
+  // ============================================================================
+
+  public readonly governance = {
+    listAdministrators: (
+      organizationId: string,
+      status?: string,
+      scopeType?: string
+    ): Promise<AdministratorDTO[]> => {
+      const params = new URLSearchParams();
+      if (status) params.append('status', status);
+      if (scopeType) params.append('scope_type', scopeType);
+      const query = params.toString() ? `?${params.toString()}` : '';
+      return this.request<AdministratorDTO[]>(
+        `/organizations/${organizationId}/administrators${query}`
+      );
+    },
+
+    revokeAdministrator: (
+      organizationId: string,
+      userId: string,
+      roleCodeOrReason?: string,
+      scopeType?: string,
+      scopeId?: string
+    ): Promise<{ success: boolean; message: string }> => {
+      const bodyPayload = scopeType
+        ? { role_code: roleCodeOrReason, scope_type: scopeType, scope_id: scopeId }
+        : { reason: roleCodeOrReason };
+      return this.request<{ success: boolean; message: string }>(
+        `/organizations/${organizationId}/administrators/${userId}/revoke`,
+        'POST',
+        bodyPayload
+      );
+    },
+
+    issueInvitation: (
+      organizationId: string,
+      payload: InviteAdministratorRequest
+    ): Promise<IssueInvitationResponse> => {
+      return this.request<IssueInvitationResponse>(
+        `/organizations/${organizationId}/invitations`,
+        'POST',
+        payload
+      );
+    },
+
+    listInvitations: (
+      organizationId: string,
+      status?: string
+    ): Promise<InvitationDTO[]> => {
+      const query = status ? `?status=${encodeURIComponent(status)}` : '';
+      return this.request<InvitationDTO[]>(
+        `/organizations/${organizationId}/invitations${query}`
+      );
+    },
+
+    getInvitation: (
+      organizationId: string,
+      invitationId: string
+    ): Promise<InvitationDTO> => {
+      return this.request<InvitationDTO>(
+        `/organizations/${organizationId}/invitations/${invitationId}`
+      );
+    },
+
+    resendInvitation: (
+      organizationId: string,
+      invitationId: string,
+      payload?: ResendInvitationRequest
+    ): Promise<ResendInvitationResponse> => {
+      return this.request<ResendInvitationResponse>(
+        `/organizations/${organizationId}/invitations/${invitationId}/resend`,
+        'POST',
+        payload || {}
+      );
+    },
+
+    revokeInvitation: (
+      organizationId: string,
+      invitationId: string,
+      payload?: RevokeInvitationRequest
+    ): Promise<InvitationDTO> => {
+      return this.request<InvitationDTO>(
+        `/organizations/${organizationId}/invitations/${invitationId}/revoke`,
+        'POST',
+        payload || {}
+      );
+    },
+
+    listOwners: (organizationId: string): Promise<OrganizationOwnerDTO[]> => {
+      return this.request<OrganizationOwnerDTO[]>(
+        `/organizations/${organizationId}/owners`
+      );
+    },
+
+    appointOwner: (
+      organizationId: string,
+      payload: AppointOwnerRequest
+    ): Promise<OrganizationOwnerDTO> => {
+      return this.request<OrganizationOwnerDTO>(
+        `/organizations/${organizationId}/owners`,
+        'POST',
+        payload
+      );
+    },
+
+    removeOwner: (
+      organizationId: string,
+      payload: RemoveOwnerRequest
+    ): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>(
+        `/organizations/${organizationId}/owners/remove`,
+        'POST',
+        payload
+      );
+    },
+
+    setPrimaryRepresentative: (
+      organizationId: string,
+      payload: SetPrimaryRepresentativeRequest
+    ): Promise<OrganizationOwnerDTO> => {
+      return this.request<OrganizationOwnerDTO>(
+        `/organizations/${organizationId}/owners/primary`,
+        'POST',
+        payload
+      );
+    },
+
+    getPolicy: (organizationId: string): Promise<GovernancePolicyDTO> => {
+      return this.request<GovernancePolicyDTO>(
+        `/organizations/${organizationId}/governance/policy`
+      );
+    },
+
+    updatePolicy: (
+      organizationId: string,
+      payload: UpdatePolicyRequest
+    ): Promise<GovernancePolicyDTO> => {
+      return this.request<GovernancePolicyDTO>(
+        `/organizations/${organizationId}/governance/policy`,
+        'PUT',
+        payload
+      );
+    },
+
+    initiateTransfer: (
+      organizationId: string,
+      payload: InitiateTransferRequest
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/organizations/${organizationId}/governance/transfers`,
+        'POST',
+        payload
+      );
+    },
+
+    listTransfers: (
+      organizationId: string,
+      status?: string
+    ): Promise<OwnershipTransferDTO[]> => {
+      const query = status ? `?status=${encodeURIComponent(status)}` : '';
+      return this.request<OwnershipTransferDTO[]>(
+        `/organizations/${organizationId}/governance/transfers${query}`
+      );
+    },
+
+    getTransfer: (
+      organizationId: string,
+      transferId: string
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/organizations/${organizationId}/governance/transfers/${transferId}`
+      );
+    },
+
+    reviewTransfer: (
+      organizationId: string,
+      transferId: string,
+      payload: ReviewTransferRequest
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/organizations/${organizationId}/governance/transfers/${transferId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    withdrawTransfer: (
+      organizationId: string,
+      transferId: string
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/organizations/${organizationId}/governance/transfers/${transferId}/withdraw`,
+        'POST',
+        {}
+      );
+    },
+
+    platformReviewTransfer: (
+      transferId: string,
+      payload: ReviewTransferRequest
+    ): Promise<OwnershipTransferDTO> => {
+      return this.request<OwnershipTransferDTO>(
+        `/platform/governance/transfers/${transferId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    listHistory: (
+      organizationId: string,
+      limit = 50,
+      offset = 0
+    ): Promise<GovernanceHistoryDTO[]> => {
+      return this.request<GovernanceHistoryDTO[]>(
+        `/organizations/${organizationId}/governance/history?limit=${limit}&offset=${offset}`
+      );
+    },
+  };
+
+  // ============================================================================
+  // Public Invitation Acceptance & Password Setup (WP6-C)
+  // ============================================================================
+
+  public readonly invitations = {
+    getDetails: (tokenOrPayload: string | { token: string }): Promise<InvitationDetailsResponse> => {
+      const body = typeof tokenOrPayload === 'string' ? { token: tokenOrPayload } : tokenOrPayload;
+      return this.request<InvitationDetailsResponse>(
+        '/invitations/details',
+        'POST',
+        body
+      );
+    },
+
+    accept: (payloadOrToken: AcceptInvitationRequest | string): Promise<AcceptInvitationResponse> => {
+      const body = typeof payloadOrToken === 'string' ? { token: payloadOrToken } : payloadOrToken;
+      return this.request<AcceptInvitationResponse>(
+        '/invitations/accept',
+        'POST',
+        body
+      );
+    },
+
+    setupPassword: (
+      payload: SetupInvitedPasswordRequest
+    ): Promise<SetupInvitedPasswordResponse> => {
+      return this.request<SetupInvitedPasswordResponse>(
+        '/auth/invitation/setup-password',
+        'POST',
+        payload
+      );
+    },
+  };
+
+  // ============================================================================
+  // Mobile OTP Authentication (WP5-C)
+  // ============================================================================
+
+  public readonly mobileAuth = {
+    requestOtp: (phone: string): Promise<{ success: boolean; message: string }> => {
+      return this.request<{ success: boolean; message: string }>(
+        '/auth/otp/request',
+        'POST',
+        { phone_number: phone }
+      );
+    },
+
+    verifyOtp: (
+      phone: string,
+      code: string
+    ): Promise<{ success: boolean; user_id: string; session_token?: string }> => {
+      return this.request<{ success: boolean; user_id: string; session_token?: string }>(
+        '/auth/otp/verify',
+        'POST',
+        { phone_number: phone, code }
+      );
+    },
+  };
+
+  // ============================================================================
+  // NGO Onboarding & Applicant Workspace (WP6-B)
+  // ============================================================================
+
+  public readonly onboarding = {
+    registerApplicant: (payload: ApplicantRegistrationRequest): Promise<ApplicantRegistrationResponse> => {
+      return this.registerApplicant(payload);
+    },
+
+    verifyApplicantEmail: (payload: ApplicantEmailVerifyRequest): Promise<ApplicantEmailVerifyResponse> => {
+      return this.verifyApplicantEmail(payload);
+    },
+
+    listMyApplications: (): Promise<OnboardingApplicationSummary[]> => {
+      return this.listMyApplications();
+    },
+
+    createDraft: (payload: ApplicationDraftCreateRequest): Promise<ApplicationDetail> => {
+      return this.createDraftApplication(payload);
+    },
+
+    getApplication: (applicationId: string): Promise<ApplicationDetail> => {
+      return this.getApplication(applicationId);
+    },
+
+    updateDraft: (applicationId: string, payload: ApplicationDraftUpdateRequest): Promise<ApplicationDetail> => {
+      return this.updateDraftApplication(applicationId, payload);
+    },
+
+    uploadDocument: (applicationId: string, payload: DocumentUploadRequest): Promise<DocumentResponse> => {
+      return this.uploadDocument(applicationId, payload);
+    },
+
+    deleteDocument: (applicationId: string, documentId: string): Promise<void> => {
+      return this.deleteDocument(applicationId, documentId);
+    },
+
+    getDocumentDownloadUrl: (applicationId: string, documentId: string): string => {
+      return this.getDocumentDownloadUrl(applicationId, documentId);
+    },
+
+    submitApplication: (applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> => {
+      return this.submitApplication(applicationId, submissionNotes);
+    },
+
+    resubmitApplication: (applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> => {
+      return this.resubmitApplication(applicationId, submissionNotes);
+    },
+
+    withdrawApplication: (applicationId: string, reason?: string): Promise<ApplicationDetail> => {
+      return this.withdrawApplication(applicationId, reason);
+    },
+
+    listApplicationsForReview: (params?: {
+      status?: string;
+      category?: string;
+      state?: string;
+      district?: string;
+      search?: string;
+      page?: number;
+      pageSize?: number;
+    }): Promise<PaginatedApplications> => {
+      return this.listApplicationsForReview(params);
+    },
+
+    getAdminApplicationReviewBundle: (applicationId: string): Promise<ApplicationDetail> => {
+      return this.getAdminApplicationReviewBundle(applicationId);
+    },
+
+    approveApplication: (applicationId: string, payload: ReviewApproveRequest): Promise<ApplicationDetail> => {
+      return this.approveApplication(applicationId, payload);
+    },
+
+    requestApplicationCorrection: (applicationId: string, payload: CorrectionRequestPayload): Promise<ApplicationDetail> => {
+      return this.requestApplicationCorrection(applicationId, payload);
+    },
+
+    rejectApplication: (applicationId: string, payload: ReviewRejectRequest): Promise<ApplicationDetail> => {
+      return this.rejectApplication(applicationId, payload);
+    },
+  };
+
+  // ============================================================================
+  // Direct Convenience Delegates (WP6-B Applicant & Onboarding)
   // ============================================================================
 
   async registerApplicant(payload: ApplicantRegistrationRequest): Promise<ApplicantRegistrationResponse> {
-    return this.request<ApplicantRegistrationResponse>('/onboarding/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicantRegistrationResponse>('/onboarding/register', 'POST', payload);
   }
 
   async verifyApplicantEmail(payload: ApplicantEmailVerifyRequest): Promise<ApplicantEmailVerifyResponse> {
-    return this.request<ApplicantEmailVerifyResponse>('/onboarding/verify-email', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicantEmailVerifyResponse>('/onboarding/verify-email', 'POST', payload);
   }
 
   async listMyApplications(): Promise<OnboardingApplicationSummary[]> {
-    return this.request<OnboardingApplicationSummary[]>('/onboarding/applications/mine', {
-      method: 'GET',
-    });
+    return this.request<OnboardingApplicationSummary[]>('/onboarding/applications/mine', 'GET');
   }
 
   async createDraftApplication(payload: ApplicationDraftCreateRequest): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>('/onboarding/applications', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicationDetail>('/onboarding/applications', 'POST', payload);
   }
 
   async getApplication(applicationId: string): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/applications/${applicationId}`, {
-      method: 'GET',
-    });
+    return this.request<ApplicationDetail>(`/onboarding/applications/${applicationId}`, 'GET');
   }
 
   async updateDraftApplication(applicationId: string, payload: ApplicationDraftUpdateRequest): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/applications/${applicationId}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicationDetail>(`/onboarding/applications/${applicationId}`, 'PUT', payload);
   }
 
   async uploadDocument(applicationId: string, payload: DocumentUploadRequest): Promise<DocumentResponse> {
-    return this.request<DocumentResponse>(`/onboarding/applications/${applicationId}/documents`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<DocumentResponse>(`/onboarding/applications/${applicationId}/documents`, 'POST', payload);
   }
 
   async deleteDocument(applicationId: string, documentId: string): Promise<void> {
-    return this.request<void>(`/onboarding/applications/${applicationId}/documents/${documentId}`, {
-      method: 'DELETE',
-    });
+    return this.request<void>(`/onboarding/applications/${applicationId}/documents/${documentId}`, 'DELETE');
   }
 
   getDocumentDownloadUrl(applicationId: string, documentId: string): string {
-    return `${this.baseUrl}/onboarding/applications/${applicationId}/documents/${documentId}/download`;
+    const cleanBase = this.baseUrl.replace(/\/+$/, '');
+    const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
+    return `${cleanBase}${prefix}/onboarding/applications/${applicationId}/documents/${documentId}/download`;
   }
 
   async submitApplication(applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> {
-    return this.request<ApplicationRevision>(`/onboarding/applications/${applicationId}/submit`, {
-      method: 'POST',
-      body: JSON.stringify({ submission_notes: submissionNotes }),
+    return this.request<ApplicationRevision>(`/onboarding/applications/${applicationId}/submit`, 'POST', {
+      submission_notes: submissionNotes,
     });
   }
 
   async resubmitApplication(applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> {
-    return this.request<ApplicationRevision>(`/onboarding/applications/${applicationId}/resubmit`, {
-      method: 'POST',
-      body: JSON.stringify({ submission_notes: submissionNotes }),
+    return this.request<ApplicationRevision>(`/onboarding/applications/${applicationId}/resubmit`, 'POST', {
+      submission_notes: submissionNotes,
     });
   }
 
   async withdrawApplication(applicationId: string, reason?: string): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/applications/${applicationId}/withdraw`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
+    return this.request<ApplicationDetail>(`/onboarding/applications/${applicationId}/withdraw`, 'POST', {
+      reason,
     });
   }
-
-  // ============================================================================
-  // WP6-B: Platform Admin Application Review Workspace
-  // ============================================================================
 
   async listApplicationsForReview(params: {
     status?: string;
@@ -369,369 +856,212 @@ export class UniteCareApiClient {
     if (params.page) qs.set('page', String(params.page));
     if (params.pageSize) qs.set('page_size', String(params.pageSize));
     const query = qs.toString();
-    return this.request<PaginatedApplications>(`/onboarding/admin/applications${query ? `?${query}` : ''}`, {
-      method: 'GET',
-    });
+    return this.request<PaginatedApplications>(`/onboarding/admin/applications${query ? `?${query}` : ''}`, 'GET');
   }
 
   async getAdminApplicationReviewBundle(applicationId: string): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}`, {
-      method: 'GET',
-    });
+    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}`, 'GET');
   }
 
   async approveApplication(applicationId: string, payload: ReviewApproveRequest): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/approve`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/approve`, 'POST', payload);
   }
 
   async requestApplicationCorrection(applicationId: string, payload: CorrectionRequestPayload): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/request-correction`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/request-correction`, 'POST', payload);
   }
 
   async rejectApplication(applicationId: string, payload: ReviewRejectRequest): Promise<ApplicationDetail> {
-    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/reject`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/reject`, 'POST', payload);
   }
 
   // ============================================================================
-  // WP6-C: Governance, Ownership & Invitations
+  // Direct Convenience Delegates (Auth & Session)
   // ============================================================================
 
-  async listAdministrators(organizationId: string, status?: string, scopeType?: string): Promise<AdministratorDTO[]> {
-    const qs = new URLSearchParams();
-    if (status) qs.set('status', status);
-    if (scopeType) qs.set('scope_type', scopeType);
-    const query = qs.toString();
-    const res = await this.request<any>(`/organizations/${organizationId}/administrators${query ? `?${query}` : ''}`, {
-      method: 'GET',
-    });
-    return Array.isArray(res) ? res : res.administrators || [];
-  }
-
-  async revokeAdministrator(organizationId: string, userId: string, reason?: string): Promise<void> {
-    return this.request<void>(`/organizations/${organizationId}/administrators/${userId}/revoke`, {
-      method: 'POST',
-      body: JSON.stringify({ reason }),
-    });
-  }
-
-  async listInvitations(organizationId: string, status?: string): Promise<InvitationDTO[]> {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
-    const res = await this.request<any>(`/organizations/${organizationId}/invitations${qs}`, {
-      method: 'GET',
-    });
-    return Array.isArray(res) ? res : res.invitations || [];
-  }
-
-  async getInvitation(organizationId: string, invitationId: string): Promise<InvitationDTO> {
-    return this.request<InvitationDTO>(`/organizations/${organizationId}/invitations/${invitationId}`, {
-      method: 'GET',
-    });
-  }
-
-  async issueInvitation(organizationId: string, payload: InviteAdministratorRequest): Promise<IssueInvitationResponse> {
-    return this.request<IssueInvitationResponse>(`/organizations/${organizationId}/invitations`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async resendInvitation(organizationId: string, invitationId: string, payload: ResendInvitationRequest = {}): Promise<ResendInvitationResponse> {
-    return this.request<ResendInvitationResponse>(`/organizations/${organizationId}/invitations/${invitationId}/resend`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async revokeInvitation(organizationId: string, invitationId: string, payload: RevokeInvitationRequest = {}): Promise<void> {
-    return this.request<void>(`/organizations/${organizationId}/invitations/${invitationId}/revoke`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async getInvitationDetails(token: string): Promise<InvitationDetailsResponse> {
-    return this.request<InvitationDetailsResponse>('/invitations/details', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-    });
-  }
-
-  async acceptInvitation(payload: AcceptInvitationRequest): Promise<AcceptInvitationResponse> {
-    return this.request<AcceptInvitationResponse>('/invitations/accept', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async setupInvitedPassword(payload: SetupInvitedPasswordRequest): Promise<SetupInvitedPasswordResponse> {
-    return this.request<SetupInvitedPasswordResponse>('/auth/invitations/setup-password', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async listOwners(organizationId: string): Promise<OrganizationOwnerDTO[]> {
-    const res = await this.request<any>(`/organizations/${organizationId}/owners`, {
-      method: 'GET',
-    });
-    return Array.isArray(res) ? res : res.owners || [];
-  }
-
-  async appointOwner(organizationId: string, payload: AppointOwnerRequest): Promise<OrganizationOwnerDTO> {
-    return this.request<OrganizationOwnerDTO>(`/organizations/${organizationId}/owners`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async removeOwner(organizationId: string, payload: RemoveOwnerRequest): Promise<void> {
-    return this.request<void>(`/organizations/${organizationId}/owners/remove`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async setPrimaryRepresentative(organizationId: string, payload: SetPrimaryRepresentativeRequest): Promise<OrganizationOwnerDTO> {
-    return this.request<OrganizationOwnerDTO>(`/organizations/${organizationId}/owners/primary`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async listTransfers(organizationId: string): Promise<OwnershipTransferDTO[]> {
-    const res = await this.request<any>(`/organizations/${organizationId}/ownership-transfers`, {
-      method: 'GET',
-    });
-    return Array.isArray(res) ? res : res.transfers || [];
-  }
-
-  async getTransfer(organizationId: string, transferId: string): Promise<OwnershipTransferDTO> {
-    return this.request<OwnershipTransferDTO>(`/organizations/${organizationId}/ownership-transfers/${transferId}`, {
-      method: 'GET',
-    });
-  }
-
-  async initiateTransfer(organizationId: string, payload: InitiateTransferRequest): Promise<OwnershipTransferDTO> {
-    return this.request<OwnershipTransferDTO>(`/organizations/${organizationId}/ownership-transfers`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async reviewTransfer(organizationId: string, transferId: string, payload: ReviewTransferRequest): Promise<OwnershipTransferDTO> {
-    return this.request<OwnershipTransferDTO>(`/organizations/${organizationId}/ownership-transfers/${transferId}/approvals`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async withdrawTransfer(organizationId: string, transferId: string): Promise<OwnershipTransferDTO> {
-    return this.request<OwnershipTransferDTO>(`/organizations/${organizationId}/ownership-transfers/${transferId}/withdraw`, {
-      method: 'POST',
-    });
-  }
-
-  async getGovernancePolicy(organizationId: string): Promise<GovernancePolicyDTO> {
-    return this.request<GovernancePolicyDTO>(`/organizations/${organizationId}/governance-policy`, {
-      method: 'GET',
-    });
-  }
-
-  async updateGovernancePolicy(organizationId: string, payload: UpdatePolicyRequest): Promise<GovernancePolicyDTO> {
-    return this.request<GovernancePolicyDTO>(`/organizations/${organizationId}/governance-policy`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-  }
-
-  async listGovernanceHistory(organizationId: string, limit = 50, offset = 0): Promise<GovernanceHistoryDTO[]> {
-    const res = await this.request<any>(`/organizations/${organizationId}/governance-history?limit=${limit}&offset=${offset}`, {
-      method: 'GET',
-    });
-    return Array.isArray(res) ? res : res.history || [];
-  }
-
-  // ============================================================================
-  // WP5 Authentication & Session Methods
-  // ============================================================================
-
-  async login(payload: { email: string; password: string; client_type?: string; scope?: any }): Promise<PasswordLoginResponse> {
-    return this.request<PasswordLoginResponse>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  async login(payload: { email?: string; identifier?: string; password?: string; client_type?: string; scope?: any }): Promise<PasswordLoginResponse> {
+    return this.auth.login(payload);
   }
 
   async verifyMfa(payload: { challenge_token: string; code?: string; totp_code?: string }): Promise<any> {
-    const body = {
-      challenge_token: payload.challenge_token,
-      totp_code: payload.code || payload.totp_code,
-    };
-    return this.request<any>('/auth/mfa/login/verify', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+    return this.auth.verifyMfa(payload);
   }
 
   async verifyMfaRecovery(payload: { challenge_token: string; recovery_code?: string; code?: string }): Promise<any> {
-    const body = {
-      challenge_token: payload.challenge_token,
-      recovery_code: payload.recovery_code || payload.code,
-    };
-    return this.request<any>('/auth/mfa/recovery/verify', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+    return this.auth.verifyMfaRecovery(payload);
   }
 
-  async logout(): Promise<{ success: boolean; message: string }> {
-    return this.request<{ success: boolean; message: string }>('/auth/logout', {
-      method: 'POST',
-    });
+  async logout(): Promise<{ status?: string; success?: boolean; message: string }> {
+    return this.auth.logout();
   }
 
   async getSession(): Promise<SessionMetadata> {
-    return this.request<SessionMetadata>('/auth/session', {
-      method: 'GET',
-    });
+    return this.auth.getSession();
+  }
+
+  async getCurrentSession(): Promise<SessionMetadata> {
+    return this.auth.getSession();
   }
 
   async requestPasswordReset(payload: { email: string }): Promise<{ success: boolean; message: string }> {
-    return this.request<{ success: boolean; message: string }>('/auth/password-reset/request', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.auth.requestPasswordReset(payload);
   }
 
   async confirmPasswordReset(payload: { token: string; new_password: string }): Promise<{ success: boolean; message: string }> {
-    return this.request<{ success: boolean; message: string }>('/auth/password-reset/confirm', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return this.auth.confirmPasswordReset(payload);
   }
 
   // ============================================================================
-  // Sub-namespace accessors for backwards compatibility with WP6-A and WP6-C
+  // Direct Convenience Delegates (WP6-A Organizations & Branches)
   // ============================================================================
 
-  public get auth() {
-    return {
-      login: (payload: { email: string; password: string; client_type?: string }) => this.login(payload),
-      logout: () => this.logout(),
-      getSession: () => this.getSession(),
-      requestPasswordReset: (payload: { email: string }) => this.requestPasswordReset(payload),
-      confirmPasswordReset: (payload: { token: string; new_password: string }) => this.confirmPasswordReset(payload),
-    };
+  async listOrganizations(params?: any): Promise<OrganizationListResponse> {
+    return this.organizations.list(params);
   }
 
-  public get invitations() {
-    return {
-      getDetails: (token: string) => this.getInvitationDetails(token),
-      setupPassword: (payload: { token: string; password: string }) => this.setupInvitedPassword(payload),
-      accept: (token: string) => this.acceptInvitation({ token }),
-    };
+  async getOrganization(id: string): Promise<Organization> {
+    return this.organizations.get(id);
   }
 
-  public get organizations() {
-    return {
-      list: (params: Parameters<typeof this.listOrganizations>[0]) => this.listOrganizations(params),
-      get: (id: string) => this.getOrganization(id),
-      getMe: () => this.request<Organization>('/organizations/me', { method: 'GET' }),
-      getSummary: (id: string) => this.getOrganizationSummary(id),
-      update: (id: string, input: OrganizationUpdateInput) => this.updateOrganization(id, input),
-      getCapabilities: (id: string) => this.getOrganizationCapabilities(id),
-      getBranches: (orgId: string, params?: Parameters<typeof this.listBranches>[1]) => this.listBranches(orgId, params),
-      createBranch: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),
-    };
+  async getOrganizationSummary(id: string): Promise<OrganizationSummary> {
+    return this.organizations.getSummary(id);
   }
 
-  public get branches() {
-    return {
-      list: (orgId: string, params: Parameters<typeof this.listBranches>[1]) => this.listBranches(orgId, params),
-      get: (branchId: string, orgId?: string) => {
-        if (orgId) return this.getBranch(orgId, branchId);
-        return this.request<Branch>(`/branches/${branchId}`, { method: 'GET' });
-      },
-      getCapabilities: (branchId: string) => this.getBranchCapabilities(branchId),
-      create: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),
-      update: (arg1: string, arg2: any, arg3?: any): Promise<Branch> => {
-        if (arg3 !== undefined) {
-          return this.updateBranch(arg1, arg2, arg3);
-        }
-        return this.request<Branch>(`/branches/${arg1}`, {
-          method: 'PATCH',
-          body: JSON.stringify(arg2),
-        });
-      },
-      updateStatus: (arg1: string, arg2: any, arg3?: any): Promise<Branch> => {
-        if (arg3 !== undefined) {
-          return this.updateBranchStatus(arg1, arg2, arg3);
-        }
-        const body = typeof arg2 === 'string' ? { operational_status: arg2 } : arg2;
-        return this.request<Branch>(`/branches/${arg1}/status`, {
-          method: 'PATCH',
-          body: JSON.stringify(body),
-        });
-      },
-    };
+  async getOrganizationCapabilities(organizationId: string): Promise<OrganizationCapabilities> {
+    return this.organizations.getCapabilities(organizationId);
   }
 
-  public get governance() {
-    return {
-      listAdministrators: (orgId: string, status?: string, scopeType?: string) => this.listAdministrators(orgId, status, scopeType),
-      revokeAdministrator: (orgId: string, userId: string, ...rest: any[]) => {
-        const reason = typeof rest[0] === 'string' && rest.length === 1 ? rest[0] : undefined;
-        return this.revokeAdministrator(orgId, userId, reason);
-      },
-      listInvitations: (orgId: string, status?: string) => this.listInvitations(orgId, status),
-      getInvitation: (orgId: string, id: string) => this.getInvitation(orgId, id),
-      issueInvitation: (orgId: string, payload: InviteAdministratorRequest) => this.issueInvitation(orgId, payload),
-      resendInvitation: (orgId: string, id: string, payload?: ResendInvitationRequest) => this.resendInvitation(orgId, id, payload),
-      revokeInvitation: (orgId: string, id: string, payload?: RevokeInvitationRequest) => this.revokeInvitation(orgId, id, payload),
-      getInvitationDetails: (token: string) => this.getInvitationDetails(token),
-      acceptInvitation: (payload: AcceptInvitationRequest) => this.acceptInvitation(payload),
-      setupInvitedPassword: (payload: SetupInvitedPasswordRequest) => this.setupInvitedPassword(payload),
-      listOwners: (orgId: string) => this.listOwners(orgId),
-      appointOwner: (orgId: string, payload: AppointOwnerRequest) => this.appointOwner(orgId, payload),
-      removeOwner: (orgId: string, payload: RemoveOwnerRequest) => this.removeOwner(orgId, payload),
-      setPrimaryRepresentative: (orgId: string, payload: SetPrimaryRepresentativeRequest) => this.setPrimaryRepresentative(orgId, payload),
-      listTransfers: (orgId: string) => this.listTransfers(orgId),
-      getTransfer: (orgId: string, id: string) => this.getTransfer(orgId, id),
-      initiateTransfer: (orgId: string, payload: InitiateTransferRequest) => this.initiateTransfer(orgId, payload),
-      reviewTransfer: (orgId: string, id: string, payload: ReviewTransferRequest) => this.reviewTransfer(orgId, id, payload),
-      withdrawTransfer: (orgId: string, id: string) => this.withdrawTransfer(orgId, id),
-      getPolicy: (orgId: string) => this.getGovernancePolicy(orgId),
-      updatePolicy: (orgId: string, payload: UpdatePolicyRequest) => this.updateGovernancePolicy(orgId, payload),
-      listHistory: (orgId: string, limit?: number, offset?: number) => this.listGovernanceHistory(orgId, limit, offset),
-    };
+  async getBranchCapabilities(branchId: string): Promise<BranchCapabilities> {
+    return this.branches.getCapabilities(branchId);
   }
 
-  public get onboarding() {
-    return {
-      registerApplicant: (payload: ApplicantRegistrationRequest) => this.registerApplicant(payload),
-      verifyEmail: (payload: ApplicantEmailVerifyRequest) => this.verifyApplicantEmail(payload),
-      listMyApplications: () => this.listMyApplications(),
-      createDraft: (payload: ApplicationDraftCreateRequest) => this.createDraftApplication(payload),
-      getApplication: (id: string) => this.getApplication(id),
-      updateDraft: (id: string, payload: ApplicationDraftUpdateRequest) => this.updateDraftApplication(id, payload),
-      uploadDocument: (id: string, payload: DocumentUploadRequest) => this.uploadDocument(id, payload),
-      deleteDocument: (id: string, docId: string) => this.deleteDocument(id, docId),
-      submit: (id: string, notes?: string) => this.submitApplication(id, notes),
-      resubmit: (id: string, notes?: string) => this.resubmitApplication(id, notes),
-      withdraw: (id: string, reason?: string) => this.withdrawApplication(id, reason),
-    };
+  async updateOrganization(id: string, input: OrganizationUpdateInput): Promise<Organization> {
+    return this.organizations.update(id, input);
+  }
+
+  async listBranches(organizationId: string, params?: any): Promise<BranchListResponse> {
+    return this.organizations.getBranches(organizationId, params);
+  }
+
+  async getBranch(organizationId: string, branchId: string): Promise<Branch> {
+    return this.branches.get(branchId);
+  }
+
+  async createBranch(organizationId: string, input: BranchCreateInput): Promise<Branch> {
+    return this.organizations.createBranch(organizationId, input);
+  }
+
+  async updateBranch(organizationId: string, branchId: string, input: BranchUpdateInput): Promise<Branch> {
+    return this.branches.update(branchId, input);
+  }
+
+  async updateBranchStatus(
+    organizationId: string,
+    branchId: string,
+    input: BranchStatusUpdateInput | BranchOperationalStatus
+  ): Promise<Branch> {
+    const status = typeof input === 'string' ? input : input.operational_status;
+    return this.branches.updateStatus(branchId, status as BranchOperationalStatus);
+  }
+
+  // ============================================================================
+  // Direct Convenience Delegates (WP6-C Governance & Invitations)
+  // ============================================================================
+
+  async listAdministrators(organizationId: string, status?: string, scopeType?: string): Promise<AdministratorDTO[]> {
+    return this.governance.listAdministrators(organizationId, status, scopeType);
+  }
+
+  async revokeAdministrator(
+    organizationId: string,
+    userId: string,
+    roleCodeOrReason?: string,
+    scopeType?: string,
+    scopeId?: string
+  ): Promise<{ success: boolean; message: string }> {
+    return this.governance.revokeAdministrator(organizationId, userId, roleCodeOrReason, scopeType, scopeId);
+  }
+
+  async listInvitations(organizationId: string, status?: string): Promise<InvitationDTO[]> {
+    return this.governance.listInvitations(organizationId, status);
+  }
+
+  async getInvitation(organizationId: string, invitationId: string): Promise<InvitationDTO> {
+    return this.governance.getInvitation(organizationId, invitationId);
+  }
+
+  async issueInvitation(organizationId: string, payload: InviteAdministratorRequest): Promise<IssueInvitationResponse> {
+    return this.governance.issueInvitation(organizationId, payload);
+  }
+
+  async resendInvitation(organizationId: string, invitationId: string, payload?: ResendInvitationRequest): Promise<ResendInvitationResponse> {
+    return this.governance.resendInvitation(organizationId, invitationId, payload);
+  }
+
+  async revokeInvitation(organizationId: string, invitationId: string, payload?: RevokeInvitationRequest): Promise<InvitationDTO> {
+    return this.governance.revokeInvitation(organizationId, invitationId, payload);
+  }
+
+  async getInvitationDetails(token: string): Promise<InvitationDetailsResponse> {
+    return this.invitations.getDetails(token);
+  }
+
+  async acceptInvitation(payloadOrToken: AcceptInvitationRequest | string): Promise<AcceptInvitationResponse> {
+    return this.invitations.accept(payloadOrToken);
+  }
+
+  async setupInvitedPassword(payload: SetupInvitedPasswordRequest): Promise<SetupInvitedPasswordResponse> {
+    return this.invitations.setupPassword(payload);
+  }
+
+  async listOwners(organizationId: string): Promise<OrganizationOwnerDTO[]> {
+    return this.governance.listOwners(organizationId);
+  }
+
+  async appointOwner(organizationId: string, payload: AppointOwnerRequest): Promise<OrganizationOwnerDTO> {
+    return this.governance.appointOwner(organizationId, payload);
+  }
+
+  async removeOwner(organizationId: string, payload: RemoveOwnerRequest): Promise<{ success: boolean; message: string }> {
+    return this.governance.removeOwner(organizationId, payload);
+  }
+
+  async setPrimaryRepresentative(organizationId: string, payload: SetPrimaryRepresentativeRequest): Promise<OrganizationOwnerDTO> {
+    return this.governance.setPrimaryRepresentative(organizationId, payload);
+  }
+
+  async listTransfers(organizationId: string, status?: string): Promise<OwnershipTransferDTO[]> {
+    return this.governance.listTransfers(organizationId, status);
+  }
+
+  async getTransfer(organizationId: string, transferId: string): Promise<OwnershipTransferDTO> {
+    return this.governance.getTransfer(organizationId, transferId);
+  }
+
+  async initiateTransfer(organizationId: string, payload: InitiateTransferRequest): Promise<OwnershipTransferDTO> {
+    return this.governance.initiateTransfer(organizationId, payload);
+  }
+
+  async reviewTransfer(organizationId: string, transferId: string, payload: ReviewTransferRequest): Promise<OwnershipTransferDTO> {
+    return this.governance.reviewTransfer(organizationId, transferId, payload);
+  }
+
+  async withdrawTransfer(organizationId: string, transferId: string): Promise<OwnershipTransferDTO> {
+    return this.governance.withdrawTransfer(organizationId, transferId);
+  }
+
+  async getGovernancePolicy(organizationId: string): Promise<GovernancePolicyDTO> {
+    return this.governance.getPolicy(organizationId);
+  }
+
+  async updateGovernancePolicy(organizationId: string, payload: UpdatePolicyRequest): Promise<GovernancePolicyDTO> {
+    return this.governance.updatePolicy(organizationId, payload);
+  }
+
+  async listGovernanceHistory(organizationId: string, limit = 50, offset = 0): Promise<GovernanceHistoryDTO[]> {
+    return this.governance.listHistory(organizationId, limit, offset);
   }
 }
 
-// Canonical Aliases
-export const ApiClient = UniteCareApiClient;
-export type ApiClient = UniteCareApiClient;
+export const UniteCareApiClient = ApiClient;
+export type UniteCareApiClient = ApiClient;
