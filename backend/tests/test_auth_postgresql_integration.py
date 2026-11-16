@@ -80,7 +80,7 @@ def pg_migrated_db(
         "0005_wp5_d_sessions",
         "0006_wp6_a_organization_core",
         "0007_wp6_a_hq_hardening",
-        "0007_wp6_b_onboarding_and_verification",
+        "0007_wp6_b_onboarding",
     }
     with pg_engine.begin() as conn:
         has_alembic = conn.execute(

@@ -1,6 +1,6 @@
 """WP6-B NGO Onboarding & Verification schema.
 
-Revision ID: 0007_wp6_b_onboarding_and_verification
+Revision ID: 0007_wp6_b_onboarding
 Revises: 0006_wp6_a_organization_core
 Create Date: 2026-11-15 14:00:00.000000
 
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import context, op
 
 # revision identifiers, used by Alembic.
-revision: str = "0007_wp6_b_onboarding_and_verification"
+revision: str = "0007_wp6_b_onboarding"
 down_revision: str | Sequence[str] | None = "0007_wp6_a_hq_hardening"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
