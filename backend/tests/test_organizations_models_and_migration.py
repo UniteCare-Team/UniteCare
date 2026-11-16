@@ -181,17 +181,104 @@ def test_branch_code_unique_per_organization(db_session: Session) -> None:
 
 
 def test_alembic_single_head_and_ancestry() -> None:
-    """Verify that Alembic has exactly one head which is 0006_wp6_a_organization_core."""
+    """Verify that Alembic has exactly one head which is 0007_wp6_a_hq_hardening."""
     cfg = Config(str(ALEMBIC_INI_PATH))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0009_wp6_d_lifecycle_and_activity"]
+    assert heads == ["0010_wp6_a_hq_hardening"]
+
+    rev_0010 = script.get_revision("0010_wp6_a_hq_hardening")
+    assert rev_0010 is not None
+    assert rev_0010.down_revision == "0009_wp6_d_lifecycle_and_activity"
 
     rev_0006 = script.get_revision("0006_wp6_a_organization_core")
     assert rev_0006 is not None
     assert rev_0006.down_revision == "0005_wp5_d_sessions"
+
+
+def test_database_enforces_at_most_one_headquarters_per_organization(
+    db_session: Session,
+) -> None:
+    """Database-level partial unique index prevents concurrent/duplicate HQ branches for an organization."""
+    org1 = Organization(name="HQ Enforcement Org", slug="hq-enforcement-org")
+    org2 = Organization(name="Second HQ Org", slug="second-hq-org")
+    db_session.add_all([org1, org2])
+    db_session.commit()
+
+    # Create primary HQ for org1
+    hq1 = OrganizationBranch(
+        organization_id=org1.id,
+        name="Main HQ",
+        branch_code="HQ-01",
+        is_headquarters=True,
+    )
+    db_session.add(hq1)
+    db_session.commit()
+
+    # Different organization can have its own HQ
+    hq2 = OrganizationBranch(
+        organization_id=org2.id,
+        name="Other Org HQ",
+        branch_code="HQ-01",
+        is_headquarters=True,
+    )
+    db_session.add(hq2)
+    db_session.commit()
+
+    # Second branch with is_headquarters=False in org1 succeeds
+    non_hq = OrganizationBranch(
+        organization_id=org1.id,
+        name="Field Office",
+        branch_code="FIELD-01",
+        is_headquarters=False,
+    )
+    db_session.add(non_hq)
+    db_session.commit()
+
+    # Attempt to create duplicate HQ for org1 must violate uq_org_branches_one_hq_per_org
+    duplicate_hq = OrganizationBranch(
+        organization_id=org1.id,
+        name="Rogue Second HQ",
+        branch_code="HQ-02",
+        is_headquarters=True,
+    )
+    db_session.add(duplicate_hq)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+
+def test_coordinate_bounds_constraints(db_session: Session) -> None:
+    """Database enforces latitude in [-90, 90] and longitude in [-180, 180]."""
+    org = Organization(name="Geo Org", slug="geo-org")
+    db_session.add(org)
+    db_session.commit()
+
+    # Valid coordinates succeed
+    b_valid = OrganizationBranch(
+        organization_id=org.id,
+        name="Valid Geo Branch",
+        branch_code="GEO-VAL",
+        latitude=22.5726,
+        longitude=88.3639,
+    )
+    db_session.add(b_valid)
+    db_session.commit()
+
+    # Invalid latitude > 90 fails
+    b_invalid_lat = OrganizationBranch(
+        organization_id=org.id,
+        name="Invalid Lat Branch",
+        branch_code="GEO-INV-LAT",
+        latitude=91.5,
+        longitude=88.3639,
+    )
+    db_session.add(b_invalid_lat)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
 
 
 def test_alembic_offline_sql_generation(

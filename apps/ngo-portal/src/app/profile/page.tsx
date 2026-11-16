@@ -38,7 +38,6 @@ export default function OrganizationProfilePage() {
   useEffect(() => {
     if (organization) {
       setFormData({
-        name: organization.name,
         display_name: organization.display_name,
         category: organization.category,
         description: organization.description,
@@ -109,27 +108,29 @@ export default function OrganizationProfilePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {!isEditing ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setIsEditing(true)}
-                disabled={authLoading || !organization}
-              >
-                Edit Permitted Fields
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setIsEditing(false);
-                  setErrorMessage(null);
-                }}
-                disabled={isSaving}
-              >
-                Cancel
-              </Button>
+            {organization?.capabilities?.can_update_profile && (
+              !isEditing ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setIsEditing(true)}
+                  disabled={authLoading || !organization}
+                >
+                  Edit Permitted Fields
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setIsEditing(false);
+                    setErrorMessage(null);
+                  }}
+                  disabled={isSaving}
+                >
+                  Cancel
+                </Button>
+              )
             )}
           </div>
         </div>
@@ -176,21 +177,17 @@ export default function OrganizationProfilePage() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {isEditing ? (
-                    <Input
-                      label="Legal Name"
-                      required
-                      value={formData.name || ''}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    />
-                  ) : (
-                    <div>
-                      <span className="text-slate-400 text-xs font-medium uppercase tracking-wider block mb-1">
-                        Legal Name
-                      </span>
-                      <p className="text-sm font-semibold text-slate-800">{organization.name}</p>
-                    </div>
-                  )}
+                  <div>
+                    <span className="text-slate-400 text-xs font-medium uppercase tracking-wider block mb-1">
+                      Legal Name (Immutable)
+                    </span>
+                    <p className="text-sm font-semibold text-slate-800">{organization.name}</p>
+                    {isEditing && (
+                      <p className="text-xs text-slate-400 mt-1">
+                        Legal entity name requires re-verification and cannot be changed here.
+                      </p>
+                    )}
+                  </div>
 
                   {isEditing ? (
                     <Input

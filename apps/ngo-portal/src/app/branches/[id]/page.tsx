@@ -105,13 +105,31 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
     setIsSaving(true);
     setEditError(null);
     try {
-      const updated = await apiClient.branches.update(branch.id, {
-        ...editFormData,
-        branch_code: editFormData.branch_code?.trim().toUpperCase(),
+      const payload: BranchUpdateInput = {
+        name: editFormData.name,
+        contact_email: editFormData.contact_email,
+        contact_phone: editFormData.contact_phone,
+        address_line1: editFormData.address_line1,
+        address_line2: editFormData.address_line2,
+        city: editFormData.city,
+        state_province: editFormData.state_province,
         country_code: editFormData.country_code?.trim().toUpperCase() || null,
+        postal_code: editFormData.postal_code,
         latitude: editFormData.latitude ? Number(editFormData.latitude) : null,
         longitude: editFormData.longitude ? Number(editFormData.longitude) : null,
-      });
+        coverage_area: editFormData.coverage_area,
+      };
+
+      if (branch.capabilities?.can_manage_structural_fields) {
+        if (editFormData.branch_code) {
+          payload.branch_code = editFormData.branch_code;
+        }
+        if (editFormData.is_headquarters !== undefined) {
+          payload.is_headquarters = editFormData.is_headquarters;
+        }
+      }
+
+      const updated = await apiClient.branches.update(branch.id, payload);
       setBranch(updated);
       setIsEditModalOpen(false);
     } catch (err) {
@@ -166,15 +184,17 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
               <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setIsEditModalOpen(true)}
-              disabled={isLoading || !branch}
-            >
-              <Edit3 className="w-4 h-4 mr-1.5" />
-              Edit Information
-            </Button>
+            {branch?.capabilities?.can_update && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setIsEditModalOpen(true)}
+                disabled={isLoading || !branch}
+              >
+                <Edit3 className="w-4 h-4 mr-1.5" />
+                Edit Information
+              </Button>
+            )}
           </div>
         </div>
 
@@ -339,40 +359,73 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
                       <Button
                         variant={branch.operational_status === 'active' ? 'primary' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'active'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'active' ||
+                          !branch.capabilities?.allowed_status_transitions?.includes('active')
+                        }
                         onClick={() => handleStatusChange('active')}
                         className="text-xs"
+                        title={
+                          !branch.capabilities?.allowed_status_transitions?.includes('active')
+                            ? 'Reactivation requires Organization Headquarters authorization'
+                            : 'Set branch operational'
+                        }
                       >
                         Active
                       </Button>
                       <Button
                         variant={branch.operational_status === 'standby' ? 'secondary' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'standby'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'standby' ||
+                          !branch.capabilities?.allowed_status_transitions?.includes('standby')
+                        }
                         onClick={() => handleStatusChange('standby')}
                         className="text-xs"
+                        title="Place branch on standby"
                       >
                         Standby
                       </Button>
                       <Button
                         variant={branch.operational_status === 'temporarily_closed' ? 'secondary' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'temporarily_closed'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'temporarily_closed' ||
+                          !branch.capabilities?.allowed_status_transitions?.includes('temporarily_closed')
+                        }
                         onClick={() => handleStatusChange('temporarily_closed')}
                         className="text-xs"
+                        title={
+                          !branch.capabilities?.allowed_status_transitions?.includes('temporarily_closed')
+                            ? 'Operational closure requires Organization Headquarters authorization'
+                            : 'Mark temporarily closed'
+                        }
                       >
                         Temp Closed
                       </Button>
                       <Button
                         variant={branch.operational_status === 'inactive' ? 'danger' : 'outline'}
                         size="sm"
-                        disabled={isChangingStatus || branch.operational_status === 'inactive'}
+                        disabled={
+                          isChangingStatus ||
+                          branch.operational_status === 'inactive' ||
+                          !branch.capabilities?.allowed_status_transitions?.includes('inactive')
+                        }
                         onClick={() => handleStatusChange('inactive')}
-                        className="text-xs"
+                        className="text-xs opacity-50 cursor-not-allowed"
+                        title="Permanent deactivation is governed by lifecycle workflow (WP6-D)"
                       >
                         Inactive
                       </Button>
                     </div>
+                    <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                      {branch.capabilities?.can_manage_structural_fields
+                        ? 'Operational status transitions (Active, Standby, Temp Closed) are managed at the organization level. Permanent deactivation is governed by WP6-D.'
+                        : 'Branch administrators may only transition active branches to standby. Reactivation and operational closure require organization headquarters authorization.'}
+                    </p>
                   </div>
                 </CardContent>
               </Card>
@@ -434,23 +487,39 @@ export default function BranchDetailPage({ params }: { params: Promise<{ id: str
               />
               <Input
                 label="Branch Code"
-                required
+                disabled={!branch?.capabilities?.can_manage_structural_fields}
                 value={editFormData.branch_code || ''}
                 onChange={(e) => setEditFormData({ ...editFormData, branch_code: e.target.value })}
+                helperText={
+                  branch?.capabilities?.can_manage_structural_fields
+                    ? 'Unique identifier code within the organization.'
+                    : 'Branch identifier codes are permanent and cannot be modified.'
+                }
               />
             </div>
 
             <div className="flex items-center py-2">
-              <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-700">
+              <label
+                className={`flex items-center gap-2 text-xs font-medium ${
+                  branch?.capabilities?.can_manage_structural_fields
+                    ? 'text-slate-700 cursor-pointer'
+                    : 'text-slate-500 cursor-not-allowed'
+                }`}
+              >
                 <input
                   type="checkbox"
+                  disabled={!branch?.capabilities?.can_manage_structural_fields}
                   checked={Boolean(editFormData.is_headquarters)}
                   onChange={(e) =>
                     setEditFormData({ ...editFormData, is_headquarters: e.target.checked })
                   }
-                  className="w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500"
+                  className={`w-4 h-4 text-teal-600 rounded border-slate-300 focus:ring-teal-500 ${
+                    !branch?.capabilities?.can_manage_structural_fields
+                      ? 'opacity-60 cursor-not-allowed'
+                      : ''
+                  }`}
                 />
-                <span>Designated Headquarters Branch</span>
+                <span>Designated Headquarters Branch (Managed by Organization HQ)</span>
               </label>
             </div>
 

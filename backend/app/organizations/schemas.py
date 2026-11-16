@@ -134,13 +134,14 @@ class OrganizationCreate(OrganizationBaseSchema):
 
 
 class OrganizationUpdate(BaseModel):
-    """Schema for updating permitted organization profile fields.
+    """Schema for updating permitted organization operational profile fields.
 
-    Protected fields (status, verification_status, registration_number, tax_identifier)
-    are intentionally excluded to prevent unauthorized modification.
+    Protected legal identity and verification fields (legal name, status, verification_status,
+    registration_number, tax_identifier) are intentionally excluded and forbidden.
     """
 
-    name: str | None = Field(default=None, min_length=2, max_length=255)
+    model_config = ConfigDict(extra="forbid")
+
     display_name: str | None = Field(default=None, max_length=255)
     category: OrganizationCategory | None = None
     description: str | None = None
@@ -178,6 +179,15 @@ class OrganizationUpdate(BaseModel):
         return None
 
 
+class OrganizationCapabilities(BaseModel):
+    """Server-computed UI capabilities for an organization context."""
+
+    can_view_branches: bool = False
+    can_create_branches: bool = False
+    can_update_profile: bool = False
+    can_view_full_summary: bool = False
+
+
 class OrganizationResponse(BaseModel):
     """Complete public Organization response model."""
 
@@ -209,6 +219,7 @@ class OrganizationResponse(BaseModel):
     jurisdiction: str | None = None
     created_at: datetime
     updated_at: datetime
+    capabilities: OrganizationCapabilities | None = None
 
 
 class BranchStatusBreakdown(BaseModel):
@@ -341,6 +352,8 @@ class BranchCreate(BranchBaseSchema):
 class BranchUpdate(BaseModel):
     """Schema for updating permitted branch information."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=2, max_length=255)
     branch_code: str | None = Field(default=None, min_length=2, max_length=64)
     is_headquarters: bool | None = None
@@ -398,6 +411,14 @@ class BranchStatusUpdate(BaseModel):
     )
 
 
+class BranchCapabilities(BaseModel):
+    """Server-computed UI capabilities for a specific branch."""
+
+    can_update: bool = False
+    can_manage_structural_fields: bool = False
+    allowed_status_transitions: list[str] = Field(default_factory=list)
+
+
 class BranchResponse(BaseModel):
     """Complete public Branch response model."""
 
@@ -422,6 +443,7 @@ class BranchResponse(BaseModel):
     coverage_area: str | None = None
     created_at: datetime
     updated_at: datetime
+    capabilities: BranchCapabilities | None = None
 
 
 class BranchListResponse(BaseModel):

@@ -67,7 +67,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0009_wp6_d_lifecycle_and_activity"]
+    assert heads == ["0010_wp6_a_hq_hardening"]
+
+    rev_0010 = script.get_revision("0010_wp6_a_hq_hardening")
+    assert rev_0010 is not None
+    assert rev_0010.down_revision == "0009_wp6_d_lifecycle_and_activity"
 
     rev_0006 = script.get_revision("0006_wp6_a_organization_core")
     assert rev_0006 is not None

@@ -19,6 +19,7 @@ import type {
   ApplicationRevision,
   AppointOwnerRequest,
   Branch,
+  BranchCapabilities,
   BranchCreateInput,
   BranchListResponse,
   BranchStatusUpdateInput,
@@ -35,6 +36,8 @@ import type {
   IssueInvitationResponse,
   OnboardingApplicationSummary,
   Organization,
+  OrganizationCapabilities,
+  OrganizationCategory,
   OrganizationListResponse,
   OrganizationOwnerDTO,
   OrganizationSummary,
@@ -205,6 +208,14 @@ export class UniteCareApiClient {
 
   async getOrganizationSummary(id: string): Promise<OrganizationSummary> {
     return this.request<OrganizationSummary>(`/organizations/${id}/summary`, { method: 'GET' });
+  }
+
+  async getOrganizationCapabilities(organizationId: string): Promise<OrganizationCapabilities> {
+    return this.request<OrganizationCapabilities>(`/organizations/${organizationId}/capabilities`, { method: 'GET' });
+  }
+
+  async getBranchCapabilities(branchId: string): Promise<BranchCapabilities> {
+    return this.request<BranchCapabilities>(`/branches/${branchId}/capabilities`, { method: 'GET' });
   }
 
   async updateOrganization(id: string, input: OrganizationUpdateInput): Promise<Organization> {
@@ -637,6 +648,8 @@ export class UniteCareApiClient {
       getMe: () => this.request<Organization>('/organizations/me', { method: 'GET' }),
       getSummary: (id: string) => this.getOrganizationSummary(id),
       update: (id: string, input: OrganizationUpdateInput) => this.updateOrganization(id, input),
+      getSummary: (id: string) => this.getOrganizationSummary(id),
+      getCapabilities: (id: string) => this.getOrganizationCapabilities(id),
       getBranches: (orgId: string, params?: Parameters<typeof this.listBranches>[1]) => this.listBranches(orgId, params),
       createBranch: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),
     };
@@ -649,6 +662,7 @@ export class UniteCareApiClient {
         if (orgId) return this.getBranch(orgId, branchId);
         return this.request<Branch>(`/branches/${branchId}`, { method: 'GET' });
       },
+      getCapabilities: (branchId: string) => this.getBranchCapabilities(branchId),
       create: (orgId: string, input: BranchCreateInput) => this.createBranch(orgId, input),
       update: (arg1: string, arg2: any, arg3?: any): Promise<Branch> => {
         if (arg3 !== undefined) {

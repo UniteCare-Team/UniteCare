@@ -5,12 +5,14 @@ Repositories NEVER call session.commit() or session.rollback().
 Application services and API route handlers own transaction boundaries.
 """
 
-from collections.abc import Sequence
+import logging
+from collections.abc import Collection, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.organizations.enums import (
@@ -21,11 +23,12 @@ from app.organizations.enums import (
 )
 from app.organizations.exceptions import (
     DuplicateBranchCodeError,
-    DuplicateOrganizationRegistrationError,
     DuplicateOrganizationSlugError,
     HeadquartersAlreadyExistsError,
 )
 from app.organizations.models import Organization, OrganizationBranch
+
+logger = logging.getLogger(__name__)
 
 
 def _utcnow() -> datetime:
@@ -73,11 +76,15 @@ class OrganizationRepository:
                 f"Organization with slug '{slug}' already exists."
             )
 
+        # Advisory duplicate detection: record audit warning without hard rejection or logging PII
         if registration_number:
             existing_reg = self.get_by_registration_number(registration_number)
             if existing_reg is not None:
-                raise DuplicateOrganizationRegistrationError(
-                    f"Organization with registration number '{registration_number}' already exists."
+                logger.warning(
+                    "Advisory duplicate registration number detected during organization creation; "
+                    "recording notice for compliance review (existing_org_id=%s, new_org_slug=%s)",
+                    existing_reg.id,
+                    slug,
                 )
 
         org = Organization(
@@ -108,7 +115,15 @@ class OrganizationRepository:
             jurisdiction=jurisdiction.strip() if jurisdiction else None,
         )
         self._session.add(org)
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            orig = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+            if "uq_organizations_slug" in orig or "ix_organizations_slug" in orig:
+                raise DuplicateOrganizationSlugError(
+                    f"Organization with slug '{slug}' already exists."
+                ) from exc
+            raise
         return org
 
     def get_by_id(self, organization_id: UUID) -> Organization | None:
@@ -257,7 +272,19 @@ class BranchRepository:
             coverage_area=coverage_area.strip() if coverage_area else None,
         )
         self._session.add(branch)
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            orig = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+            if "uq_org_branches_one_hq_per_org" in orig:
+                raise HeadquartersAlreadyExistsError(
+                    "Organization already has a designated headquarters branch."
+                ) from exc
+            if "uq_organization_branches_org_branch_code" in orig:
+                raise DuplicateBranchCodeError(
+                    f"Branch with code '{clean_code}' already exists in this organization."
+                ) from exc
+            raise
         return branch
 
     def get_by_id(self, branch_id: UUID) -> OrganizationBranch | None:
@@ -292,11 +319,14 @@ class BranchRepository:
         limit: int = 50,
         operational_status: str | None = None,
         search: str | None = None,
+        branch_ids: Collection[UUID] | None = None,
     ) -> Sequence[OrganizationBranch]:
         """List branches for an organization with optional filtering and pagination."""
         stmt = select(OrganizationBranch).where(
             OrganizationBranch.organization_id == organization_id
         )
+        if branch_ids is not None:
+            stmt = stmt.where(OrganizationBranch.id.in_(branch_ids))
         if operational_status:
             stmt = stmt.where(
                 OrganizationBranch.operational_status == operational_status
@@ -326,11 +356,14 @@ class BranchRepository:
         *,
         operational_status: str | None = None,
         search: str | None = None,
+        branch_ids: Collection[UUID] | None = None,
     ) -> int:
         """Count branches for an organization matching criteria."""
         stmt = select(func.count(OrganizationBranch.id)).where(
             OrganizationBranch.organization_id == organization_id
         )
+        if branch_ids is not None:
+            stmt = stmt.where(OrganizationBranch.id.in_(branch_ids))
         if operational_status:
             stmt = stmt.where(
                 OrganizationBranch.operational_status == operational_status
@@ -346,16 +379,19 @@ class BranchRepository:
             )
         return self._session.scalar(stmt) or 0
 
-    def get_branch_status_summary(self, organization_id: UUID) -> dict[str, int]:
+    def get_branch_status_summary(
+        self,
+        organization_id: UUID,
+        branch_ids: Collection[UUID] | None = None,
+    ) -> dict[str, int]:
         """Get counts of branches grouped by operational status for an organization."""
-        stmt = (
-            select(
-                OrganizationBranch.operational_status,
-                func.count(OrganizationBranch.id),
-            )
-            .where(OrganizationBranch.organization_id == organization_id)
-            .group_by(OrganizationBranch.operational_status)
-        )
+        stmt = select(
+            OrganizationBranch.operational_status,
+            func.count(OrganizationBranch.id),
+        ).where(OrganizationBranch.organization_id == organization_id)
+        if branch_ids is not None:
+            stmt = stmt.where(OrganizationBranch.id.in_(branch_ids))
+        stmt = stmt.group_by(OrganizationBranch.operational_status)
         results = self._session.execute(stmt).all()
         summary = {
             BranchOperationalStatus.ACTIVE.value: 0,
@@ -454,7 +490,19 @@ class BranchRepository:
             if hasattr(branch, field):
                 setattr(branch, field, value)
         branch.updated_at = _utcnow()
-        self._session.flush()
+        try:
+            self._session.flush()
+        except IntegrityError as exc:
+            orig = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+            if "uq_org_branches_one_hq_per_org" in orig:
+                raise HeadquartersAlreadyExistsError(
+                    "Organization already has a designated headquarters branch."
+                ) from exc
+            if "uq_organization_branches_org_branch_code" in orig:
+                raise DuplicateBranchCodeError(
+                    "Branch with this code already exists in this organization."
+                ) from exc
+            raise
         return branch
 
     def update_branch_status(

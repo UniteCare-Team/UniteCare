@@ -24,6 +24,7 @@ from app.organizations.exceptions import (
     RestrictedAccountMutationError,
 )
 from app.organizations.schemas import (
+    BranchCapabilities,
     BranchListResponse,
     BranchResponse,
     BranchStatusUpdate,
@@ -80,8 +81,13 @@ def list_branches(
                 else None,
                 search=search,
             )
+        items_with_caps = []
+        for b in items:
+            br_resp = BranchResponse.model_validate(b)
+            br_resp.capabilities = service.compute_branch_capabilities(b, principal)
+            items_with_caps.append(br_resp)
         return BranchListResponse(
-            items=[BranchResponse.model_validate(b) for b in items],
+            items=items_with_caps,
             total=total,
             skip=skip,
             limit=limit,
@@ -91,22 +97,21 @@ def list_branches(
     org_ids = OrganizationAccessPolicy.get_authorized_organization_ids(principal)
     branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
 
-    if organization_id and organization_id not in org_ids:
-        # User requested specific org they are not authorized for
-        return BranchListResponse(items=[], total=0, skip=skip, limit=limit)
-
     all_branches = []
-    # Collect branches from authorized organizations
-    target_orgs = [organization_id] if organization_id else list(org_ids)
-    for o_id in target_orgs:
-        raw, _ = service.list_organization_branches(
-            o_id,
-            skip=0,
-            limit=1000,
-            operational_status=operational_status.value if operational_status else None,
-            search=search,
-        )
-        all_branches.extend(raw)
+    # Collect branches from authorized organizations (if caller holds organization-level admin)
+    if not organization_id or organization_id in org_ids:
+        target_orgs = [organization_id] if organization_id else list(org_ids)
+        for o_id in target_orgs:
+            raw, _ = service.list_organization_branches(
+                o_id,
+                skip=0,
+                limit=1000,
+                operational_status=operational_status.value
+                if operational_status
+                else None,
+                search=search,
+            )
+            all_branches.extend(raw)
 
     # Collect individually authorized branches if not already included
     existing_ids = {b.id for b in all_branches}
@@ -132,8 +137,14 @@ def list_branches(
     total = len(all_branches)
     paginated = all_branches[skip : skip + limit]
 
+    paginated_items = []
+    for b in paginated:
+        br_resp = BranchResponse.model_validate(b)
+        br_resp.capabilities = service.compute_branch_capabilities(b, principal)
+        paginated_items.append(br_resp)
+
     return BranchListResponse(
-        items=[BranchResponse.model_validate(b) for b in paginated],
+        items=paginated_items,
         total=total,
         skip=skip,
         limit=limit,
@@ -155,7 +166,35 @@ def get_branch_details(
     try:
         branch = service.get_branch(branch_id)
         enforce_branch_read(principal, branch)
-        return BranchResponse.model_validate(branch)
+        resp = BranchResponse.model_validate(branch)
+        resp.capabilities = service.compute_branch_capabilities(branch, principal)
+        return resp
+    except BranchNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except BranchAccessDeniedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/{branch_id}/capabilities",
+    response_model=BranchCapabilities,
+    summary="Get branch capabilities",
+    description="Retrieve server-computed UI capabilities and allowed status transitions for a specific branch.",
+)
+def get_branch_capabilities(
+    branch_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[OrganizationService, Depends(get_organization_service)],
+) -> BranchCapabilities:
+    """Retrieve UI capabilities for the target branch."""
+    try:
+        branch = service.get_branch(branch_id)
+        enforce_branch_read(principal, branch)
+        return service.compute_branch_capabilities(branch, principal)
     except BranchNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -183,9 +222,23 @@ def update_branch(
     try:
         branch = service.get_branch(branch_id)
         enforce_branch_update(principal, branch)
+
+        # Enforce field-level authorization: branch admins cannot alter branch_code or is_headquarters
+        if (
+            updates.branch_code is not None or updates.is_headquarters is not None
+        ) and not OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            principal, branch.organization_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Branch administrators are not permitted to modify branch codes or headquarters designation.",
+            )
+
         updated = service.update_branch(branch_id, updates)
         db.commit()
-        return BranchResponse.model_validate(updated)
+        resp = BranchResponse.model_validate(updated)
+        resp.capabilities = service.compute_branch_capabilities(updated, principal)
+        return resp
     except BranchNotFoundError as exc:
         db.rollback()
         raise HTTPException(
@@ -229,12 +282,16 @@ def change_branch_status(
     """Change branch operational status."""
     try:
         branch = service.get_branch(branch_id)
-        enforce_branch_status_update(principal, branch)
+        enforce_branch_status_update(
+            principal, branch, status_update.operational_status
+        )
         updated = service.update_branch_status(
             branch_id, status_update.operational_status
         )
         db.commit()
-        return BranchResponse.model_validate(updated)
+        resp = BranchResponse.model_validate(updated)
+        resp.capabilities = service.compute_branch_capabilities(updated, principal)
+        return resp
     except BranchNotFoundError as exc:
         db.rollback()
         raise HTTPException(

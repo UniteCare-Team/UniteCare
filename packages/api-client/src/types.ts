@@ -104,6 +104,19 @@ export type BranchOperationalStatus =
   | 'closed'
   | 'temporarily_closed';
 
+export interface OrganizationCapabilities {
+  can_view_branches: boolean;
+  can_create_branches: boolean;
+  can_update_profile: boolean;
+  can_view_full_summary: boolean;
+}
+
+export interface BranchCapabilities {
+  can_update: boolean;
+  can_manage_structural_fields: boolean;
+  allowed_status_transitions: BranchOperationalStatus[];
+}
+
 export interface Organization {
   id: string;
   name: string;
@@ -131,6 +144,7 @@ export interface Organization {
   jurisdiction: string | null;
   created_at: string;
   updated_at: string;
+  capabilities?: OrganizationCapabilities;
 }
 
 export interface BranchStatusBreakdown {
@@ -175,6 +189,7 @@ export interface Branch {
   coverage_area: string | null;
   created_at: string;
   updated_at: string;
+  capabilities?: BranchCapabilities;
 }
 
 export interface BranchListResponse {
@@ -185,7 +200,6 @@ export interface BranchListResponse {
 }
 
 export interface OrganizationUpdateInput {
-  name?: string;
   display_name?: string | null;
   category?: OrganizationCategory | string;
   description?: string | null;

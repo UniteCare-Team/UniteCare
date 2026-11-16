@@ -5,6 +5,7 @@ operational summaries, and caller-owned transactions.
 """
 
 import re
+from collections.abc import Collection
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -21,9 +22,11 @@ from app.organizations.exceptions import (
 from app.organizations.models import Organization, OrganizationBranch
 from app.organizations.repository import BranchRepository, OrganizationRepository
 from app.organizations.schemas import (
+    BranchCapabilities,
     BranchCreate,
     BranchStatusBreakdown,
     BranchUpdate,
+    OrganizationCapabilities,
     OrganizationCreate,
     OrganizationResponse,
     OrganizationSummaryResponse,
@@ -149,25 +152,42 @@ class OrganizationService:
     def get_organization_summary(
         self,
         organization_id: UUID,
+        allowed_branch_ids: Collection[UUID] | None = None,
     ) -> OrganizationSummaryResponse:
-        """Compile an organizational summary including operational branch metrics and HQ context."""
+        """Compile an organizational summary including operational branch metrics and HQ context.
+
+        If allowed_branch_ids is specified, branch metrics and HQ context are strictly scoped
+        to those authorized branches, ensuring sibling operational metrics are not exposed.
+        """
         org = self.get_organization(organization_id)
-        status_counts = self._branch_repo.get_branch_status_summary(organization_id)
+        status_counts = self._branch_repo.get_branch_status_summary(
+            organization_id, branch_ids=allowed_branch_ids
+        )
         hq = self._branch_repo.get_headquarters_branch(organization_id)
 
-        has_hq = hq is not None or bool(org.city and org.address_line1)
-        hq_city = hq.city if hq else org.city
+        if allowed_branch_ids is not None:
+            has_hq = hq is not None and hq.id in allowed_branch_ids
+            hq_city = hq.city if (hq and hq.id in allowed_branch_ids) else None
+        else:
+            has_hq = hq is not None or bool(org.city and org.address_line1)
+            hq_city = hq.city if hq else org.city
+
+        active = status_counts.get(BranchOperationalStatus.ACTIVE.value, 0)
+        standby = status_counts.get(BranchOperationalStatus.STANDBY.value, 0)
+        temporarily_closed = status_counts.get(
+            BranchOperationalStatus.TEMPORARILY_CLOSED.value, 0
+        )
+        inactive = status_counts.get(BranchOperationalStatus.INACTIVE.value, 0)
+        total = active + standby + temporarily_closed + inactive
 
         return OrganizationSummaryResponse(
             organization=OrganizationResponse.model_validate(org),
             branch_counts=BranchStatusBreakdown(
-                active=status_counts.get(BranchOperationalStatus.ACTIVE.value, 0),
-                standby=status_counts.get(BranchOperationalStatus.STANDBY.value, 0),
-                temporarily_closed=status_counts.get(
-                    BranchOperationalStatus.TEMPORARILY_CLOSED.value, 0
-                ),
-                inactive=status_counts.get(BranchOperationalStatus.INACTIVE.value, 0),
-                total=status_counts.get("total", 0),
+                active=active,
+                standby=standby,
+                temporarily_closed=temporarily_closed,
+                inactive=inactive,
+                total=total,
             ),
             has_headquarters=has_hq,
             headquarters_city=hq_city,
@@ -190,15 +210,97 @@ class OrganizationService:
             if branch:
                 return self._org_repo.get_by_id(branch.organization_id)
 
-        # 3. Check active_scope on principal if set
-        if (
-            principal.active_scope
-            and principal.active_scope.scope_type.value == "organization"
-            and principal.active_scope.scope_id
-        ):
-            return self._org_repo.get_by_id(principal.active_scope.scope_id)
-
+        # Note: Non-admin users (such as volunteers) or arbitrary active scopes
+        # must NOT resolve to an administrative primary organization.
         return None
+
+    def compute_organization_capabilities(
+        self,
+        organization_id: UUID,
+        principal: AuthenticatedPrincipal,
+    ) -> OrganizationCapabilities:
+        """Derive server-computed organization capabilities for principal."""
+        user_branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
+        branch_parent_map: dict[UUID, UUID] = {}
+        for b_id in user_branch_ids:
+            b = self._branch_repo.get_by_id(b_id)
+            if b:
+                branch_parent_map[b_id] = b.organization_id
+
+        can_view, _ = OrganizationAccessPolicy.get_allowed_branch_ids_for_organization(
+            principal, organization_id, branch_parent_map
+        )
+        can_create = OrganizationAccessPolicy.can_manage_branches(
+            principal, organization_id
+        )
+        can_update = OrganizationAccessPolicy.can_update_organization(
+            principal, organization_id
+        )
+        is_admin = OrganizationAccessPolicy.is_platform_admin(principal)
+        is_hq = (
+            organization_id
+            in OrganizationAccessPolicy.get_authorized_organization_ids(principal)
+        )
+        can_view_full = (is_admin or is_hq) and not principal.is_restricted
+
+        return OrganizationCapabilities(
+            can_view_branches=can_view,
+            can_create_branches=can_create,
+            can_update_profile=can_update,
+            can_view_full_summary=can_view_full,
+        )
+
+    def compute_branch_capabilities(
+        self,
+        branch: OrganizationBranch,
+        principal: AuthenticatedPrincipal,
+    ) -> BranchCapabilities:
+        """Derive server-computed branch capabilities and allowed status transitions."""
+        can_update = OrganizationAccessPolicy.can_update_branch(principal, branch)
+        can_structural = OrganizationAccessPolicy.can_manage_branch_structural_fields(
+            principal, branch.organization_id
+        )
+
+        all_statuses = [
+            BranchOperationalStatus.ACTIVE,
+            BranchOperationalStatus.STANDBY,
+            BranchOperationalStatus.TEMPORARILY_CLOSED,
+            BranchOperationalStatus.INACTIVE,
+        ]
+        curr_status = branch.operational_status
+        allowed_transitions = [
+            s.value
+            for s in all_statuses
+            if s.value != curr_status
+            and OrganizationAccessPolicy.can_change_branch_status(principal, branch, s)
+        ]
+
+        return BranchCapabilities(
+            can_update=can_update,
+            can_manage_structural_fields=can_structural,
+            allowed_status_transitions=allowed_transitions,
+        )
+
+    def sanitize_organization_for_principal(
+        self,
+        org: Organization,
+        principal: AuthenticatedPrincipal,
+    ) -> OrganizationResponse:
+        """Produce a role-aware OrganizationResponse model with server-computed capabilities."""
+        caps = self.compute_organization_capabilities(org.id, principal)
+
+        if OrganizationAccessPolicy.can_access_legal_profile(principal, org.id):
+            resp = OrganizationResponse.model_validate(org)
+            resp.capabilities = caps
+            return resp
+
+        data = OrganizationResponse.model_validate(org).model_dump()
+        data["registration_number"] = None
+        data["tax_identifier"] = None
+        data["registration_date"] = None
+        data["verified_at"] = None
+        data["capabilities"] = caps
+        return OrganizationResponse.model_validate(data)
 
     # ------------------------------------------------------------------
     # Branch Lifecycle
@@ -247,8 +349,9 @@ class OrganizationService:
         limit: int = 50,
         operational_status: str | None = None,
         search: str | None = None,
+        branch_ids: Collection[UUID] | None = None,
     ) -> tuple[list[OrganizationBranch], int]:
-        """List branches for an organization with total count."""
+        """List branches for an organization with total count, optionally scoped to allowed branch_ids."""
         # Verify parent organization exists
         self.get_organization(organization_id)
 
@@ -259,12 +362,14 @@ class OrganizationService:
                 limit=limit,
                 operational_status=operational_status,
                 search=search,
+                branch_ids=branch_ids,
             )
         )
         total = self._branch_repo.count_branches_by_organization(
             organization_id,
             operational_status=operational_status,
             search=search,
+            branch_ids=branch_ids,
         )
         return items, total
 
