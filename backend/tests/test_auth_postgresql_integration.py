@@ -107,7 +107,9 @@ def pg_migrated_db(
                 for tbl in tables_to_clean:
                     conn.execute(text(f"DROP TABLE IF EXISTS {tbl} CASCADE"))
                 conn.execute(
-                    text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+                    text(
+                        "UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'"
+                    )
                 )
 
     cfg = _build_alembic_config()

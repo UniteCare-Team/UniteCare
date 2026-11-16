@@ -200,7 +200,9 @@ def test_postgresql_live_migration_if_configured(
             ).scalar()
             if has_alembic:
                 conn.execute(
-                    text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+                    text(
+                        "UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'"
+                    )
                 )
     finally:
         engine.dispose()
