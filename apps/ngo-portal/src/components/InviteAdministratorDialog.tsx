@@ -1,13 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
-import { DEMO_CONTEXT, apiClient } from '@/lib/api';
+import React, { useState, useEffect } from 'react';
+import { apiClient } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import type { Branch } from '@unitecare/api-client';
 import { Mail, CheckCircle2, AlertCircle, X, Shield, Clock } from 'lucide-react';
 
 interface InviteAdministratorDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  organizationId?: string;
+  organizationName?: string;
+  branches?: Array<{ id: string; name: string }>;
 }
 
 const roleOptions = [
@@ -47,10 +52,20 @@ export function InviteAdministratorDialog({
   isOpen,
   onClose,
   onSuccess,
+  organizationId: propOrgId,
+  organizationName: propOrgName,
+  branches: propBranches,
 }: InviteAdministratorDialogProps) {
+  const { organization } = useAuth();
+  const orgId = propOrgId || organization?.id || '';
+  const orgName = propOrgName || organization?.display_name || organization?.name || 'this organization';
+
   const [email, setEmail] = useState('');
   const [roleCode, setRoleCode] = useState('branch_admin');
-  const [branchId, setBranchId] = useState(DEMO_CONTEXT.branches[0].id);
+  const [availableBranches, setAvailableBranches] = useState<Array<{ id: string; name: string }>>(
+    propBranches || [],
+  );
+  const [branchId, setBranchId] = useState(propBranches?.[0]?.id || '');
   const [personalMessage, setPersonalMessage] = useState('');
   const [step, setStep] = useState<'form' | 'confirm' | 'result'>('form');
   const [submitting, setSubmitting] = useState(false);
@@ -61,34 +76,67 @@ export function InviteAdministratorDialog({
     message: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (propBranches && propBranches.length > 0) {
+      setAvailableBranches(propBranches);
+      setBranchId((prev) => prev || propBranches[0].id);
+      return;
+    }
+    if (!isOpen || !orgId) return;
+    let active = true;
+    apiClient.organizations
+      .getBranches(orgId, { limit: 100 })
+      .then((res) => {
+        if (!active) return;
+        const mapped = (res.items || []).map((b: Branch) => ({ id: b.id, name: b.name }));
+        setAvailableBranches(mapped);
+        if (mapped.length > 0) {
+          setBranchId((prev) => prev || mapped[0].id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, orgId, propBranches]);
+
   if (!isOpen) return null;
 
   const selectedRole = roleOptions.find((r) => r.code === roleCode) || roleOptions[0];
-  const selectedBranch = DEMO_CONTEXT.branches.find((b) => b.id === branchId);
+  const selectedBranch = availableBranches.find((b) => b.id === branchId);
   const isBranchScoped = selectedRole.scope === 'branch';
 
   const handleNext = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!orgId) {
+      setError('No active organization context loaded.');
+      return;
+    }
     if (!email || !email.includes('@')) {
       setError('Please provide a valid recipient email address.');
+      return;
+    }
+    if (isBranchScoped && !branchId) {
+      setError('Please select a designated branch.');
       return;
     }
     setStep('confirm');
   };
 
   const handleConfirmSubmit = async () => {
+    if (!orgId) return;
     setSubmitting(true);
     setError(null);
 
     try {
       const response = await apiClient.governance.issueInvitation(
-        DEMO_CONTEXT.currentOrgId,
+        orgId,
         {
           recipient_email: email.trim().toLowerCase(),
           role_code: roleCode,
           scope_type: selectedRole.scope,
-          scope_id: isBranchScoped ? branchId : DEMO_CONTEXT.currentOrgId,
+          scope_id: isBranchScoped ? branchId : orgId,
           branch_id: isBranchScoped ? branchId : undefined,
           personal_message: personalMessage.trim() || undefined,
         },
@@ -114,7 +162,7 @@ export function InviteAdministratorDialog({
   const handleResetAndClose = () => {
     setEmail('');
     setRoleCode('branch_admin');
-    setBranchId(DEMO_CONTEXT.branches[0].id);
+    setBranchId(availableBranches[0]?.id || '');
     setPersonalMessage('');
     setStep('form');
     setError(null);
@@ -191,11 +239,15 @@ export function InviteAdministratorDialog({
                     onChange={(e) => setBranchId(e.target.value)}
                     className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-slate-900 bg-white"
                   >
-                    {DEMO_CONTEXT.branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
+                    {availableBranches.length === 0 ? (
+                      <option value="">No branches available</option>
+                    ) : (
+                      availableBranches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
               )}
@@ -266,7 +318,7 @@ export function InviteAdministratorDialog({
                       for <span className="font-bold text-slate-900">{selectedBranch.name}</span>?
                     </>
                   ) : (
-                    <> with organization-wide scope for {DEMO_CONTEXT.currentOrgName}?</>
+                    <> with organization-wide scope for {orgName}?</>
                   )}
                 </p>
               </div>

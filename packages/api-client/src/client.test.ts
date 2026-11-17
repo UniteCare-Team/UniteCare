@@ -344,3 +344,18 @@ test('UniteCareApiClient - onboarding createDraft posts payload correctly', asyn
   assert.equal(res.legal_name, 'Hope Foundation');
   assert.match(requestedBody, /"legal_name":"Hope Foundation"/);
 });
+
+test('ApiClient preserves explicit empty baseUrl for same-origin Next.js rewrites', async () => {
+  let calledUrl = '';
+  const mockFetch: typeof fetch = async (input) => {
+    calledUrl = String(input);
+    return new Response(JSON.stringify({ status: 'ok' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const client = new ApiClient({ baseUrl: '', fetchFn: mockFetch });
+  await client.request('/auth/session');
+  assert.equal(calledUrl, '/api/v1/auth/session');
+});

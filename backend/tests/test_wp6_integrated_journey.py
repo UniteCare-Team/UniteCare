@@ -1223,7 +1223,9 @@ def test_non_admin_cannot_access_verification_workspace(integrated_setup):
 
 
 def test_wp6_postgresql_full_cross_module_journey(tmp_path: Path):
-    """Execute the full WP6 cross-module E2E journey against a real PostgreSQL database when TEST_DATABASE_URL is set."""
+    """Execute the full WP6 cross-module E2E journey against an isolated PostgreSQL schema when TEST_DATABASE_URL is set."""
+    from sqlalchemy import text
+
     from tests.test_database_integration import get_test_database_url
 
     db_url = get_test_database_url()
@@ -1232,24 +1234,22 @@ def test_wp6_postgresql_full_cross_module_journey(tmp_path: Path):
             "TEST_DATABASE_URL is not configured; skipping PostgreSQL E2E journey."
         )
 
-    pg_engine = create_engine(db_url, pool_pre_ping=True)
+    schema_name = f"wp6_e2e_{uuid4().hex[:12]}"
+    admin_engine = create_engine(
+        db_url, pool_pre_ping=True, isolation_level="AUTOCOMMIT"
+    )
+    pg_engine = create_engine(
+        db_url,
+        pool_pre_ping=True,
+        connect_args={"options": f"-csearch_path={schema_name}"},
+    )
     try:
-        from sqlalchemy import text
+        with admin_engine.connect() as conn:
+            conn.execute(text(f'CREATE SCHEMA "{schema_name}"'))
 
-        with pg_engine.begin() as conn:
-            table_names = [
-                t.name
-                for t in Base.metadata.sorted_tables
-                if t.name != "alembic_version"
-            ]
-            if table_names:
-                conn.execute(
-                    text(
-                        f"TRUNCATE TABLE {', '.join(table_names)} RESTART IDENTITY CASCADE"
-                    )
-                )
+        Base.metadata.create_all(pg_engine)
 
-        # Re-use integrated_setup logic with pg_engine
+        # Re-use _build_integrated_setup with schema-isolated pg_engine
         setup_gen = _build_integrated_setup(pg_engine, tmp_path)
         setup_ctx = next(setup_gen)
         try:
@@ -1261,3 +1261,6 @@ def test_wp6_postgresql_full_cross_module_journey(tmp_path: Path):
                 pass
     finally:
         pg_engine.dispose()
+        with admin_engine.connect() as conn:
+            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
+        admin_engine.dispose()

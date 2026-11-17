@@ -50,23 +50,22 @@ function InvitationAcceptContent() {
         }
         setHasExistingAccount(Boolean(res?.has_existing_account ?? inv?.hasExistingAccount));
         setDetails({
-          recipientEmail: inv.recipientEmail ?? inv.recipient_email ?? 'invited.administrator@unitecare.org',
+          recipientEmail: inv.recipientEmail ?? inv.recipient_email ?? '',
           intendedRole: inv.intendedRole ?? inv.intended_role ?? 'branch_admin',
-          organizationName: 'Hope Foundation International',
-          branchName: (inv.branchId ?? inv.branch_id) ? 'Kolkata Central Branch' : undefined,
+          organizationName:
+            inv.organizationName ??
+            inv.organization_name ??
+            `Organization ${(inv.organizationId ?? inv.organization_id ?? '').slice(0, 8)}`,
+          branchName: (inv.branchId ?? inv.branch_id)
+            ? inv.branchName ??
+              inv.branch_name ??
+              `Branch ${(inv.branchId ?? inv.branch_id).slice(0, 8)}`
+            : undefined,
           isValid: Boolean(res.is_valid ?? true),
           isExpired: Boolean(res.is_expired ?? (res.reason === 'expired')),
         });
-      } catch {
-        // Fallback for simulated demo link
-        setDetails({
-          recipientEmail: 'invited.administrator@unitecare.org',
-          intendedRole: 'branch_admin',
-          organizationName: 'Hope Foundation International',
-          branchName: 'Kolkata Central Branch',
-          isValid: true,
-          isExpired: false,
-        });
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Invalid or expired invitation token.');
       } finally {
         setLoading(false);
       }
