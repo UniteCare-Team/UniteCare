@@ -19,6 +19,9 @@ export function AdminHeader() {
           <Link href="/applications" style={{ color: "#FFFFFF", fontWeight: 600, fontSize: "0.9rem" }}>
             Verification Workspace
           </Link>
+          <Link href="/admin/lifecycle/overview" style={{ color: "#FFFFFF", fontWeight: 600, fontSize: "0.9rem" }}>
+            Lifecycle Governance
+          </Link>
           <Link href="/login" style={{ color: "var(--accent-amber)", fontWeight: 600, fontSize: "0.9rem" }}>
             Admin Login
           </Link>

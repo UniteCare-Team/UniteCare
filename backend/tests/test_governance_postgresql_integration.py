@@ -23,9 +23,6 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from alembic.script import ScriptDirectory
-from alembic.script.revision import ResolutionError
-from alembic.util.exc import CommandError
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -132,15 +129,23 @@ CREATE TABLE IF NOT EXISTS organization_branches (
 
 GOVERNANCE_AND_SCAFFOLDING_TABLES = [
     # WP6-D lifecycle tables
+    "lifecycle_outbox_messages",
+    "lifecycle_audit_events",
+    "lifecycle_reminder_logs",
+    "lifecycle_closure_assessments",
+    "lifecycle_reactivation_requests",
+    "lifecycle_standby_records",
+    "lifecycle_activity_events",
+    "lifecycle_entity_states",
     "branch_closure_readiness_checks",
     "organization_standby_periods",
     "organization_activity_logs",
     # WP6-C governance tables
     "organization_outbox_events",
     "organization_governance_history",
+    "organization_governance_policies",
     "governance_approvals",
     "ownership_transfer_requests",
-    "organization_governance_policies",
     "organization_admin_invitations",
     "organization_owners",
     # WP6-B onboarding tables
@@ -162,6 +167,15 @@ def _cleanup_governance_and_scaffolding_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         for t in GOVERNANCE_AND_SCAFFOLDING_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
+        has_alembic = conn.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
+            )
+        ).scalar()
+        if has_alembic:
+            conn.execute(
+                text("UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'")
+            )
 
 
 def _create_wp6_a_test_scaffolding(engine: Engine) -> None:
@@ -186,53 +200,26 @@ def pg_engine() -> Generator[Engine]:
     get_settings.cache_clear()
 
     engine = create_engine(test_url, pool_pre_ping=True)
-
-    # 1. Clean up any leftover tables in reverse dependency order
-    _cleanup_governance_and_scaffolding_tables(engine)
-
-    # 2. Upgrade Alembic to head (WP5 baseline)
     backend_dir = Path(__file__).resolve().parent.parent
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "migrations"))
 
-    # Safely handle shared development databases where another branch stamped an unknown future revision
-    script = ScriptDirectory.from_config(cfg)
-    with engine.begin() as conn:
-        has_alembic = conn.execute(
-            text(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'alembic_version')"
-            )
-        ).scalar()
-        if has_alembic:
-            current_revs = [
-                row[0]
-                for row in conn.execute(text("SELECT version_num FROM alembic_version"))
-            ]
-            for rev in current_revs:
-                try:
-                    is_known = script.get_revision(rev) is not None
-                except ResolutionError, CommandError, KeyError:
-                    is_known = False
-                if not is_known:
-                    conn.execute(
-                        text(
-                            "UPDATE alembic_version SET version_num = '0005_wp5_d_sessions'"
-                        )
-                    )
-
-    command.upgrade(cfg, "head")
-
-    # 3. Create authoritative WP6-A test scaffolding
-    _create_wp6_a_test_scaffolding(engine)
-
-    # 4. Create WP6-C governance tables
-    Base.metadata.create_all(bind=engine)
-
     try:
+        # 1. Clean up any leftover tables in reverse dependency order and reset to WP5 head
+        _cleanup_governance_and_scaffolding_tables(engine)
+
+        # 2. Upgrade Alembic to head
+        command.upgrade(cfg, "head")
+
+        # 3. Ensure WP6-A and WP6-C tables are present
+        _create_wp6_a_test_scaffolding(engine)
+        Base.metadata.create_all(bind=engine)
+
         yield engine
     finally:
-        # 5. Clean up all governance and scaffolding tables in strict reverse dependency order
+        # 4. Clean up all governance and scaffolding tables and restore head schema
         _cleanup_governance_and_scaffolding_tables(engine)
+        command.upgrade(cfg, "head")
         if orig_db_url is not None:
             os.environ["DATABASE_URL"] = orig_db_url
         else:
