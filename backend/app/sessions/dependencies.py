@@ -59,7 +59,9 @@ def get_current_session(
         client_type = ClientType.WEB
 
     if not raw_token:
-        logger.debug("Session check: unauthenticated request (no session token or cookie)")
+        logger.debug(
+            "Session check: unauthenticated request (no session token or cookie)"
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required: no valid session token or cookie supplied.",

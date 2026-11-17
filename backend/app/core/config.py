@@ -154,9 +154,7 @@ class Settings(BaseSettings):
     # Storage Settings (Local Disk & Cloudflare R2 / S3-compatible)
     storage_backend: str = Field(
         default="local",
-        validation_alias=AliasChoices(
-            "UNITECARE_STORAGE_BACKEND", "STORAGE_BACKEND"
-        ),
+        validation_alias=AliasChoices("UNITECARE_STORAGE_BACKEND", "STORAGE_BACKEND"),
     )
     document_storage_dir: str = Field(
         default="storage/documents",

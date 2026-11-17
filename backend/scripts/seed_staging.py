@@ -38,7 +38,9 @@ logger = logging.getLogger("unitecare.seed_staging")
 DEFAULT_STATE_DIR = Path(
     os.getenv(
         "UNITECARE_STATE_DIR",
-        os.path.join(os.getenv("RUNNER_TEMP", str(Path.home() / ".cache")), "unitecare"),
+        os.path.join(
+            os.getenv("RUNNER_TEMP", str(Path.home() / ".cache")), "unitecare"
+        ),
     )
 )
 

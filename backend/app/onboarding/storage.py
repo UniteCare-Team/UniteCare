@@ -329,7 +329,7 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
                 Key=key,
             )
             return True
-        except (OSError, RuntimeError):
+        except OSError, RuntimeError:
             return False
 
     def generate_presigned_download_url(

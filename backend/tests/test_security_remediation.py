@@ -50,7 +50,6 @@ def sqlite_engine() -> Generator[Engine]:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
-
     Base.metadata.create_all(engine)
     try:
         yield engine
@@ -283,9 +282,7 @@ def test_storage_validation_and_r2_adapter():
     )
 
     mock_s3 = MagicMock()
-    mock_s3.generate_presigned_url.return_value = (
-        "https://test.r2.cloudflarestorage.com/unitecare-docs-test/applications/sample.pdf?signature=valid"
-    )
+    mock_s3.generate_presigned_url.return_value = "https://test.r2.cloudflarestorage.com/unitecare-docs-test/applications/sample.pdf?signature=valid"
     mock_s3.generate_presigned_post.return_value = {
         "url": "https://test.r2.cloudflarestorage.com/unitecare-docs-test",
         "fields": {"key": "applications/sample.pdf", "Content-Type": "application/pdf"},
@@ -316,10 +313,14 @@ def test_storage_validation_and_r2_adapter():
     mock_s3.put_object.assert_called_once()
 
     # 3. Presigned URLs
-    download_url = r2_storage.generate_presigned_download_url(key, filename="official_doc.pdf")
+    download_url = r2_storage.generate_presigned_download_url(
+        key, filename="official_doc.pdf"
+    )
     assert download_url is not None
     assert "signature=valid" in download_url
 
-    upload_post = r2_storage.generate_presigned_upload_url(key, mime_type="application/pdf")
+    upload_post = r2_storage.generate_presigned_upload_url(
+        key, mime_type="application/pdf"
+    )
     assert upload_post is not None
     assert "url" in upload_post
