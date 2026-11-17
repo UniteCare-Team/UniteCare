@@ -21,6 +21,7 @@ from app.organizations.exceptions import (
     BranchNotFoundError,
     DuplicateBranchCodeError,
     HeadquartersAlreadyExistsError,
+    InvalidBranchOperationalStatusError,
     RestrictedAccountMutationError,
 )
 from app.organizations.schemas import (
@@ -254,6 +255,11 @@ def update_branch(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
+    except InvalidBranchOperationalStatusError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
     except DuplicateBranchCodeError as exc:
         db.rollback()
         raise HTTPException(
@@ -306,4 +312,9 @@ def change_branch_status(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except InvalidBranchOperationalStatusError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc

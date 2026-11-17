@@ -11,10 +11,12 @@ import {
   LayoutDashboard,
   Building2,
   GitFork,
+  FileText,
 } from 'lucide-react';
 
 const navigationItems = [
   { name: 'Overview', href: '/', icon: LayoutDashboard },
+  { name: 'Onboarding Applications', href: '/applications', icon: FileText },
   { name: 'Branches', href: '/branches', icon: GitFork },
   { name: 'Organization Profile', href: '/profile', icon: Building2 },
   { name: 'Administrators', href: '/administrators', icon: Users },

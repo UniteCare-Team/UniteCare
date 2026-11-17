@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.lifecycle.enums import (
     ActivityType,
@@ -69,6 +69,8 @@ class StandbyExtensionReviewRequest(BaseModel):
 class ReactivationSubmissionRequest(BaseModel):
     """Payload to submit a formal reactivation request."""
 
+    model_config = ConfigDict(extra="forbid")
+
     entity_id: UUID = Field(
         ..., description="Organization or Branch UUID to reactivate"
     )
@@ -88,6 +90,8 @@ class ReactivationSubmissionRequest(BaseModel):
 
 class ReactivationReviewRequest(BaseModel):
     """Platform Admin decision on a reactivation request."""
+
+    model_config = ConfigDict(extra="forbid")
 
     approved: bool = Field(..., description="True to approve; False to reject")
     reason: str = Field(
@@ -134,19 +138,6 @@ class InactivitySummaryResponse(BaseModel):
     eligible_for_inactive_transition: bool
 
 
-class EntityLifecycleResponse(BaseModel):
-    """Complete lifecycle standing response for organization or branch."""
-
-    entity_id: UUID
-    is_branch: bool
-    organization_id: UUID
-    current_state: str
-    last_meaningful_activity_at: datetime
-    updated_at: datetime
-    active_standby: StandbyResponse | None = None
-    inactivity_summary: InactivitySummaryResponse
-
-
 class ReactivationResponse(BaseModel):
     """Reactivation request status response."""
 
@@ -159,6 +150,20 @@ class ReactivationResponse(BaseModel):
     reverification_notes: str | None = None
     reviewed_at: datetime | None = None
     decision_reason: str | None = None
+
+
+class EntityLifecycleResponse(BaseModel):
+    """Complete lifecycle standing response for organization or branch."""
+
+    entity_id: UUID
+    is_branch: bool
+    organization_id: UUID
+    current_state: str
+    last_meaningful_activity_at: datetime
+    updated_at: datetime
+    active_standby: StandbyResponse | None = None
+    latest_reactivation: ReactivationResponse | None = None
+    inactivity_summary: InactivitySummaryResponse
 
 
 class ClosureCheckItemResponse(BaseModel):

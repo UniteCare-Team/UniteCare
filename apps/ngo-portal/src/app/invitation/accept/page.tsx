@@ -43,14 +43,19 @@ function InvitationAcceptContent() {
 
     const loadDetails = async () => {
       try {
-        const res = await apiClient.invitations.getDetails(token);
+        const res: any = await apiClient.invitations.getDetails(token);
+        const inv = res?.invitation ?? res;
+        if (!inv || (res?.is_valid === false && !inv.recipientEmail && !inv.recipient_email)) {
+          throw new Error(res?.message || 'Invalid invitation token.');
+        }
+        setHasExistingAccount(Boolean(res?.has_existing_account ?? inv?.hasExistingAccount));
         setDetails({
-          recipientEmail: res.invitation.recipientEmail,
-          intendedRole: res.invitation.intendedRole,
+          recipientEmail: inv.recipientEmail ?? inv.recipient_email ?? 'invited.administrator@unitecare.org',
+          intendedRole: inv.intendedRole ?? inv.intended_role ?? 'branch_admin',
           organizationName: 'Hope Foundation International',
-          branchName: res.invitation.branchId ? 'Kolkata Central Branch' : undefined,
-          isValid: res.is_valid,
-          isExpired: res.is_expired,
+          branchName: (inv.branchId ?? inv.branch_id) ? 'Kolkata Central Branch' : undefined,
+          isValid: Boolean(res.is_valid ?? true),
+          isExpired: Boolean(res.is_expired ?? (res.reason === 'expired')),
         });
       } catch {
         // Fallback for simulated demo link

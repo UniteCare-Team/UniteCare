@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -38,7 +38,10 @@ from app.lifecycle.enums import (
     StandbyStatus,
 )
 from app.lifecycle.events import LifecycleEvent
-from app.lifecycle.exceptions import DuplicateActivityEventError
+from app.lifecycle.exceptions import (
+    DuplicateActivityEventError,
+    ReactivationNotAllowedError,
+)
 from app.lifecycle.models import (
     LifecycleActivityEvent,
     LifecycleAuditEvent,
@@ -61,6 +64,54 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+def map_org_status_to_lifecycle_state(status: str) -> str:
+    """Map WP6-A Organization.status to WP6-D OrganizationLifecycleState value."""
+    mapping = {
+        "pending": "pending_activation",
+        "active": "active",
+        "suspended": "suspended",
+        "inactive": "inactive",
+    }
+    return mapping.get(status, "active")
+
+
+def map_lifecycle_state_to_org_status(state: str) -> str:
+    """Map WP6-D OrganizationLifecycleState value to WP6-A Organization.status."""
+    mapping = {
+        "pending_activation": "pending",
+        "active": "active",
+        "standby": "active",
+        "suspended": "suspended",
+        "inactive": "inactive",
+        "closed": "inactive",
+    }
+    return mapping.get(state, "inactive")
+
+
+def map_branch_operational_status_to_lifecycle_state(op_status: str) -> str:
+    """Map WP6-A OrganizationBranch.operational_status to WP6-D BranchLifecycleState value."""
+    mapping = {
+        "active": "active",
+        "standby": "standby",
+        "temporarily_closed": "closure_pending",
+        "inactive": "inactive",
+    }
+    return mapping.get(op_status, "active")
+
+
+def map_lifecycle_state_to_branch_operational_status(state: str) -> str:
+    """Map WP6-D BranchLifecycleState value to WP6-A OrganizationBranch.operational_status."""
+    mapping = {
+        "active": "active",
+        "standby": "standby",
+        "suspended": "temporarily_closed",
+        "closure_pending": "temporarily_closed",
+        "inactive": "inactive",
+        "closed": "inactive",
+    }
+    return mapping.get(state, "inactive")
 
 
 class SqlAlchemyLifecycleRepository(LifecycleRepository):
@@ -115,8 +166,12 @@ class SqlAlchemyLifecycleRepository(LifecycleRepository):
     # 1. Lifecycle State Records
     # ------------------------------------------------------------------
 
-    def get_lifecycle_record(self, entity_id: UUID) -> EntityLifecycleRecord | None:
+    def get_lifecycle_record(
+        self, entity_id: UUID, *, auto_init: bool = True
+    ) -> EntityLifecycleRecord | None:
         row = self._get_entity_state_row(entity_id)
+        if row is None and auto_init:
+            row = self._auto_initialize_from_core(entity_id)
         if row is None:
             return None
         return EntityLifecycleRecord(
@@ -129,7 +184,54 @@ class SqlAlchemyLifecycleRepository(LifecycleRepository):
             created_at=_ensure_utc(row.created_at),
         )
 
-    def save_lifecycle_record(self, record: EntityLifecycleRecord) -> None:
+    def _auto_initialize_from_core(
+        self, entity_id: UUID
+    ) -> LifecycleEntityState | None:
+        """Lazily initialize LifecycleEntityState if canonical Organization or Branch exists."""
+        from app.organizations.models import Organization, OrganizationBranch
+
+        now = _utcnow()
+        org = self.session.get(Organization, entity_id)
+        if org is not None:
+            initial_state = map_org_status_to_lifecycle_state(org.status)
+            ts = _ensure_utc(org.created_at) or now
+            row = LifecycleEntityState(
+                id=uuid4(),
+                organization_id=org.id,
+                branch_id=None,
+                current_state=initial_state,
+                last_meaningful_activity_at=ts,
+                updated_at=now,
+                created_at=ts,
+            )
+            self.session.add(row)
+            self.session.flush()
+            return row
+
+        branch = self.session.get(OrganizationBranch, entity_id)
+        if branch is not None:
+            initial_state = map_branch_operational_status_to_lifecycle_state(
+                branch.operational_status
+            )
+            ts = _ensure_utc(branch.created_at) or now
+            row = LifecycleEntityState(
+                id=uuid4(),
+                organization_id=branch.organization_id,
+                branch_id=branch.id,
+                current_state=initial_state,
+                last_meaningful_activity_at=ts,
+                updated_at=now,
+                created_at=ts,
+            )
+            self.session.add(row)
+            self.session.flush()
+            return row
+
+        return None
+
+    def save_lifecycle_record(
+        self, record: EntityLifecycleRecord, *, sync_core: bool = True
+    ) -> None:
         row = self._get_entity_state_row(record.entity_id)
         now = _utcnow()
         if row is not None:
@@ -147,7 +249,109 @@ class SqlAlchemyLifecycleRepository(LifecycleRepository):
                 created_at=record.created_at or now,
             )
             self.session.add(row)
+
+        if sync_core:
+            self._sync_core_entity_status(record)
+
         self.session.flush()
+
+    def _sync_core_entity_status(self, record: EntityLifecycleRecord) -> None:
+        """Synchronize canonical WP6-A Organization/Branch and WP6-B Verification standing."""
+        from app.organizations.models import Organization, OrganizationBranch
+
+        now = _utcnow()
+        if record.is_branch:
+            branch = self.session.get(OrganizationBranch, record.entity_id)
+            if branch is not None:
+                target_op_status = map_lifecycle_state_to_branch_operational_status(
+                    record.current_state
+                )
+                if branch.operational_status != target_op_status:
+                    branch.operational_status = target_op_status
+                    branch.updated_at = now
+            return
+
+        org = self.session.get(Organization, record.organization_id)
+        if org is not None:
+            target_org_status = map_lifecycle_state_to_org_status(record.current_state)
+            if org.status != target_org_status:
+                org.status = target_org_status
+                org.updated_at = now
+
+            if record.current_state == "inactive":
+                # Becoming inactive requires mandatory WP6-B reverification before reactivation
+                org.verification_status = "pending"
+                try:
+                    from app.onboarding.models import OrganizationApplication
+
+                    apps = (
+                        self.session.execute(
+                            select(OrganizationApplication).where(
+                                OrganizationApplication.organization_id
+                                == record.organization_id
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    for app in apps:
+                        if app.status == "approved":
+                            app.verification_status = "reverification_required"
+                            app.updated_at = now
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            elif (
+                record.current_state == "active"
+                and org.verification_status == "pending"
+            ):
+                org.verification_status = "verified"
+
+    def claim_state_transition(
+        self,
+        entity_id: UUID,
+        expected_previous_state: str,
+        new_state: str,
+        updated_at: datetime,
+    ) -> bool:
+        """Atomically transition entity state only if it currently matches expected_previous_state.
+
+        Prevents duplicate transitions when concurrent scheduler processes race.
+        """
+        stmt = (
+            update(LifecycleEntityState)
+            .where(
+                (
+                    (LifecycleEntityState.branch_id == entity_id)
+                    | (
+                        (LifecycleEntityState.organization_id == entity_id)
+                        & (LifecycleEntityState.branch_id.is_(None))
+                    )
+                )
+                & (LifecycleEntityState.current_state == expected_previous_state)
+            )
+            .values(current_state=new_state, updated_at=updated_at)
+        )
+        res = self.session.execute(stmt)
+        if (res.rowcount or 0) == 0:
+            return False
+
+        row = self._get_entity_state_row(entity_id)
+        if row is not None:
+            self._sync_core_entity_status(
+                EntityLifecycleRecord(
+                    entity_id=row.entity_id,
+                    is_branch=row.is_branch,
+                    organization_id=row.organization_id,
+                    current_state=row.current_state,
+                    last_meaningful_activity_at=_ensure_utc(
+                        row.last_meaningful_activity_at
+                    ),
+                    updated_at=_ensure_utc(row.updated_at),
+                    created_at=_ensure_utc(row.created_at),
+                )
+            )
+        self.session.flush()
+        return True
 
     def list_all_lifecycle_records(self) -> list[EntityLifecycleRecord]:
         stmt = select(LifecycleEntityState).order_by(
@@ -422,6 +626,126 @@ class SqlAlchemyLifecycleRepository(LifecycleRepository):
         )
         rows = self.session.execute(stmt).scalars().all()
         return [self._row_to_reactivation(r) for r in rows]
+
+    def complete_reverification_check(
+        self,
+        request: ReactivationRequest,
+        *,
+        reviewer_id: UUID | None = None,
+        notes: str = "Reverification completed successfully",
+    ) -> None:
+        """Execute authoritative WP6-B reverification checks and update verification records."""
+        from app.onboarding.models import (
+            OrganizationApplication,
+            OrganizationDocument,
+            OrganizationVerificationReview,
+        )
+        from app.organizations.models import Organization
+
+        now = _utcnow()
+        org_id, _ = self._resolve_org_and_branch(request.entity_id, request.is_branch)
+
+        stmt_app = (
+            select(OrganizationApplication)
+            .where(OrganizationApplication.organization_id == org_id)
+            .order_by(OrganizationApplication.updated_at.desc())
+        )
+        app = self.session.execute(stmt_app).scalars().first()
+        if app is not None:
+            if app.status != "approved":
+                raise ReactivationNotAllowedError(
+                    f"Organization application status is '{app.status}'; reverification requires an approved onboarding application."
+                )
+
+            # Validate any UUID document references against authoritative WP6-B documents
+            app_docs = (
+                self.session.execute(
+                    select(OrganizationDocument).where(
+                        OrganizationDocument.application_id == app.id
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if app_docs and request.document_reference_ids:
+                docs_by_id = {str(d.id): d for d in app_docs}
+                for ref_id in request.document_reference_ids:
+                    try:
+                        UUID(str(ref_id))
+                        is_uuid_ref = True
+                    except ValueError:
+                        is_uuid_ref = False
+
+                    if is_uuid_ref:
+                        doc = docs_by_id.get(str(ref_id))
+                        if doc is None:
+                            raise ReactivationNotAllowedError(
+                                f"Referenced compliance document '{ref_id}' does not belong to organization '{org_id}'."
+                            )
+                        if (
+                            doc.scan_status != "clean"
+                            or doc.verification_status == "rejected"
+                        ):
+                            raise ReactivationNotAllowedError(
+                                f"Referenced compliance document '{ref_id}' failed verification or integrity scan."
+                            )
+                        doc.verification_status = "verified"
+                        doc.updated_at = now
+
+            app.verification_status = "verified"
+            app.reviewed_at = now
+            app.updated_at = now
+
+            if reviewer_id is not None:
+                from app.identity.models import UserAccount
+
+                if self.session.get(UserAccount, reviewer_id) is not None:
+                    review_entry = OrganizationVerificationReview(
+                        id=uuid4(),
+                        application_id=app.id,
+                        revision_id=None,
+                        reviewer_user_id=reviewer_id,
+                        decision="approve",
+                        decision_reason=notes,
+                        review_checklist={
+                            "reverification": True,
+                            "reactivation_request_id": str(request.request_id),
+                        },
+                        created_at=now,
+                    )
+                    self.session.add(review_entry)
+
+        org = self.session.get(Organization, org_id)
+        if org is not None:
+            org.verification_status = "verified"
+            org.verified_at = now
+            org.updated_at = now
+
+        self.session.flush()
+
+    def verify_reverification_satisfied(self, request: ReactivationRequest) -> bool:
+        """Verify that authoritative WP6-B reverification requirements are satisfied (fail-closed)."""
+        if not request.reverification_completed or request.reverified_at is None:
+            return False
+
+        from app.onboarding.models import OrganizationApplication
+        from app.organizations.models import Organization
+
+        org_id, _ = self._resolve_org_and_branch(request.entity_id, request.is_branch)
+
+        stmt_app = (
+            select(OrganizationApplication)
+            .where(OrganizationApplication.organization_id == org_id)
+            .order_by(OrganizationApplication.updated_at.desc())
+        )
+        app = self.session.execute(stmt_app).scalars().first()
+        if app is not None and (
+            app.status != "approved" or app.verification_status != "verified"
+        ):
+            return False
+
+        org = self.session.get(Organization, org_id)
+        return not (org is not None and org.verification_status != "verified")
 
     def _row_to_reactivation(
         self, row: LifecycleReactivationRequest

@@ -137,7 +137,36 @@ class ApplicationReviewService:
         self._repo.create_review(review)
 
         # Activate organization in Organization Core if available
-        if app.organization_id and self._org_core is not None:
+        if self._org_core is not None:
+            if app.organization_id is None:
+                try:
+                    app.organization_id = self._org_core.create_draft_organization(
+                        legal_name=app.legal_name,
+                        display_name=app.display_name or app.legal_name,
+                        category=app.ngo_category,
+                        registration_number=app.registration_number,
+                        official_email=app.official_email,
+                        official_phone=app.official_phone,
+                        registration_date=app.registration_date,
+                        address_line1=app.address_line1,
+                        address_line2=app.address_line2,
+                        city=app.city,
+                        state_province=app.state,
+                        postal_code=app.postal_code,
+                        country_code="IN",
+                        mission_statement=app.mission_statement,
+                        website_url=app.website_url,
+                    )
+                except TypeError:
+                    app.organization_id = self._org_core.create_draft_organization(
+                        legal_name=app.legal_name,
+                        display_name=app.display_name or app.legal_name,
+                        category=app.ngo_category,
+                        registration_number=app.registration_number,
+                        official_email=app.official_email,
+                        official_phone=app.official_phone,
+                    )
+
             try:
                 self._org_core.activate_organization(
                     app.organization_id,

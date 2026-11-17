@@ -59,16 +59,16 @@ async function lifecycleFetch<T>(
   }
 
   // Propagate CSRF token if present
-  const csrfToken =
-    typeof document !== 'undefined'
-      ? document.cookie
-          .split('; ')
-          .find((row) => row.startsWith('csrftoken='))
-          ?.split('=')[1] ?? null
-      : null;
-
-  if (csrfToken) {
-    headers['X-CSRFToken'] = csrfToken;
+  if (typeof document !== 'undefined') {
+    const match =
+      document.cookie.match(/(?:^|;\s*)uc_csrf_token=([^;]*)/) ||
+      document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/) ||
+      document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);
+    if (match && match[1]) {
+      const tokenVal = decodeURIComponent(match[1]);
+      headers['X-CSRF-Token'] = tokenVal;
+      headers['X-CSRFToken'] = tokenVal;
+    }
   }
 
   const response = await fetch(url, {
@@ -269,11 +269,22 @@ class LifecycleAdminApi {
   // Reactivation
   // -------------------------------------------------------------------------
 
+  listPendingReactivations(): Promise<ReactivationRequestRecord[]> {
+    return this.fetch<ReactivationRequestRecord[]>('/api/v1/lifecycle/reactivations');
+  }
+
   submitReactivation(params: SubmitReactivationParams): Promise<ReactivationRequestRecord> {
     return this.fetch<ReactivationRequestRecord>(
-      '/api/v1/lifecycle/reactivations/submit',
+      '/api/v1/lifecycle/reactivations',
       'POST',
       params
+    );
+  }
+
+  completeReverification(requestId: string): Promise<ReactivationRequestRecord> {
+    return this.fetch<ReactivationRequestRecord>(
+      `/api/v1/lifecycle/reactivations/${requestId}/reverify`,
+      'POST'
     );
   }
 

@@ -23,7 +23,6 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth.dependencies import get_invitation_validator
 from app.core.config import Settings
 from app.database.base import Base
 from app.database.session import get_db
@@ -33,7 +32,6 @@ from app.governance.dependencies import (
 )
 from app.governance.enums import InvitationStatus, OwnerStatus
 from app.governance.events import ConsoleNotificationDispatcher
-from app.governance.invitation_validator import WP6InvitationValidator
 from app.governance.models import OrganizationOwner
 from app.governance.org_adapter import DefaultOrganizationValidator
 from app.governance.repository import GovernanceRepository
@@ -80,8 +78,7 @@ def sqlite_engine() -> Generator[Engine]:
         engine.dispose()
 
 
-@pytest.fixture
-def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
+def _build_integrated_setup(sqlite_engine: Engine, tmp_path: Path):
     factory = sessionmaker(
         bind=sqlite_engine,
         autoflush=False,
@@ -119,14 +116,6 @@ def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
             session.close()
 
     app.dependency_overrides[get_db] = _get_test_db
-
-    # Wire WP6 invitation validator to WP5-B dependency
-    def _get_test_invitation_validator():
-        session = factory()
-        id_svc = IdentityService(session)
-        return WP6InvitationValidator(session=session, identity_service=id_svc)
-
-    app.dependency_overrides[get_invitation_validator] = _get_test_invitation_validator
 
     # Dynamic principal for session dependency
     current_principal_holder: dict[str, AuthenticatedPrincipal | None] = {
@@ -205,6 +194,11 @@ def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
         "db_factory": factory,
     }
     setup_session.close()
+
+
+@pytest.fixture
+def integrated_setup(sqlite_engine: Engine, tmp_path: Path):
+    yield from _build_integrated_setup(sqlite_engine, tmp_path)
 
 
 def _build_principal_from_user(
@@ -435,13 +429,33 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert approve_data["verification_status"] == "verified"
 
     # Verify database state after approval:
-    # 1. Organization Core is active and verified
+    # 1. Organization Core is active, verified, and synced with application profile
     db.expire_all()
     org_record = (
         db.query(Organization).filter(Organization.id == organization_id).first()
     )
     assert org_record.status == OrganizationStatus.ACTIVE.value
     assert org_record.verification_status == VerificationStatus.VERIFIED.value
+    assert org_record.registration_number == "WB/ACT/2026/00142"
+    assert org_record.contact_email == "contact@carebengal.org"
+    assert org_record.city == "Kolkata"
+    assert org_record.state_province == "West Bengal"
+
+    # 1b. Canonical Headquarters branch was provisioned on Organization Core
+    from app.organizations.models import OrganizationBranch
+
+    hq_branch = (
+        db.query(OrganizationBranch)
+        .filter(
+            OrganizationBranch.organization_id == organization_id,
+            OrganizationBranch.is_headquarters.is_(True),
+        )
+        .first()
+    )
+    assert hq_branch is not None
+    assert hq_branch.branch_code == "HQ"
+    assert hq_branch.operational_status == "active"
+    assert hq_branch.address_line1 == "100 Park Circus Road"
 
     # 2. Applicant was granted technical role grant NGO_OWNER
     applicant_grants = id_svc.list_role_grants(applicant_user_id)
@@ -552,6 +566,20 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert details["intended_role"] == "branch_admin"
     assert details["has_existing_account"] is False
 
+    # Step 14b: Wrong-email / different-user claim attempt is rejected
+    wrong_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier="wrong.person@other.org",
+        is_verified=True,
+    )
+    db.commit()
+    principal_holder["principal"] = _build_principal_from_user(db, wrong_user.id)
+    wrong_accept_resp = client.post(
+        "/api/v1/invitations/accept", json={"token": raw_invite_token}
+    )
+    assert wrong_accept_resp.status_code == status.HTTP_403_FORBIDDEN
+    principal_holder["principal"] = None
+
     # =========================================================================
     # PHASE F: WP5-B Credential Setup & Invitation Redemption (WP5 + WP6-C)
     # =========================================================================
@@ -591,6 +619,70 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
         "/api/v1/auth/invitation/setup-password", json=setup_payload
     )
     assert replay_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    # Step 16b: Multi-owner governance and ownership transfer workflow (WP6-C)
+    co_owner_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier="co.owner@carebengal.org",
+        is_verified=True,
+    )
+    successor_user, _ = id_svc.create_user_with_identifier(
+        identifier_type=IdentifierType.EMAIL,
+        raw_identifier="successor.owner@carebengal.org",
+        is_verified=True,
+    )
+    db.commit()
+
+    principal_holder["principal"] = owner_principal
+    appoint_co_owner_resp = client.post(
+        f"/api/v1/organizations/{organization_id}/owners",
+        json={
+            "user_id": str(co_owner_user.id),
+            "is_primary_representative": False,
+        },
+    )
+    assert appoint_co_owner_resp.status_code == status.HTTP_201_CREATED
+
+    # Initiate ownership transfer from co-owner to successor
+    co_owner_principal = _build_principal_from_user(
+        db, co_owner_user.id, active_org_id=organization_id
+    )
+    principal_holder["principal"] = co_owner_principal
+    transfer_init_resp = client.post(
+        f"/api/v1/organizations/{organization_id}/governance/transfers",
+        json={
+            "proposed_owner_id": str(successor_user.id),
+            "reason": "Succession planning for board transition.",
+        },
+    )
+    assert transfer_init_resp.status_code == status.HTTP_201_CREATED
+    transfer_id = transfer_init_resp.json()["id"]
+
+    # Primary owner approves transfer at organization level, Platform Admin approves at platform level
+    principal_holder["principal"] = owner_principal
+    org_transfer_approve = client.post(
+        f"/api/v1/organizations/{organization_id}/governance/transfers/{transfer_id}/review",
+        json={"decision": "approved", "comments": "Primary owner confirms transfer."},
+    )
+    assert org_transfer_approve.status_code == status.HTTP_200_OK
+
+    principal_holder["principal"] = admin_principal
+    plat_transfer_approve = client.post(
+        f"/api/v1/organizations/{organization_id}/governance/transfers/{transfer_id}/review",
+        json={
+            "decision": "approved",
+            "comments": "Platform Admin approves succession transfer.",
+        },
+    )
+    assert plat_transfer_approve.status_code == status.HTTP_200_OK
+    assert plat_transfer_approve.json()["status"] == "completed"
+
+    principal_holder["principal"] = owner_principal
+    gov_hist_resp = client.get(
+        f"/api/v1/organizations/{organization_id}/governance/history"
+    )
+    assert gov_hist_resp.status_code == status.HTTP_200_OK
+    assert len(gov_hist_resp.json()) >= 2
 
     # =========================================================================
     # PHASE G: Cross-Organization Isolation & RBAC Verification
@@ -717,6 +809,14 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert standby_resp.status_code == status.HTTP_200_OK
     assert standby_resp.json()["status"] == "active"
 
+    # Verify WP6-A branch operational_status is synchronized to standby
+    db.expire_all()
+    branch_in_standby = (
+        db.query(OrganizationBranch).filter(OrganizationBranch.id == branch_id).first()
+    )
+    assert branch_in_standby is not None
+    assert branch_in_standby.operational_status == "standby"
+
     ext_req_resp = client.post(
         f"/api/v1/lifecycle/standby/{branch_id}/extension",
         json={
@@ -751,6 +851,14 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     db.commit()
     assert resumed_count == 1
     assert lifecycle_repo.get_lifecycle_record(branch_id).current_state == "active"
+    db.expire_all()
+    assert (
+        db.query(OrganizationBranch)
+        .filter(OrganizationBranch.id == branch_id)
+        .first()
+        .operational_status
+        == "active"
+    )
 
     # Step 21: Inactivity reminder milestones and automatic inactive transition
     # Advance evaluation time to 150 days elapsed (30 days remaining -> day_30 milestone)
@@ -767,6 +875,21 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
         lifecycle_repo.get_lifecycle_record(organization_id).current_state == "inactive"
     )
 
+    # Verify WP6-A Organization.status == "inactive" and WP6-B OrganizationApplication.verification_status == "reverification_required"
+    from app.onboarding.models import OrganizationApplication
+
+    db.expire_all()
+    org_inactive = (
+        db.query(Organization).filter(Organization.id == organization_id).first()
+    )
+    assert org_inactive.status == "inactive"
+    app_inactive = (
+        db.query(OrganizationApplication)
+        .filter(OrganizationApplication.id == application_id)
+        .first()
+    )
+    assert app_inactive.verification_status == "reverification_required"
+
     # Repeat scheduler execution via Platform Admin endpoint is idempotent
     sched_resp_1 = client.post("/api/v1/lifecycle/admin/scheduler/run")
     assert sched_resp_1.status_code == status.HTTP_200_OK
@@ -775,6 +898,20 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
 
     # Step 22: Reactivation request, WP6-B reverification requirement, and Platform Admin approval
     principal_holder["principal"] = owner_principal
+
+    # Bypass attempt: injecting reverification_completed=True in submission payload MUST be rejected (422)
+    bypass_submit_resp = client.post(
+        "/api/v1/lifecycle/reactivations",
+        json={
+            "entity_id": str(organization_id),
+            "is_branch": False,
+            "updated_information": {"official_phone": "+913322119900"},
+            "document_reference_ids": [str(doc_data["id"])],
+            "reverification_completed": True,
+        },
+    )
+    assert bypass_submit_resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
     react_submit_resp = client.post(
         "/api/v1/lifecycle/reactivations",
         json={
@@ -806,6 +943,15 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert reverify_resp.status_code == status.HTTP_200_OK
     assert reverify_resp.json()["reverification_completed"] is True
 
+    # Confirm WP6-B OrganizationApplication.verification_status was restored to "verified"
+    db.expire_all()
+    app_reverified = (
+        db.query(OrganizationApplication)
+        .filter(OrganizationApplication.id == application_id)
+        .first()
+    )
+    assert app_reverified.verification_status == "verified"
+
     # Approve reactivation after reverification completes
     react_approve_resp = client.post(
         f"/api/v1/lifecycle/reactivations/{react_request_id}/review",
@@ -817,10 +963,15 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     assert react_approve_resp.status_code == status.HTTP_200_OK
     assert react_approve_resp.json()["status"] == "approved"
 
-    # Confirm organization returned to active state
+    # Confirm organization returned to active state in both WP6-D and WP6-A
     org_after_react = client.get(f"/api/v1/lifecycle/organizations/{organization_id}")
     assert org_after_react.status_code == status.HTTP_200_OK
     assert org_after_react.json()["current_state"] == "active"
+    db.expire_all()
+    assert (
+        db.query(Organization).filter(Organization.id == organization_id).first().status
+        == "active"
+    )
 
     # Step 23: Branch closure readiness (fail-closed when providers missing, then ready when cleared)
     principal_holder["principal"] = owner_principal
@@ -830,6 +981,14 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     )
     assert closure_req_resp.status_code == status.HTTP_200_OK
     assert closure_req_resp.json()["status"] == "closure_pending"
+    db.expire_all()
+    assert (
+        db.query(OrganizationBranch)
+        .filter(OrganizationBranch.id == branch_id)
+        .first()
+        .operational_status
+        == "temporarily_closed"
+    )
 
     # Without configured volunteer/inventory/assistance providers, closure readiness fails closed
     readiness_blocked = client.get(
@@ -886,6 +1045,29 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     )
     assert complete_ready.status_code == status.HTTP_200_OK
     assert complete_ready.json()["status"] == "closed"
+    db.expire_all()
+    assert (
+        db.query(OrganizationBranch)
+        .filter(OrganizationBranch.id == branch_id)
+        .first()
+        .operational_status
+        == "inactive"
+    )
+
+    # Permanently closed branch cannot be re-opened via WP6-A branch status endpoint (even by Platform Admin)
+    reopen_closed_owner = client.patch(
+        f"/api/v1/branches/{branch_id}/status",
+        json={"operational_status": "active"},
+    )
+    assert reopen_closed_owner.status_code == status.HTTP_403_FORBIDDEN
+
+    principal_holder["principal"] = admin_principal
+    reopen_closed_admin = client.patch(
+        f"/api/v1/branches/{branch_id}/status",
+        json={"operational_status": "active"},
+    )
+    assert reopen_closed_admin.status_code == status.HTTP_400_BAD_REQUEST
+    principal_holder["principal"] = owner_principal
 
     # Step 24: Audit history, transactional outbox delivery, and Platform Admin overview
     org_history_resp = client.get(f"/api/v1/lifecycle/history/{organization_id}")
@@ -912,6 +1094,15 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     db.commit()
     assert published_count == len(pending_outbox)
 
+    # Autonomous LifecycleScheduler execution & idempotency
+    from app.lifecycle.scheduler import LifecycleScheduler
+
+    scheduler = LifecycleScheduler(session_factory=integrated_setup["db_factory"])
+    sched_res_a = scheduler.run_once()
+    sched_res_b = scheduler.run_once()
+    assert sched_res_b.resumed_standbys == 0
+    assert sched_res_b.transitions_to_inactive == 0
+
     # Non-admin rejected from Platform Admin overview
     unauth_overview = client.get("/api/v1/lifecycle/admin/overview")
     assert unauth_overview.status_code == status.HTTP_403_FORBIDDEN
@@ -921,6 +1112,7 @@ def test_wp6_full_cross_module_e2e_journey(integrated_setup):
     admin_overview = client.get("/api/v1/lifecycle/admin/overview")
     assert admin_overview.status_code == status.HTTP_200_OK
     assert admin_overview.json()["total_active_organizations"] >= 1
+    assert sched_res_a.started_at <= sched_res_b.started_at
 
 
 def test_self_verification_prevention(integrated_setup):
@@ -1028,3 +1220,44 @@ def test_non_admin_cannot_access_verification_workspace(integrated_setup):
     # Attempt to list verification queue
     queue_resp = client.get("/api/v1/onboarding/admin/applications")
     assert queue_resp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_wp6_postgresql_full_cross_module_journey(tmp_path: Path):
+    """Execute the full WP6 cross-module E2E journey against a real PostgreSQL database when TEST_DATABASE_URL is set."""
+    from tests.test_database_integration import get_test_database_url
+
+    db_url = get_test_database_url()
+    if db_url is None:
+        pytest.skip(
+            "TEST_DATABASE_URL is not configured; skipping PostgreSQL E2E journey."
+        )
+
+    pg_engine = create_engine(db_url, pool_pre_ping=True)
+    try:
+        from sqlalchemy import text
+
+        with pg_engine.begin() as conn:
+            table_names = [
+                t.name
+                for t in Base.metadata.sorted_tables
+                if t.name != "alembic_version"
+            ]
+            if table_names:
+                conn.execute(
+                    text(
+                        f"TRUNCATE TABLE {', '.join(table_names)} RESTART IDENTITY CASCADE"
+                    )
+                )
+
+        # Re-use integrated_setup logic with pg_engine
+        setup_gen = _build_integrated_setup(pg_engine, tmp_path)
+        setup_ctx = next(setup_gen)
+        try:
+            test_wp6_full_cross_module_e2e_journey(setup_ctx)
+        finally:
+            try:
+                next(setup_gen)
+            except StopIteration:
+                pass
+    finally:
+        pg_engine.dispose()

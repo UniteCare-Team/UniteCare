@@ -67,6 +67,7 @@ from app.lifecycle.events import (
 from app.lifecycle.exceptions import (
     InvalidLifecycleTransitionError,
     ReactivationNotAllowedError,
+    UnauthorizedLifecycleActionError,
 )
 
 
@@ -112,6 +113,18 @@ class LifecycleService:
         """Ensure an organization entity is tracked in lifecycle repository."""
         rec = self.repository.get_lifecycle_record(org_id)
         if rec is not None:
+            if created_at is not None:
+                updated_rec = EntityLifecycleRecord(
+                    entity_id=rec.entity_id,
+                    is_branch=rec.is_branch,
+                    organization_id=rec.organization_id,
+                    current_state=initial_state.value,
+                    last_meaningful_activity_at=created_at,
+                    updated_at=created_at,
+                    created_at=created_at,
+                )
+                self.repository.save_lifecycle_record(updated_rec)
+                return updated_rec
             return rec
 
         ts = created_at or datetime.now(UTC)
@@ -137,6 +150,18 @@ class LifecycleService:
         """Ensure a branch entity is tracked in lifecycle repository."""
         rec = self.repository.get_lifecycle_record(branch_id)
         if rec is not None:
+            if created_at is not None:
+                updated_rec = EntityLifecycleRecord(
+                    entity_id=rec.entity_id,
+                    is_branch=rec.is_branch,
+                    organization_id=rec.organization_id,
+                    current_state=initial_state.value,
+                    last_meaningful_activity_at=created_at,
+                    updated_at=created_at,
+                    created_at=created_at,
+                )
+                self.repository.save_lifecycle_record(updated_rec)
+                return updated_rec
             return rec
 
         ts = created_at or datetime.now(UTC)
@@ -308,29 +333,39 @@ class LifecycleService:
                         entity_id=str(rec.entity_id),
                     )
 
-                # Update state to INACTIVE
-                updated_rec = EntityLifecycleRecord(
-                    entity_id=rec.entity_id,
-                    is_branch=rec.is_branch,
-                    organization_id=rec.organization_id,
-                    current_state="inactive",
-                    last_meaningful_activity_at=rec.last_meaningful_activity_at,
-                    updated_at=eval_time,
-                    created_at=rec.created_at,
-                )
-                self.repository.save_lifecycle_record(updated_rec)
-
-                self._publish_and_audit(
-                    LifecycleEvent(
-                        event_name=ORGANIZATION_BECAME_INACTIVE,
-                        organization_id=rec.organization_id,
-                        branch_id=rec.entity_id if rec.is_branch else None,
-                        actor_id=None,
-                        previous_state=rec.current_state,
+                # Update state to INACTIVE atomically when supported by repository
+                if hasattr(self.repository, "claim_state_transition"):
+                    claimed_transition = self.repository.claim_state_transition(
+                        rec.entity_id,
+                        expected_previous_state="active",
                         new_state="inactive",
-                        reason=f"Deactivated due to {evaluation.effective_elapsed_days} days of inactivity.",
+                        updated_at=eval_time,
                     )
-                )
+                else:
+                    updated_rec = EntityLifecycleRecord(
+                        entity_id=rec.entity_id,
+                        is_branch=rec.is_branch,
+                        organization_id=rec.organization_id,
+                        current_state="inactive",
+                        last_meaningful_activity_at=rec.last_meaningful_activity_at,
+                        updated_at=eval_time,
+                        created_at=rec.created_at,
+                    )
+                    self.repository.save_lifecycle_record(updated_rec)
+                    claimed_transition = True
+
+                if claimed_transition:
+                    self._publish_and_audit(
+                        LifecycleEvent(
+                            event_name=ORGANIZATION_BECAME_INACTIVE,
+                            organization_id=rec.organization_id,
+                            branch_id=rec.entity_id if rec.is_branch else None,
+                            actor_id=None,
+                            previous_state=rec.current_state,
+                            new_state="inactive",
+                            reason=f"Deactivated due to {evaluation.effective_elapsed_days} days of inactivity.",
+                        )
+                    )
 
         return evaluations
 
@@ -489,38 +524,47 @@ class LifecycleService:
 
             active_standby = self.repository.get_active_standby(rec.entity_id)
             if active_standby is not None and active_standby.is_expired(eval_time):
-                # Auto-resume
-                active_standby.auto_resume_if_expired(eval_time)
-                self.repository.save_standby(active_standby)
-
-                updated_rec = EntityLifecycleRecord(
-                    entity_id=rec.entity_id,
-                    is_branch=rec.is_branch,
-                    organization_id=rec.organization_id,
-                    current_state="active",
-                    last_meaningful_activity_at=rec.last_meaningful_activity_at,
-                    updated_at=eval_time,
-                    created_at=rec.created_at,
-                )
-                self.repository.save_lifecycle_record(updated_rec)
-
-                evt_name = (
-                    BRANCH_STANDBY_ENDED
-                    if rec.is_branch
-                    else ORGANIZATION_STANDBY_ENDED
-                )
-                self._publish_and_audit(
-                    LifecycleEvent(
-                        event_name=evt_name,
-                        organization_id=rec.organization_id,
-                        branch_id=rec.entity_id if rec.is_branch else None,
-                        actor_id=None,
-                        previous_state="standby",
+                if hasattr(self.repository, "claim_state_transition"):
+                    claimed_resume = self.repository.claim_state_transition(
+                        rec.entity_id,
+                        expected_previous_state="standby",
                         new_state="active",
-                        reason="Automatic resumption: scheduled standby period expired.",
+                        updated_at=eval_time,
                     )
-                )
-                resumed_count += 1
+                else:
+                    updated_rec = EntityLifecycleRecord(
+                        entity_id=rec.entity_id,
+                        is_branch=rec.is_branch,
+                        organization_id=rec.organization_id,
+                        current_state="active",
+                        last_meaningful_activity_at=rec.last_meaningful_activity_at,
+                        updated_at=eval_time,
+                        created_at=rec.created_at,
+                    )
+                    self.repository.save_lifecycle_record(updated_rec)
+                    claimed_resume = True
+
+                if claimed_resume:
+                    active_standby.auto_resume_if_expired(eval_time)
+                    self.repository.save_standby(active_standby)
+
+                    evt_name = (
+                        BRANCH_STANDBY_ENDED
+                        if rec.is_branch
+                        else ORGANIZATION_STANDBY_ENDED
+                    )
+                    self._publish_and_audit(
+                        LifecycleEvent(
+                            event_name=evt_name,
+                            organization_id=rec.organization_id,
+                            branch_id=rec.entity_id if rec.is_branch else None,
+                            actor_id=None,
+                            previous_state="standby",
+                            new_state="active",
+                            reason="Automatic resumption: scheduled standby period expired.",
+                        )
+                    )
+                    resumed_count += 1
 
         return resumed_count
 
@@ -608,11 +652,24 @@ class LifecycleService:
         self,
         request_id: UUID,
         notes: str = "Reverification completed successfully",
+        reviewer_id: UUID | None = None,
     ) -> ReactivationRequest:
         """WP6-B completion callback marking reverification fulfilled."""
         req = self.repository.get_reactivation_request(request_id)
         if req is None:
             raise ValueError(f"Reactivation request '{request_id}' not found.")
+
+        if reviewer_id is not None and req.requested_by == reviewer_id:
+            raise UnauthorizedLifecycleActionError(
+                actor_id=str(reviewer_id),
+                action="complete_reverification",
+                target_id=str(request_id),
+            )
+
+        if hasattr(self.repository, "complete_reverification_check"):
+            self.repository.complete_reverification_check(
+                req, reviewer_id=reviewer_id, notes=notes
+            )
 
         req.complete_reverification(notes=notes)
         self.repository.save_reactivation_request(req)
@@ -634,9 +691,23 @@ class LifecycleService:
         if rec is None:
             raise ValueError(f"Target entity '{req.entity_id}' not found.")
 
+        if req.requested_by == reviewer_id:
+            raise UnauthorizedLifecycleActionError(
+                actor_id=str(reviewer_id),
+                action="review_reactivation",
+                target_id=str(request_id),
+            )
+
         now_time = datetime.now(UTC)
 
         if approved:
+            if hasattr(
+                self.repository, "verify_reverification_satisfied"
+            ) and not self.repository.verify_reverification_satisfied(req):
+                raise ReactivationNotAllowedError(
+                    "Cannot approve reactivation before authoritative WP6-B reverification has been completed."
+                )
+
             # Domain state machine transition validation
             if req.is_branch:
                 BranchStateMachine.validate_transition(

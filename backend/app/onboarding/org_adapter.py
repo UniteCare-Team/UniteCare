@@ -5,7 +5,7 @@ over Krishnendu's WP6-A Organization models and repository.
 """
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -13,12 +13,13 @@ from sqlalchemy.orm import Session
 
 from app.onboarding.contracts import OrganizationCoreAdapter
 from app.organizations.enums import (
+    BranchOperationalStatus,
     OrganizationCategory,
     OrganizationStatus,
     VerificationStatus,
 )
-from app.organizations.models import Organization
-from app.organizations.repository import OrganizationRepository
+from app.organizations.models import Organization, OrganizationBranch
+from app.organizations.repository import BranchRepository, OrganizationRepository
 
 
 def _slugify(text: str) -> str:
@@ -34,6 +35,7 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
     def __init__(self, session: Session) -> None:
         self._session = session
         self._repo = OrganizationRepository(session)
+        self._branch_repo = BranchRepository(session)
 
     def create_draft_organization(
         self,
@@ -44,6 +46,7 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         registration_number: str,
         official_email: str,
         official_phone: str,
+        registration_date: date | None = None,
         address_line1: str | None = None,
         address_line2: str | None = None,
         city: str | None = None,
@@ -52,6 +55,8 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         country_code: str = "IN",
         mission_statement: str | None = None,
         website_url: str | None = None,
+        operating_areas: str | None = None,
+        jurisdiction: str | None = None,
     ) -> UUID:
         """Create a draft/pending organization in Organization Core."""
         base_slug = _slugify(display_name or legal_name)
@@ -67,12 +72,14 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         if cat_val not in valid_cats:
             cat_val = OrganizationCategory.OTHER.value
 
+        now = datetime.now(UTC)
         org = Organization(
             name=legal_name,
             display_name=display_name,
             slug=slug,
             category=cat_val,
             registration_number=registration_number,
+            registration_date=registration_date,
             contact_email=official_email,
             contact_phone=official_phone,
             website_url=website_url,
@@ -83,11 +90,31 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
             postal_code=postal_code,
             country_code=country_code,
             mission_statement=mission_statement,
+            operating_areas=operating_areas,
+            jurisdiction=jurisdiction,
             status=OrganizationStatus.PENDING.value,
             verification_status=VerificationStatus.PENDING.value,
         )
         self._session.add(org)
         self._session.flush()
+
+        # Initialize WP6-D lifecycle record in pending_activation state
+        from app.lifecycle.contracts import EntityLifecycleRecord
+        from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
+
+        lc_repo = SqlAlchemyLifecycleRepository(self._session)
+        lc_repo.save_lifecycle_record(
+            EntityLifecycleRecord(
+                entity_id=org.id,
+                is_branch=False,
+                organization_id=org.id,
+                current_state="pending_activation",
+                last_meaningful_activity_at=org.created_at or now,
+                updated_at=now,
+                created_at=org.created_at or now,
+            ),
+            sync_core=False,
+        )
         return org.id
 
     def activate_organization(
@@ -97,24 +124,127 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         reviewer_user_id: UUID | None = None,
         applicant_user_id: UUID | None = None,
     ) -> None:
-        """Activate organization upon administrative approval and grant provisional NGO owner role."""
+        """Activate organization upon administrative approval, provision HQ branch, and grant NGO owner role."""
         org = self._repo.get_by_id(organization_id)
-        if org:
-            org.status = OrganizationStatus.ACTIVE.value
-            org.verification_status = VerificationStatus.VERIFIED.value
-            org.verified_at = datetime.now(UTC)
+        if org is None:
+            raise ValueError(
+                f"Canonical organization '{organization_id}' does not exist in Organization Core."
+            )
+
+        now = datetime.now(UTC)
+
+        # Synchronize latest approved application details onto canonical Organization record
+        from app.onboarding.models import OrganizationApplication
+
+        app_record = (
+            self._session.query(OrganizationApplication)
+            .filter(OrganizationApplication.organization_id == organization_id)
+            .order_by(OrganizationApplication.updated_at.desc())
+            .first()
+        )
+        if app_record is not None:
+            org.name = app_record.legal_name
+            org.display_name = app_record.display_name or app_record.legal_name
+            org.registration_number = app_record.registration_number
+            org.registration_date = app_record.registration_date
+            org.contact_email = app_record.official_email
+            org.contact_phone = app_record.official_phone
+            org.website_url = app_record.website_url
+            org.address_line1 = app_record.address_line1
+            org.address_line2 = app_record.address_line2
+            org.city = app_record.city
+            org.state_province = app_record.state
+            org.postal_code = app_record.postal_code
+            org.country_code = "IN"
+            if app_record.mission_statement:
+                org.mission_statement = app_record.mission_statement
+            if app_record.areas_of_operation:
+                org.operating_areas = ", ".join(app_record.areas_of_operation)
+            if app_record.state and app_record.district:
+                org.jurisdiction = f"{app_record.state} / {app_record.district}"
+
+        org.status = OrganizationStatus.ACTIVE.value
+        org.verification_status = VerificationStatus.VERIFIED.value
+        org.verified_at = now
+        org.updated_at = now
+        self._session.flush()
+
+        # Provision canonical Headquarters branch if not already present
+        hq_branch = self._branch_repo.get_headquarters_branch(organization_id)
+        if hq_branch is None:
+            hq_code = "HQ"
+            if self._branch_repo.get_by_code(organization_id, hq_code) is not None:
+                hq_code = "HQ-MAIN"
+            hq_branch = OrganizationBranch(
+                organization_id=organization_id,
+                name=f"{org.display_name or org.name} Headquarters",
+                branch_code=hq_code,
+                is_headquarters=True,
+                operational_status=BranchOperationalStatus.ACTIVE.value,
+                contact_email=org.contact_email,
+                contact_phone=org.contact_phone,
+                address_line1=org.address_line1,
+                address_line2=org.address_line2,
+                city=org.city,
+                state_province=org.state_province,
+                postal_code=org.postal_code,
+                country_code=org.country_code or "IN",
+            )
+            self._session.add(hq_branch)
+            self._session.flush()
+        elif hq_branch.operational_status != BranchOperationalStatus.ACTIVE.value:
+            hq_branch.operational_status = BranchOperationalStatus.ACTIVE.value
             self._session.flush()
 
-        if applicant_user_id:
-            try:
-                from app.identity import IdentityService, RoleCode, ScopeType
+        # Initialize / activate WP6-D lifecycle states for Organization and HQ branch
+        from app.lifecycle.contracts import EntityLifecycleRecord
+        from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
 
-                id_svc = IdentityService(self._session)
+        lc_repo = SqlAlchemyLifecycleRepository(self._session)
+        lc_repo.save_lifecycle_record(
+            EntityLifecycleRecord(
+                entity_id=organization_id,
+                is_branch=False,
+                organization_id=organization_id,
+                current_state="active",
+                last_meaningful_activity_at=now,
+                updated_at=now,
+                created_at=org.created_at or now,
+            ),
+            sync_core=False,
+        )
+        lc_repo.save_lifecycle_record(
+            EntityLifecycleRecord(
+                entity_id=hq_branch.id,
+                is_branch=True,
+                organization_id=organization_id,
+                current_state="active",
+                last_meaningful_activity_at=now,
+                updated_at=now,
+                created_at=hq_branch.created_at or now,
+            ),
+            sync_core=False,
+        )
+
+        if applicant_user_id:
+            from app.governance.models import OrganizationOwner, OwnerStatus
+            from app.identity import IdentityService, RoleCode, ScopeType
+
+            id_svc = IdentityService(self._session)
+            applicant_user = id_svc.get_user(applicant_user_id)
+            if applicant_user is not None:
+                reviewer_exists = (
+                    id_svc.get_user(reviewer_user_id) is not None
+                    if reviewer_user_id is not None
+                    else False
+                )
+                effective_granter = reviewer_user_id if reviewer_exists else None
+
                 user_grants = id_svc.list_role_grants(applicant_user_id)
                 has_owner_grant = any(
                     g.role_code == RoleCode.NGO_OWNER
-                    and g.scope_type == ScopeType.ORGANIZATION
-                    and g.scope_id == organization_id
+                    and g.scope.scope_type == ScopeType.ORGANIZATION
+                    and g.scope.scope_id == organization_id
                     for g in user_grants
                 )
                 if not has_owner_grant:
@@ -123,13 +253,8 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
                         role_code=RoleCode.NGO_OWNER,
                         scope_type=ScopeType.ORGANIZATION,
                         scope_id=organization_id,
-                        granted_by_user_id=reviewer_user_id,
+                        granted_by_user_id=effective_granter,
                     )
-            except Exception:  # noqa: BLE001, S110
-                pass
-
-            try:
-                from app.governance.models import OrganizationOwner, OwnerStatus
 
                 existing_owner = (
                     self._session.query(OrganizationOwner)
@@ -146,12 +271,10 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
                         user_id=applicant_user_id,
                         is_primary_representative=True,
                         status=OwnerStatus.ACTIVE.value,
-                        appointed_by_user_id=reviewer_user_id,
+                        appointed_by_user_id=effective_granter,
                     )
                     self._session.add(owner)
                     self._session.flush()
-            except Exception:  # noqa: BLE001, S110
-                pass
 
     def get_organization(
         self,

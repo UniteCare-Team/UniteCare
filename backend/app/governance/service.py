@@ -412,19 +412,34 @@ class GovernanceService:
             )
             all_grants = list(self._session.scalars(stmt).all())
             # Also include branch grants for branches belonging to this organization
+            branch_ids: list[UUID] = []
             if hasattr(self._org_validator, "_known_branches"):
-                branch_ids = [
+                branch_ids.extend(
                     bid
                     for bid, oid in self._org_validator._known_branches.items()
                     if oid == organization_id
-                ]
-                if branch_ids:
-                    branch_stmt = select(UserRoleGrant).where(
-                        UserRoleGrant.scope_type == ScopeType.BRANCH.value,
-                        UserRoleGrant.scope_id.in_(branch_ids),
-                        UserRoleGrant.revoked_at.is_(None),
+                )
+            try:
+                from app.organizations.models import OrganizationBranch
+
+                db_branch_ids = self._session.scalars(
+                    select(OrganizationBranch.id).where(
+                        OrganizationBranch.organization_id == organization_id
                     )
-                    all_grants.extend(self._session.scalars(branch_stmt).all())
+                ).all()
+                for bid in db_branch_ids:
+                    if bid not in branch_ids:
+                        branch_ids.append(bid)
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+            if branch_ids:
+                branch_stmt = select(UserRoleGrant).where(
+                    UserRoleGrant.scope_type == ScopeType.BRANCH.value,
+                    UserRoleGrant.scope_id.in_(branch_ids),
+                    UserRoleGrant.revoked_at.is_(None),
+                )
+                all_grants.extend(self._session.scalars(branch_stmt).all())
 
         for grant in all_grants:
             try:
@@ -521,8 +536,32 @@ class GovernanceService:
                 revoked_by_user_id=revoked_by_user_id,
             )
 
-        # Revoke branch-scoped roles if branch specified
+        # Revoke branch-scoped roles if branch specified or across all org branches
+        target_branch_ids: list[UUID] = []
         if branch_id is not None:
+            target_branch_ids.append(branch_id)
+        else:
+            if hasattr(self._org_validator, "_known_branches"):
+                target_branch_ids.extend(
+                    bid
+                    for bid, oid in self._org_validator._known_branches.items()
+                    if oid == organization_id
+                )
+            try:
+                from app.organizations.models import OrganizationBranch
+
+                db_branch_ids = self._session.scalars(
+                    select(OrganizationBranch.id).where(
+                        OrganizationBranch.organization_id == organization_id
+                    )
+                ).all()
+                for bid in db_branch_ids:
+                    if bid not in target_branch_ids:
+                        target_branch_ids.append(bid)
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+        for target_bid in target_branch_ids:
             for role in (
                 RoleCode.BRANCH_ADMIN,
                 RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
@@ -532,7 +571,7 @@ class GovernanceService:
                     user_id=user_id,
                     role_code=role,
                     scope_type=ScopeType.BRANCH,
-                    scope_id=branch_id,
+                    scope_id=target_bid,
                     revoked_by_user_id=revoked_by_user_id,
                 )
 

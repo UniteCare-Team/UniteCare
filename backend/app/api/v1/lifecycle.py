@@ -116,6 +116,21 @@ def get_organization_lifecycle(
             extension_approved=active_sb.extension_approved,
         )
 
+    latest_react = service.repository.get_latest_reactivation_request(organization_id)
+    latest_react_resp = None
+    if latest_react is not None:
+        latest_react_resp = ReactivationResponse(
+            request_id=latest_react.request_id,
+            entity_id=latest_react.entity_id,
+            is_branch=latest_react.is_branch,
+            status=latest_react.status,
+            requested_at=latest_react.requested_at,
+            reverification_completed=latest_react.reverification_completed,
+            reverification_notes=latest_react.reverification_notes,
+            reviewed_at=latest_react.reviewed_at,
+            decision_reason=latest_react.decision_reason,
+        )
+
     return EntityLifecycleResponse(
         entity_id=rec.entity_id,
         is_branch=False,
@@ -124,6 +139,7 @@ def get_organization_lifecycle(
         last_meaningful_activity_at=rec.last_meaningful_activity_at,
         updated_at=rec.updated_at,
         active_standby=active_sb_resp,
+        latest_reactivation=latest_react_resp,
         inactivity_summary=InactivitySummaryResponse(
             effective_elapsed_days=inactivity.effective_elapsed_days,
             remaining_days=inactivity.remaining_days,
@@ -174,6 +190,21 @@ def get_branch_lifecycle(
             extension_approved=active_sb.extension_approved,
         )
 
+    latest_react = service.repository.get_latest_reactivation_request(branch_id)
+    latest_react_resp = None
+    if latest_react is not None:
+        latest_react_resp = ReactivationResponse(
+            request_id=latest_react.request_id,
+            entity_id=latest_react.entity_id,
+            is_branch=latest_react.is_branch,
+            status=latest_react.status,
+            requested_at=latest_react.requested_at,
+            reverification_completed=latest_react.reverification_completed,
+            reverification_notes=latest_react.reverification_notes,
+            reviewed_at=latest_react.reviewed_at,
+            decision_reason=latest_react.decision_reason,
+        )
+
     return EntityLifecycleResponse(
         entity_id=rec.entity_id,
         is_branch=True,
@@ -182,6 +213,7 @@ def get_branch_lifecycle(
         last_meaningful_activity_at=rec.last_meaningful_activity_at,
         updated_at=rec.updated_at,
         active_standby=active_sb_resp,
+        latest_reactivation=latest_react_resp,
         inactivity_summary=InactivitySummaryResponse(
             effective_elapsed_days=inactivity.effective_elapsed_days,
             remaining_days=inactivity.remaining_days,
@@ -432,10 +464,44 @@ def review_standby_extension(
 # ==============================================================================
 
 
+@router.get("/reactivations", response_model=list[ReactivationResponse])
+def list_pending_reactivations(
+    service: Annotated[LifecycleService, Depends(get_lifecycle_service)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_active_account)],
+) -> list[ReactivationResponse]:
+    """List pending reactivation requests (Platform Admin)."""
+    try:
+        assert_can_review_reactivation(principal)
+    except LifecycleError as exc:
+        raise _map_lifecycle_error_to_http(exc) from exc
+
+    requests = service.repository.list_pending_reactivations()
+    return [
+        ReactivationResponse(
+            request_id=r.request_id,
+            entity_id=r.entity_id,
+            is_branch=r.is_branch,
+            status=r.status,
+            requested_at=r.requested_at,
+            reverification_completed=r.reverification_completed,
+            reverification_notes=r.reverification_notes,
+            reviewed_at=r.reviewed_at,
+            decision_reason=r.decision_reason,
+        )
+        for r in requests
+    ]
+
+
 @router.post(
     "/reactivations",
     response_model=ReactivationResponse,
     status_code=status.HTTP_201_CREATED,
+)
+@router.post(
+    "/reactivations/submit",
+    response_model=ReactivationResponse,
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
 )
 def submit_reactivation(
     payload: ReactivationSubmissionRequest,
@@ -489,7 +555,7 @@ def complete_reverification(
     """WP6-B reverification completion callback."""
     try:
         assert_can_review_reactivation(principal)
-        req = service.complete_reverification(request_id)
+        req = service.complete_reverification(request_id, reviewer_id=principal.user_id)
         return ReactivationResponse(
             request_id=req.request_id,
             entity_id=req.entity_id,
@@ -503,6 +569,10 @@ def complete_reverification(
         )
     except LifecycleError as exc:
         raise _map_lifecycle_error_to_http(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
 
 
 @router.post("/reactivations/{request_id}/review", response_model=ReactivationResponse)
@@ -792,6 +862,11 @@ def trigger_inactivity_scheduler(
 
     return {
         "status": "completed",
+        "triggered": True,
         "standbys_resumed": resumed_count,
         "entities_evaluated": len(evaluations),
+        "message": (
+            f"Scheduler run completed: {len(evaluations)} entities evaluated, "
+            f"{resumed_count} standbys resumed."
+        ),
     }

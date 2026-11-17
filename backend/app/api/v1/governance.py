@@ -265,6 +265,13 @@ def revoke_administrator(
 ) -> dict[str, object]:
     """Revoke administrative privileges for a user."""
     branch_id = payload.branch_id if payload else None
+    if (
+        branch_id is None
+        and payload is not None
+        and payload.scope_type == "branch"
+        and payload.scope_id is not None
+    ):
+        branch_id = payload.scope_id
     reason = payload.reason if payload else None
 
     try:
@@ -645,6 +652,37 @@ def remove_owner(
 
 
 @router.post(
+    "/organizations/{organization_id}/owners/remove",
+    summary="Remove Organization Owner (Body Payload Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
+)
+def remove_owner_by_body(
+    organization_id: UUID,
+    payload: RemoveOwnerRequest,
+    principal: Annotated[
+        AuthenticatedPrincipal, Depends(require_org_owner_or_platform_admin)
+    ],
+    service: Annotated[GovernanceService, Depends(get_governance_service)],
+    db_session: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    """Remove an organization owner using body payload."""
+    if payload.user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Field 'user_id' is required.",
+        )
+    return remove_owner(
+        organization_id=organization_id,
+        user_id=payload.user_id,
+        principal=principal,
+        service=service,
+        db_session=db_session,
+        payload=payload,
+    )
+
+
+@router.post(
     "/organizations/{organization_id}/owners/primary",
     response_model=OrganizationOwnerResponse,
     summary="Designate Primary Representative",
@@ -692,6 +730,13 @@ def set_primary_representative(
     summary="Initiate Ownership Transfer Request",
     status_code=status.HTTP_201_CREATED,
 )
+@router.post(
+    "/organizations/{organization_id}/governance/transfers",
+    response_model=OwnershipTransferResponse,
+    summary="Initiate Ownership Transfer Request (Alias)",
+    status_code=status.HTTP_201_CREATED,
+    include_in_schema=False,
+)
 def initiate_ownership_transfer(
     organization_id: UUID,
     payload: InitiateTransferRequest,
@@ -703,6 +748,7 @@ def initiate_ownership_transfer(
 ) -> OwnershipTransferResponse:
     """Initiate a formal ownership transfer governed by policy and platform approval."""
     try:
+        assert payload.proposed_owner_id is not None
         transfer = service.initiate_ownership_transfer(
             organization_id=organization_id,
             current_owner_id=principal.user_id,
@@ -722,6 +768,13 @@ def initiate_ownership_transfer(
     response_model=OwnershipTransferListResponse,
     summary="List Ownership Transfers",
     status_code=status.HTTP_200_OK,
+)
+@router.get(
+    "/organizations/{organization_id}/governance/transfers",
+    response_model=OwnershipTransferListResponse,
+    summary="List Ownership Transfers (Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
 )
 def list_ownership_transfers(
     organization_id: UUID,
@@ -749,6 +802,13 @@ def list_ownership_transfers(
     summary="Get Ownership Transfer Details",
     status_code=status.HTTP_200_OK,
 )
+@router.get(
+    "/organizations/{organization_id}/governance/transfers/{transfer_id}",
+    response_model=OwnershipTransferResponse,
+    summary="Get Ownership Transfer Details (Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
+)
 def get_ownership_transfer(
     organization_id: UUID,
     transfer_id: UUID,
@@ -773,6 +833,20 @@ def get_ownership_transfer(
     response_model=OwnershipTransferResponse,
     summary="Approve Ownership Transfer",
     status_code=status.HTTP_200_OK,
+)
+@router.post(
+    "/organizations/{organization_id}/ownership-transfers/{transfer_id}/review",
+    response_model=OwnershipTransferResponse,
+    summary="Review Ownership Transfer (Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
+)
+@router.post(
+    "/organizations/{organization_id}/governance/transfers/{transfer_id}/review",
+    response_model=OwnershipTransferResponse,
+    summary="Review Ownership Transfer (Governance Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
 )
 def approve_ownership_transfer(
     organization_id: UUID,
@@ -835,7 +909,7 @@ def reject_ownership_transfer(
 
 
 # =============================================================================
-# Governance Policy Endpoints
+# Governance Policy & History Endpoints
 # =============================================================================
 
 
@@ -844,6 +918,13 @@ def reject_ownership_transfer(
     response_model=GovernancePolicyResponse,
     summary="Get Governance Policy",
     status_code=status.HTTP_200_OK,
+)
+@router.get(
+    "/organizations/{organization_id}/governance/policy",
+    response_model=GovernancePolicyResponse,
+    summary="Get Governance Policy (Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
 )
 def get_governance_policy(
     organization_id: UUID,
@@ -881,6 +962,13 @@ def get_governance_policy(
     summary="Update Governance Policy",
     status_code=status.HTTP_200_OK,
 )
+@router.put(
+    "/organizations/{organization_id}/governance/policy",
+    response_model=GovernancePolicyResponse,
+    summary="Update Governance Policy (Alias)",
+    status_code=status.HTTP_200_OK,
+    include_in_schema=False,
+)
 def update_governance_policy(
     organization_id: UUID,
     payload: UpdateGovernancePolicyRequest,
@@ -913,3 +1001,33 @@ def update_governance_policy(
     except GovernanceError as exc:
         db_session.rollback()
         raise _map_governance_exception(exc) from exc
+
+
+@router.get(
+    "/organizations/{organization_id}/governance/history",
+    summary="List Organization Governance Audit History",
+    status_code=status.HTTP_200_OK,
+)
+def list_governance_history(
+    organization_id: UUID,
+    _auth: Annotated[AuthenticatedPrincipal, Depends(require_org_admin_or_owner)],
+    service: Annotated[GovernanceService, Depends(get_governance_service)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[dict[str, object]]:
+    """Retrieve immutable governance audit trail for an organization."""
+    rows = service.repository.list_history(organization_id, limit=limit + offset)
+    sliced = list(rows)[offset : offset + limit]
+    return [
+        {
+            "id": str(r.id),
+            "organization_id": str(r.organization_id),
+            "event_type": r.event_type,
+            "action": r.event_type,
+            "actor_user_id": str(r.actor_user_id) if r.actor_user_id else None,
+            "target_user_id": str(r.target_user_id) if r.target_user_id else None,
+            "details": r.details,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in sliced
+    ]

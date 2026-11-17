@@ -100,14 +100,39 @@ class NgoOnboardingService:
         # Reference draft organization in Organization Core if adapter available
         org_id = None
         if self._org_core is not None:
-            org_id = self._org_core.create_draft_organization(
-                legal_name=legal_name.strip(),
-                display_name=display_name.strip() or legal_name.strip(),
-                category=ngo_category,
-                registration_number=registration_number.strip(),
-                official_email=official_email.strip().lower(),
-                official_phone=official_phone.strip(),
-            )
+            try:
+                org_id = self._org_core.create_draft_organization(
+                    legal_name=legal_name.strip(),
+                    display_name=display_name.strip() or legal_name.strip(),
+                    category=ngo_category,
+                    registration_number=registration_number.strip(),
+                    official_email=official_email.strip().lower(),
+                    official_phone=official_phone.strip(),
+                    registration_date=registration_date,
+                    address_line1=address_line1.strip(),
+                    address_line2=address_line2.strip() if address_line2 else None,
+                    city=city.strip(),
+                    state_province=state.strip(),
+                    postal_code=postal_code.strip(),
+                    country_code="IN",
+                    mission_statement=mission_statement.strip()
+                    if mission_statement
+                    else None,
+                    website_url=website_url.strip() if website_url else None,
+                    operating_areas=", ".join(areas_of_operation)
+                    if areas_of_operation
+                    else None,
+                    jurisdiction=f"{state.strip()} / {district.strip()}",
+                )
+            except TypeError:
+                org_id = self._org_core.create_draft_organization(
+                    legal_name=legal_name.strip(),
+                    display_name=display_name.strip() or legal_name.strip(),
+                    category=ngo_category,
+                    registration_number=registration_number.strip(),
+                    official_email=official_email.strip().lower(),
+                    official_phone=official_phone.strip(),
+                )
 
         app = OrganizationApplication(
             applicant_user_id=applicant_user_id,

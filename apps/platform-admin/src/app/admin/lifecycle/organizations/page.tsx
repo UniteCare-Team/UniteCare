@@ -137,9 +137,14 @@ export default function LifecycleOrganizationsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <Badge variant={lifecycleStateToBadgeVariant(org.verification_status ?? '')}>
-                        {org.verification_status ?? '—'}
-                      </Badge>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge variant={lifecycleStateToBadgeVariant(org.status ?? '')}>
+                          {org.status ?? '—'}
+                        </Badge>
+                        <Badge variant={lifecycleStateToBadgeVariant(org.verification_status ?? '')}>
+                          {org.verification_status ?? '—'}
+                        </Badge>
+                      </div>
                     </td>
                     <td className="px-4 py-3 hidden md:table-cell">
                       <span className="text-xs text-slate-600">

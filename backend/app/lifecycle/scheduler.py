@@ -8,6 +8,7 @@ Executes autonomous background tasks independent of HTTP requests or user sessio
 """
 
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +22,7 @@ from app.lifecycle.service import LifecycleService
 from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
 
 logger = logging.getLogger("unitecare.lifecycle.scheduler")
+_scheduler_execution_lock = threading.Lock()
 
 
 @dataclass
@@ -33,6 +35,7 @@ class SchedulerExecutionResult:
     inactivity_evaluations: list[InactivityEvaluation] = field(default_factory=list)
     transitions_to_inactive: int = 0
     reminders_claimed: int = 0
+    outbox_published: int = 0
     errors: list[dict[str, Any]] = field(default_factory=list)
 
     @property
@@ -59,70 +62,76 @@ class LifecycleScheduler:
             "Starting lifecycle maintenance cycle at %s", cycle_time.isoformat()
         )
 
-        session: Session = self._session_factory()
-        try:
-            repo = SqlAlchemyLifecycleRepository(session)
-            service = LifecycleService(
-                repository=repo,
-                closure_evaluator=self._closure_evaluator,
-            )
-
-            # Step 1: Process expired standbys
+        with _scheduler_execution_lock:
+            session: Session = self._session_factory()
             try:
-                resumed = service.process_expired_standbys(as_of=cycle_time)
-                result.resumed_standbys = resumed
-                session.commit()
-                logger.info("Automatically resumed %d expired standbys", resumed)
-            except Exception as exc:
-                session.rollback()
-                logger.exception("Error processing expired standbys")
-                result.errors.append({"stage": "expired_standbys", "error": str(exc)})
-
-            # Step 2: Process 180-day inactivity cycle and reminders
-            try:
-                evaluations = service.process_inactivity_cycle(as_of=cycle_time)
-                result.inactivity_evaluations = evaluations
-                for ev in evaluations:
-                    if ev.due_milestone is not None:
-                        result.reminders_claimed += 1
-                    if ev.eligible_for_inactive_transition:
-                        result.transitions_to_inactive += 1
-                session.commit()
-                logger.info(
-                    "Processed inactivity cycle for %d entities (%d reminders, %d inactive)",
-                    len(evaluations),
-                    result.reminders_claimed,
-                    result.transitions_to_inactive,
-                )
-            except Exception as cycle_exc:
-                session.rollback()
-                logger.exception("Error processing inactivity cycle")
-                result.errors.append(
-                    {"stage": "inactivity_cycle", "error": str(cycle_exc)}
+                repo = SqlAlchemyLifecycleRepository(session)
+                service = LifecycleService(
+                    repository=repo,
+                    closure_evaluator=self._closure_evaluator,
                 )
 
-            # Step 3: Process pending outbox messages
-            try:
-                from app.lifecycle.notifications import (
-                    UnifiedLifecycleNotificationDispatcher,
-                )
-                from app.lifecycle.outbox import LifecycleOutboxService
+                # Step 1: Process expired standbys
+                try:
+                    resumed = service.process_expired_standbys(as_of=cycle_time)
+                    result.resumed_standbys = resumed
+                    session.commit()
+                    logger.info("Automatically resumed %d expired standbys", resumed)
+                except Exception as exc:
+                    session.rollback()
+                    logger.exception("Error processing expired standbys")
+                    result.errors.append(
+                        {"stage": "expired_standbys", "error": str(exc)}
+                    )
 
-                outbox_svc = LifecycleOutboxService(session)
-                dispatcher = UnifiedLifecycleNotificationDispatcher()
-                published = outbox_svc.process_outbox(dispatcher=dispatcher)
-                session.commit()
-                if published > 0:
-                    logger.info("Processed and published %d outbox messages", published)
-            except Exception as outbox_exc:
-                session.rollback()
-                logger.exception("Error processing lifecycle outbox")
-                result.errors.append(
-                    {"stage": "outbox_processing", "error": str(outbox_exc)}
-                )
+                # Step 2: Process 180-day inactivity cycle and reminders
+                try:
+                    evaluations = service.process_inactivity_cycle(as_of=cycle_time)
+                    result.inactivity_evaluations = evaluations
+                    for ev in evaluations:
+                        if ev.due_milestone is not None:
+                            result.reminders_claimed += 1
+                        if ev.eligible_for_inactive_transition:
+                            result.transitions_to_inactive += 1
+                    session.commit()
+                    logger.info(
+                        "Processed inactivity cycle for %d entities (%d reminders, %d inactive)",
+                        len(evaluations),
+                        result.reminders_claimed,
+                        result.transitions_to_inactive,
+                    )
+                except Exception as cycle_exc:
+                    session.rollback()
+                    logger.exception("Error processing inactivity cycle")
+                    result.errors.append(
+                        {"stage": "inactivity_cycle", "error": str(cycle_exc)}
+                    )
 
-        finally:
-            session.close()
+                # Step 3: Process pending outbox messages
+                try:
+                    from app.lifecycle.notifications import (
+                        UnifiedLifecycleNotificationDispatcher,
+                    )
+                    from app.lifecycle.outbox import LifecycleOutboxService
+
+                    outbox_svc = LifecycleOutboxService(session)
+                    dispatcher = UnifiedLifecycleNotificationDispatcher()
+                    published = outbox_svc.process_outbox(dispatcher=dispatcher)
+                    result.outbox_published = published
+                    session.commit()
+                    if published > 0:
+                        logger.info(
+                            "Processed and published %d outbox messages", published
+                        )
+                except Exception as outbox_exc:
+                    session.rollback()
+                    logger.exception("Error processing lifecycle outbox")
+                    result.errors.append(
+                        {"stage": "outbox_processing", "error": str(outbox_exc)}
+                    )
+
+            finally:
+                session.close()
 
         result.finished_at = datetime.now(UTC)
         logger.info(

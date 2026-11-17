@@ -80,6 +80,7 @@ export interface EntityLifecycleStanding {
   last_meaningful_activity_at: string;
   updated_at: string;
   active_standby?: StandbyDetails | null;
+  latest_reactivation?: ReactivationRequestRecord | null;
   inactivity_summary: InactivitySummary;
 }
 

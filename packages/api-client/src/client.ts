@@ -421,7 +421,7 @@ export class ApiClient {
   // ============================================================================
 
   public readonly governance = {
-    listAdministrators: (
+    listAdministrators: async (
       organizationId: string,
       status?: string,
       scopeType?: string
@@ -430,9 +430,27 @@ export class ApiClient {
       if (status) params.append('status', status);
       if (scopeType) params.append('scope_type', scopeType);
       const query = params.toString() ? `?${params.toString()}` : '';
-      return this.request<AdministratorDTO[]>(
+      const raw = await this.request<any>(
         `/organizations/${organizationId}/administrators${query}`
       );
+      if (Array.isArray(raw)) {
+        return raw;
+      }
+      const items = Array.isArray(raw?.administrators) ? raw.administrators : [];
+      return items.map((a: any) => ({
+        grantId: a.grantId ?? `${a.user_id}-${a.role_code}-${a.scope_id ?? organizationId}`,
+        userId: a.userId ?? a.user_id,
+        roleCode: a.roleCode ?? a.role_code,
+        scopeType: a.scopeType ?? a.scope_type,
+        scopeId: a.scopeId ?? a.scope_id ?? organizationId,
+        organizationId: a.organizationId ?? organizationId,
+        branchId: a.branchId ?? a.branch_id ?? null,
+        grantedAt: a.grantedAt ?? a.appointed_at,
+        grantedByUserId: a.grantedByUserId ?? null,
+        isOwner: Boolean(a.isOwner ?? a.is_owner),
+        email: a.email,
+        name: a.name ?? a.email,
+      }));
     },
 
     revokeAdministrator: (
@@ -463,14 +481,36 @@ export class ApiClient {
       );
     },
 
-    listInvitations: (
+    listInvitations: async (
       organizationId: string,
       status?: string
     ): Promise<InvitationDTO[]> => {
       const query = status ? `?status=${encodeURIComponent(status)}` : '';
-      return this.request<InvitationDTO[]>(
+      const raw = await this.request<any>(
         `/organizations/${organizationId}/invitations${query}`
       );
+      if (Array.isArray(raw)) {
+        return raw;
+      }
+      const items = Array.isArray(raw?.invitations) ? raw.invitations : [];
+      return items.map((i: any) => ({
+        id: i.id,
+        organizationId: i.organizationId ?? i.organization_id,
+        branchId: i.branchId ?? i.branch_id ?? null,
+        recipientEmail: i.recipientEmail ?? i.recipient_email,
+        intendedRole: i.intendedRole ?? i.intended_role,
+        scopeType: i.scopeType ?? i.scope_type,
+        scopeId: i.scopeId ?? i.scope_id ?? organizationId,
+        status: i.status,
+        expiresAt: i.expiresAt ?? i.expires_at,
+        createdAt: i.createdAt ?? i.created_at,
+        invitedByUserId: i.invitedByUserId ?? i.invited_by_user_id,
+        personalMessage: i.personalMessage ?? i.personal_message ?? null,
+        acceptedAt: i.acceptedAt ?? i.accepted_at ?? null,
+        acceptedByUserId: i.acceptedByUserId ?? i.accepted_by_user_id ?? null,
+        revokedAt: i.revokedAt ?? i.revoked_at ?? null,
+        revokedByUserId: i.revokedByUserId ?? i.revoked_by_user_id ?? null,
+      }));
     },
 
     getInvitation: (
@@ -506,21 +546,49 @@ export class ApiClient {
       );
     },
 
-    listOwners: (organizationId: string): Promise<OrganizationOwnerDTO[]> => {
-      return this.request<OrganizationOwnerDTO[]>(
+    listOwners: async (organizationId: string): Promise<OrganizationOwnerDTO[]> => {
+      const raw = await this.request<any>(
         `/organizations/${organizationId}/owners`
       );
+      if (Array.isArray(raw)) {
+        return raw;
+      }
+      const items = Array.isArray(raw?.owners) ? raw.owners : [];
+      return items.map((o: any) => ({
+        id: o.id,
+        organizationId: o.organizationId ?? o.organization_id,
+        userId: o.userId ?? o.user_id,
+        status: o.status,
+        isPrimaryRepresentative: Boolean(
+          o.isPrimaryRepresentative ?? o.is_primary_representative
+        ),
+        appointedByUserId: o.appointedByUserId ?? o.appointed_by_user_id ?? null,
+        appointedAt: o.appointedAt ?? o.appointed_at,
+        removedAt: o.removedAt ?? o.removed_at ?? null,
+      }));
     },
 
-    appointOwner: (
+    appointOwner: async (
       organizationId: string,
       payload: AppointOwnerRequest
     ): Promise<OrganizationOwnerDTO> => {
-      return this.request<OrganizationOwnerDTO>(
+      const o = await this.request<any>(
         `/organizations/${organizationId}/owners`,
         'POST',
         payload
       );
+      return {
+        id: o.id,
+        organizationId: o.organizationId ?? o.organization_id,
+        userId: o.userId ?? o.user_id,
+        status: o.status,
+        isPrimaryRepresentative: Boolean(
+          o.isPrimaryRepresentative ?? o.is_primary_representative
+        ),
+        appointedByUserId: o.appointedByUserId ?? o.appointed_by_user_id ?? null,
+        appointedAt: o.appointedAt ?? o.appointed_at,
+        removedAt: o.removedAt ?? o.removed_at ?? null,
+      };
     },
 
     removeOwner: (
@@ -534,74 +602,184 @@ export class ApiClient {
       );
     },
 
-    setPrimaryRepresentative: (
+    setPrimaryRepresentative: async (
       organizationId: string,
       payload: SetPrimaryRepresentativeRequest
     ): Promise<OrganizationOwnerDTO> => {
-      return this.request<OrganizationOwnerDTO>(
+      const o = await this.request<any>(
         `/organizations/${organizationId}/owners/primary`,
         'POST',
         payload
       );
+      return {
+        id: o.id,
+        organizationId: o.organizationId ?? o.organization_id,
+        userId: o.userId ?? o.user_id,
+        status: o.status,
+        isPrimaryRepresentative: Boolean(
+          o.isPrimaryRepresentative ?? o.is_primary_representative
+        ),
+        appointedByUserId: o.appointedByUserId ?? o.appointed_by_user_id ?? null,
+        appointedAt: o.appointedAt ?? o.appointed_at,
+        removedAt: o.removedAt ?? o.removed_at ?? null,
+      };
     },
 
-    getPolicy: (organizationId: string): Promise<GovernancePolicyDTO> => {
-      return this.request<GovernancePolicyDTO>(
+    getPolicy: async (organizationId: string): Promise<GovernancePolicyDTO> => {
+      const p = await this.request<any>(
         `/organizations/${organizationId}/governance/policy`
       );
+      return {
+        id: p.id,
+        organizationId: p.organizationId ?? p.organization_id,
+        approvalMode:
+          p.approvalMode ??
+          (p.approval_mode === 'single_approver' ? 'single' : p.approval_mode),
+        requiredQuorum: p.requiredQuorum ?? p.min_approvers ?? 1,
+        allowTransferWithoutPlatformApproval: Boolean(
+          p.allowTransferWithoutPlatformApproval ??
+            (p.require_platform_admin_approval === undefined
+              ? false
+              : !p.require_platform_admin_approval)
+        ),
+        version: p.version ?? p.policy_version ?? 1,
+        createdAt: p.createdAt ?? p.created_at ?? new Date().toISOString(),
+        updatedAt: p.updatedAt ?? p.updated_at ?? new Date().toISOString(),
+      };
     },
 
-    updatePolicy: (
+    updatePolicy: async (
       organizationId: string,
       payload: UpdatePolicyRequest
     ): Promise<GovernancePolicyDTO> => {
-      return this.request<GovernancePolicyDTO>(
+      const p = await this.request<any>(
         `/organizations/${organizationId}/governance/policy`,
         'PUT',
         payload
       );
+      return {
+        id: p.id,
+        organizationId: p.organizationId ?? p.organization_id,
+        approvalMode:
+          p.approvalMode ??
+          (p.approval_mode === 'single_approver' ? 'single' : p.approval_mode),
+        requiredQuorum: p.requiredQuorum ?? p.min_approvers ?? 1,
+        allowTransferWithoutPlatformApproval: Boolean(
+          p.allowTransferWithoutPlatformApproval ??
+            (p.require_platform_admin_approval === undefined
+              ? false
+              : !p.require_platform_admin_approval)
+        ),
+        version: p.version ?? p.policy_version ?? 1,
+        createdAt: p.createdAt ?? p.created_at ?? new Date().toISOString(),
+        updatedAt: p.updatedAt ?? p.updated_at ?? new Date().toISOString(),
+      };
     },
 
-    initiateTransfer: (
+    initiateTransfer: async (
       organizationId: string,
       payload: InitiateTransferRequest
     ): Promise<OwnershipTransferDTO> => {
-      return this.request<OwnershipTransferDTO>(
+      const t = await this.request<any>(
         `/organizations/${organizationId}/governance/transfers`,
         'POST',
         payload
       );
+      return {
+        id: t.id,
+        organizationId: t.organizationId ?? t.organization_id,
+        currentOwnerUserId: t.currentOwnerUserId ?? t.current_owner_id,
+        proposedOwnerUserId: t.proposedOwnerUserId ?? t.proposed_owner_id,
+        status: t.status,
+        reason: t.reason,
+        approvalMode:
+          t.approvalMode ??
+          (t.approval_mode === 'single_approver' ? 'single' : t.approval_mode),
+        governancePolicyVersion: t.governancePolicyVersion ?? t.policy_version ?? 1,
+        initiatedAt: t.initiatedAt ?? t.submitted_at,
+        completedAt: t.completedAt ?? t.completed_at ?? null,
+        approvals: Array.isArray(t.approvals) ? t.approvals : [],
+      };
     },
 
-    listTransfers: (
+    listTransfers: async (
       organizationId: string,
       status?: string
     ): Promise<OwnershipTransferDTO[]> => {
       const query = status ? `?status=${encodeURIComponent(status)}` : '';
-      return this.request<OwnershipTransferDTO[]>(
+      const raw = await this.request<any>(
         `/organizations/${organizationId}/governance/transfers${query}`
       );
+      if (Array.isArray(raw)) {
+        return raw;
+      }
+      const items = Array.isArray(raw?.transfers) ? raw.transfers : [];
+      return items.map((t: any) => ({
+        id: t.id,
+        organizationId: t.organizationId ?? t.organization_id,
+        currentOwnerUserId: t.currentOwnerUserId ?? t.current_owner_id,
+        proposedOwnerUserId: t.proposedOwnerUserId ?? t.proposed_owner_id,
+        status: t.status,
+        reason: t.reason,
+        approvalMode:
+          t.approvalMode ??
+          (t.approval_mode === 'single_approver' ? 'single' : t.approval_mode),
+        governancePolicyVersion: t.governancePolicyVersion ?? t.policy_version ?? 1,
+        initiatedAt: t.initiatedAt ?? t.submitted_at,
+        completedAt: t.completedAt ?? t.completed_at ?? null,
+        approvals: Array.isArray(t.approvals) ? t.approvals : [],
+      }));
     },
 
-    getTransfer: (
+    getTransfer: async (
       organizationId: string,
       transferId: string
     ): Promise<OwnershipTransferDTO> => {
-      return this.request<OwnershipTransferDTO>(
+      const t = await this.request<any>(
         `/organizations/${organizationId}/governance/transfers/${transferId}`
       );
+      return {
+        id: t.id,
+        organizationId: t.organizationId ?? t.organization_id,
+        currentOwnerUserId: t.currentOwnerUserId ?? t.current_owner_id,
+        proposedOwnerUserId: t.proposedOwnerUserId ?? t.proposed_owner_id,
+        status: t.status,
+        reason: t.reason,
+        approvalMode:
+          t.approvalMode ??
+          (t.approval_mode === 'single_approver' ? 'single' : t.approval_mode),
+        governancePolicyVersion: t.governancePolicyVersion ?? t.policy_version ?? 1,
+        initiatedAt: t.initiatedAt ?? t.submitted_at,
+        completedAt: t.completedAt ?? t.completed_at ?? null,
+        approvals: Array.isArray(t.approvals) ? t.approvals : [],
+      };
     },
 
-    reviewTransfer: (
+    reviewTransfer: async (
       organizationId: string,
       transferId: string,
       payload: ReviewTransferRequest
     ): Promise<OwnershipTransferDTO> => {
-      return this.request<OwnershipTransferDTO>(
+      const t = await this.request<any>(
         `/organizations/${organizationId}/governance/transfers/${transferId}/review`,
         'POST',
         payload
       );
+      return {
+        id: t.id,
+        organizationId: t.organizationId ?? t.organization_id,
+        currentOwnerUserId: t.currentOwnerUserId ?? t.current_owner_id,
+        proposedOwnerUserId: t.proposedOwnerUserId ?? t.proposed_owner_id,
+        status: t.status,
+        reason: t.reason,
+        approvalMode:
+          t.approvalMode ??
+          (t.approval_mode === 'single_approver' ? 'single' : t.approval_mode),
+        governancePolicyVersion: t.governancePolicyVersion ?? t.policy_version ?? 1,
+        initiatedAt: t.initiatedAt ?? t.submitted_at,
+        completedAt: t.completedAt ?? t.completed_at ?? null,
+        approvals: Array.isArray(t.approvals) ? t.approvals : [],
+      };
     },
 
     withdrawTransfer: (
