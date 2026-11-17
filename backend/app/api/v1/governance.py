@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.governance.dependencies import (
     get_governance_service,
@@ -309,6 +310,7 @@ def issue_invitation(
     principal: Annotated[AuthenticatedPrincipal, Depends(require_org_admin_or_owner)],
     service: Annotated[GovernanceService, Depends(get_governance_service)],
     db_session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> InvitationCreationResponse:
     """Issue a cryptographically secured administrator invitation."""
     try:
@@ -349,6 +351,7 @@ def issue_invitation(
             invitation=inv_resp,
             delivery_success=delivery_ok,
             message="Invitation issued successfully.",
+            debug_raw_token=_raw_token if not settings.is_production else None,
         )
     except GovernanceError as exc:
         db_session.rollback()

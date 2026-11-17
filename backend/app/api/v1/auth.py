@@ -273,6 +273,7 @@ def login_with_password(
             settings,
         )
         return PasswordLoginResponse(
+            status="authenticated",
             mfa_required=False,
             session=SessionResponseSchema(
                 session_id=handoff.session_id,
@@ -291,6 +292,7 @@ def login_with_password(
         enroll_init = mfa_service.initiate_mfa_enrollment(result)
         session.commit()
         return PasswordLoginResponse(
+            status="mfa_required",
             mfa_required=True,
             enrollment_token=enroll_init.raw_token,
             totp_uri=enroll_init.totp_uri,
@@ -301,6 +303,7 @@ def login_with_password(
     login_init = mfa_service.initiate_mfa_login(result)
     session.commit()
     return PasswordLoginResponse(
+        status="mfa_required",
         mfa_required=True,
         challenge_token=login_init.challenge_token,
         message="Platform Administrator MFA verification challenge required.",

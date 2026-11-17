@@ -32,10 +32,10 @@ export default function PlatformAdminLoginPage() {
         scope: { scope_type: "platform" },
       });
 
-      if (res.status === "mfa_required" && res.challenge_token) {
+      if ((res.status === "mfa_required" || res.mfa_required) && res.challenge_token) {
         // Platform Admin mandatory MFA challenge handoff
         router.push(`/mfa?token=${encodeURIComponent(res.challenge_token)}`);
-      } else if (res.status === "authenticated") {
+      } else if (res.status === "authenticated" || !res.mfa_required) {
         router.push("/applications");
       }
     } catch (err: any) {

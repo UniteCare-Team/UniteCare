@@ -1,0 +1,19 @@
+[Unit]
+Description=UniteCare Next.js Platform Admin Portal (Staging)
+After=network.target unitecare-backend.service
+Wants=unitecare-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/dev4/UniteCare-wp6-a/apps/platform-admin
+Environment=NODE_ENV=production
+Environment=PORT=3001
+Environment=BACKEND_API_URL=http://127.0.0.1:8000
+ExecStart=/usr/local/bin/pnpm start -p 3001
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

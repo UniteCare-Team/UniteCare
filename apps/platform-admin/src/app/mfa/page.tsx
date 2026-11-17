@@ -42,10 +42,15 @@ export default function PlatformAdminMfaPage() {
           setLoading(false);
           return;
         }
-        await client.verifyMfa({
+        const mfaRes = await client.verifyMfa({
           challenge_token: challengeToken,
           totp_code: totpCode.trim(),
         });
+        if (mfaRes && mfaRes.success === false) {
+          setError(mfaRes.message || "MFA verification failed. Please check your code.");
+          setLoading(false);
+          return;
+        }
       } else {
         if (!recoveryCode.trim()) {
           setError("Please enter an emergency recovery code.");

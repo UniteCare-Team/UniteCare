@@ -1,6 +1,7 @@
 """FastAPI dependencies for session extraction, principal resolution, and CSRF defense."""
 
 import hmac
+import logging
 from typing import Annotated
 from urllib.parse import urlparse
 
@@ -19,6 +20,8 @@ from app.sessions.exceptions import (
 )
 from app.sessions.service import SessionService
 from app.sessions.tokens import validate_csrf_token
+
+logger = logging.getLogger("unitecare.sessions")
 
 
 def get_session_service(
@@ -56,6 +59,10 @@ def get_current_session(
         client_type = ClientType.WEB
 
     if not raw_token:
+        logger.warning(
+            "Session check failed: no token or cookie in request (cookies: %s)",
+            list(request.cookies.keys()),
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required: no valid session token or cookie supplied.",
@@ -65,6 +72,7 @@ def get_current_session(
     try:
         principal, session_record = service.validate_session(raw_token)
     except (InvalidSessionTokenError, SessionExpiredError, SessionRevokedError) as exc:
+        logger.warning("Session validation exception: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(exc),

@@ -1,0 +1,148 @@
+name: E2E Browser Acceptance & Deployment Verification
+
+on:
+  push:
+    branches: [main, "deploy/**", "feature/**", "fix/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  browser-e2e:
+    name: Interactive Browser Acceptance (Journeys A-H)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: unitecare_test_user
+          POSTGRES_PASSWORD: testunitecare@123
+          POSTGRES_DB: unitecare_test_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Install Backend Dependencies
+        run: |
+          cd backend
+          uv sync --all-groups
+
+      - name: Run Database Migrations
+        env:
+          DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+        run: |
+          cd backend
+          uv run alembic upgrade head
+
+      - name: Seed Platform Admin and Staging Context
+        env:
+          DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+        run: |
+          cd backend
+          uv run python scripts/seed_staging.py
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Install Node Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium with System Dependencies
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build Next.js Portals
+        run: |
+          pnpm --filter @unitecare/api-client build
+          pnpm --filter @unitecare/ngo-portal build
+          pnpm --filter @unitecare/platform-admin build
+
+      - name: Start Services in Background
+        env:
+          DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+          APP_ENV: staging
+          SESSION_COOKIE_SECURE: "false"
+          STORAGE_ROOT_DIR: /tmp/unitecare_ci_storage
+        run: |
+          mkdir -p /tmp/unitecare_ci_storage
+          # Start Backend
+          cd backend && uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 &
+          BACKEND_PID=$!
+          cd ..
+
+          # Start NGO Portal
+          pnpm --filter @unitecare/ngo-portal start -p 3000 &
+          NGO_PID=$!
+
+          # Start Platform Admin
+          pnpm --filter @unitecare/platform-admin start -p 3001 &
+          ADMIN_PID=$!
+
+          # Wait for services to be ready
+          echo "Waiting for backend health check..."
+          for i in {1..30}; do
+            if curl -s http://127.0.0.1:8000/api/v1/health/live | grep -q "alive"; then
+              echo "Backend is live!"
+              break
+            fi
+            sleep 1
+          done
+
+          echo "Waiting for NGO Portal..."
+          for i in {1..30}; do
+            if curl -s http://127.0.0.1:3000/login | grep -q "UniteCare"; then
+              echo "NGO Portal is live!"
+              break
+            fi
+            sleep 1
+          done
+
+          echo "Waiting for Platform Admin..."
+          for i in {1..30}; do
+            if curl -s http://127.0.0.1:3001/login | grep -q "UniteCare"; then
+              echo "Platform Admin is live!"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Execute Playwright Browser Acceptance Test Suite (Journeys A-H)
+        env:
+          BASE_URL_NGO: http://localhost:3000
+          BASE_URL_ADMIN: http://localhost:3001
+          BACKEND_URL: http://localhost:8000
+          TEST_DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+        run: |
+          pnpm exec playwright test
+
+      - name: Upload Test Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14

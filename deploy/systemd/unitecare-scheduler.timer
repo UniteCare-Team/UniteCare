@@ -1,0 +1,11 @@
+[Unit]
+Description=UniteCare Daily Lifecycle Scheduler Timer
+After=network.target
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+Unit=unitecare-scheduler.service
+
+[Install]
+WantedBy=timers.target

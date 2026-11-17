@@ -1,0 +1,11 @@
+[Unit]
+Description=UniteCare Lifecycle Maintenance & Outbox Dispatcher (Scheduled Task)
+After=network.target postgresql.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/dev4/UniteCare-wp6-a/backend
+EnvironmentFile=/home/dev4/.config/unitecare/staging.env
+ExecStart=/usr/local/bin/uv run python -m app.lifecycle.scheduler
+StandardOutput=journal
+StandardError=journal

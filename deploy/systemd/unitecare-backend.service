@@ -1,0 +1,17 @@
+[Unit]
+Description=UniteCare FastAPI Central Backend (Staging)
+After=network.target postgresql.service
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/dev4/UniteCare-wp6-a/backend
+EnvironmentFile=/home/dev4/.config/unitecare/staging.env
+ExecStart=/usr/local/bin/uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
