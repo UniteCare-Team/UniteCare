@@ -103,6 +103,7 @@ jobs:
           UNITECARE_CSRF_SECRET_KEY: "ci-e2e-csrf-secret-key-at-least-32-chars-long!"
           UNITECARE_CSRF_TRUSTED_ORIGINS: "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
           UNITECARE_CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+          BACKEND_API_URL: "http://127.0.0.1:8000"
         run: |
           mkdir -p /tmp/unitecare_logs
 

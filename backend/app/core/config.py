@@ -6,9 +6,10 @@ except for DATABASE_URL which is mapped without prefix.
 """
 
 import base64
+import json
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -92,7 +93,7 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    trusted_proxies: list[str] = Field(
+    trusted_proxies: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices("UNITECARE_TRUSTED_PROXIES", "TRUSTED_PROXIES"),
     )
@@ -136,7 +137,7 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    csrf_trusted_origins: list[str] = Field(
+    csrf_trusted_origins: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_CSRF_TRUSTED_ORIGINS", "CSRF_TRUSTED_ORIGINS"
@@ -144,12 +145,35 @@ class Settings(BaseSettings):
     )
 
     # CORS Allowed Origins
-    cors_allowed_origins: list[str] = Field(
+    cors_allowed_origins: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_CORS_ALLOWED_ORIGINS", "CORS_ALLOWED_ORIGINS"
         ),
     )
+
+    @field_validator(
+        "trusted_proxies", "csrf_trusted_origins", "cors_allowed_origins", mode="after"
+    )
+    @classmethod
+    def _parse_string_list(cls, v: str | list[str]) -> list[str]:
+        if isinstance(v, str):
+            v_stripped = v.strip()
+            if v_stripped.startswith("[") and v_stripped.endswith("]"):
+                try:
+                    parsed = json.loads(v_stripped)
+                    if isinstance(parsed, list):
+                        return [str(x).strip() for x in parsed if str(x).strip()]
+                except ValueError, TypeError:
+                    return [
+                        x.strip()
+                        for x in v_stripped.strip("[]").split(",")
+                        if x.strip()
+                    ]
+            return [x.strip() for x in v_stripped.split(",") if x.strip()]
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()]
+        return []
 
     # Storage Settings (Local Disk & Cloudflare R2 / S3-compatible)
     storage_backend: str = Field(
