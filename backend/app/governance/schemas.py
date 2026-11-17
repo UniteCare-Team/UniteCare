@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class BaseSchema(BaseModel):
@@ -44,6 +44,9 @@ class RevokeAdministratorRequest(BaseSchema):
 
     branch_id: UUID | None = None
     reason: str | None = None
+    role_code: str | None = None
+    scope_type: str | None = None
+    scope_id: UUID | None = None
 
 
 class ActionSuccessResponse(BaseSchema):
@@ -61,12 +64,32 @@ class ActionSuccessResponse(BaseSchema):
 class InviteAdministratorRequest(BaseSchema):
     """Request payload to invite an administrator."""
 
-    email: str = Field(..., max_length=320, description="Invitee's email address.")
+    email: str | None = Field(
+        default=None, max_length=320, description="Invitee's email address."
+    )
+    recipient_email: str | None = Field(
+        default=None, max_length=320, description="Invitee's email address (alias)."
+    )
     role_code: str
-    scope_type: str
+    scope_type: str = "organization"
+    scope_id: UUID | None = None
     branch_id: UUID | None = None
     personal_message: str | None = Field(default=None, max_length=1000)
     expiration_hours: int | None = Field(default=48, ge=1, le=168)
+
+    @model_validator(mode="after")
+    def _ensure_email_and_branch(self) -> InviteAdministratorRequest:
+        resolved = self.email or self.recipient_email
+        if not resolved or not resolved.strip():
+            raise ValueError("Either 'email' or 'recipient_email' is required.")
+        self.email = resolved.strip()
+        if (
+            self.scope_type == "branch"
+            and self.branch_id is None
+            and self.scope_id is not None
+        ):
+            self.branch_id = self.scope_id
+        return self
 
 
 class InvitationResponse(BaseSchema):
@@ -97,7 +120,13 @@ class InvitationCreationResponse(BaseSchema):
 
     invitation: InvitationResponse
     delivery_success: bool
+    delivery_successful: bool = True
     message: str
+
+    @model_validator(mode="after")
+    def _sync_delivery_flags(self) -> InvitationCreationResponse:
+        self.delivery_successful = self.delivery_success
+        return self
 
 
 class InspectInvitationDetailsRequest(BaseSchema):
@@ -186,6 +215,7 @@ class SetPrimaryRepresentativeRequest(BaseSchema):
 class RemoveOwnerRequest(BaseSchema):
     """Request payload to remove an owner."""
 
+    user_id: UUID | None = None
     reason: str | None = Field(default=None, max_length=255)
 
 
@@ -197,8 +227,19 @@ class RemoveOwnerRequest(BaseSchema):
 class InitiateTransferRequest(BaseSchema):
     """Request payload to initiate ownership transfer."""
 
-    proposed_owner_id: UUID
+    proposed_owner_id: UUID | None = None
+    proposed_owner_user_id: UUID | None = None
     reason: str = Field(..., min_length=5, max_length=1000)
+
+    @model_validator(mode="after")
+    def _ensure_proposed_owner(self) -> InitiateTransferRequest:
+        resolved = self.proposed_owner_id or self.proposed_owner_user_id
+        if resolved is None:
+            raise ValueError(
+                "Either 'proposed_owner_id' or 'proposed_owner_user_id' is required."
+            )
+        self.proposed_owner_id = resolved
+        return self
 
 
 class TransferApprovalRequest(BaseSchema):
@@ -206,6 +247,13 @@ class TransferApprovalRequest(BaseSchema):
 
     decision: str = Field(..., pattern="^(approved|rejected)$")
     comments: str | None = Field(default=None, max_length=1000)
+    decision_reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _sync_comments(self) -> TransferApprovalRequest:
+        if self.comments is None and self.decision_reason is not None:
+            self.comments = self.decision_reason
+        return self
 
 
 class ApprovalResponse(BaseSchema):
@@ -270,8 +318,19 @@ class UpdateGovernancePolicyRequest(BaseSchema):
     """Payload to configure governance policy."""
 
     approval_mode: str = Field(
-        ..., pattern="^(single_approver|parallel|quorum|sequential)$"
+        ..., pattern="^(single|single_approver|parallel|quorum|sequential)$"
     )
     quorum_percentage: int | None = Field(default=None, ge=1, le=100)
     min_approvers: int = Field(default=1, ge=1, le=20)
+    required_quorum: int | None = Field(default=None, ge=1, le=20)
     require_platform_admin_approval: bool = True
+
+    @model_validator(mode="after")
+    def _normalize_policy_fields(self) -> UpdateGovernancePolicyRequest:
+        if self.approval_mode == "single":
+            self.approval_mode = "single_approver"
+        if self.required_quorum is not None:
+            self.min_approvers = self.required_quorum
+            if self.approval_mode == "quorum" and self.quorum_percentage is None:
+                self.quorum_percentage = min(100, max(50, self.required_quorum * 10))
+        return self

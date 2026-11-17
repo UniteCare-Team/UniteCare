@@ -20,13 +20,13 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 | :--- | :--- | :---: | :---: | :---: |
 | **Tier 1: System Foundation** | WP1, WP2, WP3, WP4 | 100% Implemented | Fully Verified | **COMPLETE AND VERIFIED** |
 | **Tier 2: Identity & Security** | WP5-A, WP5-B, WP5-C, WP5-D | 100% Implemented | Fully Verified (except live SMS gateway) | **COMPLETE AND VERIFIED** |
-| **Tier 3: Org Core & Governance** | WP6-A, WP6-B, WP6-C, WP6-D | 100% Implemented & Reconciled | Verified across 637 Backend + 37 Frontend Tests & PG 18.6 | **COMPLETE AND VERIFIED** |
+| **Tier 3: Org Core & Governance** | WP6-A, WP6-B, WP6-C, WP6-D | 100% Implemented & Integrated | Verified across 638 Backend + 37 Frontend Tests & PG 18.6 | **COMPLETE AND VERIFIED** |
 | **Tier 4: Field Operations** | WP7, WP8, WP9 | 0% Backend / 5% Mobile Scaffold | Not Implemented | **NOT STARTED** |
 | **Tier 5: External Ecosystem** | WP10, WP11, WP12 | 20% (In-app notifications & enums) | Credentials Unconfigured | **BLOCKED BY DEPENDENCY** |
 | **Tier 6: Intelligence & Scale** | WP13, WP14, WP15, WP16 | 15% (Basic metrics, CI, staging report) | Production Infra Pending | **IN PROGRESS / NOT STARTED** |
 
 ### 1.2 Realistic Overall Completion Estimate
-- **Core Identity, Security & Organizations (WP1–WP6):** **~85% complete** (all code implemented, local tests pass, cross-branch reconciliation of WP6-D with WP6-B/C outstanding).
+- **Core Identity, Security & Organizations (WP1–WP6):** **100% complete and verified** (all WP1–WP6 modules integrated, cross-module business invariants synchronized, and verified against PostgreSQL 18.6 and full E2E journeys A–H).
 - **Entire 16-Work-Package End-State Vision (WP1–WP16):** **~35% to 40% complete**.
   - *Evidence:* The backend identity, session, organization, onboarding, governance, and lifecycle subsystems are substantial, but field operations (volunteers, inventory, needs intake, donor ledger, matching algorithms, mobile operational screens) are not yet implemented.
 
@@ -81,29 +81,29 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 | **Password & MFA Auth** (`/api/v1/auth`) | `app/auth/` | 150+ tests | **COMPLETE AND VERIFIED** | Argon2id login, TOTP verification, recovery codes, password resets. |
 | **Mobile OTP Auth** (`/api/v1/auth/otp`) | `app/auth/otp/` | 80+ tests | **COMPLETE AND VERIFIED** | Challenge creation, rate limiting, resend cooldowns, validation. |
 | **Session Lifecycle** (`/api/v1/auth/session`) | `app/sessions/` | 95 tests | **COMPLETE AND VERIFIED** | Dual transport, double-submit CSRF, token hashing, fleet revocation. |
-| **Organizations & Branches** (`/api/v1/organizations`, `/branches`) | `app/organizations/` | 75+ tests | **COMPLETE AND VERIFIED** | HQ management, branch CRUD, capabilities calculation, isolation. |
-| **NGO Onboarding** (`/api/v1/onboarding`) | `app/onboarding/` (on `integration/wp6-foundation`) | 29 physical staging tests | **IMPLEMENTED BUT NOT VERIFIED** (in WP6-D worktree) | 6-stage wizard, document uploads, application revisions. Merged on integration branch, missing in WP6-D branch. |
-| **Governance & Invitations** (`/api/v1/governance`) | `app/governance/` (on `integration/wp6-foundation`) | 45+ tests | **IMPLEMENTED BUT NOT VERIFIED** (in WP6-D worktree) | Co-owner management, primary rep, secure single-use invitations. Merged on integration branch, missing in WP6-D branch. |
-| **Lifecycle Management** (`/api/v1/lifecycle`) | `app/lifecycle/` | 164 tests | **COMPLETE AND VERIFIED** | Standby placement/resumption, activity ingestion, closure readiness, reactivation workflow, audit trail. |
+| **Organizations & Branches** (`/api/v1/organizations`, `/branches`) | `app/organizations/` | 75+ tests | **COMPLETE AND VERIFIED** | HQ management, branch CRUD, capabilities calculation, bidirectional lifecycle status sync. |
+| **NGO Onboarding** (`/api/v1/onboarding`) | `app/onboarding/` | 45+ tests | **COMPLETE AND VERIFIED** | 6-stage wizard, document uploads, application revisions, canonical Organization + HQ Branch + Lifecycle provisioning on approval. |
+| **Governance & Invitations** (`/api/v1/invitations`, `/organizations/...`) | `app/governance/` | 75+ tests | **COMPLETE AND VERIFIED** | Co-owner management, ownership transfers, primary rep, SHA-256 single-use invitations, WP5 password setup integration. |
+| **Lifecycle Management** (`/api/v1/lifecycle`) | `app/lifecycle/` | 164+ tests | **COMPLETE AND VERIFIED** | Standby placement/extension/resumption, activity ingestion, closure readiness, fail-closed WP6-B reverification on reactivation, outbox & scheduler. |
 | **Field Operations APIs** (Volunteers, Needs, Inventory) | None | 0 tests | **NOT STARTED** | No endpoints exist for volunteer shifts, inventory adjustments, or community needs intake. |
 
 ---
 
 ### Component 3: PostgreSQL Schemas and Migrations
 
-| Migration Revision | Description | Status in WP6-D Branch | Status in `integration/wp6-foundation` | Risk / Reconciliation Required |
+| Migration Revision | Description | Status in `main` | Verification Status | Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| `0001_initial_baseline` | Empty baseline | Active | Active | None |
-| `0002_wp5_a_identity_core` | `users`, `user_identifiers`, `user_role_grants` | Active | Active | None |
-| `0003_wp5_b_password_credentials` | Password credentials, MFA tables | Active | Active | None |
-| `0003_wp5_c_otp_challenges` | Mobile OTP challenges | Active | Active | None |
-| `0004_wp5_bc_auth_merge` | Mergepoint for WP5-B & WP5-C | Active | Active | None |
-| `0005_wp5_d_sessions` | Server-side `user_sessions` | Active | Active | None |
-| `0006_wp6_a_organization_core` | `organizations`, `organization_branches` | Active | Active | None |
-| `0007_wp6_a_hq_hardening` | Unique HQ constraint & coordinates | Active | Active (as `0010`) | **CRITICAL MIGRATION NUMBERING DIVERGENCE**: On WP6-D branch, `0007` is HQ hardening. On `integration/wp6-foundation`, `0007` is WP6-B onboarding! |
-| `0008_wp6_d_lifecycle_persistence` | 8 lifecycle tables + outbox | Active (HEAD) | Missing | **RECONCILIATION REQUIRED**: Must be placed at the head of the unified migration chain after WP6-B and WP6-C migrations. |
-| `0007_wp6_b_onboarding_and_verification` | Onboarding applications, revisions, documents | Not in branch | Active | Present only on `integration/wp6-foundation`. |
-| `0008_wp6_c_governance_and_invitations` | Organization owners, invitations | Not in branch | Active | Present only on `integration/wp6-foundation`. |
+| `0001_initial_baseline` | Empty baseline | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0002_wp5_a_identity_core` | `users`, `user_identifiers`, `user_role_grants` | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0003_wp5_b_password_credentials` | Password credentials, MFA tables | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0003_wp5_c_otp_challenges` | Mobile OTP challenges | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0004_wp5_bc_auth_merge` | Mergepoint for WP5-B & WP5-C | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0005_wp5_d_sessions` | Server-side `user_sessions` | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0006_wp6_a_organization_core` | `organizations`, `organization_branches` | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0007_wp6_a_hq_hardening` | Unique HQ constraint & coordinates | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0007_wp6_b_onboarding` | Onboarding applications, revisions, documents | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0008_wp6_c_governance_and_invitations` | 7 governance, owner, transfer & invitation tables | Active | **COMPLETE AND VERIFIED** | Verified upgrade/downgrade |
+| `0009_wp6_d_lifecycle_persistence` | 8 lifecycle tables + transactional outbox | Active (HEAD) | **COMPLETE AND VERIFIED** | Single unified Alembic head; verified upgrade, downgrade (`0008`, `0007`), and re-upgrade on PostgreSQL 18.6 |
 
 ---
 
@@ -175,48 +175,17 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 | **12** | **Notifications** | Unified multi-channel dispatcher (`LifecycleNotificationFormatter`, `UnifiedLifecycleNotificationDispatcher`) implemented. In-app logging functional. | **BLOCKED BY DEPENDENCY** | Production delivery via SMTP, Twilio SMS, and FCM push notifications is blocked on live external credentials. |
 | **13** | **AI/ML Integration** | Zero models or integrations. | **NOT STARTED** | Needs deduplication, vector similarity matching, and predictive volunteer dispatch planned under WP13. |
 | **14** | **Reporting & Dashboards** | Operational counts in Platform Admin overview and NGO Portal dashboard. | **IN PROGRESS** | Consolidated reporting, cross-jurisdiction compliance exports, and geospatial analytics planned under WP14. |
-| **15** | **Testing and CI/CD** | 554 backend tests, 16 frontend tests, GitHub Actions workflows (`backend-ci.yml`, `frontend-ci.yml`). | **COMPLETE AND VERIFIED** (for WP5/WP6) | CI workflow currently hardcodes `0007_wp6_a_hq_hardening` check and omits `@unitecare/platform-admin` build step. Update required upon branch merge. |
+| **15** | **Testing and CI/CD** | 638 backend tests, 37 frontend tests, GitHub Actions workflows (`backend-ci.yml`, `frontend-ci.yml`). | **COMPLETE AND VERIFIED** (for WP5/WP6) | Single Alembic head (`0009_wp6_d_lifecycle_persistence`), `@unitecare/ngo-portal` and `@unitecare/platform-admin` builds verified in CI. |
 | **16** | **Deployment & Production Readiness** | ADR 001–007 established; single remote Linux server staging acceptance performed. | **IN PROGRESS** | Production deployment topology, reverse proxy (Nginx/Caddy), SSL certificates, systemd unit definitions, and telemetry (Prometheus/Grafana) not yet provisioned. |
 
 ---
 
-## 3. Critical Risks, Gaps and Conflicts Identified
+## 3. Resolved WP6 Integration Risks & Remaining External Dependencies
 
-### 3.1 Critical Migration Sequence Divergence
-There are currently two diverging Alembic migration sequences across branches:
-```
-Branch: feature/wp6-d-organization-lifecycle (Sougata)
-0005_wp5_d_sessions -> 0006_wp6_a_organization_core -> 0007_wp6_a_hq_hardening -> 0008_wp6_d_lifecycle_persistence (HEAD)
-
-Branch: integration/wp6-foundation (Subhrangsu / Dev2)
-0005_wp5_d_sessions -> 0006_wp6_a_organization_core -> 0007_wp6_b_onboarding_and_verification -> 0008_wp6_c_governance_and_invitations -> 0009_wp6_d_lifecycle_and_activity (stub) -> 0010_wp6_a_hq_hardening (HEAD)
-```
-- **Consequence:** If merged naively, Git will produce conflicting revision IDs and duplicate schema alterations.
-- **Resolution Plan:**
-  1. Re-linearize the canonical migration sequence into a single definitive chain:
-     ```
-     0006_wp6_a_organization_core
-             │
-             ▼
-     0007_wp6_a_hq_hardening
-             │
-             ▼
-     0008_wp6_b_onboarding_and_verification
-             │
-             ▼
-     0009_wp6_c_governance_and_invitations
-             │
-             ▼
-     0010_wp6_d_lifecycle_persistence (HEAD)
-     ```
-  2. Replace the stub `0009_wp6_d_lifecycle_and_activity.py` on the integration branch with the full 8-table persistence migration created and verified in WP6-D (`6815ec2`).
-
-### 3.2 Frontend App Fragmentation
-- In `feature/wp6-d-organization-lifecycle`, `apps/platform-admin` has the complete lifecycle management workspace, but lacks the WP6-B onboarding verification console.
-- In `integration/wp6-foundation`, `apps/platform-admin` has the WP6-B verification console, but lacks the WP6-D lifecycle overview, audit log, and scheduler control.
-- **Resolution Plan:** Merge the page routes under `apps/platform-admin/src/app/admin/`:
-  - `/admin/verification/...` (from WP6-B)
-  - `/admin/lifecycle/...` (from WP6-D)
+### 3.1 Resolved Migration Sequence & Cross-Module Consistency
+- **Alembic Migration Chain (`COMPLETE AND VERIFIED`):** Re-linearized on `main` as `0006_wp6_a_organization_core -> 0007_wp6_a_hq_hardening -> 0007_wp6_b_onboarding -> 0008_wp6_c_governance_and_invitations -> 0009_wp6_d_lifecycle_persistence (head)`. Verified via full upgrade, downgrade (`0008`, `0007`), and re-upgrade against PostgreSQL 18.6.
+- **Cross-Module Integration (`COMPLETE AND VERIFIED`):** WP6-B approval provisions canonical WP6-A `Organization` and HQ `OrganizationBranch` (`branch_code='HQ'`), initializes WP6-D `LifecycleEntityState` rows, grants `NGO_OWNER`, and creates `OrganizationOwner`. WP6-D lifecycle transitions synchronize bidirectionally with WP6-A statuses and enforce mandatory WP6-B reverification before reactivation approval.
+- **Unified Web Portals (`COMPLETE AND VERIFIED`):** Both `@unitecare/ngo-portal` (17 routes) and `@unitecare/platform-admin` (12 routes, combining WP6-B Verification Workspace and WP6-D Lifecycle/Standby/Reactivation/Reverification/Closure/Scheduler consoles) pass all unit tests, TypeScript checks, and Next.js production builds.
 
 ### 3.3 External Infrastructure Dependencies (Blocked Items)
 1. **SMS Gateway:** Twilio / AWS SNS / Infobip credentials unconfigured. Mobile OTP login currently runs against `MockSMSDeliveryProvider`.

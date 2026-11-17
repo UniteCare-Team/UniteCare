@@ -98,6 +98,64 @@ export default function OrganizationLifecyclePage({ params }: PageProps) {
     }
   };
 
+  const handleReviewExtension = async (approved: boolean) => {
+    try {
+      await adminApiClient.lifecycle.reviewStandbyExtension(orgId, {
+        approved,
+        review_notes: approved
+          ? 'Approved by Platform Administrator'
+          : 'Rejected by Platform Administrator',
+      });
+      setActionResult({
+        ok: true,
+        message: `Standby extension ${approved ? 'approved' : 'rejected'} successfully.`,
+      });
+      await loadData();
+    } catch (err) {
+      setActionResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to review standby extension',
+      });
+    }
+  };
+
+  const handleCompleteReverification = async (requestId: string) => {
+    try {
+      await adminApiClient.lifecycle.completeReverification(requestId);
+      setActionResult({
+        ok: true,
+        message: 'WP6-B reverification completed for reactivation request.',
+      });
+      await loadData();
+    } catch (err) {
+      setActionResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to complete reverification',
+      });
+    }
+  };
+
+  const handleReviewReactivation = async (requestId: string, approved: boolean) => {
+    try {
+      await adminApiClient.lifecycle.reviewReactivation(requestId, {
+        approved,
+        reason: approved
+          ? 'WP6-B reverification verified and reactivation approved by Platform Admin'
+          : 'Reactivation rejected by Platform Admin',
+      });
+      setActionResult({
+        ok: true,
+        message: `Reactivation request ${approved ? 'approved' : 'rejected'} successfully.`,
+      });
+      await loadData();
+    } catch (err) {
+      setActionResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to review reactivation',
+      });
+    }
+  };
+
   if (authLoading) {
     return (
       <AdminShell>
@@ -272,6 +330,101 @@ export default function OrganizationLifecyclePage({ params }: PageProps) {
                     </dd>
                   </div>
                 </dl>
+                {activeStandby.extension_requested_days &&
+                  activeStandby.extension_approved == null && (
+                    <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
+                      <p className="text-xs text-slate-600">
+                        Extension requested:{' '}
+                        <span className="font-semibold">
+                          +{activeStandby.extension_requested_days} days
+                        </span>
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => handleReviewExtension(true)}
+                        >
+                          Approve Extension
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => handleReviewExtension(false)}
+                        >
+                          Reject Extension
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+              </Card>
+            )}
+
+            {/* Reactivation & Reverification Review */}
+            {lifecycle.latest_reactivation && (
+              <Card className="md:col-span-2">
+                <CardHeader>
+                  <CardTitle>Reactivation & WP6-B Reverification</CardTitle>
+                  <Badge variant={lifecycleStateToBadgeVariant(lifecycle.latest_reactivation.status)}>
+                    {lifecycle.latest_reactivation.status}
+                  </Badge>
+                </CardHeader>
+                <dl className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+                  <div>
+                    <dt className="text-slate-500 text-xs mb-0.5">Requested At</dt>
+                    <dd className="text-xs">
+                      {formatDate(lifecycle.latest_reactivation.requested_at)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500 text-xs mb-0.5">WP6-B Reverification</dt>
+                    <dd className="text-xs font-semibold">
+                      {lifecycle.latest_reactivation.reverification_completed
+                        ? 'Completed'
+                        : 'Pending Reverification'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500 text-xs mb-0.5">Decision Reason</dt>
+                    <dd className="text-xs text-slate-700 truncate">
+                      {lifecycle.latest_reactivation.decision_reason || '—'}
+                    </dd>
+                  </div>
+                </dl>
+                {lifecycle.latest_reactivation.status === 'pending' && (
+                  <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                    {!lifecycle.latest_reactivation.reverification_completed && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          handleCompleteReverification(lifecycle.latest_reactivation!.request_id)
+                        }
+                      >
+                        Complete WP6-B Reverification
+                      </Button>
+                    )}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!lifecycle.latest_reactivation.reverification_completed}
+                      onClick={() =>
+                        handleReviewReactivation(lifecycle.latest_reactivation!.request_id, true)
+                      }
+                    >
+                      Approve Reactivation
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() =>
+                        handleReviewReactivation(lifecycle.latest_reactivation!.request_id, false)
+                      }
+                    >
+                      Reject Reactivation
+                    </Button>
+                  </div>
+                )}
               </Card>
             )}
 

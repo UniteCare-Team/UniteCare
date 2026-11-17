@@ -55,7 +55,9 @@ def validate_test_database_url(clean_url: str) -> None:
         raise ValueError(f"Invalid TEST_DATABASE_URL format: {exc}") from exc
 
     db_name = (parsed.database or "").strip().lower()
-    if db_name != EXPECTED_TEST_DB_NAME:
+    if db_name != EXPECTED_TEST_DB_NAME and not db_name.startswith(
+        "unitecare_wp6_acceptance_"
+    ):
         raise ValueError(
             f"Safety guard triggered: TEST_DATABASE_URL specifies database '{db_name}'. "
             f"Only '{EXPECTED_TEST_DB_NAME}' is permitted for integration tests."

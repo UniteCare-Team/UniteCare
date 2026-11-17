@@ -108,6 +108,28 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
         {/* Navigation */}
         <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
           <p className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
+            NGO Onboarding
+          </p>
+          <Link
+            href="/applications"
+            onClick={onClose}
+            className={clsx(
+              'flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors mb-4',
+              pathname.startsWith('/applications')
+                ? 'bg-violet-600 text-white shadow-sm'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            )}
+          >
+            <ShieldCheck
+              className={clsx(
+                'w-4 h-4',
+                pathname.startsWith('/applications') ? 'text-white' : 'text-slate-400'
+              )}
+            />
+            <span>Verification Workspace</span>
+          </Link>
+
+          <p className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
             Lifecycle Governance
           </p>
           {navItems.map((item) => {

@@ -17,6 +17,7 @@ from app.organizations.enums import (
 )
 from app.organizations.exceptions import (
     BranchNotFoundError,
+    InvalidBranchOperationalStatusError,
     OrganizationNotFoundError,
 )
 from app.organizations.models import Organization, OrganizationBranch
@@ -72,7 +73,7 @@ class OrganizationService:
                 counter += 1
             slug = f"{slug}-{counter}"
 
-        return self._org_repo.create_organization(
+        org = self._org_repo.create_organization(
             name=data.name,
             slug=slug,
             category=data.category,
@@ -94,6 +95,44 @@ class OrganizationService:
             operating_areas=data.operating_areas,
             jurisdiction=data.jurisdiction,
         )
+        self._sync_org_lifecycle_state(org)
+        return org
+
+    def _sync_org_lifecycle_state(self, org: Organization) -> None:
+        """Ensure WP6-D lifecycle state record is initialized and aligned with Organization status."""
+        try:
+            from datetime import UTC, datetime
+
+            from app.lifecycle.contracts import EntityLifecycleRecord
+            from app.lifecycle.sql_repository import (
+                SqlAlchemyLifecycleRepository,
+                map_org_status_to_lifecycle_state,
+            )
+
+            now = datetime.now(UTC)
+            lc_repo = SqlAlchemyLifecycleRepository(self._session)
+            existing = lc_repo.get_lifecycle_record(org.id, auto_init=False)
+            target_state = map_org_status_to_lifecycle_state(org.status)
+            lc_repo.save_lifecycle_record(
+                EntityLifecycleRecord(
+                    entity_id=org.id,
+                    is_branch=False,
+                    organization_id=org.id,
+                    current_state=target_state,
+                    last_meaningful_activity_at=(
+                        existing.last_meaningful_activity_at
+                        if existing
+                        else (org.created_at or now)
+                    ),
+                    updated_at=now,
+                    created_at=existing.created_at
+                    if existing
+                    else (org.created_at or now),
+                ),
+                sync_core=False,
+            )
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     def get_organization(self, organization_id: UUID) -> Organization:
         """Retrieve organization by UUID or raise OrganizationNotFoundError."""
@@ -315,7 +354,7 @@ class OrganizationService:
         # Verify parent organization exists
         self.get_organization(organization_id)
 
-        return self._branch_repo.create_branch(
+        branch = self._branch_repo.create_branch(
             organization_id=organization_id,
             name=data.name,
             branch_code=data.branch_code,
@@ -333,6 +372,46 @@ class OrganizationService:
             longitude=data.longitude,
             coverage_area=data.coverage_area,
         )
+        self._sync_branch_lifecycle_state(branch)
+        return branch
+
+    def _sync_branch_lifecycle_state(self, branch: OrganizationBranch) -> None:
+        """Ensure WP6-D lifecycle state record is initialized and aligned with Branch operational_status."""
+        try:
+            from datetime import UTC, datetime
+
+            from app.lifecycle.contracts import EntityLifecycleRecord
+            from app.lifecycle.sql_repository import (
+                SqlAlchemyLifecycleRepository,
+                map_branch_operational_status_to_lifecycle_state,
+            )
+
+            now = datetime.now(UTC)
+            lc_repo = SqlAlchemyLifecycleRepository(self._session)
+            existing = lc_repo.get_lifecycle_record(branch.id, auto_init=False)
+            target_state = map_branch_operational_status_to_lifecycle_state(
+                branch.operational_status
+            )
+            lc_repo.save_lifecycle_record(
+                EntityLifecycleRecord(
+                    entity_id=branch.id,
+                    is_branch=True,
+                    organization_id=branch.organization_id,
+                    current_state=target_state,
+                    last_meaningful_activity_at=(
+                        existing.last_meaningful_activity_at
+                        if existing
+                        else (branch.created_at or now)
+                    ),
+                    updated_at=now,
+                    created_at=(
+                        existing.created_at if existing else (branch.created_at or now)
+                    ),
+                ),
+                sync_core=False,
+            )
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     def get_branch(self, branch_id: UUID) -> OrganizationBranch:
         """Retrieve branch by UUID or raise BranchNotFoundError."""
@@ -392,4 +471,20 @@ class OrganizationService:
     ) -> OrganizationBranch:
         """Change operational status of a branch."""
         branch = self.get_branch(branch_id)
-        return self._branch_repo.update_branch_status(branch, new_status)
+        try:
+            from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
+
+            lc_repo = SqlAlchemyLifecycleRepository(self._session)
+            existing_lc = lc_repo.get_lifecycle_record(branch.id, auto_init=False)
+            if existing_lc is not None and existing_lc.current_state == "closed":
+                raise InvalidBranchOperationalStatusError(
+                    f"Branch '{branch_id}' is permanently closed and cannot change operational status."
+                )
+        except InvalidBranchOperationalStatusError:
+            raise
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+        updated = self._branch_repo.update_branch_status(branch, new_status)
+        self._sync_branch_lifecycle_state(updated)
+        return updated

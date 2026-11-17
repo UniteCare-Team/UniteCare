@@ -8,12 +8,13 @@ Fake/mock validators are isolated for testing.
 from collections.abc import Set as AbstractSet
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.governance.contracts import OrganizationValidator
 from app.governance.exceptions import OrganizationServiceUnavailableError
+from app.organizations.models import Organization, OrganizationBranch
 
 
 class AuthoritativeOrganizationValidator(OrganizationValidator):
@@ -37,9 +38,9 @@ class AuthoritativeOrganizationValidator(OrganizationValidator):
 
     def validate_organization(self, organization_id: UUID) -> bool:
         """Return True if organization exists in WP6-A database."""
-        stmt = text("SELECT id FROM organizations WHERE id = :org_id")
+        stmt = select(Organization.id).where(Organization.id == organization_id)
         try:
-            row = self._session.execute(stmt, {"org_id": organization_id}).first()
+            row = self._session.execute(stmt).first()
             return row is not None
         except Exception as exc:
             if self._settings.is_production:
@@ -50,11 +51,11 @@ class AuthoritativeOrganizationValidator(OrganizationValidator):
 
     def is_organization_active(self, organization_id: UUID) -> bool:
         """Return True if organization is active and verified."""
-        stmt = text(
-            "SELECT status, verification_status FROM organizations WHERE id = :org_id"
+        stmt = select(Organization.status, Organization.verification_status).where(
+            Organization.id == organization_id
         )
         try:
-            row = self._session.execute(stmt, {"org_id": organization_id}).first()
+            row = self._session.execute(stmt).first()
             if row is None:
                 return False
             status_val = getattr(row, "status", None) or row[0]
@@ -69,12 +70,12 @@ class AuthoritativeOrganizationValidator(OrganizationValidator):
 
     def validate_branch(self, branch_id: UUID, organization_id: UUID) -> bool:
         """Return True if branch exists, belongs to target organization, and is operational."""
-        # Query WP6-A organization_branches table (or branches if named so)
-        stmt = text(
-            "SELECT organization_id, operational_status FROM organization_branches WHERE id = :branch_id"
-        )
+        stmt = select(
+            OrganizationBranch.organization_id,
+            OrganizationBranch.operational_status,
+        ).where(OrganizationBranch.id == branch_id)
         try:
-            row = self._session.execute(stmt, {"branch_id": branch_id}).first()
+            row = self._session.execute(stmt).first()
             if row is None:
                 return False
             branch_org_id = getattr(row, "organization_id", None) or row[0]
