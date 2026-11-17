@@ -2,12 +2,18 @@
 ## Comprehensive Architectural Assessment, Component Classification & Delivery Roadmap
 
 **Author:** Chief Software Architect & Technical Project Manager  
-**Date:** November 17, 2026  
-**Repository:** `UniteCare-Team/UniteCare`  
-**Verified Main Baseline:** `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` (`2bab150`, PR #13 merge on `main`)  
-**Current Audit/Closure Branch:** `audit/wp6-final-acceptance-closure`  
+**Last Tracker Verification Date:** November 17, 2026 (`2026-11-17`)  
+**Repository:** `https://github.com/UniteCare-Team/UniteCare` (`main`)  
+**Last Verified Main Commit:** `69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8` (`69f4bb4`, PR #14 merge commit on `main`)  
+**Previous WP6 Integration Baseline:** `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` (`2bab150`, PR #13 merge commit on `main`)  
+**WP6 Closure PR:** [PR #14](https://github.com/UniteCare-Team/UniteCare/pull/14) (`fix(qa): complete WP6 acceptance evidence and regression gaps`, head `8471d536bc571d383d9e4dd8348d2bd2792a5b1d`, merge commit `69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`)  
+**Historical WP6 Closure Branch:** `audit/wp6-final-acceptance-closure` (merged in PR #14; retained as historical audit reference)  
+**Documentation Reconciliation Branch:** `docs/wp6-tracker-metadata-reconciliation`  
 **Unified Alembic Head:** `0009_wp6_d_lifecycle_persistence`  
-**WP6 Integration History on `main`:** PR #12 (`d3b89f2`, WP6-D integration) + PR #13 (`2bab150`, cross-module fixes & acceptance)  
+**WP6 Integration History on `main`:**  
+- **PR #12** (`d3b89f2649ce93ad036e16a22fe4f574db6c81ed`, head `e8866d48aa89918685d326872e92175eeac6c513`): Integrated WP6-D lifecycle persistence, linearized migrations (`0009_wp6_d_lifecycle_persistence`), and Platform Admin lifecycle UI into `main`.  
+- **PR #13** (`2bab150a9c64a7657e1230fb83ac0a905b05ef6c`, head `41c123fe58c8a1b9a8b8cedb1ad7e06d8ded9dd5`): Completed cross-module WP6 integration repairs and initial acceptance report.  
+- **PR #14** (`69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`, head `8471d536bc571d383d9e4dd8348d2bd2792a5b1d`): Resolved PR #12/PR #13 CI evidence forensics, isolated PostgreSQL E2E schema execution, repaired same-origin frontend rewrite/auth/governance wiring, re-verified 638 backend + 38 frontend automated checks, and recorded `BLOCKED` browser acceptance & manual checklist.  
 
 ---
 
@@ -20,13 +26,13 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 | :--- | :--- | :---: | :---: | :---: |
 | **Tier 1: System Foundation** | WP1, WP2, WP3, WP4 | 100% Implemented | Fully Verified | **COMPLETE AND VERIFIED** |
 | **Tier 2: Identity & Security** | WP5-A, WP5-B, WP5-C, WP5-D | 100% Implemented | Fully Verified (except live SMS gateway) | **COMPLETE AND VERIFIED** |
-| **Tier 3: Org Core & Governance** | WP6-A, WP6-B, WP6-C, WP6-D | 100% Implemented & Integrated on `main` | 638 Backend + 38 Frontend + PG 18.6 Verified; Live Browser UI **BLOCKED** | **CODE-INTEGRATED (Browser UI BLOCKED)** |
+| **Tier 3: Org Core & Governance** | WP6-A, WP6-B, WP6-C, WP6-D | 100% Implemented & Integrated on `main` (`PR #12`–`PR #14`) | Automated Checks Verified (638 Backend + 38 Frontend + PG 18.6 + PR #14 `main` CI); Interactive Chrome/Playwright Browser UI **BLOCKED** | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** |
 | **Tier 4: Field Operations** | WP7, WP8, WP9 | 0% Backend / 5% Mobile Scaffold | Not Implemented | **NOT STARTED** |
 | **Tier 5: External Ecosystem** | WP10, WP11, WP12 | 20% (In-app notifications & enums) | Credentials Unconfigured | **BLOCKED BY DEPENDENCY** |
 | **Tier 6: Intelligence & Scale** | WP13, WP14, WP15, WP16 | 15% (Basic metrics, CI, staging report) | Production Infra Pending | **IN PROGRESS / NOT STARTED** |
 
 ### 1.2 Realistic Overall Completion Estimate
-- **Core Identity, Security & Organizations (WP1–WP6):** **100% complete and verified** (all WP1–WP6 modules integrated, cross-module business invariants synchronized, and verified against PostgreSQL 18.6 and full E2E journeys A–H).
+- **Core Identity, Security & Organizations (WP1–WP6):** **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** (WP1–WP5 complete and verified except live SMS gateway; WP6-A/B/C/D integrated on `main` via PR #12, PR #13, and PR #14 (`69f4bb4`), verified across 638 backend tests, 38 frontend tests, TypeScript checks, Next.js production builds, PostgreSQL 18.6 schema-isolated E2E journeys A–H, Alembic `0009_wp6_d_lifecycle_persistence` upgrade/downgrade/re-upgrade, and post-merge `main` CI; interactive Chrome/Playwright browser journeys remain **BLOCKED** due to missing browser binaries in the Linux test environment and external notification credentials/production deployment remain separate).
 - **Entire 16-Work-Package End-State Vision (WP1–WP16):** **~35% to 40% complete**.
   - *Evidence:* The backend identity, session, organization, onboarding, governance, and lifecycle subsystems are substantial, but field operations (volunteers, inventory, needs intake, donor ledger, matching algorithms, mobile operational screens) are not yet implemented.
 
@@ -34,12 +40,13 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 
 ## 2. Component-by-Component Master Audit
 
-### Classification Key:
-- **`COMPLETE AND VERIFIED`**: Implemented in code, tested against automated test suites and real database instances, free of unresolved defects.
-- **`IMPLEMENTED BUT NOT VERIFIED`**: Code exists in one or more feature branches, but cross-branch integration, physical end-to-end validation, or regression testing across the entire system remains incomplete.
-- **`IN PROGRESS`**: Active development underway or partially committed across worktrees.
-- **`NOT STARTED`**: Architecture/specifications defined, but no production code or database models exist.
-- **`BLOCKED BY DEPENDENCY`**: Cannot be verified or activated due to missing external credentials, third-party infrastructure, or prerequisite work package deliverables.
+### Classification & Evidence Key:
+- **`COMPLETE AND VERIFIED`**: Implemented in code, tested against automated test suites and real database instances, verified and merged on `main`.
+- **`CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING`**: Integrated on `main` with all automated backend, frontend build/unit, migration, and CI checks passing, while interactive Chrome/Playwright browser acceptance remains explicitly blocked pending a browser-enabled environment.
+- **`IMPLEMENTED BUT NOT VERIFIED`**: Code exists in the codebase or branch, but end-to-end validation or runtime verification remains incomplete (`NOT TESTED` on target runtime).
+- **`IN PROGRESS`**: Active development underway or partially implemented.
+- **`NOT STARTED`**: Architecture/specifications defined (`DEFERRED` to downstream WPs or outside the current WP), with no production code or database models yet.
+- **`BLOCKED BY DEPENDENCY`**: Cannot be executed or activated due to unavailable runtime tooling (e.g., Chrome/Playwright browser binaries) or unprovisioned external credentials (SMTP, Twilio SMS, FCM).
 
 ---
 
@@ -55,10 +62,10 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 | **WP5-B** | Password Auth, Argon2id & MFA | Subhrangsu Sekhar Das | `main` (PR #3, `231372b`) | **COMPLETE AND VERIFIED** | Argon2id hasher, TOTP MFA, recovery codes, SHA-256 password reset tokens. |
 | **WP5-C** | Mobile OTP Authentication | Akash Mondal | `main` (PR #2, `a908ca9`) | **COMPLETE AND VERIFIED** | `otp_challenges`, HMAC-SHA256 digests, rate limiting, phone number normalization. |
 | **WP5-D** | Session Management & Authorization | Sougata Ghosh | `main` (PR #5, `0ef589a`) | **COMPLETE AND VERIFIED** | `user_sessions`, dual transport (cookie/Bearer), double-submit CSRF, fleet revocation. |
-| **WP6-A** | Organization Core & Headquarters | Krishnendu Chatterjee | `main` (PR #7, `2837d69`) | **COMPLETE AND VERIFIED** | `organizations`, `organization_branches`, `is_headquarters`, tenant data isolation. |
-| **WP6-B** | NGO Onboarding & Verification | Subhrangsu Sekhar Das | `main` (PR #10, `842176a`) | **COMPLETE AND VERIFIED** | 6-stage wizard, compliance document storage, immutable revisions, platform-admin review console (`0007_wp6_b_onboarding`). |
-| **WP6-C** | Governance & Invitations | Akash Mondal | `main` (PR #6, `e725ed9`) + `0008_wp6_c` | **COMPLETE AND VERIFIED** | Multi-owner governance, delegated invitations, cryptographic token hashing, versioned migration `0008_wp6_c_governance_and_invitations`. |
-| **WP6-D** | Organization & Branch Lifecycle | Sougata Ghosh | `main` (PR #12 `d3b89f2` + PR #13 `2bab150`) | **COMPLETE AND VERIFIED (Backend/PG); Browser BLOCKED** | `SqlAlchemyLifecycleRepository`, PostgreSQL persistence, transactional outbox, daily scheduler, unified Platform Admin lifecycle UI, reversible migration `0009_wp6_d_lifecycle_persistence`. |
+| **WP6-A** | Organization Core & Headquarters | Krishnendu Chatterjee | `main` (PR #7 `2837d69`, PR #12 `d3b89f2`, PR #13 `2bab150`, PR #14 `69f4bb4`) | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** | `organizations`, `organization_branches`, `is_headquarters`, tenant data isolation, bidirectional status sync; backend/PG & unit/build tests verified, browser UI blocked. |
+| **WP6-B** | NGO Onboarding & Verification | Subhrangsu Sekhar Das | `main` (PR #10 `842176a`, PR #13 `2bab150`, PR #14 `69f4bb4`) | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** | 6-stage wizard, compliance document storage, immutable revisions, platform-admin review console (`0007_wp6_b_onboarding`); backend/PG & unit/build tests verified, browser UI blocked. |
+| **WP6-C** | Governance & Invitations | Akash Mondal | `main` (PR #6 `e725ed9`, PR #13 `2bab150`, PR #14 `69f4bb4`) | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** | Multi-owner governance, delegated invitations, cryptographic token hashing, `0008_wp6_c_governance_and_invitations`; backend/PG & same-origin UI wiring verified (`DEMO_CONTEXT` removed in PR #14), browser UI blocked. |
+| **WP6-D** | Organization & Branch Lifecycle | Sougata Ghosh | `main` (PR #12 `d3b89f2`, PR #13 `2bab150`, PR #14 `69f4bb4`) | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** | `SqlAlchemyLifecycleRepository`, PostgreSQL persistence, transactional outbox, daily scheduler, unified Platform Admin lifecycle UI, reversible migration `0009_wp6_d_lifecycle_persistence`; backend/PG & unit/build tests verified, browser UI blocked. |
 | **WP7** | Volunteer & Social Worker Operations | Unassigned | None | **NOT STARTED** | Volunteer profiles, skill tagging, shift scheduling, field assignment logging. |
 | **WP8** | HQ & Branch Inventory Management | Unassigned | None | **NOT STARTED** | Stock levels, item classifications, lot/batch tracking, branch stock transfers. |
 | **WP9** | Community Needs & Assistance Intake | Unassigned | None | **NOT STARTED** | Need intake, triage priority scoring, field verification, assistance delivery logging. |
@@ -127,14 +134,14 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 
 | Module / Feature | Implementation Branch | Completeness | Verification | Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| **Shared Layout & AppShell** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Responsive sidebar, header, breadcrumbs, live `useAuth()` session display. |
-| **HQ Dashboard** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Branch count summary, operational status overview. |
-| **Branch Directory & Management** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Branch listing, branch detail, creation form, HQ assignment. |
-| **Organization Profile** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Legal address, contact info, category, verification standing. |
-| **6-Step NGO Onboarding Wizard** | `main` (`PR #10`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Present on `main`. Includes document upload, revisions, and autosave. |
-| **Email Verification Screen** | `main` (`PR #10`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Standalone `/verify-email` screen with token auto-resolution. |
-| **Governance & Administrator Invitations** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Administrator list, invitation modal, ownership transfers, policy, wired to `useAuth().organization`. |
-| **Trilingual Localization (EN, HI, BN)** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | English, Hindi, Bengali `LanguageProvider` switcher and translation dictionaries. |
+| **Shared Layout & AppShell** | `main` (`PR #12`, `PR #13`, `PR #14`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Responsive sidebar, header, breadcrumbs, live `useAuth()` session + `usePathname()` session refresh (PR #14). |
+| **HQ Dashboard** | `main` (`PR #12`, `PR #13`, `PR #14`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Branch count summary, operational status overview. |
+| **Branch Directory & Management** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Branch listing, branch detail, creation form, HQ assignment. |
+| **Organization Profile** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Legal address, contact info, category, verification standing. |
+| **6-Step NGO Onboarding Wizard** | `main` (`PR #10`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Present on `main`. Includes document upload, revisions, and autosave. |
+| **Email Verification Screen** | `main` (`PR #10`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Standalone `/verify-email` screen with token auto-resolution. |
+| **Governance & Administrator Invitations** | `main` (`PR #12`, `PR #13`, `PR #14`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Administrator list, invitation modal, ownership transfers, policy, wired to `useAuth().organization` (PR #14). |
+| **Trilingual Localization (EN, HI, BN)** | `main` (`PR #12`, `PR #13`, `PR #14`) | 100% | Automated/Build Verified; Browser **BLOCKED** | English, Hindi, Bengali `LanguageProvider` root wrapping (PR #14) and translation dictionaries. |
 | **Volunteer Dispatch View (WP7)** | None | 0% | NOT STARTED | Displayed as disabled placeholder badge in sidebar navigation. |
 | **Resource Inventory View (WP8)** | None | 0% | NOT STARTED | Displayed as disabled placeholder badge in sidebar navigation. |
 | **Community Needs View (WP9)** | None | 0% | NOT STARTED | Displayed as disabled placeholder badge in sidebar navigation. |
@@ -145,13 +152,13 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 
 | Module / Feature | Implementation Branch | Completeness | Verification | Notes |
 | :--- | :--- | :---: | :---: | :--- |
-| **Admin Shell & Navigation** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Responsive layout with `PLATFORM_ADMIN` authorization gate. |
-| **Lifecycle Overview Dashboard** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Real-time counts (active, standby, inactive, suspended, closure pending). |
-| **Organization Lifecycle Management** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Organization list, detail view, standby placement, standby resumption. |
-| **Branch Closure Readiness Workspace** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | 3-point check inspection snapshot (volunteers, inventory, assistance; concrete domain adapters deferred to WP7–WP12). |
-| **State-Transition Audit Timeline** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Searchable historical transition log by entity UUID. |
-| **Scheduler Control Console** | `main` (`PR #12`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Manual trigger for expired standbys and inactivity cycles. |
-| **NGO Verification Console (WP6-B)** | `main` (`PR #10`, `PR #13`) | 100% | UNIT/BUILD VERIFIED; Browser BLOCKED | Present on `main`. Two-panel application review, document viewer, itemized correction requests. |
+| **Admin Shell & Navigation** | `main` (`PR #12`, `PR #13`, `PR #14`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Responsive layout with `PLATFORM_ADMIN` gate & `usePathname()` session refresh (PR #14). |
+| **Lifecycle Overview Dashboard** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Real-time counts (active, standby, inactive, suspended, closure pending). |
+| **Organization Lifecycle Management** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Organization list, detail view, standby placement, standby resumption. |
+| **Branch Closure Readiness Workspace** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | 3-point check inspection snapshot (volunteers, inventory, assistance; concrete domain adapters deferred to WP7–WP12). |
+| **State-Transition Audit Timeline** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Searchable historical transition log by entity UUID. |
+| **Scheduler Control Console** | `main` (`PR #12`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Manual trigger for expired standbys and inactivity cycles. |
+| **NGO Verification Console (WP6-B)** | `main` (`PR #10`, `PR #13`) | 100% | Automated/Build Verified; Browser **BLOCKED** | Present on `main`. Two-panel application review, document viewer, itemized correction requests. |
 | **Platform-Wide Audit & User Management** | None | 10% | IN PROGRESS | Basic session and lifecycle audit views exist; user ban/suspend management not yet exposed in UI. |
 
 ---
@@ -175,7 +182,7 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 | **12** | **Notifications** | Unified multi-channel dispatcher (`LifecycleNotificationFormatter`, `UnifiedLifecycleNotificationDispatcher`) implemented. In-app logging functional. | **BLOCKED BY DEPENDENCY** | Production delivery via SMTP, Twilio SMS, and FCM push notifications is blocked on live external credentials. |
 | **13** | **AI/ML Integration** | Zero models or integrations. | **NOT STARTED** | Needs deduplication, vector similarity matching, and predictive volunteer dispatch planned under WP13. |
 | **14** | **Reporting & Dashboards** | Operational counts in Platform Admin overview and NGO Portal dashboard. | **IN PROGRESS** | Consolidated reporting, cross-jurisdiction compliance exports, and geospatial analytics planned under WP14. |
-| **15** | **Testing and CI/CD** | 638 backend tests, 38 frontend tests, GitHub Actions workflows (`backend-ci.yml`, `frontend-ci.yml`). | **COMPLETE AND VERIFIED** (Automated CI; Interactive Chrome Browser E2E **BLOCKED**) | Single Alembic head (`0009_wp6_d_lifecycle_persistence`), `@unitecare/ngo-portal` and `@unitecare/platform-admin` builds verified; production hosting & deployment remain a separate phase. |
+| **15** | **Testing and CI/CD** | 638 backend tests, 38 frontend tests, GitHub Actions workflows (`backend-ci.yml`, `frontend-ci.yml`), PR #14 post-merge CI passed (`69f4bb4`). | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** | Single Alembic head (`0009_wp6_d_lifecycle_persistence`), `@unitecare/ngo-portal` and `@unitecare/platform-admin` builds verified; interactive Chrome/Playwright browser E2E **BLOCKED** and production hosting remains outside WP6. |
 | **16** | **Deployment & Production Readiness** | ADR 001–007 established; single remote Linux server staging acceptance performed. | **IN PROGRESS** | Production deployment topology, reverse proxy (Nginx/Caddy), SSL certificates, systemd unit definitions, and telemetry (Prometheus/Grafana) not yet provisioned. |
 
 ---
@@ -184,8 +191,14 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 
 ### 3.1 Resolved Migration Sequence & Cross-Module Consistency
 - **Alembic Migration Chain (`COMPLETE AND VERIFIED`):** Linearized on `main` as `0006_wp6_a_organization_core -> 0007_wp6_a_hq_hardening -> 0007_wp6_b_onboarding -> 0008_wp6_c_governance_and_invitations -> 0009_wp6_d_lifecycle_persistence (head)`. Re-verified via full upgrade, downgrade (`0008`, `0007`), and re-upgrade on an isolated PostgreSQL 18.6 schema.
-- **Cross-Module Integration (`COMPLETE AND VERIFIED` in Backend/PostgreSQL):** WP6-B approval provisions canonical WP6-A `Organization` and HQ `OrganizationBranch` (`branch_code='HQ'`), initializes WP6-D `LifecycleEntityState` rows, grants `NGO_OWNER`, and creates `OrganizationOwner`. WP6-D lifecycle transitions synchronize bidirectionally with WP6-A statuses and enforce mandatory WP6-B reverification before reactivation approval.
-- **Unified Web Portals (`UNIT/BUILD VERIFIED`; Live Browser UI `BLOCKED`):** Both `@unitecare/ngo-portal` (17 routes) and `@unitecare/platform-admin` (12 routes, unified on `main` combining WP6-B Verification Workspace and WP6-D Lifecycle/Standby/Reactivation/Reverification/Closure/Scheduler consoles) pass unit tests (38 frontend tests total including `@unitecare/api-client`), TypeScript checks, and Next.js production builds. Interactive browser acceptance across Chrome/Playwright remains `BLOCKED` by missing browser binaries in the current container. External notification credentials (SMTP/SMS/FCM), downstream WP7–WP12 obligation adapters, and production deployment remain separate dependencies/phases.
+- **Cross-Module Integration (`COMPLETE AND VERIFIED` in Backend/PostgreSQL):** WP6-B approval provisions canonical WP6-A `Organization` and HQ `OrganizationBranch` (`branch_code='HQ'`), initializes WP6-D `LifecycleEntityState` rows, grants `NGO_OWNER`, and creates `OrganizationOwner`. WP6-D lifecycle transitions synchronize bidirectionally with WP6-A statuses and enforce mandatory WP6-B reverification before reactivation approval. PR #14 (`69f4bb4`) additionally isolated `test_wp6_postgresql_full_cross_module_journey` into an ephemeral schema (`wp6_e2e_{uuid}`) and verified `638` backend tests cleanly.
+- **Unified Web Portals & Overall WP6 Status (`CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING`):** Both `@unitecare/ngo-portal` (17 routes) and `@unitecare/platform-admin` (12 routes, unified on `main` combining WP6-B Verification Workspace and WP6-D Lifecycle/Standby/Reactivation/Reverification/Closure/Scheduler consoles) pass automated unit tests (`38` frontend tests total across `@unitecare/api-client`, `@unitecare/ngo-portal`, `@unitecare/platform-admin`), `tsc --noEmit`, Next.js production builds, and PR #14 post-merge `main` CI (`44122778056`, `44122778385`). Evidence breakdown (see [`WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md`](./WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md)):
+  - *Verified and merged:* PR #12 (`d3b89f2`), PR #13 (`2bab150`), and PR #14 (`69f4bb4`) on `main`.
+  - *Automated checks passed:* 638 backend tests, 38 frontend tests, `tsc --noEmit`, Next.js production builds, PostgreSQL 18.6 E2E & migration checks, post-merge CI.
+  - *Browser acceptance blocked:* Interactive Chrome/Playwright journeys across both web portals remain `BLOCKED` by missing browser binaries (`DevToolsActivePort` / Playwright absent in the Linux container); manual checklist retained in Section 8 of the acceptance report.
+  - *External credentials unavailable:* Live SMTP, Twilio SMS, and FCM push credentials are not provisioned.
+  - *Deferred to downstream work packages:* Concrete volunteer (WP7), inventory (WP8), and assistance (WP9) obligation adapters.
+  - *Not tested / Outside current WP:* Live Android device runtime testing (`@unitecare/android`) and production infrastructure/deployment (WP16).
 
 ### 3.3 External Infrastructure Dependencies (Blocked Items)
 1. **SMS Gateway:** Twilio / AWS SNS / Infobip credentials unconfigured. Mobile OTP login currently runs against `MockSMSDeliveryProvider`.
@@ -199,11 +212,11 @@ UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js
 
 ```mermaid
 flowchart TD
-    subgraph Phase1["Phase 1: WP6 Integration & Acceptance Closure (Code on main)"]
+    subgraph Phase1["Phase 1: WP6 Integration & Acceptance Closure (Merged on main via PR #12-#14; Browser Acceptance Pending)"]
         P1A["DONE (PR #12 / PR #13): Re-linearize Alembic Migrations (0006 -> 0009)"]
         P1B["DONE (PR #12 / PR #13): Integrate WP6-A, WP6-B, WP6-C, WP6-D on main"]
-        P1C["DONE (PR #13): Unified Platform Admin: Combine Verification + Lifecycle"]
-        P1D["COMPLETE IN BACKEND/PG (Browser UI BLOCKED): Closure Report & Audits"]
+        P1C["DONE (PR #13 / PR #14): Unified Admin + Same-Origin Portal Wiring"]
+        P1D["DONE (PR #14 Automated CI/PG Verified; Chrome Browser UI BLOCKED)"]
         P1A --> P1B --> P1C --> P1D
     end
 
@@ -250,14 +263,15 @@ flowchart TD
 
 ## 5. Completed WP6 Milestones & Next Highest-Priority Tasks
 
-**Completed on `main` (see [`WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md`](./WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md)):**
+**Completed & Merged on `main` (see [`WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md`](./WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md)):**
 - Re-linearized Alembic migrations cleanly through `0009_wp6_d_lifecycle_persistence` (`main`).
-- Integrated WP6-A, WP6-B, WP6-C, and WP6-D onto `main` via PR #12 (`d3b89f2`) and PR #13 (`2bab150`).
-- Unified `@unitecare/platform-admin` (WP6-B Verification + WP6-D Lifecycle) and enabled both portal builds + head validation in GitHub Actions CI.
+- Integrated WP6-A, WP6-B, WP6-C, and WP6-D onto `main` via **PR #12** (`d3b89f2`, WP6-D integration) and **PR #13** (`2bab150`, cross-module integration & acceptance).
+- Unified `@unitecare/platform-admin` (WP6-B Verification + WP6-D Lifecycle) and enabled both portal builds + Alembic single-head validation in GitHub Actions CI.
+- Completed WP6 closure fixes, PR #12/PR #13 CI evidence reconciliation, ephemeral-schema PostgreSQL E2E isolation, same-origin `/api/v1` + auth/governance UI fixes, and `638` backend + `38` frontend verification via **PR #14** (`69f4bb4`, post-merge CI `44122778056` & `44122778385`).
 
 | Priority | Task Description | Owner | Estimated Effort | Prerequisite |
 | :---: | :--- | :--- | :---: | :--- |
-| **1** | **Execute Interactive Chrome/Playwright Browser Acceptance Checklist** (close Phase E `BLOCKED` browser verification in a Chrome-enabled host) | QA Lead / Frontend | 0.5 day | PR #13 + Closure PR |
+| **1** | **Execute Interactive Chrome/Playwright Browser Acceptance Checklist** (run Section 8 manual/browser checklist in `WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md` on a Chrome/Playwright-enabled host to unblock Phase E) | QA Lead / Frontend | 0.5 day | PR #14 on `main` (`69f4bb4`, Done); browser-enabled environment |
 | **2** | **Connect Production SMS, SMTP & FCM Credentials** (provision Twilio, SMTP, and FCM credentials in staging `.env`) | Lead DevOps / Admin | 3 hours | External credential availability |
 | **3** | **WP7 Data Architecture & Models** (`volunteers`, `volunteer_skills`, `volunteer_shifts`, `social_workers`) | Krishnendu Chatterjee | 2 days | WP6 Core on `main` (Done) |
 | **4** | **WP8 Inventory Architecture & Models** (`inventory_items`, `stock_batches`, `stock_transactions`, `branch_transfers`) | Subhrangsu Sekhar Das | 3 days | WP6 Core on `main` (Done) |
@@ -278,8 +292,8 @@ To maintain high development velocity without Git merge collisions or database c
 ├─────────────────────┬───────────────────┬────────────────────────────────────────┤
 │ Developer           │ Primary Ownership │ Independent Work Stream                │
 ├─────────────────────┼───────────────────┼────────────────────────────────────────┤
-│ **Sougata Ghosh**   │ WP6 Reconciliation│ - Lead WP6 final migration unification  │
-│                     │ & Infrastructure  │ - Production Nginx/Uvicorn runbooks    │
+│ **Sougata Ghosh**   │ WP6 Closure &     │ - WP6 browser checklist verification   │
+│                     │ Infrastructure    │ - Production Nginx/Uvicorn runbooks    │
 │                     │                   │ - WP11 Notification Gateway Plumbing   │
 ├─────────────────────┼───────────────────┼────────────────────────────────────────┤
 │ **Krishnendu**      │ WP7 Volunteer &   │ - `app/volunteers/` domain & models    │
@@ -300,7 +314,7 @@ To maintain high development velocity without Git merge collisions or database c
 
 ## 7. Staging Readiness Checklist
 
-Before promoting the platform to a shared staging environment for partner testing, the following items must be verified (automated WP5/WP6 CI checks pass on `main`, while full downgrade to `0001`, mobile `tsc`, and interactive Chrome/Playwright browser acceptance remain open pre-staging checks):
+Before promoting the platform to a shared staging environment for partner testing, the following items must be verified (at `main` `69f4bb4` / PR #14, WP6 is **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING**: `638` backend + `38` frontend CI checks pass, while full downgrade to `0001`, `@unitecare/android` `tsc`, and interactive Chrome/Playwright browser acceptance from `WP6-FULL-INTEGRATION-ACCEPTANCE-REPORT.md` Section 8 remain open pre-staging checks):
 
 - [ ] **Linear Migration Sequence:** Single Alembic head (`alembic heads` outputs exactly 1 revision).
 - [ ] **Clean Migration Reversibility:** Full upgrade to `head` and full downgrade to `0001` verified against a clean PostgreSQL 18.6 instance.
