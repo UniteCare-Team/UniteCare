@@ -59,6 +59,7 @@ class PasswordLoginResponse(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    status: str = "authenticated"
     mfa_required: bool = False
     session: SessionResponseSchema | None = None
     challenge_token: str | None = None

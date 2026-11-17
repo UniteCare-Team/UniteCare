@@ -143,6 +143,80 @@ class Settings(BaseSettings):
         ),
     )
 
+    # CORS Allowed Origins
+    cors_allowed_origins: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_CORS_ALLOWED_ORIGINS", "CORS_ALLOWED_ORIGINS"
+        ),
+    )
+
+    # Storage Settings (Local Disk & Cloudflare R2 / S3-compatible)
+    storage_backend: str = Field(
+        default="local",
+        validation_alias=AliasChoices(
+            "UNITECARE_STORAGE_BACKEND", "STORAGE_BACKEND"
+        ),
+    )
+    document_storage_dir: str = Field(
+        default="storage/documents",
+        validation_alias=AliasChoices(
+            "UNITECARE_DOCUMENT_STORAGE_DIR",
+            "DOCUMENT_STORAGE_DIR",
+            "STORAGE_ROOT_DIR",
+        ),
+    )
+    r2_account_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_ACCOUNT_ID", "UNITECARE_R2_ACCOUNT_ID"),
+        repr=False,
+    )
+    r2_access_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_ACCESS_KEY_ID", "UNITECARE_R2_ACCESS_KEY_ID"),
+        repr=False,
+    )
+    r2_secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "R2_SECRET_ACCESS_KEY", "UNITECARE_R2_SECRET_ACCESS_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    r2_bucket_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_BUCKET_NAME", "UNITECARE_R2_BUCKET_NAME"),
+    )
+    r2_endpoint_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_ENDPOINT_URL", "UNITECARE_R2_ENDPOINT_URL"),
+    )
+    r2_region: str = Field(
+        default="auto",
+        validation_alias=AliasChoices("R2_REGION", "UNITECARE_R2_REGION"),
+    )
+
+    # Testing & Security Isolation
+    expose_test_tokens: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_EXPOSE_TEST_TOKENS", "EXPOSE_TEST_TOKENS"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_test_token_disclosure(self) -> Settings:
+        """Ensure test token disclosure can NEVER be enabled in staging or production."""
+        if self.expose_test_tokens and (
+            self.is_production or self.is_staging or not self.is_test
+        ):
+            raise ValueError(
+                f"Security violation: EXPOSE_TEST_TOKENS is strictly forbidden in "
+                f"'{self.environment}' environment. It may only be enabled when environment is 'test'."
+            )
+        return self
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
         """Reject insecure default secrets in production."""
@@ -255,6 +329,28 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Return True if the current environment is production."""
         return self.environment.strip().lower() in {"production", "prod"}
+
+    @property
+    def is_staging(self) -> bool:
+        """Return True if the current environment is staging."""
+        return self.environment.strip().lower() in {"staging", "stage"}
+
+    @property
+    def is_test(self) -> bool:
+        """Return True if the current environment is test."""
+        return self.environment.strip().lower() in {"test", "testing"}
+
+    @property
+    def can_expose_test_tokens(self) -> bool:
+        """Safe property: Never exposed in staging or production.
+
+        Permitted in development or when explicitly enabled in test.
+        """
+        if self.is_production or self.is_staging:
+            return False
+        if self.is_test:
+            return self.expose_test_tokens
+        return self.is_development
 
     @property
     def is_development(self) -> bool:

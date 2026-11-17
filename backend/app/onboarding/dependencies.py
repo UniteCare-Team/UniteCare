@@ -30,7 +30,11 @@ from app.onboarding.org_adapter import AuthoritativeOrganizationCoreAdapter
 from app.onboarding.repository import OnboardingRepository
 from app.onboarding.review_service import ApplicationReviewService
 from app.onboarding.service import NgoOnboardingService
-from app.onboarding.storage import LocalDiskFileStorage
+from app.onboarding.storage import (
+    BaseFileStorage,
+    LocalDiskFileStorage,
+    S3CloudflareR2FileStorage,
+)
 from app.sessions.dependencies import get_current_principal
 
 logger = logging.getLogger("unitecare.onboarding.notifications")
@@ -42,7 +46,10 @@ class ConsoleOnboardingNotificationDispatcher:
     def send_applicant_verification_email(
         self, *, email: str, full_name: str, raw_token: str, expires_at
     ) -> bool:
-        logger.info("[CONSOLE:VERIFICATION] recipient=%s token=%s", email, raw_token)
+        logger.info(
+            "[CONSOLE:VERIFICATION] Verification email dispatched to recipient=%s",
+            email,
+        )
         return True
 
     def send_application_submitted_email(
@@ -114,8 +121,10 @@ def get_onboarding_repo(
 
 def get_file_storage(
     settings: Annotated[Settings, Depends(get_settings)],
-) -> FileStorageService:
-    """Dependency injecting private FileStorageService."""
+) -> BaseFileStorage:
+    """Dependency injecting private FileStorageService (LocalDisk or Cloudflare R2)."""
+    if settings.storage_backend.lower() in ("r2", "s3"):
+        return S3CloudflareR2FileStorage(settings=settings)
     return LocalDiskFileStorage(settings=settings)
 
 

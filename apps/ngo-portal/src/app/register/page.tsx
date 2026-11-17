@@ -296,7 +296,10 @@ function RegisterWizardContent() {
         registration_number: step1.registrationNumber.trim() || 'PENDING',
         registration_date: step1.registrationDate || undefined,
         official_email: step2.officialEmail.trim() || 'draft@example-ngo.org',
-        official_phone: step2.officialPhone.trim() || '+91 00000 00000',
+        official_phone:
+          step2.officialPhone.replace(/\D/g, '').length >= 10
+            ? step2.officialPhone.trim()
+            : '+91 00000 00000',
         website_url: step2.websiteUrl.trim() || undefined,
         address_line1: step2.addressLine1.trim() || 'Draft Address Premises',
         address_line2: step2.addressLine2.trim() || undefined,
@@ -312,7 +315,10 @@ function RegisterWizardContent() {
         primary_representative_designation: step4.representativeDesignation.trim() || 'Secretary',
         primary_representative_email:
           step4.representativeEmail.trim() || step2.officialEmail.trim() || 'rep@example-ngo.org',
-        primary_representative_phone: step4.representativePhone.trim() || '+91 00000 00000',
+        primary_representative_phone:
+          step4.representativePhone.replace(/\D/g, '').length >= 10
+            ? step4.representativePhone.trim()
+            : '+91 00000 00000',
       };
 
       let activeId = applicationId;

@@ -5,6 +5,7 @@ integrating centralized configuration, logging, exception handlers, and routing.
 """
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
@@ -60,6 +61,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Ensure injected dependencies use this app instance's settings.
     app.dependency_overrides[get_settings] = lambda: settings
+
+    # Configure CORS middleware with strict allowed origins and credentialed request support
+    allowed_origins = list(settings.cors_allowed_origins)
+    if not allowed_origins and settings.csrf_trusted_origins:
+        allowed_origins = list(settings.csrf_trusted_origins)
+    if not allowed_origins and (settings.is_development or settings.is_test):
+        allowed_origins = [
+            "http://localhost:3000",
+            "http://localhost:3001",
+            "http://127.0.0.1:3000",
+            "http://127.0.0.1:3001",
+        ]
+
+    if allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=allowed_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["*"],
+            expose_headers=["Content-Disposition", "X-CSRF-Token"],
+        )
 
     # Register centralized exception handlers via WP4 interface
     if register_exception_handlers is not None:

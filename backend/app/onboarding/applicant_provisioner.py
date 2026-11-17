@@ -165,7 +165,7 @@ class OnboardingApplicantProvisioner:
                 details={"email": normalized_email, "challenge_id": str(challenge.id)},
             )
 
-        debug_token = raw_token if not self._settings.is_production else None
+        debug_token = raw_token if self._settings.can_expose_test_tokens else None
 
         return ApplicantRegistrationResult(
             success=True,

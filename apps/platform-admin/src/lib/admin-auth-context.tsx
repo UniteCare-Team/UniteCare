@@ -60,13 +60,18 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await adminApiClient.lifecycle.getAdminOverview();
         setIsPlatformAdmin(true);
-      } catch (err) {
-        if (err instanceof ForbiddenError) {
+      } catch (err: any) {
+        if (
+          err instanceof ForbiddenError ||
+          err?.status === 403 ||
+          err?.statusCode === 403 ||
+          err?.name === 'ForbiddenError' ||
+          String(err?.message || '').includes('403')
+        ) {
           setIsPlatformAdmin(false);
           setAccessDenied(true);
         } else {
-          // Network or server error — assume admin so pages can show error states
-          setIsPlatformAdmin(true);
+          setIsPlatformAdmin(false);
           console.warn('Admin overview probe encountered non-403 error:', err);
         }
       }
