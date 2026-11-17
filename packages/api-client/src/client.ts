@@ -98,10 +98,11 @@ export class ApiClient {
   private readonly fetch: typeof fetch;
 
   constructor(options: ApiClientOptions = {}) {
+    const defaultBase = typeof window !== 'undefined' ? '' : 'http://localhost:8000';
     const rawBase =
-      options.baseUrl ||
-      (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) ||
-      'http://localhost:8000';
+      options.baseUrl !== undefined
+        ? options.baseUrl
+        : (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) || defaultBase;
     this.baseUrl = rawBase.replace(/\/+$/, '');
     this.bearerToken = options.bearerToken ?? null;
     this.getAuthToken = options.getBearerToken ?? options.getAuthToken;

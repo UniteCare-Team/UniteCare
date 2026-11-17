@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { DEMO_CONTEXT, apiClient } from '@/lib/api';
-import type { AdministratorDTO } from '@unitecare/api-client';
+import React, { useState, useEffect, useCallback } from 'react';
+import { apiClient } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import type { AdministratorDTO, Branch } from '@unitecare/api-client';
 import {
-  Users,
   UserPlus,
   Search,
   Filter,
@@ -16,70 +16,12 @@ import {
 } from 'lucide-react';
 import { InviteAdministratorDialog } from '@/components/InviteAdministratorDialog';
 
-// Simulated initial administrator directory records for the college demonstration
-const initialMockAdministrators: AdministratorDTO[] = [
-  {
-    grantId: '1001-grant',
-    userId: DEMO_CONTEXT.currentUser.id,
-    name: 'Akash Mondal',
-    email: 'akash.mondal@unitecare.org',
-    roleCode: 'ngo_owner',
-    scopeType: 'organization',
-    scopeId: DEMO_CONTEXT.currentOrgId,
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: null,
-    grantedAt: '2026-10-15T09:00:00Z',
-    grantedByUserId: null,
-    isOwner: true,
-  },
-  {
-    grantId: '1002-grant',
-    userId: '44444444-4444-4444-8444-444444444444',
-    name: 'Krishnendu Chatterjee',
-    email: 'krishnendu@unitecare.org',
-    roleCode: 'ngo_hq_admin',
-    scopeType: 'organization',
-    scopeId: DEMO_CONTEXT.currentOrgId,
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: null,
-    grantedAt: '2026-10-18T14:30:00Z',
-    grantedByUserId: DEMO_CONTEXT.currentUser.id,
-    isOwner: false,
-  },
-  {
-    grantId: '1003-grant',
-    userId: '55555555-5555-4555-8555-555555555555',
-    name: 'Subhrangsu Das',
-    email: 'subhrangsu@unitecare.org',
-    roleCode: 'branch_admin',
-    scopeType: 'branch',
-    scopeId: DEMO_CONTEXT.branches[0].id,
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: DEMO_CONTEXT.branches[0].id,
-    grantedAt: '2026-10-20T11:15:00Z',
-    grantedByUserId: DEMO_CONTEXT.currentUser.id,
-    isOwner: false,
-  },
-  {
-    grantId: '1004-grant',
-    userId: '66666666-6666-4666-8666-666666666666',
-    name: 'Sougata Paul',
-    email: 'sougata@unitecare.org',
-    roleCode: 'finance_manager',
-    scopeType: 'organization',
-    scopeId: DEMO_CONTEXT.currentOrgId,
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: null,
-    grantedAt: '2026-10-22T16:00:00Z',
-    grantedByUserId: DEMO_CONTEXT.currentUser.id,
-    isOwner: false,
-  },
-];
-
 export default function AdministratorsPage() {
-  const [administrators, setAdministrators] = useState<AdministratorDTO[]>(
-    initialMockAdministrators,
-  );
+  const { organization, isLoading: authLoading } = useAuth();
+  const orgId = organization?.id;
+
+  const [administrators, setAdministrators] = useState<AdministratorDTO[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'organization' | 'branch'>('all');
   const [isInviteDialogOpen, setIsInviteDialogOpen] = useState(false);
@@ -89,29 +31,36 @@ export default function AdministratorsPage() {
   );
   const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
 
-  const fetchAdministrators = async () => {
+  const fetchAdministrators = useCallback(async () => {
+    if (!orgId) return;
     setLoading(true);
     try {
-      const data = await apiClient.governance.listAdministrators(
-        DEMO_CONTEXT.currentOrgId,
-        'active',
-        scopeFilter === 'all' ? undefined : scopeFilter,
-      );
-      if (data && data.length > 0) {
-        setAdministrators(data);
-      }
-    } catch {
-      // In development/mock mode, retain simulated administrators if backend is unreachable
+      const [data, branchRes] = await Promise.all([
+        apiClient.governance.listAdministrators(
+          orgId,
+          'active',
+          scopeFilter === 'all' ? undefined : scopeFilter,
+        ),
+        apiClient.organizations.getBranches(orgId, { limit: 100 }).catch(() => ({ items: [] })),
+      ]);
+      setAdministrators(data);
+      setBranches(branchRes.items || []);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load administrators directory.';
+      setFeedback({ type: 'error', message: msg });
     } finally {
       setLoading(false);
     }
-  };
+  }, [orgId, scopeFilter]);
 
   useEffect(() => {
-    fetchAdministrators();
-  }, [scopeFilter]);
+    if (orgId) {
+      fetchAdministrators();
+    }
+  }, [orgId, fetchAdministrators]);
 
   const handleRevoke = async (admin: AdministratorDTO) => {
+    if (!orgId) return;
     if (admin.isOwner) {
       alert('NGO Owners cannot be directly revoked from this view. Use the Ownership Workspace.');
       return;
@@ -129,7 +78,7 @@ export default function AdministratorsPage() {
 
     try {
       await apiClient.governance.revokeAdministrator(
-        DEMO_CONTEXT.currentOrgId,
+        orgId,
         admin.userId,
         admin.roleCode,
         admin.scopeType,
@@ -255,6 +204,12 @@ export default function AdministratorsPage() {
         </div>
       </div>
 
+      {!authLoading && !orgId && (
+        <div className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-sm">
+          Sign in with an approved NGO organization account to view and manage administrators.
+        </div>
+      )}
+
       {/* Administrators Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
@@ -306,7 +261,7 @@ export default function AdministratorsPage() {
                         <span className="text-xs font-medium text-slate-700">
                           {admin.scopeType === 'organization'
                             ? 'Headquarters (Org-wide)'
-                            : DEMO_CONTEXT.branches.find((b) => b.id === admin.branchId)?.name ||
+                            : branches.find((b) => b.id === admin.branchId)?.name ||
                               'Branch Scoped'}
                         </span>
                       </div>

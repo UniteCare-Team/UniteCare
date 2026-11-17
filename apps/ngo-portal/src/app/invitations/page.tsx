@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { DEMO_CONTEXT, apiClient } from '@/lib/api';
-import type { InvitationDTO, InvitationStatus } from '@unitecare/api-client';
+import React, { useState, useEffect, useCallback } from 'react';
+import { apiClient } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import type { Branch, InvitationDTO, InvitationStatus } from '@unitecare/api-client';
 import {
   Mail,
   RotateCw,
@@ -17,84 +18,12 @@ import {
 } from 'lucide-react';
 import { InviteAdministratorDialog } from '@/components/InviteAdministratorDialog';
 
-// Simulated initial invitations for college demo
-const initialMockInvitations: InvitationDTO[] = [
-  {
-    id: 'inv-101',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: DEMO_CONTEXT.branches[0].id,
-    recipientEmail: 'priya.sharma@unitecare.org',
-    intendedRole: 'branch_admin',
-    scopeType: 'branch',
-    scopeId: DEMO_CONTEXT.branches[0].id,
-    status: 'pending',
-    expiresAt: new Date(Date.now() + 6 * 24 * 3600 * 1000).toISOString(),
-    createdAt: new Date().toISOString(),
-    invitedByUserId: DEMO_CONTEXT.currentUser.id,
-    personalMessage: 'Please accept invitation to manage Kolkata Branch.',
-    acceptedAt: null,
-    acceptedByUserId: null,
-    revokedAt: null,
-    revokedByUserId: null,
-  },
-  {
-    id: 'inv-102',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: null,
-    recipientEmail: 'rahul.verma@unitecare.org',
-    intendedRole: 'department_operations_manager',
-    scopeType: 'organization',
-    scopeId: DEMO_CONTEXT.currentOrgId,
-    status: 'pending',
-    expiresAt: new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString(),
-    createdAt: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-    invitedByUserId: DEMO_CONTEXT.currentUser.id,
-    personalMessage: 'Leading community operations.',
-    acceptedAt: null,
-    acceptedByUserId: null,
-    revokedAt: null,
-    revokedByUserId: null,
-  },
-  {
-    id: 'inv-103',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: DEMO_CONTEXT.branches[1].id,
-    recipientEmail: 'ananya.sen@unitecare.org',
-    intendedRole: 'branch_admin',
-    scopeType: 'branch',
-    scopeId: DEMO_CONTEXT.branches[1].id,
-    status: 'accepted',
-    expiresAt: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(),
-    createdAt: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString(),
-    invitedByUserId: DEMO_CONTEXT.currentUser.id,
-    personalMessage: null,
-    acceptedAt: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
-    acceptedByUserId: '77777777-7777-7777-7777-777777777777',
-    revokedAt: null,
-    revokedByUserId: null,
-  },
-  {
-    id: 'inv-104',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    branchId: null,
-    recipientEmail: 'old.consultant@ngo.org',
-    intendedRole: 'finance_manager',
-    scopeType: 'organization',
-    scopeId: DEMO_CONTEXT.currentOrgId,
-    status: 'revoked',
-    expiresAt: new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString(),
-    createdAt: new Date(Date.now() - 12 * 24 * 3600 * 1000).toISOString(),
-    invitedByUserId: DEMO_CONTEXT.currentUser.id,
-    personalMessage: null,
-    acceptedAt: null,
-    acceptedByUserId: null,
-    revokedAt: new Date(Date.now() - 11 * 24 * 3600 * 1000).toISOString(),
-    revokedByUserId: DEMO_CONTEXT.currentUser.id,
-  },
-];
-
 export default function InvitationsPage() {
-  const [invitations, setInvitations] = useState<InvitationDTO[]>(initialMockInvitations);
+  const { organization, isLoading: authLoading } = useAuth();
+  const orgId = organization?.id;
+
+  const [invitations, setInvitations] = useState<InvitationDTO[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [activeTab, setActiveTab] = useState<'all' | InvitationStatus>('all');
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [selectedInvitation, setSelectedInvitation] = useState<InvitationDTO | null>(null);
@@ -103,30 +32,37 @@ export default function InvitationsPage() {
   );
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
-  const fetchInvitations = async () => {
+  const fetchInvitations = useCallback(async () => {
+    if (!orgId) return;
     try {
-      const data = await apiClient.governance.listInvitations(
-        DEMO_CONTEXT.currentOrgId,
-        activeTab === 'all' ? undefined : activeTab,
-      );
-      if (data && data.length > 0) {
-        setInvitations(data);
-      }
-    } catch {
-      // In development/mock mode, retain simulated invitations
+      const [data, branchRes] = await Promise.all([
+        apiClient.governance.listInvitations(
+          orgId,
+          activeTab === 'all' ? undefined : activeTab,
+        ),
+        apiClient.organizations.getBranches(orgId, { limit: 100 }).catch(() => ({ items: [] })),
+      ]);
+      setInvitations(data);
+      setBranches(branchRes.items || []);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load invitations.';
+      setFeedback({ type: 'error', message: msg });
     }
-  };
+  }, [orgId, activeTab]);
 
   useEffect(() => {
-    fetchInvitations();
-  }, [activeTab]);
+    if (orgId) {
+      fetchInvitations();
+    }
+  }, [orgId, fetchInvitations]);
 
   const handleResend = async (invitation: InvitationDTO) => {
+    if (!orgId) return;
     setActionLoadingId(invitation.id);
     setFeedback(null);
     try {
       const res = await apiClient.governance.resendInvitation(
-        DEMO_CONTEXT.currentOrgId,
+        orgId,
         invitation.id,
       );
       setFeedback({
@@ -145,6 +81,7 @@ export default function InvitationsPage() {
   };
 
   const handleRevoke = async (invitation: InvitationDTO) => {
+    if (!orgId) return;
     const reason = prompt('Please enter a reason for revoking this invitation (optional):');
     if (reason === null) return;
 
@@ -152,7 +89,7 @@ export default function InvitationsPage() {
     setFeedback(null);
     try {
       await apiClient.governance.revokeInvitation(
-        DEMO_CONTEXT.currentOrgId,
+        orgId,
         invitation.id,
         { reason: reason || undefined },
       );
@@ -243,6 +180,12 @@ export default function InvitationsPage() {
         </div>
       )}
 
+      {!authLoading && !orgId && (
+        <div className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-sm">
+          Sign in with an approved NGO organization account to view and manage administrator invitations.
+        </div>
+      )}
+
       {/* Status Tabs */}
       <div className="flex border-b border-slate-200 space-x-6 text-sm font-medium">
         {(['all', 'pending', 'accepted', 'expired', 'revoked'] as const).map((tab) => (
@@ -302,7 +245,7 @@ export default function InvitationsPage() {
                         <span>
                           {inv.scopeType === 'organization'
                             ? 'Headquarters'
-                            : DEMO_CONTEXT.branches.find((b) => b.id === inv.branchId)?.name ||
+                            : branches.find((b) => b.id === inv.branchId)?.name ||
                               'Branch Scoped'}
                         </span>
                       </div>

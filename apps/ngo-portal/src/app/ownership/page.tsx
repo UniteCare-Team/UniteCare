@@ -1,68 +1,29 @@
 'use client';
 
-import React, { useState } from 'react';
-import { DEMO_CONTEXT, apiClient } from '@/lib/api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { apiClient } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import type {
   OrganizationOwnerDTO,
   OwnershipTransferDTO,
   ApprovalDecision,
 } from '@unitecare/api-client';
 import {
-  ShieldAlert,
   UserCheck,
   UserMinus,
   UserPlus,
   ArrowRightLeft,
-  CheckCircle2,
-  Clock,
-  AlertTriangle,
   AlertCircle,
   X,
-  FileCheck,
 } from 'lucide-react';
 
-const initialOwners: OrganizationOwnerDTO[] = [
-  {
-    id: 'owner-1',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    userId: DEMO_CONTEXT.currentUser.id,
-    status: 'active',
-    isPrimaryRepresentative: true,
-    appointedByUserId: null,
-    appointedAt: '2026-09-01T00:00:00Z',
-    removedAt: null,
-  },
-  {
-    id: 'owner-2',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    userId: '88888888-8888-4888-8888-888888888888',
-    status: 'active',
-    isPrimaryRepresentative: false,
-    appointedByUserId: DEMO_CONTEXT.currentUser.id,
-    appointedAt: '2026-10-10T12:00:00Z',
-    removedAt: null,
-  },
-];
-
-const initialTransfers: OwnershipTransferDTO[] = [
-  {
-    id: 'transfer-901',
-    organizationId: DEMO_CONTEXT.currentOrgId,
-    currentOwnerUserId: DEMO_CONTEXT.currentUser.id,
-    proposedOwnerUserId: '88888888-8888-4888-8888-888888888888',
-    status: 'organization_approval_pending',
-    reason: 'Planned governance succession and executive board rotation.',
-    approvalMode: 'single',
-    governancePolicyVersion: 1,
-    initiatedAt: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
-    completedAt: null,
-    approvals: [],
-  },
-];
-
 export default function OwnershipPage() {
-  const [owners, setOwners] = useState<OrganizationOwnerDTO[]>(initialOwners);
-  const [transfers, setTransfers] = useState<OwnershipTransferDTO[]>(initialTransfers);
+  const { organization, session, isLoading: authLoading } = useAuth();
+  const orgId = organization?.id;
+  const currentUserId = session?.user_id;
+
+  const [owners, setOwners] = useState<OrganizationOwnerDTO[]>([]);
+  const [transfers, setTransfers] = useState<OwnershipTransferDTO[]>([]);
   const [isAppointOpen, setIsAppointOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [newOwnerUserId, setNewOwnerUserId] = useState('');
@@ -74,16 +35,37 @@ export default function OwnershipPage() {
   );
   const [actionLoading, setActionLoading] = useState(false);
 
+  const loadOwnershipData = useCallback(async () => {
+    if (!orgId) return;
+    try {
+      const [ownersData, transfersData] = await Promise.all([
+        apiClient.governance.listOwners(orgId),
+        apiClient.governance.listTransfers(orgId),
+      ]);
+      setOwners(ownersData);
+      setTransfers(transfersData);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load ownership records.';
+      setFeedback({ type: 'error', message: msg });
+    }
+  }, [orgId]);
+
+  useEffect(() => {
+    if (orgId) {
+      loadOwnershipData();
+    }
+  }, [orgId, loadOwnershipData]);
+
   const activeOwners = owners.filter((o) => o.status === 'active');
 
   const handleAppointOwner = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newOwnerUserId) return;
+    if (!orgId || !newOwnerUserId) return;
     setActionLoading(true);
     setFeedback(null);
 
     try {
-      const appointed = await apiClient.governance.appointOwner(DEMO_CONTEXT.currentOrgId, {
+      const appointed = await apiClient.governance.appointOwner(orgId, {
         user_id: newOwnerUserId.trim(),
         is_primary_representative: newOwnerIsPrimary,
       });
@@ -107,6 +89,7 @@ export default function OwnershipPage() {
   };
 
   const handleRemoveOwner = async (owner: OrganizationOwnerDTO) => {
+    if (!orgId) return;
     if (activeOwners.length <= 1) {
       alert('Sole Owner Protection: Cannot remove the only remaining active owner.');
       return;
@@ -121,7 +104,7 @@ export default function OwnershipPage() {
     setFeedback(null);
 
     try {
-      await apiClient.governance.removeOwner(DEMO_CONTEXT.currentOrgId, {
+      await apiClient.governance.removeOwner(orgId, {
         user_id: owner.userId,
         reason,
       });
@@ -144,11 +127,12 @@ export default function OwnershipPage() {
   };
 
   const handleSetPrimary = async (owner: OrganizationOwnerDTO) => {
+    if (!orgId) return;
     setActionLoading(true);
     setFeedback(null);
 
     try {
-      await apiClient.governance.setPrimaryRepresentative(DEMO_CONTEXT.currentOrgId, {
+      await apiClient.governance.setPrimaryRepresentative(orgId, {
         user_id: owner.userId,
       });
 
@@ -172,12 +156,12 @@ export default function OwnershipPage() {
 
   const handleInitiateTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!transferProposedUserId || !transferReason) return;
+    if (!orgId || !transferProposedUserId || !transferReason) return;
     setActionLoading(true);
     setFeedback(null);
 
     try {
-      const transfer = await apiClient.governance.initiateTransfer(DEMO_CONTEXT.currentOrgId, {
+      const transfer = await apiClient.governance.initiateTransfer(orgId, {
         proposed_owner_user_id: transferProposedUserId.trim(),
         reason: transferReason.trim(),
       });
@@ -203,6 +187,7 @@ export default function OwnershipPage() {
     transfer: OwnershipTransferDTO,
     decision: ApprovalDecision,
   ) => {
+    if (!orgId) return;
     const reason = prompt(
       `Enter reason for ${decision === 'approved' ? 'approving' : 'rejecting'} this transfer:`,
     );
@@ -213,7 +198,7 @@ export default function OwnershipPage() {
 
     try {
       const updated = await apiClient.governance.reviewTransfer(
-        DEMO_CONTEXT.currentOrgId,
+        orgId,
         transfer.id,
         {
           decision,
@@ -276,6 +261,12 @@ export default function OwnershipPage() {
         </div>
       )}
 
+      {!authLoading && !orgId && (
+        <div className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-sm">
+          Sign in with an approved NGO organization account to manage organization ownership and transfers.
+        </div>
+      )}
+
       {/* Current Owners Section */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -298,15 +289,13 @@ export default function OwnershipPage() {
             >
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 rounded-full bg-teal-100 text-teal-700 flex items-center justify-center font-bold text-sm">
-                  {owner.userId === DEMO_CONTEXT.currentUser.id
-                    ? 'AM'
-                    : owner.userId.substring(0, 2).toUpperCase()}
+                  {owner.userId.substring(0, 2).toUpperCase()}
                 </div>
                 <div>
                   <div className="flex items-center space-x-2">
                     <span className="font-semibold text-slate-900">
-                      {owner.userId === DEMO_CONTEXT.currentUser.id
-                        ? `${DEMO_CONTEXT.currentUser.name} (You)`
+                      {currentUserId && owner.userId === currentUserId
+                        ? `Owner ${owner.userId.substring(0, 8)}... (You)`
                         : `Owner ${owner.userId.substring(0, 8)}...`}
                     </span>
                     {owner.isPrimaryRepresentative && (

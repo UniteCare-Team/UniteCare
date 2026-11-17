@@ -49,6 +49,7 @@ function TestContextWrapper({
               isLoading,
               error: null,
               refreshOrganization: async () => {},
+              refreshSession: async () => {},
               logout: async () => {},
             }}
           >

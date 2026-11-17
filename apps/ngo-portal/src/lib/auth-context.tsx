@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import type { Organization, SessionMetadata } from '@unitecare/api-client';
 import { apiClient } from './api';
 
@@ -10,6 +11,7 @@ export interface AuthContextType {
   isLoading: boolean;
   error: string | null;
   refreshOrganization: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -19,10 +21,12 @@ export const AuthContext = createContext<AuthContextType>({
   isLoading: true,
   error: null,
   refreshOrganization: async () => {},
+  refreshSession: async () => {},
   logout: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [session, setSession] = useState<SessionMetadata | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -56,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     fetchSessionAndOrg();
-  }, [fetchSessionAndOrg]);
+  }, [fetchSessionAndOrg, pathname]);
 
   const refreshOrganization = useCallback(async () => {
     try {
@@ -87,6 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         error,
         refreshOrganization,
+        refreshSession: fetchSessionAndOrg,
         logout,
       }}
     >

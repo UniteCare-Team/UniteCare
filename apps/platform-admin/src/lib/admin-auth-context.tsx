@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import type { SessionMetadata } from '@unitecare/api-client';
 import { ForbiddenError } from '@unitecare/api-client';
 import { adminApiClient } from './admin-api';
@@ -33,6 +34,7 @@ const AdminAuthContext = createContext<AdminAuthContextType>({
  * check is an additional UX gate, not a security boundary.
  */
 export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [session, setSession] = useState<SessionMetadata | null>(null);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
@@ -78,7 +80,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     fetchSessionAndVerifyAdmin();
-  }, [fetchSessionAndVerifyAdmin]);
+  }, [fetchSessionAndVerifyAdmin, pathname]);
 
   const logout = useCallback(async () => {
     try {

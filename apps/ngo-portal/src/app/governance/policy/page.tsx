@@ -1,20 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { DEMO_CONTEXT, apiClient } from '@/lib/api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { apiClient } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 import type { GovernancePolicyDTO, ApprovalMode } from '@unitecare/api-client';
-import { Sliders, CheckCircle2, ShieldCheck, AlertCircle, Save } from 'lucide-react';
-
-const initialPolicy: GovernancePolicyDTO = {
-  id: 'policy-1',
-  organizationId: DEMO_CONTEXT.currentOrgId,
-  approvalMode: 'single',
-  requiredQuorum: 1,
-  allowTransferWithoutPlatformApproval: false,
-  version: 1,
-  createdAt: '2026-09-01T00:00:00Z',
-  updatedAt: '2026-09-01T00:00:00Z',
-};
+import { CheckCircle2, ShieldCheck, AlertCircle, Save } from 'lucide-react';
 
 const approvalModes: { mode: ApprovalMode; title: string; description: string }[] = [
   {
@@ -40,21 +30,51 @@ const approvalModes: { mode: ApprovalMode; title: string; description: string }[
 ];
 
 export default function GovernancePolicyPage() {
-  const [policy, setPolicy] = useState<GovernancePolicyDTO>(initialPolicy);
-  const [selectedMode, setSelectedMode] = useState<ApprovalMode>(policy.approvalMode);
-  const [quorum, setQuorum] = useState<number>(policy.requiredQuorum);
+  const { organization, isLoading: authLoading } = useAuth();
+  const orgId = organization?.id;
+
+  const [policy, setPolicy] = useState<GovernancePolicyDTO | null>(null);
+  const [selectedMode, setSelectedMode] = useState<ApprovalMode>('single');
+  const [quorum, setQuorum] = useState<number>(1);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
   );
 
+  const loadPolicy = useCallback(async () => {
+    if (!orgId) return;
+    try {
+      const current = await apiClient.governance.getPolicy(orgId);
+      setPolicy(current);
+      if (current?.approvalMode) {
+        setSelectedMode(current.approvalMode);
+      }
+      if (current?.requiredQuorum) {
+        setQuorum(current.requiredQuorum);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load governance policy.';
+      setFeedback({ type: 'error', message: msg });
+    }
+  }, [orgId]);
+
+  useEffect(() => {
+    if (orgId) {
+      loadPolicy();
+    }
+  }, [orgId, loadPolicy]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!orgId) {
+      setFeedback({ type: 'error', message: 'Sign in with an approved NGO owner account first.' });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
 
     try {
-      const updated = await apiClient.governance.updatePolicy(DEMO_CONTEXT.currentOrgId, {
+      const updated = await apiClient.governance.updatePolicy(orgId, {
         approval_mode: selectedMode,
         required_quorum: selectedMode === 'quorum' ? quorum : 1,
       });
@@ -65,18 +85,8 @@ export default function GovernancePolicyPage() {
         message: `Governance policy successfully updated to Version ${updated.version}.`,
       });
     } catch (err: unknown) {
-      // For demo fallback if backend not running live
-      setPolicy((prev) => ({
-        ...prev,
-        approvalMode: selectedMode,
-        requiredQuorum: quorum,
-        version: prev.version + 1,
-        updatedAt: new Date().toISOString(),
-      }));
-      setFeedback({
-        type: 'success',
-        message: `Governance policy updated to Version ${policy.version + 1}.`,
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to update governance policy.';
+      setFeedback({ type: 'error', message: msg });
     } finally {
       setSaving(false);
     }
@@ -92,6 +102,12 @@ export default function GovernancePolicyPage() {
           organizational operations.
         </p>
       </div>
+
+      {!authLoading && !orgId && (
+        <div className="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-sm">
+          Sign in with an approved NGO organization account to view or update governance policies.
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -114,7 +130,7 @@ export default function GovernancePolicyPage() {
               Active Policy
             </span>
             <h2 className="text-lg font-bold text-slate-900 mt-0.5">
-              Policy Version {policy.version}
+              Policy Version {policy?.version ?? 1}
             </h2>
           </div>
           <span className="px-3 py-1 rounded-full text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200">

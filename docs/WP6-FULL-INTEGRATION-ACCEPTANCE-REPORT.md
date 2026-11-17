@@ -1,191 +1,181 @@
-# UNITECARE — WP6 COMPLETE CROSS-MODULE INTEGRATION, RUNTIME VERIFICATION & FINAL ACCEPTANCE REPORT
+# UniteCare — WP6 Complete Cross-Module Integration & Final Acceptance Report
 
-**Date:** November 17, 2026  
+**Date:** 2026-11-17  
 **Repository:** `https://github.com/UniteCare-Team/UniteCare`  
-**Starting `origin/main` Baseline Commit:** `d3b89f2649ce93ad036e16a22fe4f574db6c81ed` (PR #12 merge commit from `e8866d48aa89918685d326872e92175eeac6c513`)  
-**Acceptance Branch:** `integration/wp6-full-acceptance-sougata`  
-**Isolated Worktree:** `/home/sougata_ghosh/worktrees/UniteCare-wp6-full-acceptance-sougata`  
-**Unified Alembic Head:** `0009_wp6_d_lifecycle_persistence`
+**Verified `main` Baseline SHA:** `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` (PR #13 merge commit on `main`)  
+**PR #12 Merge Commit:** `d3b89f2649ce93ad036e16a22fe4f574db6c81ed` (head `e8866d48aa89918685d326872e92175eeac6c513`, ancestor of `main`)  
+**PR #13 Merge Commit:** `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` (head `41c123fe58c8a1b9a8b8cedb1ad7e06d8ded9dd5`, ancestor of `main`)  
+**Closure Audit Branch / Worktree:** `audit/wp6-final-acceptance-closure` (`UniteCare-wp6-final-acceptance-closure`)  
+**Unified Alembic Head:** `0009_wp6_d_lifecycle_persistence`  
+**Final Acceptance Verdict:** **`WP6 CODE-INTEGRATED, ACCEPTANCE EVIDENCE INCOMPLETE`**
 
 ---
 
-## 1. Executive Summary
+## 1. Executive Summary & Evidence Classification Framework
 
-Work Package 6 (WP6-A: Organization and Branch Core; WP6-B: NGO Registration, Onboarding, and Verification; WP6-C: Organization Governance, Ownership, and Administrator Invitations; WP6-D: Organization and Branch Lifecycle Management) has undergone a full source-code audit, cross-module business consistency hardening, disposable PostgreSQL 18.6 migration/downgrade/re-upgrade verification, end-to-end runtime verification across Journeys A–H, autonomous scheduler verification, and frontend production build verification.
+Work Package 6 (`WP6-A` Organization & Branch Core, `WP6-B` NGO Onboarding & Verification, `WP6-C` Governance, Ownership & Invitations, and `WP6-D` Organization & Branch Lifecycle Management) is integrated on `main` via **PR #12** and **PR #13**.
 
-Every WP6 component has been verified against real PostgreSQL 18.6 persistence (`localhost:5433`), real FastAPI dependency chains (`SqlAlchemyLifecycleRepository`, `AuthoritativeOrganizationCoreAdapter`, `AuthoritativeOrganizationValidator`, `WP6InvitationValidator`), and full frontend TypeScript and Next.js production builds.
+This closure audit independently resolved historical CI evidence discrepancies (`637` vs `638` backend tests; PR #12 vs PR #13 checkout refs), hardened PostgreSQL E2E isolation so it never mutates shared `public` tables, re-executed full PostgreSQL 18.6 migrations and backend/frontend suites, applied genuine frontend integration fixes uncovered during live-stack preparation, attempted live Chrome DevTools browser verification, and reconciled `docs/UNITCARE-MASTER-PROJECT-TRACKER.md`.
 
-### Component Classification Summary
+Every verification area below is classified strictly under one of six categories:
 
-| Component | Classification | Verification Evidence |
-|---|---|---|
-| **WP6-A: Organization & Branch Core** | `COMPLETE AND VERIFIED` | Canonical `Organization` and `OrganizationBranch` models, HQ partial unique index (`uq_org_branches_one_hq_per_org`), bidirectional lifecycle status synchronization, RBAC & tenant isolation verified in PostgreSQL and 638 backend + 37 frontend tests. |
-| **WP6-B: NGO Onboarding & Verification** | `COMPLETE AND VERIFIED` | Applicant self-registration, SHA-256 email verification challenges, 6-step application draft & document validation, duplicate detection, correction/resubmission revisions, anti-self-approval conflict-of-interest checks, canonical Organization + HQ Branch + Lifecycle provisioning upon approval, and authoritative reverification checks verified end-to-end. |
-| **WP6-C: Governance, Ownership & Invitations** | `COMPLETE AND VERIFIED` | Multi-owner governance, sole-owner protection, ownership transfer initiation & dual-level review (organization + platform admin), SHA-256 hashed single-use administrator invitations, strict email binding, WP5-B `/auth/invitation/setup-password` integration, and SQLAlchemy-backed `AuthoritativeOrganizationValidator` verified in PostgreSQL. |
-| **WP6-D: Organization & Branch Lifecycle** | `COMPLETE AND VERIFIED` | Production `SqlAlchemyLifecycleRepository` across 8 tables (`0009_wp6_d_lifecycle_persistence`), independent org/branch 180-day inactivity clocks, qualifying vs non-qualifying activity ingestion, reminder milestones (`day_30`, `day_15`, `day_7`, `day_3`, `day_1`), standby placement/extension/auto-resumption, fail-closed WP6-B reverification enforcement on reactivation, fail-closed 3-point branch closure readiness, transactional outbox, and autonomous `LifecycleScheduler` verified against PostgreSQL 18.6. |
-| **External Notification Delivery (SMTP / SMS / FCM)** | `BLOCKED BY DEPENDENCY` | Transactional outbox (`lifecycle_outbox_messages`, `organization_outbox_events`) and multi-channel formatters (`UnifiedLifecycleNotificationDispatcher`) are `COMPLETE AND VERIFIED` locally; live external SMTP/SMS/FCM provider credentials are not provisioned in local/CI environments. |
+- **Newly executed and verified during this closure**
+- **Previously verified and supported by retained evidence**
+- **Reported by the developer but not independently reproduced**
+- **Blocked by an external dependency**
+- **Deferred to a downstream work package**
+- **Not tested**
 
----
+### Summary Acceptance Matrix
 
-## 2. Starting `origin/main` Commit SHA & Baseline Verification
-
-- **Repository URL:** `https://github.com/UniteCare-Team/UniteCare`
-- **Verified `origin/main` SHA:** `d3b89f2649ce93ad036e16a22fe4f574db6c81ed`
-- **PR #12 Ancestry Check:** `git merge-base --is-ancestor d3b89f2649ce93ad036e16a22fe4f574db6c81ed origin/main` exited with `0` (confirmed ancestor).
-- **Existing Developer Worktrees Preserved:** All existing worktrees (`/workspace/UniteCare`, `/home/sougata_ghosh/worktrees/UniteCare-wp5-d`, `/home/sougata_ghosh/worktrees/UniteCare-wp6-d-sougata`, `/home/sougata_ghosh/worktrees/UniteCare-wp6-d-to-main`) were left completely untouched.
-
----
-
-## 3. Acceptance Branch & Isolated Worktree Details
-
-- **Branch Name:** `integration/wp6-full-acceptance-sougata`
-- **Worktree Path:** `/home/sougata_ghosh/worktrees/UniteCare-wp6-full-acceptance-sougata`
-- **Base Commit:** `d3b89f2649ce93ad036e16a22fe4f574db6c81ed`
-
----
-
-## 4. Source-Code Audit Findings (WP6-A, WP6-B, WP6-C, WP6-D)
-
-### 4.1 Cross-Module Gaps Identified & Resolved During Audit
-
-1. **WP6-B Approval → Canonical WP6-A HQ Branch & WP6-D Lifecycle Initialization (`backend/app/onboarding/org_adapter.py`, `backend/app/onboarding/service.py`, `backend/app/onboarding/review_service.py`):**
-   - **Finding:** While `AuthoritativeOrganizationCoreAdapter.create_draft_organization` created a pending `Organization` row on draft creation, `activate_organization` upon Platform Admin approval only flipped `Organization.status = 'active'` without syncing updated application fields (address, contact email/phone, mission statement, operating areas, jurisdiction), without provisioning the canonical Headquarters `OrganizationBranch` (`is_headquarters=True`, `branch_code='HQ'`), and without initializing WP6-D `LifecycleEntityState` rows for the organization and HQ branch. Furthermore, `activate_organization` previously caught and logged exceptions when granting `NGO_OWNER` or creating `OrganizationOwner`.
-   - **Fix:** Updated `AuthoritativeOrganizationCoreAdapter.activate_organization` to transactionally sync all approved `OrganizationApplication` profile fields onto `Organization`, provision the canonical Headquarters `OrganizationBranch` (`is_headquarters=True`, `branch_code="HQ"`), initialize active `LifecycleEntityState` rows for both the organization and HQ branch, and fail closed without swallowing role-grant or ownership errors.
-
-2. **Bidirectional Status Consistency Between WP6-A, WP6-B, and WP6-D (`backend/app/lifecycle/sql_repository.py`, `backend/app/organizations/service.py`, `backend/app/api/v1/branches.py`):**
-   - **Finding:** WP6-A `Organization.status` (`active`, `pending`, `suspended`, `inactive`) and `OrganizationBranch.operational_status` (`active`, `standby`, `temporarily_closed`, `inactive`) were not automatically synchronized when WP6-D `LifecycleEntityState.current_state` transitioned (e.g., to `standby`, `inactive`, `closure_pending`, or `closed`), nor when organizations/branches were created or updated directly through WP6-A `OrganizationService`. Additionally, when an organization transitioned to `inactive` after 180 days of inactivity, `OrganizationApplication.verification_status` in WP6-B was not automatically marked `reverification_required`.
-   - **Fix:** Implemented bidirectional status mapping and synchronization in `SqlAlchemyLifecycleRepository._sync_core_entity_status` and `OrganizationService._sync_org_lifecycle_state` / `_sync_branch_lifecycle_state`, lazy auto-initialization (`_auto_initialize_from_core`), and automatic transition of `OrganizationApplication.verification_status` to `reverification_required` when an organization becomes `inactive`. Also blocked status changes on permanently `closed` branches (`InvalidBranchOperationalStatusError` → HTTP 400).
-
-3. **Mandatory WP6-B Reverification Enforcement Before Reactivation Approval (`backend/app/lifecycle/sql_repository.py`, `backend/app/lifecycle/service.py`, `backend/app/lifecycle/schemas.py`):**
-   - **Finding:** `ReactivationSubmissionRequest` and `ReactivationReviewRequest` needed strict `extra="forbid"` validation so callers cannot inject `reverification_completed=True`, and `complete_reverification` / `review_reactivation` needed to verify and update the authoritative WP6-B `OrganizationApplication.verification_status` and `Organization.verification_status` records in PostgreSQL as well as enforce conflict-of-interest checks (`req.requested_by != reviewer_id`).
-   - **Fix:** Added `ConfigDict(extra="forbid")` to reactivation request schemas, implemented `SqlAlchemyLifecycleRepository.complete_reverification_check` and `verify_reverification_satisfied` against `OrganizationApplication` and `Organization`, and enforced conflict-of-interest checks in `LifecycleService.complete_reverification` and `LifecycleService.review_reactivation`.
-
-4. **SQLAlchemy UUID Compatibility in `AuthoritativeOrganizationValidator` (`backend/app/governance/org_adapter.py`) & Branch-Scoped Administrator Listing (`backend/app/governance/service.py`):**
-   - **Finding:** `AuthoritativeOrganizationValidator` used raw SQL `text("SELECT ... WHERE id = :org_id")` which caused dialect type mismatches on SQLite `CHAR(32)` UUID columns when `get_invitation_validator` used the real `AuthoritativeOrganizationValidator`. In addition, `GovernanceService.list_administrators` and `revoke_administrator` only checked in-memory `_known_branches` when resolving branch-scoped role grants for an organization.
-   - **Fix:** Converted `AuthoritativeOrganizationValidator` to use SQLAlchemy ORM `select(Organization)` and `select(OrganizationBranch)` queries, and updated `GovernanceService.list_administrators` / `revoke_administrator` to query `OrganizationBranch.id` from the database session.
-
-5. **Frontend-Backend Contract Alignment (`packages/api-client`, `apps/platform-admin`, `apps/ngo-portal`, `backend/app/api/v1/governance.py`, `backend/app/api/v1/lifecycle.py`):**
-   - **Finding:** Several route and schema shapes differed slightly between frontend callers and backend routers (e.g., `POST /owners/remove`, `/governance/transfers`, `/governance/policy`, `/governance/history`, `latest_reactivation` on `EntityLifecycleResponse`, CSRF cookie name `uc_csrf_token` in `apps/platform-admin/src/lib/admin-api.ts`, and flat vs nested `InvitationDetailsResponse` in `apps/ngo-portal/src/app/invitation/accept/page.tsx`).
-   - **Fix:** Added backward-compatible route aliases and schema normalizers in `backend/app/api/v1/governance.py`, `backend/app/governance/schemas.py`, `backend/app/api/v1/lifecycle.py`, `packages/api-client/src/client.ts`, `apps/platform-admin/src/lib/admin-api.ts`, and `apps/ngo-portal/src/app/invitation/accept/page.tsx`, and added Standby Extension Review and Reactivation/Reverification Review controls to `apps/platform-admin/src/app/admin/lifecycle/organizations/[orgId]/page.tsx`.
-
----
-
-## 5. Cross-Module Consistency Matrix
-
-| Cross-Module Boundary | Authoritative Source of Truth | Synchronization & Enforcement Mechanism | Status |
+| Subsystem / Verification Area | Evidence Classification | Verdict | Key Verification Notes |
 |---|---|---|---|
-| **6.1 Organization & Branch Status** | `Organization.status`, `OrganizationBranch.operational_status` (WP6-A) ↔ `LifecycleEntityState.current_state` (WP6-D) | Bidirectional mapping in `SqlAlchemyLifecycleRepository._sync_core_entity_status` and `OrganizationService._sync_org_lifecycle_state` / `_sync_branch_lifecycle_state`. Permanently `closed` branches reject operational status mutations. | `VERIFIED` |
-| **6.2 Onboarding Approval → Org & HQ Provisioning** | `OrganizationApplication` (WP6-B) → `Organization` + `OrganizationBranch(is_headquarters=True)` (WP6-A) | `AuthoritativeOrganizationCoreAdapter.activate_organization` syncs profile fields, creates canonical HQ branch (`branch_code='HQ'`), initializes WP6-D lifecycle states, grants `NGO_OWNER`, and creates `OrganizationOwner`. | `VERIFIED` |
-| **6.3 Governance & Ownership** | `OrganizationOwner`, `OwnershipTransferRequest`, `OrganizationGovernancePolicy` (WP6-C) | Operates directly on canonical `organizations.id` and `users.id`. Multi-owner appointment, sole-owner removal block, and dual-level ownership transfer review verified. | `VERIFIED` |
-| **6.4 Invitations & WP5 Auth** | `OrganizationAdminInvitation` (WP6-C) ↔ `WP6InvitationValidator` ↔ `InvitationPasswordService` (WP5-B) | SHA-256 token hashing, strict normalized email binding, wrong-user claim rejection (HTTP 403), single-use consumption (`ACCEPTED`), and scoped `RoleCode` grant activation verified. | `VERIFIED` |
-| **6.5 Lifecycle & Activity Clocks** | `LifecycleEntityState`, `LifecycleActivityEvent`, `LifecycleReminderLog` (WP6-D) | Independent 180-day inactivity clocks for organization HQ and each branch. Qualifying operational activities advance clocks and clear reminders; non-qualifying `user_login` events do not advance clocks. | `VERIFIED` |
-| **6.6 Reactivation & WP6-B Reverification** | `LifecycleReactivationRequest` (WP6-D) ↔ `OrganizationApplication.verification_status` (WP6-B) | Inactivity sets `OrganizationApplication.verification_status = 'reverification_required'`. Reactivation review fails closed (HTTP 400) until `POST /reactivations/{id}/reverify` restores `verified` status and logs `REVERIFICATION_APPROVED`. | `VERIFIED` |
+| **PR #12 & PR #13 Ancestry on `main`** | Newly executed and verified during this closure | `VERIFIED` | Both `d3b89f2649ce93ad036e16a22fe4f574db6c81ed` (PR #12) and `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` (PR #13) confirmed ancestors of `origin/main`. |
+| **PR #13 & `main` CI Metadata Resolution** | Newly executed and verified during this closure | `VERIFIED` | PR #13 runs `44112682983` / `44112683062` (`refs/remotes/pull/13/merge`, `845f346`) and post-merge `main` push runs `44113302039` / `44113302366` (`2bab150`) all passed (`638` backend + `37` frontend tests). Historical `637 passed` log (`44081878690`) belonged to PR #12 (`f0fc1f7`). |
+| **WP6-A / B / C / D Backend Pytest Suite** | Newly executed and verified during this closure | `VERIFIED` | `638 collected, 638 passed, 0 failed, 0 skipped` (`ruff check`, `ruff format --check`, `compileall`, and PostgreSQL `TEST_DATABASE_URL` run cleanly). |
+| **PostgreSQL 18.6 Integrated E2E (`test_wp6_postgresql_full_cross_module_journey`)** | Newly executed and verified during this closure | `VERIFIED` | Executed against isolated ephemeral schema `wp6_e2e_{uuid}` in PostgreSQL 18.6 (`4 passed` in `test_wp6_integrated_journey.py`); shared `public` schema left untouched. |
+| **SQLite Cross-Module E2E (`test_wp6_full_cross_module_e2e_journey`)** | Newly executed and verified during this closure | `VERIFIED` | Executed and passed (`test_self_verification_prevention` and `test_non_admin_cannot_access_verification_workspace` also passed). |
+| **Alembic Migration Upgrade / Downgrade / Re-Upgrade** | Newly executed and verified during this closure | `VERIFIED` | Executed on disposable PostgreSQL 18.6 schema: `head` (`0009_wp6_d_lifecycle_persistence`) created 36 tables; downgrade to `0008` dropped 8 WP6-D tables; downgrade to `0007_wp6_b_onboarding` dropped 7 WP6-C tables; re-upgrade restored 36 tables cleanly. |
+| **API Surface & OpenAPI Registration** | Newly executed and verified during this closure | `VERIFIED` | Verified 83 `/api/v1/*` API paths / 93 HTTP operations mounted on `create_app()` and exercised across backend test suites. |
+| **Scheduler & Outbox Infrastructure** | Newly executed and verified during this closure | `VERIFIED` | `LifecycleScheduler`, `lifecycle_outbox_messages`, and `organization_outbox_events` persistence/dispatch verified in automated backend & PostgreSQL E2E suites. |
+| **Frontend Suites, TypeScript & Production Builds** | Newly executed and verified during this closure | `VERIFIED` | `38 passed, 0 failed, 0 skipped` across `@unitecare/api-client` (13), `@unitecare/ngo-portal` (18), and `@unitecare/platform-admin` (7); `tsc --noEmit` and `next build` passed for both portals. Live server processes (`uvicorn` `:8000` with `/api/v1/health/live` & `/api/v1/health/ready`, `next start` `:3000` & `:3001`) booted cleanly. |
+| **NGO Portal Interactive Browser Journeys** | Blocked by an external dependency | `BLOCKED` | Chrome DevTools MCP (`chrome_devtools`) could not connect (`DevToolsActivePort` missing) and no Chrome/Chromium/Playwright binaries exist in the workspace container. Requires manual/automated execution on a browser-enabled host (Section 8 checklist). |
+| **Platform Admin Interactive Browser Journeys** | Blocked by an external dependency | `BLOCKED` | Same container browser unavailability (`DevToolsActivePort` missing / Playwright absent). Navigation session-refresh fix applied cleanly, compiled, and built. |
+| **External Live Notification Delivery (SMTP / SMS / FCM)** | Blocked by an external dependency | `BLOCKED` | Provider credentials (SMTP, Twilio/SMS, FCM) are not provisioned in local/CI environments; outbox persistence and console dispatchers verified. |
+| **Concrete Closure Obligation Adapters (Volunteers, Inventory, Assistance)** | Deferred to a downstream work package | `DEFERRED` | WP6-D fail-closed closure readiness snapshots and interfaces are verified; live domain tables/adapters depend on WP7 (Volunteers), WP8 (Inventory), and WP9 (Assistance). |
+| **Mobile Android App (`apps/android`) Hardware / Runtime Testing** | Not tested | `NOT TESTED` | Outside WP6 closure runtime scope in this container; scaffold exists on `main`. |
+| **Production Infrastructure & Hosting** | Deferred / Outside WP6 scope | `OUT OF SCOPE` | Multi-AZ DB, reverse proxy/TLS, secret management, object storage buckets, systemd/container runtime, and observability remain WP16 deployment tasks. |
 
 ---
 
-## 6. Alembic Migration Graph & Revision History
+## 2. GitHub `main`, PR #12 / PR #13 Ancestry & CI Evidence Forensic Resolution
 
-Single linear head verified via `uv run alembic heads` and `uv run alembic history --verbose`:
+### 2.1 Why Historical CI Evidence Caused Confusion
 
-```text
-0001_initial_baseline
-  └──► 0002_wp5_a_identity_core
-         ├──► 0003_wp5_b_password_credentials
-         └──► 0003_wp5_c_otp_challenges
-                └──► 0004_wp5_bc_auth_merge
-                       └──► 0005_wp5_d_sessions
-                              └──► 0006_wp6_a_organization_core
-                                     └──► 0007_wp6_a_hq_hardening
-                                            └──► 0007_wp6_b_onboarding
-                                                   └──► 0008_wp6_c_governance_and_invitations
-                                                          └──► 0009_wp6_d_lifecycle_persistence (head)
-```
+Earlier audit commentary cited GitHub Actions logs checking out `refs/remotes/pull/12/merge` (`f0fc1f7`) with `collected 637 items / 637 passed`. Forensic inspection of GitHub PR and workflow metadata confirmed:
 
----
+- Run **`44081878690`** (job `134034251231`) belonged to **PR #12** (`headRefOid: e8866d48aa89918685d326872e92175eeac6c513` merged into `842176af0689176cbb2918a81ed255bec154fe8c`), prior to adding `test_wp6_postgresql_full_cross_module_journey`.
+- **PR #13** (`https://github.com/UniteCare-Team/UniteCare/pull/13`, head `41c123fe58c8a1b9a8b8cedb1ad7e06d8ded9dd5`, base `d3b89f2649ce93ad036e16a22fe4f574db6c81ed`) executed its **own dedicated GitHub Actions runs** and subsequently ran post-merge CI on `main` (`2bab150a9c64a7657e1230fb83ac0a905b05ef6c`):
 
-## 7. Disposable PostgreSQL Upgrade, Downgrade & Re-Upgrade Verification
-
-Executed against PostgreSQL 18.6 on `localhost:5433` using an isolated disposable schema (`wp6_acceptance_sougata` inside `unitecare_test_db`, dropped upon completion):
-
-1. **Upgrade to `head` (`0009_wp6_d_lifecycle_persistence`):**
-   - Created all **36 tables** (`alembic_version`, 11 WP5 tables, 2 WP6-A tables, 6 WP6-B tables, 7 WP6-C tables, 8 WP6-D tables, plus rate-limit bucket table).
-   - Verified all primary keys, foreign keys, check constraints, and partial unique indexes (`uq_org_branches_one_hq_per_org`, `uq_lifecycle_entity_states_organization`, `uq_lifecycle_entity_states_branch`, `uq_lifecycle_standby_active_organization`, `uq_lifecycle_standby_active_branch`, `uq_lifecycle_reminder_cycle_milestone`).
-2. **Downgrade to `0008_wp6_c_governance_and_invitations`:**
-   - Cleanly dropped all 8 WP6-D tables (`lifecycle_entity_states`, `lifecycle_activity_events`, `lifecycle_standby_records`, `lifecycle_reminder_logs`, `lifecycle_reactivation_requests`, `lifecycle_closure_assessments`, `lifecycle_audit_events`, `lifecycle_outbox_messages`) while leaving all 7 WP6-C tables, WP6-B tables, WP6-A tables, and WP5 tables intact.
-3. **Downgrade to `0007_wp6_b_onboarding`:**
-   - Cleanly dropped all 7 WP6-C tables (`organization_owners`, `ownership_transfer_requests`, `governance_approvals`, `organization_governance_policies`, `organization_governance_history`, `organization_admin_invitations`, `organization_outbox_events`) while leaving WP6-B, WP6-A, and WP5 tables intact.
-4. **Re-upgrade to `head` (`0009_wp6_d_lifecycle_persistence`):**
-   - Cleanly restored all 36 tables and constraints to exact parity with the initial `head` state.
+| Run Context | Run ID & URL | Event & Branch / Target | Checkout Ref & Actual Checked-Out Commit | Result & Test Summary | Evidence Classification |
+|---|---|---|---|---|---|
+| **PR #12 Backend CI (Historical)** | [`44081878690`](https://github.com/UniteCare-Team/UniteCare/actions/runs/44081878690) (job `134034251231`) | `pull_request` (PR #12) | `refs/remotes/pull/12/merge` (`f0fc1f7`) | `success`: `collected 637 items`, `637 passed, 31 warnings in 93.32s` | Previously verified and supported by retained evidence |
+| **PR #13 Backend CI** | [`44112682983`](https://github.com/UniteCare-Team/UniteCare/actions/runs/44112682983) (job `134142248013`) | `pull_request` (`integration/wp6-full-acceptance-sougata` -> `main`) | `refs/remotes/pull/13/merge` (`845f346`, merging `41c123fe58c8a1b9a8b8cedb1ad7e06d8ded9dd5` into `d3b89f2649ce93ad036e16a22fe4f574db6c81ed`) | `success`: Ruff check passed, `192 files already formatted`, Alembic head `0009_wp6_d_lifecycle_persistence`, `collected 638 items`, `638 passed, 33 warnings in 86.10s` (includes PostgreSQL E2E journey `PASSED`) | Previously verified and supported by retained evidence (verified from downloaded GH logs during this closure) |
+| **PR #13 Frontend CI** | [`44112683062`](https://github.com/UniteCare-Team/UniteCare/actions/runs/44112683062) (job `134142247594`) | `pull_request` (`integration/wp6-full-acceptance-sougata` -> `main`) | `refs/remotes/pull/13/merge` (`845f346`) | `success`: `@unitecare/api-client` `12 pass`, `@unitecare/ngo-portal` `18 pass`, `@unitecare/platform-admin` `7 pass` (`37` total), `tsc --noEmit` & Next.js builds passed | Previously verified and supported by retained evidence (verified from downloaded GH logs during this closure) |
+| **`main` Post-Merge Backend CI** | [`44113302039`](https://github.com/UniteCare-Team/UniteCare/actions/runs/44113302039) (job `134144438165`) | `push` (`main`) | `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` | `success`: `collected 638 items`, `638 passed, 33 warnings in 91.57s` | Previously verified and supported by retained evidence (verified from downloaded GH logs during this closure) |
+| **`main` Post-Merge Frontend CI** | [`44113302366`](https://github.com/UniteCare-Team/UniteCare/actions/runs/44113302366) (job `134144439175`) | `push` (`main`) | `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` | `success`: Frontend suites, typechecks, and production builds passed | Previously verified and supported by retained evidence (verified from downloaded GH logs during this closure) |
 
 ---
 
-## 8. Backend Runtime & OpenAPI Verification
+## 3. Closure Code & Test Fixes Applied on `audit/wp6-final-acceptance-closure`
 
-- **Python Module Compilation:** `uv run python -m compileall app` compiled all 14 backend packages with zero errors.
-- **Ruff Lint & Format:** `uv run ruff check .` (`All checks passed!`) and `uv run ruff format --check .` (`192 files already formatted`).
-- **OpenAPI Route Families Registered (83 total paths):**
-  - `/api/v1/health*`: 2 routes (`/api/v1/health/live`, `/api/v1/health/ready`)
-  - `/api/v1/auth*`: 19 routes (including `/api/v1/auth/otp*` [7 routes] and `/api/v1/auth/session*` [1 route])
-  - `/api/v1/organizations*`: 21 routes (WP6-A organization & branch creation + WP6-C owners, administrators, invitations, transfers, policy, history)
-  - `/api/v1/branches*`: 4 routes (WP6-A branch directory, detail, capabilities, status update)
-  - `/api/v1/onboarding*`: 16 routes (WP6-B applicant registration, email verification, applications, documents, revisions, admin verification workspace)
-  - `/api/v1/invitations*`: 2 routes (WP6-C public invitation details inspection via POST body & authenticated acceptance)
-  - `/api/v1/lifecycle*`: 19 routes (WP6-D org/branch lifecycle standing, activity ingestion, standby placement/extension/review/resumption, reactivation submission/reverification/review, branch closure request/readiness/completion/cancellation, audit history, platform admin overview & scheduler trigger)
+During real PostgreSQL E2E safety review and live browser-stack startup preparation, the following genuine test and frontend-integration defects were repaired:
 
----
-
-## 9. Integrated Business Journeys (Journeys A–H) Executed & Verified
-
-All 8 end-to-end business journeys were executed in `tests/test_wp6_integrated_journey.py` against both in-memory SQLite (`test_wp6_full_cross_module_e2e_journey`) and live PostgreSQL 18.6 (`test_wp6_postgresql_full_cross_module_journey`):
-
-- **Journey A — NGO Onboarding to Canonical Organization & HQ Provisioning:**
-  - Applicant registers (`POST /api/v1/onboarding/register`), verifies email (`POST /api/v1/onboarding/verify-email`), creates draft application (`POST /api/v1/onboarding/applications`), uploads PDF compliance certificate (`POST /api/v1/onboarding/applications/{id}/documents`), and submits (`POST /api/v1/onboarding/applications/{id}/submit`).
-  - Platform Admin reviews queue, requests correction (`POST .../request-correction`), applicant resubmits (`POST .../resubmit`, revision 2), and Platform Admin approves (`POST .../approve`).
-  - Confirmed in PostgreSQL: `Organization` is `active` and `verified` with synced profile fields; canonical Headquarters `OrganizationBranch` (`is_headquarters=True`, `branch_code="HQ"`, `operational_status="active"`) is provisioned; `NGO_OWNER` role grant and `OrganizationOwner(is_primary_representative=True)` are persisted; WP6-D `LifecycleEntityState` rows are `active` for both organization and HQ branch.
-- **Journey B — Branch Creation & Management:**
-  - NGO Owner creates operational branch `BR-NK-01` (`POST /api/v1/organizations/{id}/branches`). Verified HQ uniqueness (`uq_org_branches_one_hq_per_org`), branch code uniqueness (`uq_organization_branches_org_branch_code`), and automatic WP6-D `LifecycleEntityState` initialization.
-- **Journey C — Governance, Multi-Owner & Administrator Invitation:**
-  - NGO Owner issues `branch_admin` invitation (`POST /api/v1/organizations/{id}/invitations`), invitee inspects via `POST /api/v1/invitations/details`, wrong-email authenticated user is rejected with `403 Forbidden` on `POST /api/v1/invitations/accept`, invitee redeems and sets password via `POST /api/v1/auth/invitation/setup-password`, replay attempt is rejected with `400 Bad Request`, and `BRANCH_ADMIN` role grant is scoped exclusively to `branch_id`.
-  - NGO Owner appoints co-owner (`POST /api/v1/organizations/{id}/owners`), co-owner initiates ownership transfer (`POST /api/v1/organizations/{id}/governance/transfers`), primary owner records organization-level approval, Platform Admin records platform-level approval (`status == "completed"`), and `GET /api/v1/organizations/{id}/governance/history` returns the immutable governance audit trail.
-- **Journey D — Independent Inactivity Clocks & Reminder Milestones:**
-  - Qualifying activity (`need_verification`) on `branch_id` advances the branch clock (`clock_updated == "true"`), duplicate `event_id` is idempotently ignored (`clock_updated == "false"`), and non-qualifying `user_login` activity on `organization_id` does not advance the organization clock (`clock_updated == "false"`).
-  - Advancing evaluation to day 150 triggers `day_30` reminder milestone; advancing beyond day 180 transitions `organization_id` to `inactive` in WP6-D, `Organization.status = "inactive"` in WP6-A, and `OrganizationApplication.verification_status = "reverification_required"` in WP6-B.
-- **Journey E — Planned Standby, Extension Review & Automatic Resumption:**
-  - Branch is placed in standby for 14 days (`POST /api/v1/lifecycle/branches/{id}/standby`), synchronizing `OrganizationBranch.operational_status = "standby"`.
-  - Extension of 7 days is requested (`POST /api/v1/lifecycle/standby/{id}/extension`); non-admin review is rejected (`403 Forbidden`); Platform Admin approves (`approved_duration_days == 21`); scheduler auto-resumes branch after expiry, restoring `OrganizationBranch.operational_status = "active"`.
-- **Journey F — Reactivation & Mandatory WP6-B Reverification:**
-  - Payload injection of `reverification_completed=True` on `POST /api/v1/lifecycle/reactivations` is rejected with `422 Unprocessable Entity` (`extra="forbid"`).
-  - Premature Platform Admin approval before WP6-B reverification is rejected with `400 Bad Request`.
-  - Completing `POST /api/v1/lifecycle/reactivations/{id}/reverify` restores `OrganizationApplication.verification_status = "verified"` and records `REVERIFICATION_APPROVED`. Subsequent reactivation approval transitions both WP6-D `LifecycleEntityState` and WP6-A `Organization.status` back to `active`.
-- **Journey G — Branch Closure Readiness & Permanent Closure:**
-  - Branch closure request (`POST /api/v1/lifecycle/branches/{id}/closure-request`) transitions branch to `closure_pending` (`OrganizationBranch.operational_status = "temporarily_closed"`).
-  - Without ready volunteer/inventory/assistance providers, `GET .../closure-readiness` returns `is_closure_ready: false` and `POST .../closure-complete` fails closed with `409 Conflict`.
-  - Once obligations are cleared, `POST .../closure-complete` transitions the branch to `closed` (`OrganizationBranch.operational_status = "inactive"`), and subsequent attempts to re-open the closed branch via `PATCH /api/v1/branches/{id}/status` are rejected (`403 Forbidden` for owner, `400 Bad Request` for Platform Admin).
-- **Journey H — Autonomous Scheduler Execution, Outbox Delivery & Audit History:**
-  - Verified `POST /api/v1/lifecycle/admin/scheduler/run`, `LifecycleScheduler.run_once()`, and CLI `uv run python -m app.lifecycle.scheduler` across consecutive runs (0 duplicate reminders or transitions on repeat runs), plus atomic `LifecycleOutboxService.process_outbox()` publication and `GET /api/v1/lifecycle/history/{entity_id}`.
+1. **Isolated Schema Execution for `test_wp6_postgresql_full_cross_module_journey` (`backend/tests/test_wp6_integrated_journey.py`):**
+   - Previously ran `TRUNCATE TABLE ... RESTART IDENTITY CASCADE` against the default `public` schema in `TEST_DATABASE_URL`, risking interference with concurrent or shared test state.
+   - Replaced with per-run ephemeral schema creation (`wp6_e2e_{uuid4().hex[:12]}`), `connect_args={"options": f"-csearch_path={schema_name}"}`, `Base.metadata.create_all(pg_engine)`, and deterministic `DROP SCHEMA IF EXISTS "{schema_name}" CASCADE` cleanup. Verified `public` schemas and tables remain untouched before and after execution.
+2. **Same-Origin Next.js Rewrite Support (`packages/api-client/src/client.ts`, `client.test.ts`, removed `apps/ngo-portal/next.config.mjs`):**
+   - `ApiClient` previously treated an explicit `baseUrl: ''` as falsy (`options.baseUrl || ...`), falling back to cross-origin `http://localhost:8000` without CORS middleware, while `apps/ngo-portal/next.config.mjs` shadowed `next.config.js`'s `/api/v1/:path*` rewrite rule.
+   - Fixed `ApiClient` constructor to preserve explicit `baseUrl` (`options.baseUrl !== undefined`) and default browser environments to `''` when `NEXT_PUBLIC_API_URL` is unset; removed `apps/ngo-portal/next.config.mjs`; added regression unit test (`ApiClient` test count increased from `12` to **`13`**).
+3. **Real Auth Session Sync & WP6-C Governance Integration (`apps/ngo-portal`, `apps/platform-admin`):**
+   - Wrapped `apps/ngo-portal/src/app/layout.tsx` in `<LanguageProvider>`, updated `AuthProvider` and `AdminAuthProvider` to re-check session state across client-side `usePathname()` transitions (such as `/login` -> `/` or `/mfa` -> `/applications`), and updated `role-capabilities-ui.test.tsx` test mock to satisfy the updated `AuthContextType`.
+   - Replaced `DEMO_CONTEXT.currentOrgId` (`'11111111-...'`) and static mock arrays/fallbacks across `Header.tsx`, `InviteAdministratorDialog.tsx`, `administrators/page.tsx`, `invitations/page.tsx`, `ownership/page.tsx`, `governance/policy/page.tsx`, and `invitation/accept/page.tsx` with real authenticated `useAuth().organization?.id` and live API calls.
 
 ---
 
-## 10. Frontend Acceptance Results
+## 4. Backend, PostgreSQL E2E & Alembic Migration Verification (Newly Executed)
 
-All frontend packages and applications were verified in `/home/sougata_ghosh/worktrees/UniteCare-wp6-full-acceptance-sougata`:
-
-| Package / App | Unit & Integration Tests | TypeScript (`tsc --noEmit`) | Production Build (`next build`) |
+| Check / Suite | Execution Environment | Result | Evidence Classification |
 |---|---|---|---|
-| `@unitecare/api-client` | **12 passed, 0 failed** | Passed (0 errors) | N/A (shared library) |
-| `@unitecare/ngo-portal` | **18 passed, 0 failed** | Passed (0 errors) | **Succeeded** (17 routes compiled) |
-| `@unitecare/platform-admin` | **7 passed, 0 failed** | Passed (0 errors) | **Succeeded** (12 routes compiled) |
+| **Static Syntax & Lint (`compileall`, `ruff check .`, `ruff format --check .`)** | Closure worktree, Python 3.14.10 (`uv`) | **Passed**: `0` lint errors, `192 files already formatted` | Newly executed and verified during this closure |
+| **Full Backend Pytest (`uv run pytest -v` with `TEST_DATABASE_URL`)** | PostgreSQL 18.6 on `localhost:5433` + SQLite in-memory tests | **`638 collected, 638 passed, 0 failed, 0 skipped`** (`109.51s`, `33` upstream FastAPI/Starlette deprecation warnings) | Newly executed and verified during this closure |
+| **SQLite Cross-Module Integrated Journey (`test_wp6_full_cross_module_e2e_journey`)** | SQLite in-memory (`tests/test_wp6_integrated_journey.py`) | **PASSED** (alongside `test_self_verification_prevention` and `test_non_admin_cannot_access_verification_workspace`) | Newly executed and verified during this closure |
+| **PostgreSQL Cross-Module Integrated Journey (`test_wp6_postgresql_full_cross_module_journey`)** | Ephemeral schema `wp6_e2e_*` in PostgreSQL 18.6 | **PASSED** (`4 passed` in `tests/test_wp6_integrated_journey.py`; shared schemas unchanged after cleanup) | Newly executed and verified during this closure |
+| **Alembic Head Check (`uv run alembic heads`)** | `backend/migrations` | Single linear head: `0009_wp6_d_lifecycle_persistence (head)` | Newly executed and verified during this closure |
+| **Alembic Upgrade / Downgrade / Re-Upgrade** | Disposable schema `wp6_mig_0f2a01cd79` in PostgreSQL 18.6 | `0001_initial_baseline` -> `0009` (**36 tables**) -> downgrade `0008` (**8 WP6-D tables dropped**, 7 WP6-C tables intact) -> downgrade `0007_wp6_b_onboarding` (**7 WP6-C tables dropped**, WP6-A/B intact) -> re-upgrade `head` (**36 tables restored**); disposable schema dropped | Newly executed and verified during this closure |
+
+### Mounted OpenAPI `/api/v1` Surface (Newly Executed & Verified via `create_app().openapi()`)
+
+- `/api/v1/auth`: 19 paths, 19 operations (WP5-B/C/D password, MFA, OTP, session transport)
+- `/api/v1/branches`: 4 paths, 5 operations (WP6-A branch directory, detail, capabilities, status sync)
+- `/api/v1/health`: 2 paths, 2 operations (liveness and DB readiness)
+- `/api/v1/invitations`: 2 paths, 2 operations (WP6-C public token validation via POST body & acceptance)
+- `/api/v1/lifecycle`: 19 paths, 20 operations (WP6-D inactivity clocks, standby, reactivation, reverification, closure readiness, audit, admin overview & scheduler trigger)
+- `/api/v1/onboarding`: 16 paths, 17 operations (WP6-B self-registration, email verification, 6-step drafts, uploads, revisions, platform admin review workspace)
+- `/api/v1/organizations`: 21 paths, 28 operations (WP6-A org/HQ/branch CRUD + WP6-C owners, administrators, invitations, ownership transfers, governance policy & history)
+- **Total Verified API Surface:** **83 distinct API paths / 93 HTTP operations**
 
 ---
 
-## 11. Complete Test Counts & Security Verification Summary
+## 5. Cross-Module Business Journeys, Scheduler, Outbox & Security Verification
 
-- **Backend Pytest Suite (with PostgreSQL 18.6 `TEST_DATABASE_URL`):** **638 passed, 0 failed** in `93.85s`
-- **Frontend Test Suite (`api-client` + `ngo-portal` + `platform-admin`):** **37 passed, 0 failed**
-- **Total Automated Tests Executed & Verified:** **675 passed, 0 failed**
-- **Security Invariants Verified:**
-  - Argon2id password hashing and SHA-256 single-use token digests (raw tokens never persisted or returned in production responses).
-  - Strict email identifier binding on invitation redemption (`403 Forbidden` on mismatched user/email).
-  - Anti-self-approval conflict-of-interest enforcement on NGO onboarding review, WP6-B reverification, and WP6-D reactivation review.
-  - Double-submit CSRF protection (`uc_csrf_token` cookie + `X-CSRF-Token` header) across state-mutating web requests.
-  - Strict tenant and branch RBAC isolation across WP6-A, WP6-B, WP6-C, and WP6-D.
+### Verified Cross-Module Journeys (Newly Executed in `tests/test_wp6_integrated_journey.py` on SQLite & PostgreSQL 18.6)
+
+- **Journey A (Onboarding & Core Provisioning):** Applicant email registration -> SHA-256 verification token consumption -> 6-step onboarding draft + PDF upload + submission -> Platform Admin correction request & NGO resubmission -> Platform Admin approval automatically provisions canonical WP6-A `Organization` (`active`, `verified`), Headquarters `OrganizationBranch` (`is_headquarters=True`, `branch_code='HQ'`), `NGO_OWNER` role grant, primary `OrganizationOwner`, and WP6-D `LifecycleEntityState` rows (`active`).
+- **Journey B (Branch Creation & HQ Guardrails):** Authenticated `NGO_OWNER` creates operational branch `BR-NK-01`, validating HQ uniqueness (`uq_org_branches_one_hq_per_org`), org-scoped branch code uniqueness, and automatic WP6-D branch lifecycle state creation.
+- **Journey C (Governance, Invitations & WP5 Auth Integration):** Multi-owner appointment, sole-owner removal block, dual-level ownership transfer review, cryptographic SHA-256 single-use administrator invitation (`POST /organizations/{id}/invitations`), strict normalized email binding rejecting wrong-user redemption (`HTTP 403`), and password initialization via `/api/v1/auth/invitation/setup-password`.
+- **Journey D/E (Independent Activity Clocks, Reminders & 180-Day Inactivity):** Non-qualifying `user_login` events do not reset inactivity clocks; qualifying activities advance clocks and clear reminders; advancing beyond 150/180 days fires milestones (`day_30`, etc.) and transitions WP6-D `LifecycleEntityState` to `inactive`, WP6-A `Organization.status` to `inactive`, and WP6-B `OrganizationApplication.verification_status` to `reverification_required`.
+- **Journey F (Fail-Closed Reactivation & Mandatory WP6-B Reverification):** Reactivation approval rejects `400 Bad Request` until `POST /api/v1/lifecycle/reactivations/{id}/reverify` completes with a non-self-approving Platform Admin and restores `OrganizationApplication.verification_status = 'verified'` and `Organization.verification_status = 'verified'`.
+- **Journey G/H (Standby, Closure Readiness, Scheduler & Transactional Outbox):** Standby placement/extension/auto-resumption, fail-closed branch closure readiness (`ClosureCheckType.VOLUNTEER`, `INVENTORY`, `ASSISTANCE` blocking until cleared), immutable `lifecycle_audit_events`, and `LifecycleScheduler` emission into `lifecycle_outbox_messages` & `organization_outbox_events` (`OrganizationOutboxEvent`).
+
+### Security Controls Verified (Newly Executed in 638-Test Backend Suite & UI Capability Matrix Tests)
+
+- Argon2id password hashing + constant-time failure paths (`app/auth/`).
+- Mandatory Platform Admin TOTP MFA + single-use recovery codes + encrypted secret storage (`AES-256-GCM`).
+- Server-side `user_sessions` (SHA-256 digests), double-submit CSRF cookie + header validation + `csrf_trusted_origins` checking (`app/sessions/`).
+- Anti-self-approval conflict-of-interest checks on onboarding approval, WP6-B reverification, and WP6-D reactivation review.
+- Strict tenant, branch, and role-scope isolation (`PLATFORM_ADMIN`, `NGO_OWNER`, `NGO_HQ_ADMIN`, `BRANCH_ADMIN`).
+
+---
+
+## 6. Frontend Build, Test & Browser Acceptance Status
+
+### Automated Frontend Verification (Newly Executed & Verified During This Closure)
+
+| Package / Portal | Unit Tests | TypeScript (`tsc --noEmit`) | Production Build (`next build`) | Runtime Daemon Boot Check | Evidence Classification |
+|---|---|---|---|---|---|
+| **`@unitecare/api-client`** | **13 passed, 0 failed, 0 skipped** | **Passed** | N/A (workspace library) | N/A | Newly executed and verified during this closure |
+| **`@unitecare/ngo-portal`** | **18 passed, 0 failed, 0 skipped** (capability matrix + governance rules) | **Passed** | **Passed** (`17` App Router pages compiled cleanly) | `next start -p 3000` booted (`Ready in 417ms`) against FastAPI `:8000` (`live`/`ready` OK) | Newly executed and verified during this closure |
+| **`@unitecare/platform-admin`** | **7 passed, 0 failed, 0 skipped** | **Passed** | **Passed** (`12` App Router pages compiled cleanly) | `next start -p 3001` booted (`Ready in 463ms`) against FastAPI `:8000` (`live`/`ready` OK) | Newly executed and verified during this closure |
+| **Total Frontend Automated Suite** | **38 passed, 0 failed, 0 skipped** | **All 3 packages passed** | **Both web portals built cleanly** | Live server health probes passed (`{"status":"alive"}`, `{"database":"connected"}`) | Newly executed and verified during this closure |
+
+### Browser Acceptance Classification (`BLOCKED`)
+
+Real browser interaction testing via Chrome DevTools (`browser` subagent `732698af-81a6-4c9d-89c5-385ba31cf30b`) was attempted against live servers (`:8000`, `:3000`, `:3001` backed by disposable PostgreSQL schema `wp6_browser_e2e`) and failed immediately because:
+
+1. Chrome DevTools MCP reported: `Could not find DevToolsActivePort for chrome at /home/sougata_ghosh/.config/google-chrome/DevToolsActivePort (ENOENT)`.
+2. Local host binary inspection confirmed neither `google-chrome`, `chromium`, `chromium-browser`, `firefox`, nor `playwright` / `~/.cache/ms-playwright` is installed in this Linux container.
+
+Accordingly, **all interactive UI screens in both `@unitecare/ngo-portal` and `@unitecare/platform-admin` are explicitly classified as `BLOCKED`**, not `PASS`. Production builds and unit tests do not substitute for interactive browser verification.
+
+---
+
+## 7. Remaining Blockers & Downstream / Out-of-Scope Dependencies
+
+1. **Interactive Chrome/Playwright Browser Verification (`BLOCKED` — Environment Dependency):** Must be executed in a Chrome- or Playwright-equipped desktop/CI environment using Section 8 below before promoting `WP6` to `WP6 FULLY ACCEPTED`.
+2. **External Notification Delivery (`BLOCKED` — External Provider Credentials):** Live SMTP, Twilio/SMS, and FCM credentials remain unprovisioned; email/SMS/push delivery falls back to console/mock dispatchers and PostgreSQL outbox queues.
+3. **Downstream WP7–WP12 Obligation Adapters (`DEFERRED`):** WP6-D branch closure readiness enforces fail-closed interfaces, while concrete live volunteer shifts (WP7), inventory batches (WP8), and community assistance obligations (WP9) are deferred to their respective work packages.
+4. **Mobile React Native / Android Live Runtime (`NOT TESTED` in Closure):** `@unitecare/android` live device verification is outside this web/backend WP6 closure pass.
+5. **Production Infrastructure & Deployment (`OUT OF SCOPE`):** Reverse proxy/TLS termination, Multi-AZ PostgreSQL topology, encrypted private object storage (S3/GCS), process supervision, and Prometheus/Grafana telemetry belong to WP16.
+
+---
+
+## 8. Reproducible Manual / Playwright Browser Acceptance Checklist (To Unblock Phase E)
+
+Run the following checklist on a host with Google Chrome (`--remote-debugging-port=9222` or Chrome remote debugging enabled) or Playwright installed:
+
+1. **Start Stack Against Isolated Schema:** Migrate a fresh schema (`alembic upgrade head`), seed a `PLATFORM_ADMIN` with an enrolled TOTP factor, start FastAPI (`uvicorn app.main:create_app --factory --port 8000` with `UNITECARE_ENVIRONMENT=development`, `UNITECARE_CSRF_SECRET_KEY`, and `UNITECARE_CSRF_TRUSTED_ORIGINS='["http://localhost:3000","http://localhost:3001"]'`), and run `pnpm --filter @unitecare/ngo-portal start` (`:3000`) + `pnpm --filter @unitecare/platform-admin start` (`:3001`).
+2. **NGO Portal Onboarding (`http://localhost:3000`):**
+   - [ ] `/register`: Register applicant via Account Modal; retrieve dev verification token from backend logs.
+   - [ ] `/verify-email`: Verify token and confirm account activation.
+   - [ ] `/register` (Steps 1–6): Save draft, reload page to verify PostgreSQL persistence, upload a valid `.pdf` in Step 5, and submit application.
+   - [ ] `/applications` & `/applications/[id]`: Confirm submitted status and apply corrections when requested by Platform Admin.
+3. **Platform Admin Verification & Lifecycle (`http://localhost:3001`):**
+   - [ ] `/login` -> `/mfa`: Authenticate with Platform Admin password + valid 6-digit TOTP code (`uc_session` + `uc_csrf_token` cookies set via Next.js `/api/v1` proxy).
+   - [ ] `/applications` & `/applications/[id]`: Open applicant submission, verify documents, request correction, then approve after NGO resubmission; confirm PostgreSQL provisions Organization, HQ Branch, and Lifecycle rows.
+   - [ ] `/admin/lifecycle/overview`, `/admin/lifecycle/organizations/[orgId]`, `/admin/lifecycle/branches/[branchId]`, `/admin/lifecycle/audit`, `/admin/lifecycle/scheduler`: Place standby / extend / resume, inspect reactivation/reverification gates, inspect branch closure readiness, view audit events, and run manual scheduler trigger.
+4. **Post-Approval NGO Portal & RBAC (`http://localhost:3000`):**
+   - [ ] `/login` as NGO Owner -> `/`: Confirm `useAuth()` loads real `organization` & HQ dashboard without console errors.
+   - [ ] `/profile`, `/branches`, `/branches/[id]`: Verify HQ branch (`HQ`) and create/manage secondary branch.
+   - [ ] `/administrators`, `/invitations`, `/ownership`, `/governance/policy`: Issue invitation, inspect pending list, inspect ownership & policy views against real org UUID, and complete `/invitation/accept?token=...` as invitee.
+   - [ ] Confirm NGO Owner session receives `403`/access denied on Platform Admin endpoints (`http://localhost:3001/applications` or `/api/v1/lifecycle/admin/overview`).
