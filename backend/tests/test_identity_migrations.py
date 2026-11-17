@@ -19,15 +19,23 @@ IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
 DEPENDENT_WP6_TABLES = [
     # WP6-D lifecycle tables
+    "lifecycle_outbox_messages",
+    "lifecycle_audit_events",
+    "lifecycle_reminder_logs",
+    "lifecycle_closure_assessments",
+    "lifecycle_reactivation_requests",
+    "lifecycle_standby_records",
+    "lifecycle_activity_events",
+    "lifecycle_entity_states",
     "branch_closure_readiness_checks",
     "organization_standby_periods",
     "organization_activity_logs",
     # WP6-C governance tables
     "organization_outbox_events",
     "organization_governance_history",
+    "organization_governance_policies",
     "governance_approvals",
     "ownership_transfer_requests",
-    "organization_governance_policies",
     "organization_admin_invitations",
     "organization_owners",
     # WP6-B onboarding tables
@@ -82,7 +90,15 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0007_wp6_b_onboarding"]
+    assert heads == ["0009_wp6_d_lifecycle_persistence"]
+
+    rev_0009 = script.get_revision("0009_wp6_d_lifecycle_persistence")
+    assert rev_0009 is not None
+    assert rev_0009.down_revision == "0008_wp6_c_governance_and_invitations"
+
+    rev_0008 = script.get_revision("0008_wp6_c_governance_and_invitations")
+    assert rev_0008 is not None
+    assert rev_0008.down_revision == "0007_wp6_b_onboarding"
 
     rev_0007b = script.get_revision("0007_wp6_b_onboarding")
     assert rev_0007b is not None

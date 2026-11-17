@@ -1,3 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 /* UniteCare Platform Admin Design System Tokens & Global Styles (WP6-B) */
 :root {
   --primary-navy: #172B3A;
