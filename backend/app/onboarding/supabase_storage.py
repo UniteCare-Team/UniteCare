@@ -39,7 +39,7 @@ class SupabaseFileStorage(LocalDiskFileStorage):
         safe_path = quote("/".join(clean_path.parts), safe="/")
         return f"{self._base_url}/storage/v1/object/{quote(self._bucket, safe='')}/{safe_path}"
 
-    def _request(self, method: str, url: str, content: bytes | None = None) -> bytes:
+    def _request(\n        self, method: str, url: str, content: bytes | None = None, content_type: str | None = None\n    ) -> bytes:
         headers = {
             "apikey": self._service_key,
             "Authorization": f"Bearer {self._service_key}",
@@ -67,7 +67,7 @@ class SupabaseFileStorage(LocalDiskFileStorage):
         checksum = hashlib.sha256(file_content).hexdigest()
         extension = Path(filename).suffix.lower()
         storage_path = f"{application_id}/{uuid4()}{extension}"
-        self._request("POST", self._object_url(storage_path), file_content)
+        content_type = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}[extension]\n        self._request("POST", self._object_url(storage_path), file_content, content_type)
         return storage_path, checksum, len(file_content)
 
     def read_file(self, storage_path: str) -> bytes:
