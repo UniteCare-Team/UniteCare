@@ -283,9 +283,13 @@ class Settings(BaseSettings):
             raise ValueError("DOCUMENT_STORAGE_BACKEND must be 'local' or 'supabase'.")
         if backend == "supabase":
             if not self.supabase_url or not self.supabase_url.startswith("https://"):
-                raise ValueError("SUPABASE_URL must be configured with an HTTPS project URL.")
+                raise ValueError(
+                    "SUPABASE_URL must be configured with an HTTPS project URL."
+                )
             if not self.supabase_service_role_key:
-                raise ValueError("SUPABASE_SERVICE_ROLE_KEY is required for private server-side storage.")
+                raise ValueError(
+                    "SUPABASE_SERVICE_ROLE_KEY is required for private server-side storage."
+                )
             if not self.supabase_storage_bucket.strip():
                 raise ValueError("SUPABASE_STORAGE_BUCKET cannot be empty.")
         return self
