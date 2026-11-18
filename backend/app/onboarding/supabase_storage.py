@@ -25,7 +25,10 @@ class SupabaseFileStorage(LocalDiskFileStorage):
     def __init__(self, settings: Settings | None = None) -> None:
         # Reuse the exact same file validation rules without creating local folders.
         self._settings = settings or get_settings()
-        if not self._settings.supabase_url or not self._settings.supabase_service_role_key:
+        if (
+            not self._settings.supabase_url
+            or not self._settings.supabase_service_role_key
+        ):
             raise ValueError("Supabase Storage credentials are not configured.")
         self._base_url = self._settings.supabase_url.rstrip("/")
         self._service_key = self._settings.supabase_service_role_key
