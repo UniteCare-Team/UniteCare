@@ -9,6 +9,15 @@
 #    - Workers: 1 (minimizes memory pressure within 512 MB)
 #    - Migrations: Alembic upgrade head runs before Uvicorn starts (fails closed)
 #
+# Free Tier Overage & Spending Conditions:
+# - A $0.00/month recurring cost is conditional on staying within provider free limits.
+# - Render usage beyond free outbound bandwidth or build allowances can be billed if a
+#   payment method is attached to the workspace.
+# - Without a payment method attached, services/builds are suspended or disabled when
+#   limits are reached, preventing unexpected charges.
+# - Cloudflare R2 usage above the free allowance (10 GB-mo, 1M Class A, 10M Class B)
+#   is billable. The free allowance is not an automatic spend ceiling.
+#
 # Complementary $0/month Managed Services:
 # - Relational Database: Neon Free PostgreSQL (1 GB storage, 100 compute-hrs/mo)
 # - Web Applications: Vercel Hobby (Next.js NGO Portal & Platform Admin)
@@ -34,7 +43,11 @@ services:
     autoDeploy: true
     envVars:
       # Database connection string provided by Neon Free PostgreSQL (with ?sslmode=require)
+      # Runtime API queries connect via PgBouncer transaction pooler (:6543)
       - key: DATABASE_URL
+        sync: false
+      # Direct connection string (:5432) for Alembic DDL migrations (avoids pooler transaction lock)
+      - key: MIGRATION_DATABASE_URL
         sync: false
       - key: UNITECARE_ENVIRONMENT
         value: staging

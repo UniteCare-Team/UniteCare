@@ -23,7 +23,7 @@ This checklist distinguishes between components that are **Implemented & Tested 
 | **Scheduled Processing Migration** | IMPLEMENTED | GitHub Actions scheduled workflow (`.github/workflows/lifecycle-scheduler.yml`) every 6 hours |
 | **Vercel Project Configurations** | IMPLEMENTED | `vercel.json` and `next.config.js` rewrites for both `apps/ngo-portal` and `apps/platform-admin` |
 | **Alembic Migration Serial Head** | VERIFIED | Single migration head verified at `0009_wp6_d_lifecycle_persistence` |
-| **Full Backend Test Suite** | PASSED | 665 tests passing (unit, integration, security remediation, and storage security) |
+| **Full Backend Test Suite** | PASSED | 673 tests passing (unit, integration, security remediation, storage security, and honest delivery semantics) |
 | **API Client Unit Suite** | PASSED | 13/13 tests passing |
 | **Frontend Production Builds** | PASSED | `@unitecare/ngo-portal` and `@unitecare/platform-admin` build cleanly with Next.js 15 |
 | **E2E Playwright Journeys A–H** | PASSED IN CI | 9/9 tests passed in 54.3s on GitHub Actions Ubuntu runners |
@@ -36,9 +36,9 @@ This checklist distinguishes between components that are **Implemented & Tested 
 |---|---|---|---|---|
 | **Vercel: NGO Portal** | Hobby | READY | Root: `apps/ngo-portal`, Next.js 15, pnpm workspace | Connect GitHub repo in Vercel Dashboard; set `BACKEND_API_URL` |
 | **Vercel: Platform Admin** | Hobby | READY | Root: `apps/platform-admin`, Next.js 15, pnpm workspace | Connect GitHub repo in Vercel Dashboard; set `BACKEND_API_URL` |
-| **Render: Backend API** | Free | READY | Root: `backend`, Python 3.14, single worker, `render.yaml` | Connect GitHub repo in Render Dashboard; apply `render.yaml` |
-| **Neon: PostgreSQL** | Free | READY | PostgreSQL 16 serverless database (1 GB storage) | Create project on neon.tech; paste pooled connection string into Render `DATABASE_URL` |
-| **GitHub: Scheduler** | Free | READY | Scheduled workflow (`17 */6 * * *`), advisory lock | Add `DATABASE_URL` secret to GitHub repository secrets |
+| **Render: Backend API** | Free | READY | Root: `backend`, Python 3.14, single worker, `render.yaml` | Connect GitHub repo in Render Dashboard; apply `render.yaml` (set `DATABASE_URL` and `MIGRATION_DATABASE_URL`) |
+| **Neon: PostgreSQL** | Free | READY | PostgreSQL 16 serverless database (1 GB storage) | Create project on neon.tech; paste pooled string into Render `DATABASE_URL` and direct string into `MIGRATION_DATABASE_URL` |
+| **GitHub: Scheduler** | Free | READY | Scheduled workflow (`17 */6 * * *`), direct connection, advisory lock | Add `SCHEDULER_DATABASE_URL` direct connection secret to GitHub repository secrets |
 | **Cloudflare: R2 Storage** | Free | READY | Private bucket `unitecare-documents-free` (10 GB-mo) | Create bucket & API token in Cloudflare Dashboard; supply keys to Render |
 
 ---

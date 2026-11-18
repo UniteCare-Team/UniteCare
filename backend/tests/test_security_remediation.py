@@ -95,7 +95,7 @@ def test_applicant_registration_token_omitted_in_staging(
     db_session: Session, identity_service: IdentityService
 ):
     """In staging configuration, registration must NOT disclose debug_raw_token."""
-    settings = Settings(environment="staging")
+    settings = Settings(environment="staging", email_backend="smtp")
     assert settings.can_expose_test_tokens is False
 
     password_repo = PasswordCredentialRepository(db_session)
@@ -119,6 +119,24 @@ def test_applicant_registration_token_omitted_in_staging(
     assert reg_result.debug_raw_token is None, (
         "CRITICAL SECURITY FAILURE: Staging environment must NEVER return debug_raw_token!"
     )
+
+    # In staging with console email backend, registration fails closed honestly
+    from app.onboarding.applicant_provisioner import EmailDeliveryUnavailableError
+
+    console_settings = Settings(environment="staging", email_backend="console")
+    console_provisioner = OnboardingApplicantProvisioner(
+        session=db_session,
+        identity_service=identity_service,
+        password_repo=password_repo,
+        password_hasher=hasher,
+        settings=console_settings,
+    )
+    with pytest.raises(EmailDeliveryUnavailableError):
+        console_provisioner.initiate_registration(
+            email=f"console_applicant_{uuid4().hex[:8]}@unitecare.test",
+            password="ValidPassword2026!",
+            full_name="Console Test Applicant",
+        )
 
 
 def test_governance_invitation_token_omitted_in_staging():

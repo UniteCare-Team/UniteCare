@@ -44,7 +44,7 @@ Alembic tracks migration revisions sequentially. The current production migratio
 1. **Create Neon Branch:** In Neon Console, create an instant copy-on-write database branch (e.g. `pre-downgrade-backup`) before touching the schema.
 2. **Execute Controlled Downgrade:** Run Alembic downgrade from a secure CLI using the Neon direct connection string:
    ```bash
-   DATABASE_URL="<NeonDirectPostgresURL>" alembic downgrade <target_revision>
+   MIGRATION_DATABASE_URL="<NeonDirectPostgresURL>" alembic downgrade <target_revision>
    ```
 3. **Verify Health:** Verify that `/api/v1/health/live` and `/api/v1/health/ready` report healthy status.
 

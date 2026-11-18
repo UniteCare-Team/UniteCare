@@ -41,13 +41,13 @@ logger = logging.getLogger("unitecare.onboarding.notifications")
 
 
 class ConsoleOnboardingNotificationDispatcher:
-    """Default local notification dispatcher logging to console/memory."""
+    """Default local notification dispatcher logging to console for testing/development."""
 
     def send_applicant_verification_email(
         self, *, email: str, full_name: str, raw_token: str, expires_at
     ) -> bool:
         logger.info(
-            "[CONSOLE:VERIFICATION] Verification email dispatched to recipient=%s",
+            "[CONSOLE:VERIFICATION] Verification challenge created for recipient=%s",
             email,
         )
         return True

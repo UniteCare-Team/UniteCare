@@ -37,13 +37,13 @@ jobs:
 
       - name: Execute Autonomous Lifecycle Maintenance Cycle
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SCHEDULER_DATABASE_URL }}
           UNITECARE_ENVIRONMENT: staging
-          UNITECARE_STORAGE_BACKEND: local
         run: |
           if [ -z "${DATABASE_URL}" ]; then
-            echo "::notice::DATABASE_URL secret is not configured in repository secrets. Skipping scheduler execution for this run."
-            exit 0
+            echo "::error::SCHEDULER_DATABASE_URL secret is not configured in repository secrets."
+            echo "A direct Neon PostgreSQL connection string (:5432) is required for session-level advisory locks."
+            exit 1
           fi
 
           echo "Executing autonomous lifecycle scheduler cycle..."

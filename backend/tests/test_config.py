@@ -175,6 +175,7 @@ def test_secret_exclusion_from_repr_and_dump() -> None:
 
     for field in (
         "database_url",
+        "migration_database_url",
         "otp_hmac_secret",
         "csrf_secret_key",
         "mfa_encryption_keys",
@@ -185,3 +186,55 @@ def test_secret_exclusion_from_repr_and_dump() -> None:
         val = params.get(field)
         if isinstance(val, str):
             assert val not in repr_str, f"Secret value for {field} leaked in repr"
+
+
+def test_migration_database_url_configuration_and_precedence(monkeypatch) -> None:
+    """Verify migration_database_url aliases and precedence in Alembic env.py."""
+    from migrations.env import get_migration_url
+
+    # 1. Fallback to DATABASE_URL when MIGRATION_DATABASE_URL is absent
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://app_user:app_pass@ep-pooler.neon.tech/unitecare"
+    )
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    monkeypatch.delenv("UNITECARE_MIGRATION_DATABASE_URL", raising=False)
+
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.migration_database_url is None
+    url = get_migration_url()
+    assert url.host == "ep-pooler.neon.tech"
+
+    # 2. Preference for MIGRATION_DATABASE_URL when present
+    monkeypatch.setenv(
+        "MIGRATION_DATABASE_URL",
+        "postgresql://mig_user:mig_pass@ep-direct.neon.tech/unitecare",
+    )
+    get_settings.cache_clear()
+    settings2 = get_settings()
+    assert (
+        settings2.migration_database_url
+        == "postgresql://mig_user:mig_pass@ep-direct.neon.tech/unitecare"
+    )
+    mig_url = get_migration_url()
+    assert mig_url.host == "ep-direct.neon.tech"
+    assert mig_url.username == "mig_user"
+
+    # 3. UniteCare prefixed alias
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    monkeypatch.setenv(
+        "UNITECARE_MIGRATION_DATABASE_URL",
+        "postgresql://prefixed_user:prefixed_pass@ep-direct-prefix.neon.tech/unitecare",
+    )
+    get_settings.cache_clear()
+    settings3 = get_settings()
+    assert (
+        settings3.migration_database_url
+        == "postgresql://prefixed_user:prefixed_pass@ep-direct-prefix.neon.tech/unitecare"
+    )
+    mig_url3 = get_migration_url()
+    assert mig_url3.host == "ep-direct-prefix.neon.tech"
+
+    get_settings.cache_clear()

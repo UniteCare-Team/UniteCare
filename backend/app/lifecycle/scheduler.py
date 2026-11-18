@@ -30,11 +30,21 @@ _scheduler_execution_lock = threading.Lock()
 LIFECYCLE_SCHEDULER_LOCK_ID = 849204820
 
 
+class AdvisoryLockAcquisitionError(Exception):
+    """Raised when an unexpected database error prevents evaluating the PostgreSQL advisory lock."""
+
+
 def _try_acquire_advisory_lock(session: Session) -> bool:
     """Attempt to acquire a PostgreSQL session-level advisory lock.
 
-    Returns True if the lock was successfully acquired, or if the database dialect
-    does not support PostgreSQL advisory locks (e.g. SQLite in unit tests).
+    Returns:
+        True if the lock was successfully acquired, or if the database dialect
+        does not support PostgreSQL advisory locks (e.g. SQLite in unit tests).
+        False if another session currently holds the lock.
+
+    Raises:
+        AdvisoryLockAcquisitionError: If a database error occurs while attempting
+        to query the advisory lock (fails closed).
     """
     try:
         bind = session.get_bind()
@@ -44,22 +54,33 @@ def _try_acquire_advisory_lock(session: Session) -> bool:
                 {"lock_id": LIFECYCLE_SCHEDULER_LOCK_ID},
             ).scalar()
             return bool(res)
+        return True  # Non-PostgreSQL dialect bypass (e.g. SQLite in unit tests)
     except SQLAlchemyError as exc:
-        logger.warning("Could not evaluate PostgreSQL advisory lock: %s", exc)
-    return True
+        logger.error("Could not evaluate PostgreSQL advisory lock: %s", exc)
+        raise AdvisoryLockAcquisitionError(
+            f"Advisory lock query failed: {exc}"
+        ) from exc
 
 
-def _release_advisory_lock(session: Session) -> None:
-    """Release the PostgreSQL advisory lock."""
+def _release_advisory_lock(session: Session) -> bool:
+    """Release the PostgreSQL advisory lock.
+
+    Returns:
+        True if the lock was successfully released or dialect is non-PostgreSQL.
+        False if release failed or lock was not held.
+    """
     try:
         bind = session.get_bind()
         if bind is not None and bind.dialect.name == "postgresql":
-            session.execute(
+            res = session.execute(
                 text("SELECT pg_advisory_unlock(:lock_id)"),
                 {"lock_id": LIFECYCLE_SCHEDULER_LOCK_ID},
-            )
+            ).scalar()
+            return bool(res)
+        return True
     except SQLAlchemyError as exc:
         logger.warning("Could not release PostgreSQL advisory lock: %s", exc)
+        return False
 
 
 @dataclass
@@ -101,11 +122,24 @@ class LifecycleScheduler:
 
         with _scheduler_execution_lock:
             session: Session = self._session_factory()
+            lock_acquired = False
             try:
-                has_lock = _try_acquire_advisory_lock(session)
-                if not has_lock:
-                    logger.warning(
-                        "Another scheduler run is currently in progress (advisory lock held). Skipping duplicate run."
+                try:
+                    has_lock = _try_acquire_advisory_lock(session)
+                    if not has_lock:
+                        logger.warning(
+                            "Another scheduler run is currently in progress (advisory lock held). Skipping duplicate run."
+                        )
+                        result.finished_at = datetime.now(UTC)
+                        return result
+                    lock_acquired = True
+                except AdvisoryLockAcquisitionError as lock_err:
+                    logger.error(
+                        "Advisory lock check failed with database error; failing closed: %s",
+                        lock_err,
+                    )
+                    result.errors.append(
+                        {"stage": "advisory_lock_acquisition", "error": str(lock_err)}
                     )
                     result.finished_at = datetime.now(UTC)
                     return result
@@ -178,7 +212,8 @@ class LifecycleScheduler:
                             {"stage": "outbox_processing", "error": str(outbox_exc)}
                         )
                 finally:
-                    _release_advisory_lock(session)
+                    if lock_acquired:
+                        _release_advisory_lock(session)
 
             finally:
                 session.close()

@@ -20,7 +20,7 @@
 - **PR #14** (`69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`): Resolved CI evidence forensics, isolated PostgreSQL E2E schema execution, repaired same-origin frontend rewrite/auth/governance wiring, re-verified automated checks.  
 - **PR #15** (`5dcbd132922af08fb148782b941a2e6b7bbdbdc9`): Tracker metadata reconciliation.  
 - **PR #16 (Historical Unmerged Reference):** Preserved at commit `607a802` for audit reference.  
-- **PR #17 (Active $0/Month Managed Hosting & WP6 Acceptance):** Converted to 100% free-tier managed cloud architecture (Vercel Hobby + Render Free + Neon Free + Cloudflare R2 Free + GitHub Actions Free). All security remediations, storage hardening, and Playwright browser journeys A–H passed in CI.
+- **PR #17 (Active $0/Month Managed Hosting & WP6 Acceptance):** Converted to 100% free-tier managed cloud architecture (Vercel Hobby + Render Free + Neon Free + Cloudflare R2 Free + GitHub Actions Free). Validated with direct Neon connection separation (`MIGRATION_DATABASE_URL`, `SCHEDULER_DATABASE_URL`), fail-closed advisory locks, honest notification delivery semantics, server-mediated R2 storage, 673 passing backend tests, 38 passing frontend tests, and 9 passing Playwright browser journeys A–H. Ready for human review and merge.
 
 ---
 

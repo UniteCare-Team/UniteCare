@@ -384,7 +384,12 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
         mime_type: str,
         expires_in: int = 900,
     ) -> dict[str, Any] | None:
-        """Generate short-lived restricted presigned PUT URL for uploading a file to Cloudflare R2."""
+        """Generate short-lived restricted presigned PUT URL for uploading a file to Cloudflare R2.
+
+        NOTE: Reserved for future direct-upload work packages. The current authoritative
+        production workflow is server-mediated via save_file(), which enforces synchronous
+        magic-byte validation, MIME verification, 10MB size limits, and org authorization.
+        """
         key = self._sanitize_key(storage_path)
         url = self._client.generate_presigned_url(
             "put_object",

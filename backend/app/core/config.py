@@ -40,6 +40,15 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
+    # Direct migration database connection URL for Alembic DDL migrations (bypasses transaction poolers)
+    migration_database_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "MIGRATION_DATABASE_URL", "UNITECARE_MIGRATION_DATABASE_URL"
+        ),
+        repr=False,
+        exclude=True,
+    )
 
     # Auth & Password Policy (WP5-B)
     auth_password_min_length: int = 12

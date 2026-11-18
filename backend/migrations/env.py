@@ -22,10 +22,10 @@ from app.database.base import Base
 from app.database.engine import DatabaseUnavailableError, normalize_database_url
 
 # Alembic Config object providing access to values within alembic.ini
-config = context.config
+config = getattr(context, "config", None)
 
 # Interpret the config file for Python logging
-if config.config_file_name is not None:
+if config is not None and getattr(config, "config_file_name", None) is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Metadata object for autogenerate and schema comparison support
@@ -35,6 +35,9 @@ target_metadata = Base.metadata
 def get_migration_url():
     """Retrieve and normalize the database URL from centralized settings.
 
+    Prefers direct migration URL (MIGRATION_DATABASE_URL) when present,
+    falling back to runtime database_url for local development.
+
     Returns:
         SQLAlchemy URL object normalized for Psycopg 3.
 
@@ -43,7 +46,8 @@ def get_migration_url():
     """
     settings = get_settings()
     try:
-        return normalize_database_url(settings.database_url)
+        target_url = settings.migration_database_url or settings.database_url
+        return normalize_database_url(target_url)
     except DatabaseUnavailableError as exc:
         raise RuntimeError(
             f"Database configuration unavailable for Alembic: {exc}"
@@ -92,7 +96,11 @@ def run_migrations_online() -> None:
             context.run_migrations()
 
 
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+try:
+    if context.is_offline_mode():
+        run_migrations_offline()
+    else:
+        run_migrations_online()
+except NameError, AttributeError:
+    # env.py was imported as a module rather than executed by Alembic CLI runner
+    pass

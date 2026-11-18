@@ -10,7 +10,8 @@
 
 | Variable Name | Required | Secret | Default / Example Value | Description |
 |---|---|---|---|---|
-| `DATABASE_URL` | Yes | Yes | `postgresql://user:pass@ep-...-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require` | Injected manually from Neon Free PostgreSQL dashboard |
+| `DATABASE_URL` | Yes | Yes | `postgresql://user:pass@ep-...-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require` | Neon pooled connection string (:6543) for runtime API queries |
+| `MIGRATION_DATABASE_URL` | Yes | Yes | `postgresql://user:pass@ep-...ap-southeast-1.aws.neon.tech/neondb?sslmode=require` | Neon direct connection string (:5432) for Alembic DDL migrations |
 | `UNITECARE_ENVIRONMENT` | Yes | No | `staging` | Active runtime environment (`staging`, `production`, `test`, `development`) |
 | `UNITECARE_LOG_LEVEL` | No | No | `INFO` | Logging severity threshold (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `UNITECARE_STORAGE_BACKEND` | Yes | No | `r2` | Storage engine: `r2` (cloud) or `local` (dev/test) |
@@ -36,7 +37,7 @@
 
 | Secret Name | Required | Description |
 |---|---|---|
-| `DATABASE_URL` | Yes | Direct or pooled Neon connection string used by `.github/workflows/lifecycle-scheduler.yml` |
+| `SCHEDULER_DATABASE_URL` | Yes | Direct Neon connection string (`:5432` with `?sslmode=require`) used by `.github/workflows/lifecycle-scheduler.yml`. Must NOT use `-pooler` because transaction poolers do not preserve PostgreSQL session-level advisory locks across transactions. |
 
 ---
 

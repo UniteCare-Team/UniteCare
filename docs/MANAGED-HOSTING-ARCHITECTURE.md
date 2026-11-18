@@ -93,15 +93,16 @@ For scenarios where clients access the Render backend directly:
 
 ## 3. Database Architecture (Neon Free PostgreSQL)
 
-- **Connection Modes:**
-  - **Application Runtime:** Connects via Neon pooled connection string (`-pooler` endpoint) with TLS (`?sslmode=require`).
-  - **Schema Migrations:** Executed during deployment build/startup via `alembic upgrade head` before Uvicorn starts.
+- **Distinct Connection Modes & Endpoints:**
+  - **Application Runtime (`DATABASE_URL`):** Connects via Neon pooled connection string (`-pooler` endpoint on port `6543`) with TLS (`?sslmode=require`).
+  - **Schema Migrations (`MIGRATION_DATABASE_URL`):** Connects via Neon direct connection string (port `5432`) during deployment startup (`alembic upgrade head && uvicorn app.main:app ...`). Bypasses transaction pooler to allow schema DDL without pooler lock conflicts.
+  - **Lifecycle Scheduler (`SCHEDULER_DATABASE_URL`):** Connects via Neon direct connection string (port `5432`) in GitHub Actions. Direct session connection is strictly required because Neon's PgBouncer transaction pooler does not preserve PostgreSQL session-level advisory locks across transactions.
 - **SQLAlchemy Serverless Configuration:**
   - `pool_pre_ping=True`: Detects connections closed by Neon during scale-to-zero sleep and transparently reconnects.
   - `pool_recycle=300`: Recycles idle connections after 5 minutes, allowing Neon compute to suspend when inactive.
-  - `pool_size=5` & `max_overflow=5`: Prevents exceeding Neon Free connection limits.
+  - `pool_size=3` & `max_overflow=2`: Lean pool sizing tailored for Render Free's 512 MB memory limit and Neon compute constraints, preventing connection exhaustion and memory pressure.
   - `pool_timeout=30`: Allows up to 30 seconds for cold-start compute resumption.
-- **Zero Plan Cost:** Neon Free provides 1 GB storage and 100 compute-hours/month, which is permanently free (unlike Render Free PostgreSQL which expires after 30 days).
+- **Zero Plan Cost & Overage Notice:** Neon Free provides 1 GB storage and 100 compute-hours/month, which is permanently free (unlike Render Free PostgreSQL which expires after 30 days). Usage beyond 1 GB or 100 compute-hours requires upgrading or pauses until the next billing cycle.
 
 ---
 
@@ -109,48 +110,56 @@ For scenarios where clients access the Render backend directly:
 
 Compliance documents submitted by NGOs contain statutory materials.
 - **Zero Public Access:** The R2 bucket is strictly private. Public URL access is disabled at the bucket level.
-- **Active Upload/Download Flow:**
-  - Uploads are sent to the authorized FastAPI endpoint (`/api/v1/onboarding/applications/{id}/documents`).
-  - The backend validates magic bytes (PDF `%PDF-`, PNG `\x89PNG`, JPEG `\xFF\xD8\xFF`), enforces the 10 MB size limit, verifies allowed MIME types and extensions, and computes SHA-256 checksums.
-  - Stored privately in Cloudflare R2 using unguessable UUID storage keys (`applications/{application_id}/{uuid}.{ext}`).
-  - Downloads are routed through the authorized API endpoint (`/api/v1/onboarding/applications/{id}/documents/{doc_id}/download`), enforcing ownership and Platform Admin RBAC.
+- **Authoritative Server-Mediated Upload/Download Flow:**
+  - Uploads are sent directly to the authorized FastAPI endpoint (`POST /api/v1/onboarding/applications/{id}/documents`).
+  - The backend synchronously validates magic bytes (PDF `%PDF-`, PNG `\x89PNG`, JPEG `\xFF\xD8\xFF`), enforces the 10 MB size limit, verifies allowed MIME types and extensions, and computes SHA-256 checksums.
+  - Bytes are streamed privately to Cloudflare R2 using unguessable UUID storage keys (`applications/{application_id}/{uuid}.{ext}`).
+  - Downloads are routed through the authorized API endpoint (`GET /api/v1/onboarding/applications/{id}/documents/{doc_id}/download`), enforcing ownership and Platform Admin RBAC.
 - **Presigned URLs:**
-  - Presigned PUT upload URLs and presigned GET download URLs (15-minute TTL) are supported for direct S3 operations. Presigned HTML POST forms are deliberately not used (unsupported by Cloudflare R2).
+  - Presigned GET download URLs (15-minute TTL) are available for restricted direct viewing.
+  - Presigned PUT upload URLs are supported in the adapter but reserved for future client-direct upload work packages. Direct browser-to-R2 uploads are not invoked by client portals in this release.
 - **Path Sanitization:** Enforces strict path normalization, rejecting `../`, `..\`, absolute paths, empty keys, and directory traversal attacks.
+- **Overage Notice:** Cloudflare R2 includes 10 GB-month storage, 1M Class A operations, and 10M Class B operations for free with zero egress fees. Storage and requests above the free allowance are billable. R2 does not have an automatic spending ceiling.
 
 ---
 
 ## 5. Scheduled Processing (GitHub Actions Free Workflow)
 
-- **Execution Cadence:** Runs every 6 hours (`17 */6 * * *`) via `.github/workflows/lifecycle-scheduler.yml`.
+- **Workflow File:** `.github/workflows/lifecycle-scheduler.yml`.
+- **Execution Cadence:** Configured for every 6 hours (`17 */6 * * *`) and `workflow_dispatch`.
+- **Default Branch Limitation:** In GitHub Actions, scheduled cron workflows run *only* from the repository's default branch (`main`). The workflow becomes active for automated scheduled execution only after PR #17 is merged to `main`. On feature/PR branches, the workflow can be tested manually via `workflow_dispatch`.
+- **Fail-Closed Secret Validation:** If the required `SCHEDULER_DATABASE_URL` secret is missing from repository secrets, the workflow logs an error and exits with code 1 (fails closed; does not silently report success).
 - **Tasks Handled Atomically:**
   1. `resume_expired_standbys()`: Restores organizations whose standby duration has elapsed.
-  2. `check_inactive_organizations()`: Flags organizations with &gt;180 days of inactivity.
-  3. `send_milestone_notifications()`: Issues warning notices at 30, 14, 7, and 1 days before inactivity transition.
+  2. `check_inactive_organizations()`: Flags organizations with >180 days of inactivity.
+  3. `send_milestone_notifications()`: Evaluates warning notices at 30, 14, 7, and 1 days before inactivity transition.
   4. `process_outbox()`: Sweeps pending transactional outbox events with idempotency keys.
-- **Concurrency & Advisory Lock:**
-  - GitHub Actions concurrency group `lifecycle-scheduler` prevents overlapping runs.
-  - PostgreSQL session-level advisory lock (`LIFECYCLE_SCHEDULER_LOCK_ID = 849204820`) prevents duplicate execution across multiple processes or environments.
-- **Budget Consumption:** 120 runs/month &times; ~1 minute = 120 minutes/month (6% of GitHub's 2,000 monthly free private repository minutes).
+- **Concurrency & Advisory Lock Safety:**
+  - GitHub Actions concurrency group `lifecycle-scheduler` prevents overlapping workflow runs.
+  - PostgreSQL session-level advisory lock (`LIFECYCLE_SCHEDULER_LOCK_ID = 849204820`) on the direct database session ensures mutual exclusion.
+  - If another scheduler run holds the lock, the process logs a warning and performs a safe skip.
+  - If a database error occurs during lock acquisition, it **fails closed** (records an error and terminates without executing lifecycle work).
+- **Budget Consumption:** 120 runs/month &times; ~1 minute = ~120 minutes/month (6% of GitHub's 2,000 monthly free private repository minutes).
 
 ---
 
-## 6. Email and SMS Architecture Under $0 Budget
+## 6. Email and SMS Demonstration Limitations Under $0 Budget
 
-- **Email Delivery:** Configured for `console` backend for the student demo deployment. Supports Resend free tier (3,000 emails/month, 100/day) via HTTPS API when an API key and verified sender domain are provided.
-- **SMS / Mobile OTP Delivery:** Real SMS in India requires paid commercial DLT gateway registration and usage fees. Under the strict $0 budget, real SMS delivery is not enabled and is marked as `unavailable`.
-- **Fail-Closed Mobile OTP:** In staging and production, `UnavailableSMSDeliveryProvider` safely fails closed (`SMS delivery provider is not configured. Failing closed.`). Mobile OTP volunteers cannot log in with mock passwords. Test mock providers are strictly restricted to isolated test environments.
+- **Email Delivery Limitation:** Configured for `console` backend for student demonstration. A console log line is NOT treated as successful email delivery. Staging and production strictly forbid test token exposure. Consequently, public self-registration returns HTTP 503 Service Unavailable in staging until an authoritative live email delivery provider (e.g. SMTP or Resend) is configured.
+- **Synthetic Demonstration Accounts:** For evaluation and grading without a live email provider, pre-seeded synthetic administrative and NGO accounts are provided.
+- **SMS / Mobile OTP Delivery Limitation:** Real SMS delivery in India requires commercial DLT gateway registration and per-message fees. Under the $0 budget, mobile SMS delivery remains `unavailable` (fails closed safely). Volunteer mobile OTP sign-in is unavailable until a live SMS gateway is configured.
+- **Outbox Delivery Semantics:** The transactional outbox accurately distinguishes delivered, skipped, and unavailable channels. When all configured delivery channels are unavailable, outbox items are marked as failed with permanent status (avoiding endless rapid retry loops while preserving audit records). In-app notification persistence is deferred to a future work package.
 
 ---
 
-## 7. Financial & Plan Summary
+## 7. Financial & Plan Summary (Overage and Spending Rules)
 
-| Service | Provider | Plan | Monthly Cost | Overages Allowed? |
+| Service | Provider | Plan | Monthly Cost | Overages / Limit Rules |
 |---|---|---|---|---|
-| NGO Portal | Vercel | Hobby | $0.00 | No |
-| Platform Admin | Vercel | Hobby | $0.00 | No |
-| Backend API | Render | Free Web Service | $0.00 | No |
-| Application DB | Neon | Free Tier | $0.00 | No |
-| Document Storage | Cloudflare | R2 Free Tier | $0.00 | No |
-| Cron Scheduler | GitHub | Actions Free | $0.00 | No |
-| **Total Recurring Cost** | | | **$0.00 / month** | |
+| **NGO Portal** | Vercel | Hobby | $0.00 | Non-commercial use only. Hard bandwidth/invocation limits. |
+| **Platform Admin** | Vercel | Hobby | $0.00 | Non-commercial use only. Hard bandwidth/invocation limits. |
+| **Backend API** | Render | Free Web Service | $0.00 | 512 MB RAM, 750 free hrs/mo. Outbound bandwidth/build overages billable if payment method attached; services suspended if no payment method. |
+| **Application DB** | Neon | Free Tier | $0.00 | 1 GB storage, 100 compute-hrs/mo. Compute scales to zero when idle. |
+| **Document Storage** | Cloudflare | R2 Free Tier | $0.00 | 10 GB-mo, 1M Class A, 10M Class B free. Usage above free allowance is billable (no automatic spending ceiling). |
+| **Cron Scheduler** | GitHub | Actions Free | $0.00 | 2,000 free private repo min/mo (~120 min/mo consumed = 6%). |
+| **Total Recurring Cost** | | | **$0.00 / month** | *Conditional on staying within free allowances* |
