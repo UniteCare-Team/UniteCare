@@ -1,60 +1,47 @@
-# UniteCare — Production Readiness Checklist & Deployment Audit ($0/Month Free Tier)
+# UniteCare — Deployment Readiness Checklist
 
-This checklist distinguishes between components that are **Implemented & Tested in Code**, **Ready for Automated Deployment**, and **Pending External Infrastructure / Dashboard Authorization**.
+This checklist separates code/CI readiness from provider setup and live deployment verification.
 
----
-
-## 1. Codebase, Architecture & Security Verification
-
-| Item | Status | Verification Evidence |
+| Area | Current configuration | Operator action / acceptance evidence |
 |---|---|---|
-| **Zero Committed Plaintext Secrets** | VERIFIED | No passwords, private keys, or credentials committed across code or documentation |
-| **Strict $0.00/Month Budget Constraint** | VERIFIED | Zero paid compute plans, zero paid database subscriptions, zero paid cron services |
-| **Fail-Closed Applicant Authentication** | VERIFIED | Strict `can_expose_test_tokens` check; zero raw token leakage in staging or production |
-| **Volunteer Password Bypass Blocked** | VERIFIED | Mobile OTP principals rejected on password login route |
-| **Role-less Applicant Access Blocked** | VERIFIED | Fail-closed session checks in NGO and Platform Admin portals |
-| **Platform Admin MFA Enforcement** | VERIFIED | Strict `status === 200` and `data.success === true` validation for TOTP and recovery codes |
-| **Tenant & Boundary Isolation** | VERIFIED | Cross-organization access forbidden; branch-level authorization enforced |
-| **Path Traversal & Security in Storage** | VERIFIED | Local and R2 storage reject `../`, `..\`, absolute paths, empty keys, and mismatched MIME types |
-| **Double-Submit CSRF Protection** | VERIFIED | Session-bound HMAC signed tokens verified on state-changing requests |
-| **Cloudflare R2 Object Storage Adapter** | IMPLEMENTED | S3-compatible private storage with 15-min presigned PUT/GET URLs and magic-byte checks |
-| **Render Blueprint Configuration** | IMPLEMENTED | `render.yaml` defining single Render Free Web Service with single worker and zero paid services |
-| **Neon PostgreSQL Integration** | IMPLEMENTED | Serverless pooling (`pool_pre_ping=True`, `pool_recycle=300`, `pool_timeout=30`) for scale-to-zero |
-| **Scheduled Processing Migration** | IMPLEMENTED | GitHub Actions scheduled workflow (`.github/workflows/lifecycle-scheduler.yml`) every 6 hours |
-| **Vercel Project Configurations** | IMPLEMENTED | `vercel.json` and `next.config.js` rewrites for both `apps/ngo-portal` and `apps/platform-admin` |
-| **Alembic Migration Serial Head** | VERIFIED | Single migration head verified at `0009_wp6_d_lifecycle_persistence` |
-| **Full Backend Test Suite** | PASSED | 673 tests passing (unit, integration, security remediation, storage security, and honest delivery semantics) |
-| **API Client Unit Suite** | PASSED | 13/13 tests passing |
-| **Frontend Production Builds** | PASSED | `@unitecare/ngo-portal` and `@unitecare/platform-admin` build cleanly with Next.js 15 |
-| **E2E Playwright Journeys A–H** | PASSED IN CI | 9/9 tests passed in 54.3s on GitHub Actions Ubuntu runners |
+| NGO Portal | Cloudflare Worker `unitecare-ngo-portal` | Deploy from GitHub Actions; confirm workers.dev URL loads |
+| Platform Admin | Cloudflare Worker `unitecare-platform-admin` | Deploy from GitHub Actions; confirm workers.dev URL loads |
+| FastAPI backend | Render Free Web Service, `render.yaml` | Configure secrets, deploy, confirm health endpoint and migration logs |
+| PostgreSQL | Neon | Configure pooled runtime and direct migration connection strings |
+| Private documents | Supabase Storage bucket `unitecare-documents` | Keep bucket private; configure backend-only service-role key; verify authorized upload/download |
+| Lifecycle scheduler | GitHub Actions | Add direct Neon connection secret and run workflow manually |
+| CI | GitHub Actions | Confirm latest backend, frontend and browser acceptance checks pass |
 
----
+## Required provider configuration
 
-## 2. Managed Free Infrastructure Readiness
+### Cloudflare Worker deployment
+GitHub Actions secrets:
+- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_ACCOUNT_ID`
 
-| Platform / Service | Plan | Status | Configuration Details | External Operator Setup Required |
-|---|---|---|---|---|
-| **Vercel: NGO Portal** | Hobby | READY | Root: `apps/ngo-portal`, Next.js 15, pnpm workspace | Connect GitHub repo in Vercel Dashboard; set `BACKEND_API_URL` |
-| **Vercel: Platform Admin** | Hobby | READY | Root: `apps/platform-admin`, Next.js 15, pnpm workspace | Connect GitHub repo in Vercel Dashboard; set `BACKEND_API_URL` |
-| **Render: Backend API** | Free | READY | Root: `backend`, Python 3.14, single worker, `render.yaml` | Connect GitHub repo in Render Dashboard; apply `render.yaml` (set `DATABASE_URL` and `MIGRATION_DATABASE_URL`) |
-| **Neon: PostgreSQL** | Free | READY | PostgreSQL 16 serverless database (1 GB storage) | Create project on neon.tech; paste pooled string into Render `DATABASE_URL` and direct string into `MIGRATION_DATABASE_URL` |
-| **GitHub: Scheduler** | Free | READY | Scheduled workflow (`17 */6 * * *`), direct connection, advisory lock | Add `SCHEDULER_DATABASE_URL` direct connection secret to GitHub repository secrets |
-| **Cloudflare: R2 Storage** | Free | READY | Private bucket `unitecare-documents-free` (10 GB-mo) | Create bucket & API token in Cloudflare Dashboard; supply keys to Render |
+GitHub Actions variable:
+- `BACKEND_API_URL` — Render backend base URL.
 
----
+### Render backend
+Configure `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, exact Worker origins for CORS/CSRF, and a deployment-specific MFA encryption keyring. The blueprint generates dedicated CSRF, rate-limit and OTP secrets.
 
-## 3. External Dependencies & Blockers Pending Operator Setup
+### GitHub lifecycle scheduler
+Configure `SCHEDULER_DATABASE_URL` with the Neon direct connection string, not the pooled endpoint.
 
-### 3.1 Domain & DNS Registrar Access
-- **Intended Domain:** `unitecare.in` (`ngo.unitecare.in`, `admin.unitecare.in`, `api.unitecare.in`)
-- **Current Status:** Resolves to third-party IP `93.127.173.44`.
-- **Status:** Under $0 budget, do NOT purchase custom domains or DNS services.
-- **Resolution:** Operate platforms directly on provider-assigned free domains (`*.vercel.app` and `*.onrender.com`).
+## Strict $0 budget safeguards
 
-### 3.2 Live SMS OTP & Email Gateway Credentials
-- **SMS Delivery:** Real SMS delivery in India requires commercial DLT registration and usage fees. Under the $0 budget, mobile OTP delivery remains `unavailable` (fails closed safely). Mock providers are strictly restricted to isolated tests.
-- **Email Delivery:** Configured for `console` backend for the student demonstration. Can be pointed to Resend's free tier (3,000/mo) if an API key and verified sender domain are provided.
+- Do not attach a payment method or activate paid services/upgrades.
+- Keep each provider on its free tier; free limits may pause or suspend services.
+- Do not use real beneficiary health records, sensitive personal data, or real statutory NGO documents in the demonstration environment.
+- Email remains console/demo-only and SMS OTP remains unavailable until separately configured with an appropriate provider.
 
-### 3.3 Data Sensitivity & Demonstration Policy
-- **Student Demonstration Environment:** The free-tier deployment is designated strictly for demonstration, testing, and academic evaluation.
-- **Policy:** Real NGO registration certificates, statutory documents, or sensitive personal data must NOT be uploaded to the free deployment. Only synthetic or sanitized test records may be used.
+## Deployment acceptance criteria
+
+Do not mark deployment as live/ready until all of the following are evidenced:
+1. Render backend is healthy and Alembic migrations completed.
+2. Both Cloudflare Workers deploy successfully and their URLs load.
+3. Both portals can reach the backend through their API routes.
+4. A synthetic test document uploads and downloads through the authorized API while the Supabase bucket remains private.
+5. A manual lifecycle scheduler run succeeds.
+
+A passing CI run alone does not prove live provider integration.
