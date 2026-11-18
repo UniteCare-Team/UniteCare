@@ -50,6 +50,33 @@ class Settings(BaseSettings):
         exclude=True,
     )
 
+    # Private compliance-document storage
+    document_storage_backend: str = Field(
+        default="local",
+        validation_alias=AliasChoices(
+            "UNITECARE_DOCUMENT_STORAGE_BACKEND", "DOCUMENT_STORAGE_BACKEND"
+        ),
+    )
+    supabase_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SUPABASE_URL", "UNITECARE_SUPABASE_URL"),
+        repr=False,
+        exclude=True,
+    )
+    supabase_service_role_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "SUPABASE_SERVICE_ROLE_KEY", "UNITECARE_SUPABASE_SERVICE_ROLE_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    supabase_storage_bucket: str = Field(
+        default="unitecare-documents",
+        validation_alias=AliasChoices(
+            "SUPABASE_STORAGE_BUCKET", "UNITECARE_SUPABASE_STORAGE_BUCKET"
+        ),
+    )
     # Auth & Password Policy (WP5-B)
     auth_password_min_length: int = 12
     auth_password_max_length: int = 128
@@ -248,6 +275,20 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_document_storage_configuration(self) -> Settings:
+        """Validate the selected private document-storage provider."""
+        backend = self.document_storage_backend.strip().lower()
+        if backend not in {"local", "supabase"}:
+            raise ValueError("DOCUMENT_STORAGE_BACKEND must be 'local' or 'supabase'.")
+        if backend == "supabase":
+            if not self.supabase_url or not self.supabase_url.startswith("https://"):
+                raise ValueError("SUPABASE_URL must be configured with an HTTPS project URL.")
+            if not self.supabase_service_role_key:
+                raise ValueError("SUPABASE_SERVICE_ROLE_KEY is required for private server-side storage.")
+            if not self.supabase_storage_bucket.strip():
+                raise ValueError("SUPABASE_STORAGE_BUCKET cannot be empty.")
+        return self
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
         """Reject insecure default secrets in production."""
