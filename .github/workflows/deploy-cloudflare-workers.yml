@@ -78,4 +78,4 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           pnpm dlx @opennextjs/cloudflare@1.20.17 build
-          pnpm dlx wrangler@4.164.0 deploy --config wrangler.jsonc
+          pnpm dlx @opennextjs/cloudflare@1.20.17 deploy --config=wrangler.jsonc
