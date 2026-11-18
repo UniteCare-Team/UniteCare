@@ -162,3 +162,33 @@ class TestLifecycleSchedulerAndOutbox:
         dispatcher = UnifiedLifecycleNotificationDispatcher()
         res = dispatcher.dispatch_lifecycle_event(payload)
         assert res is True
+
+    def test_scheduler_skips_when_advisory_lock_held(
+        self, session_factory, monkeypatch
+    ) -> None:
+        """Verify scheduler skips cycle and logs warning when PostgreSQL advisory lock is held."""
+        from app.lifecycle import scheduler as sched_module
+
+        # Simulate active advisory lock held by another worker
+        monkeypatch.setattr(sched_module, "_try_acquire_advisory_lock", lambda s: False)
+
+        scheduler = LifecycleScheduler(session_factory=session_factory)
+        result = scheduler.run_once()
+
+        assert result.is_success is True
+        assert result.resumed_standbys == 0
+        assert len(result.inactivity_evaluations) == 0
+        assert result.outbox_published == 0
+        assert len(result.errors) == 0
+
+    def test_scheduler_advisory_lock_sqlite_bypass(self, session: Session) -> None:
+        """Verify SQLite dialect gracefully bypasses PostgreSQL advisory lock."""
+        from app.lifecycle.scheduler import (
+            _release_advisory_lock,
+            _try_acquire_advisory_lock,
+        )
+
+        # Should return True without error for SQLite
+        assert _try_acquire_advisory_lock(session) is True
+        # Should not raise exception
+        _release_advisory_lock(session)

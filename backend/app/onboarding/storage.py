@@ -160,17 +160,28 @@ class LocalDiskFileStorage(BaseFileStorage):
         relative_storage_path = f"{application_id}/{file_id}{ext}"
         return relative_storage_path, checksum, len(file_content)
 
-    def read_file(self, storage_path: str) -> bytes:
-        """Read private file bytes preventing directory traversal."""
-        clean_path = Path(storage_path)
-        if ".." in clean_path.parts:
-            raise StorageValidationError("Path traversal detected.")
-
-        target = (self._base_dir / clean_path).resolve()
+    def _sanitize_local_path(self, storage_path: str) -> Path:
+        """Sanitize storage path against directory traversal and absolute path attacks."""
+        if not storage_path or not storage_path.strip():
+            raise StorageValidationError("Storage path cannot be empty.")
+        normalized = storage_path.replace("\\", "/").strip()
+        if normalized.startswith("/"):
+            raise StorageValidationError(
+                "Absolute paths not permitted in storage path."
+            )
+        parts = [p for p in normalized.split("/") if p]
+        if any(p in ("..", ".") for p in parts) or ".." in normalized:
+            raise StorageValidationError("Path traversal detected in storage path.")
+        target = (self._base_dir / "/".join(parts)).resolve()
         if not str(target).startswith(str(self._base_dir)):
             raise StorageValidationError(
                 "Access outside base storage directory is forbidden."
             )
+        return target
+
+    def read_file(self, storage_path: str) -> bytes:
+        """Read private file bytes preventing directory traversal."""
+        target = self._sanitize_local_path(storage_path)
 
         if not target.is_file():
             raise FileNotFoundError(f"Stored document at '{storage_path}' not found.")
@@ -180,12 +191,9 @@ class LocalDiskFileStorage(BaseFileStorage):
 
     def delete_file(self, storage_path: str) -> bool:
         """Delete private file."""
-        clean_path = Path(storage_path)
-        if ".." in clean_path.parts:
-            return False
-
-        target = (self._base_dir / clean_path).resolve()
-        if not str(target).startswith(str(self._base_dir)):
+        try:
+            target = self._sanitize_local_path(storage_path)
+        except StorageValidationError:
             return False
 
         if target.is_file():
@@ -261,10 +269,15 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
 
     def _sanitize_key(self, storage_path: str) -> str:
         """Ensure storage key is sanitized and free of path traversal."""
-        clean_path = Path(storage_path)
-        if ".." in clean_path.parts or storage_path.startswith("/"):
-            raise StorageValidationError("Path traversal detected in storage path.")
-        return str(clean_path).replace("\\", "/")
+        if not storage_path or not storage_path.strip():
+            raise StorageValidationError("Storage key cannot be empty.")
+        normalized = storage_path.replace("\\", "/").strip()
+        if normalized.startswith("/"):
+            raise StorageValidationError("Absolute paths not permitted in storage key.")
+        parts = [p for p in normalized.split("/") if p]
+        if any(p in ("..", ".") for p in parts) or ".." in normalized:
+            raise StorageValidationError("Path traversal detected in storage key.")
+        return "/".join(parts)
 
     def save_file(
         self,
@@ -308,6 +321,8 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
 
     def read_file(self, storage_path: str) -> bytes:
         """Read private file bytes from Cloudflare R2."""
+        from botocore.exceptions import BotoCoreError, ClientError
+
         key = self._sanitize_key(storage_path)
         try:
             response = self._client.get_object(
@@ -315,21 +330,31 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
                 Key=key,
             )
             return response["Body"].read()
-        except Exception as exc:
-            raise FileNotFoundError(
-                f"Stored document at '{key}' not found in R2: {exc}"
-            ) from exc
+        except (BotoCoreError, ClientError) as exc:
+            exc_str = str(exc)
+            if "NoSuchKey" in exc_str or "404" in exc_str or "NotFound" in exc_str:
+                raise FileNotFoundError(
+                    f"Stored document at '{key}' not found in R2."
+                ) from None
+            raise StorageValidationError(
+                f"Failed to retrieve document at '{key}' from storage."
+            ) from None
 
     def delete_file(self, storage_path: str) -> bool:
         """Delete private object from Cloudflare R2."""
-        key = self._sanitize_key(storage_path)
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            key = self._sanitize_key(storage_path)
+        except StorageValidationError:
+            return False
         try:
             self._client.delete_object(
                 Bucket=self._bucket_name,
                 Key=key,
             )
             return True
-        except OSError, RuntimeError:
+        except BotoCoreError, ClientError, OSError:
             return False
 
     def generate_presigned_download_url(
@@ -359,15 +384,20 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
         mime_type: str,
         expires_in: int = 900,
     ) -> dict[str, Any] | None:
-        """Generate short-lived presigned POST URL with restricted size and MIME type."""
+        """Generate short-lived restricted presigned PUT URL for uploading a file to Cloudflare R2."""
         key = self._sanitize_key(storage_path)
-        return self._client.generate_presigned_post(
-            Bucket=self._bucket_name,
-            Key=key,
-            Fields={"Content-Type": mime_type},
-            Conditions=[
-                ["content-length-range", 1, MAX_FILE_SIZE_BYTES],
-                {"Content-Type": mime_type},
-            ],
+        url = self._client.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": self._bucket_name,
+                "Key": key,
+                "ContentType": mime_type,
+            },
             ExpiresIn=min(expires_in, 3600),
         )
+        return {
+            "url": url,
+            "method": "PUT",
+            "headers": {"Content-Type": mime_type},
+            "storage_key": key,
+        }

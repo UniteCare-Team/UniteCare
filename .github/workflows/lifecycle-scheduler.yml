@@ -1,0 +1,51 @@
+name: Lifecycle Scheduler (Every 6 Hours)
+
+on:
+  schedule:
+    # Run every 6 hours, offset 17 minutes past the hour to avoid top-of-hour contention
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: lifecycle-scheduler
+  cancel-in-progress: false
+
+jobs:
+  run-scheduler:
+    name: Execute Lifecycle Maintenance Cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Set up Python
+        run: |
+          uv python install 3.14
+
+      - name: Install backend dependencies
+        run: |
+          cd backend
+          uv sync --no-dev
+
+      - name: Execute Autonomous Lifecycle Maintenance Cycle
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          UNITECARE_ENVIRONMENT: staging
+          UNITECARE_STORAGE_BACKEND: local
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::notice::DATABASE_URL secret is not configured in repository secrets. Skipping scheduler execution for this run."
+            exit 0
+          fi
+
+          echo "Executing autonomous lifecycle scheduler cycle..."
+          cd backend
+          uv run python -m app.lifecycle.scheduler

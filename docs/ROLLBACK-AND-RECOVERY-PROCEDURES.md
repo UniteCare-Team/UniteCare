@@ -1,14 +1,14 @@
-# UniteCare — Rollback & Disaster Recovery Procedures
-## Managed Cloud Platform Deployment Resilience Runbook
+# UniteCare — Rollback & Disaster Recovery Procedures ($0/Month Free Tier)
+## Managed Cloud Platform Deployment Resilience Runbook for Vercel + Render + Neon + R2
 
-This document defines standardized, verified procedures for rolling back application versions, reverting database migrations, and recovering from failures across Vercel, Render, and Cloudflare R2.
+This document defines standardized, verified procedures for rolling back application versions, reverting database migrations, and recovering from failures across Vercel Hobby, Render Free, Neon Free, and Cloudflare R2 Free.
 
 ---
 
 ## 1. Application Deployment Rollback
 
 ### 1.1 Vercel Frontend Rollback (Instant)
-If a faulty deployment is promoted to production on either portal:
+If a faulty deployment is promoted on either portal:
 1. Navigate to **Vercel Dashboard** → Select Project (`unitecare-ngo-portal` or `unitecare-platform-admin`).
 2. Go to the **Deployments** tab.
 3. Locate the previous healthy deployment.
@@ -41,23 +41,33 @@ Alembic tracks migration revisions sequentially. The current production migratio
 | `0007_wp6_a_hq_hardening` | `0006_wp6_a_organization_core` | `alembic downgrade 0006_wp6_a_organization_core` |
 
 ### Safe Downgrade Protocol
-1. **Export Snapshot:** Take an on-demand snapshot of Render Managed PostgreSQL before touching the schema.
-2. **Maintenance Window:** Place the backend in maintenance mode or stop the Web Service to prevent concurrent writes.
-3. **Execute Controlled Downgrade:** Run Alembic downgrade from a secure CLI with `DATABASE_URL` configured.
-4. **Verify Health:** Verify that `/api/v1/health/live` and `/api/v1/health/ready` report healthy status.
+1. **Create Neon Branch:** In Neon Console, create an instant copy-on-write database branch (e.g. `pre-downgrade-backup`) before touching the schema.
+2. **Execute Controlled Downgrade:** Run Alembic downgrade from a secure CLI using the Neon direct connection string:
+   ```bash
+   DATABASE_URL="<NeonDirectPostgresURL>" alembic downgrade <target_revision>
+   ```
+3. **Verify Health:** Verify that `/api/v1/health/live` and `/api/v1/health/ready` report healthy status.
 
 ---
 
 ## 3. Disaster Recovery & Backup Strategy
 
-### 3.1 Render Managed PostgreSQL Backups
-- **Continuous WAL Archiving:** Render Managed PostgreSQL includes continuous automated point-in-time recovery (PITR) on supported plans.
-- **Daily Automated Snapshots:** Maintained automatically by Render with configurable retention (minimum 7 days on standard plans).
+### 3.1 Neon Free PostgreSQL Backups & Branching
+- **Instant Branching:** Neon supports instant copy-on-write branching without extra storage cost if data changes are small.
 - **Manual Export Command:**
   ```bash
-  pg_dump "$DATABASE_URL" --format=custom --file="unitecare_prod_$(date +%Y%m%d_%H%M%S).dump"
+  pg_dump "$DATABASE_URL" --format=custom --file="unitecare_backup_$(date +%Y%m%d_%H%M%S).dump"
   ```
 
 ### 3.2 Cloudflare R2 Document Durability
 - Cloudflare R2 automatically replicates object data across multiple geographic regions with 99.999999999% (11 9's) annual durability.
-- Enable **Object Versioning** on the `unitecare-documents-production` bucket to protect against accidental deletions or overwrites.
+- Objects in `unitecare-documents-free` can be backed up locally using `rclone` or AWS CLI:
+  ```bash
+  aws s3 sync s3://unitecare-documents-free ./backup_docs --endpoint-url="https://<account-id>.r2.cloudflarestorage.com"
+  ```
+
+### 3.3 GitHub Actions Scheduler Incident Response
+If the scheduled workflow encounters an error or database issue:
+1. Navigate to **Actions** → **Lifecycle Scheduler** in GitHub.
+2. If necessary, click **Disable workflow** to pause scheduled runs while troubleshooting.
+3. The PostgreSQL advisory lock (`849204820`) ensures no hung or stale process holds the lock indefinitely across restarts.

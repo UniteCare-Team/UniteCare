@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database.session import get_session_factory
@@ -23,6 +25,41 @@ from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
 
 logger = logging.getLogger("unitecare.lifecycle.scheduler")
 _scheduler_execution_lock = threading.Lock()
+
+# Deterministic 64-bit integer advisory lock key for UniteCare lifecycle processing
+LIFECYCLE_SCHEDULER_LOCK_ID = 849204820
+
+
+def _try_acquire_advisory_lock(session: Session) -> bool:
+    """Attempt to acquire a PostgreSQL session-level advisory lock.
+
+    Returns True if the lock was successfully acquired, or if the database dialect
+    does not support PostgreSQL advisory locks (e.g. SQLite in unit tests).
+    """
+    try:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            res = session.execute(
+                text("SELECT pg_try_advisory_lock(:lock_id)"),
+                {"lock_id": LIFECYCLE_SCHEDULER_LOCK_ID},
+            ).scalar()
+            return bool(res)
+    except SQLAlchemyError as exc:
+        logger.warning("Could not evaluate PostgreSQL advisory lock: %s", exc)
+    return True
+
+
+def _release_advisory_lock(session: Session) -> None:
+    """Release the PostgreSQL advisory lock."""
+    try:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            session.execute(
+                text("SELECT pg_advisory_unlock(:lock_id)"),
+                {"lock_id": LIFECYCLE_SCHEDULER_LOCK_ID},
+            )
+    except SQLAlchemyError as exc:
+        logger.warning("Could not release PostgreSQL advisory lock: %s", exc)
 
 
 @dataclass
@@ -65,70 +102,83 @@ class LifecycleScheduler:
         with _scheduler_execution_lock:
             session: Session = self._session_factory()
             try:
-                repo = SqlAlchemyLifecycleRepository(session)
-                service = LifecycleService(
-                    repository=repo,
-                    closure_evaluator=self._closure_evaluator,
-                )
+                has_lock = _try_acquire_advisory_lock(session)
+                if not has_lock:
+                    logger.warning(
+                        "Another scheduler run is currently in progress (advisory lock held). Skipping duplicate run."
+                    )
+                    result.finished_at = datetime.now(UTC)
+                    return result
 
-                # Step 1: Process expired standbys
                 try:
-                    resumed = service.process_expired_standbys(as_of=cycle_time)
-                    result.resumed_standbys = resumed
-                    session.commit()
-                    logger.info("Automatically resumed %d expired standbys", resumed)
-                except Exception as exc:
-                    session.rollback()
-                    logger.exception("Error processing expired standbys")
-                    result.errors.append(
-                        {"stage": "expired_standbys", "error": str(exc)}
+                    repo = SqlAlchemyLifecycleRepository(session)
+                    service = LifecycleService(
+                        repository=repo,
+                        closure_evaluator=self._closure_evaluator,
                     )
 
-                # Step 2: Process 180-day inactivity cycle and reminders
-                try:
-                    evaluations = service.process_inactivity_cycle(as_of=cycle_time)
-                    result.inactivity_evaluations = evaluations
-                    for ev in evaluations:
-                        if ev.due_milestone is not None:
-                            result.reminders_claimed += 1
-                        if ev.eligible_for_inactive_transition:
-                            result.transitions_to_inactive += 1
-                    session.commit()
-                    logger.info(
-                        "Processed inactivity cycle for %d entities (%d reminders, %d inactive)",
-                        len(evaluations),
-                        result.reminders_claimed,
-                        result.transitions_to_inactive,
-                    )
-                except Exception as cycle_exc:
-                    session.rollback()
-                    logger.exception("Error processing inactivity cycle")
-                    result.errors.append(
-                        {"stage": "inactivity_cycle", "error": str(cycle_exc)}
-                    )
-
-                # Step 3: Process pending outbox messages
-                try:
-                    from app.lifecycle.notifications import (
-                        UnifiedLifecycleNotificationDispatcher,
-                    )
-                    from app.lifecycle.outbox import LifecycleOutboxService
-
-                    outbox_svc = LifecycleOutboxService(session)
-                    dispatcher = UnifiedLifecycleNotificationDispatcher()
-                    published = outbox_svc.process_outbox(dispatcher=dispatcher)
-                    result.outbox_published = published
-                    session.commit()
-                    if published > 0:
+                    # Step 1: Process expired standbys
+                    try:
+                        resumed = service.process_expired_standbys(as_of=cycle_time)
+                        result.resumed_standbys = resumed
+                        session.commit()
                         logger.info(
-                            "Processed and published %d outbox messages", published
+                            "Automatically resumed %d expired standbys", resumed
                         )
-                except Exception as outbox_exc:
-                    session.rollback()
-                    logger.exception("Error processing lifecycle outbox")
-                    result.errors.append(
-                        {"stage": "outbox_processing", "error": str(outbox_exc)}
-                    )
+                    except Exception as exc:
+                        session.rollback()
+                        logger.exception("Error processing expired standbys")
+                        result.errors.append(
+                            {"stage": "expired_standbys", "error": str(exc)}
+                        )
+
+                    # Step 2: Process 180-day inactivity cycle and reminders
+                    try:
+                        evaluations = service.process_inactivity_cycle(as_of=cycle_time)
+                        result.inactivity_evaluations = evaluations
+                        for ev in evaluations:
+                            if ev.due_milestone is not None:
+                                result.reminders_claimed += 1
+                            if ev.eligible_for_inactive_transition:
+                                result.transitions_to_inactive += 1
+                        session.commit()
+                        logger.info(
+                            "Processed inactivity cycle for %d entities (%d reminders, %d inactive)",
+                            len(evaluations),
+                            result.reminders_claimed,
+                            result.transitions_to_inactive,
+                        )
+                    except Exception as cycle_exc:
+                        session.rollback()
+                        logger.exception("Error processing inactivity cycle")
+                        result.errors.append(
+                            {"stage": "inactivity_cycle", "error": str(cycle_exc)}
+                        )
+
+                    # Step 3: Process pending outbox messages
+                    try:
+                        from app.lifecycle.notifications import (
+                            UnifiedLifecycleNotificationDispatcher,
+                        )
+                        from app.lifecycle.outbox import LifecycleOutboxService
+
+                        outbox_svc = LifecycleOutboxService(session)
+                        dispatcher = UnifiedLifecycleNotificationDispatcher()
+                        published = outbox_svc.process_outbox(dispatcher=dispatcher)
+                        result.outbox_published = published
+                        session.commit()
+                        if published > 0:
+                            logger.info(
+                                "Processed and published %d outbox messages", published
+                            )
+                    except Exception as outbox_exc:
+                        session.rollback()
+                        logger.exception("Error processing lifecycle outbox")
+                        result.errors.append(
+                            {"stage": "outbox_processing", "error": str(outbox_exc)}
+                        )
+                finally:
+                    _release_advisory_lock(session)
 
             finally:
                 session.close()
@@ -145,9 +195,14 @@ class LifecycleScheduler:
 
 
 if __name__ == "__main__":
+    import sys
+
     logging.basicConfig(level=logging.INFO)
     scheduler = LifecycleScheduler()
     res = scheduler.run_once()
-    print(
-        f"Cycle finished in {(res.finished_at - res.started_at).total_seconds():.2f}s, errors={len(res.errors)}"
+    duration = (
+        (res.finished_at - res.started_at).total_seconds() if res.finished_at else 0.0
     )
+    print(f"Cycle finished in {duration:.2f}s, errors={len(res.errors)}")
+    if not res.is_success:
+        sys.exit(1)

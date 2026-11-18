@@ -1,44 +1,48 @@
 # ==============================================================================
-# UniteCare Managed Hosting Blueprint — Render (render.yaml)
+# UniteCare $0/month Free Managed Hosting Blueprint — Render (render.yaml)
 # ==============================================================================
-# Deploys:
-# 1. unitecare-backend: Managed Python Web Service (FastAPI + Uvicorn)
-# 2. unitecare-lifecycle-cron: Scheduled Cron Job (Lifecycle, reminders, outbox)
-# 3. unitecare-postgres: Managed PostgreSQL Database (High-availability persistence)
+# Strict Budget: $0.00/month (Free Tier Only)
 #
-# Complemented by:
-# - Vercel: Apps NGO Portal & Platform Admin (Next.js)
-# - Cloudflare R2: S3-compatible private object storage for compliance documents
+# Architecture:
+# 1. unitecare-backend: Render Free Web Service (FastAPI native Python runtime)
+#    - Plan: free (512 MB RAM, 750 instance-hours/month, spins down after 15m)
+#    - Workers: 1 (minimizes memory pressure within 512 MB)
+#    - Migrations: Alembic upgrade head runs before Uvicorn starts (fails closed)
+#
+# Complementary $0/month Managed Services:
+# - Relational Database: Neon Free PostgreSQL (1 GB storage, 100 compute-hrs/mo)
+# - Web Applications: Vercel Hobby (Next.js NGO Portal & Platform Admin)
+# - Document Storage: Cloudflare R2 Free (10 GB-mo, 1M Class A, 10M Class B)
+# - Scheduled Lifecycle Tasks: GitHub Actions Scheduled Workflow (every 6 hours)
+#
+# NOTE: Zero paid services (No Render PostgreSQL, No Render Cron, No paid workers).
 # ==============================================================================
 
 services:
   # ----------------------------------------------------------------------------
-  # 1. FastAPI Backend Public API Web Service
+  # FastAPI Backend Public API Web Service (Render Free Tier)
   # ----------------------------------------------------------------------------
   - type: web
     name: unitecare-backend
     env: python
     rootDir: backend
-    plan: starter
-    region: oregon
-    buildCommand: "pip install -r requirements.txt && alembic upgrade head"
-    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 2"
+    plan: free
+    region: singapore
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1"
     healthCheckPath: /api/v1/health/live
     autoDeploy: true
     envVars:
+      # Database connection string provided by Neon Free PostgreSQL (with ?sslmode=require)
       - key: DATABASE_URL
-        fromDatabase:
-          name: unitecare-postgres
-          property: connectionString
+        sync: false
       - key: UNITECARE_ENVIRONMENT
-        value: production
+        value: staging
       - key: UNITECARE_LOG_LEVEL
         value: INFO
       - key: UNITECARE_STORAGE_BACKEND
         value: r2
-      # Trusted origins for CORS and CSRF protection
-      # Set to exact Vercel frontend domains and eventual custom domains:
-      # e.g., https://unitecare-ngo-portal.vercel.app,https://unitecare-platform-admin.vercel.app,https://ngo.unitecare.in,https://admin.unitecare.in
+      # Trusted origins for CORS and CSRF protection (Vercel domains)
       - key: UNITECARE_CORS_ALLOWED_ORIGINS
         sync: false
       - key: UNITECARE_CSRF_TRUSTED_ORIGINS
@@ -59,46 +63,13 @@ services:
       - key: R2_SECRET_ACCESS_KEY
         sync: false
       - key: R2_BUCKET_NAME
-        value: unitecare-documents-production
+        value: unitecare-documents-free
       - key: R2_ENDPOINT_URL
         sync: false
       - key: R2_REGION
         value: auto
-      # Notification and Identity Delivery Providers
+      # Notification and Identity Delivery Providers ($0 budget: console & unavailable)
       - key: UNITECARE_EMAIL_BACKEND
         value: console
       - key: UNITECARE_OTP_DELIVERY_PROVIDER
         value: unavailable
-
-  # ----------------------------------------------------------------------------
-  # 2. Render Cron Job: Scheduled Lifecycle, Outbox & Inactivity sweeps
-  # ----------------------------------------------------------------------------
-  - type: cron
-    name: unitecare-lifecycle-cron
-    env: python
-    rootDir: backend
-    plan: starter
-    region: oregon
-    schedule: "*/15 * * * *"
-    buildCommand: "pip install -r requirements.txt"
-    startCommand: "python -m app.lifecycle.scheduler"
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: unitecare-postgres
-          property: connectionString
-      - key: UNITECARE_ENVIRONMENT
-        value: production
-      - key: UNITECARE_LOG_LEVEL
-        value: INFO
-
-databases:
-  # ----------------------------------------------------------------------------
-  # 3. Managed PostgreSQL Database
-  # ----------------------------------------------------------------------------
-  - name: unitecare-postgres
-    databaseName: unitecare
-    user: unitecare
-    plan: starter
-    region: oregon
-    postgresMajorVersion: 16

@@ -2,23 +2,25 @@
 ## Comprehensive Architectural Assessment, Component Classification & Delivery Roadmap
 
 **Author:** Chief Software Architect & Technical Project Manager  
-**Last Tracker Verification Date:** November 17, 2026 (`2026-11-17`)  
+**Last Tracker Verification Date:** November 18, 2026 (`2026-11-18`)  
 **Repository:** `https://github.com/UniteCare-Team/UniteCare` (`main`)  
 **Current Main Commit:** `5dcbd132922af08fb148782b941a2e6b7bbdbdc9` (`5dcbd13`, PR #15 merge commit on `main`)  
-**Active Managed Deployment Branch:** `deploy/managed-platforms-vercel-render`  
-**Target Managed Hosting Infrastructure:**
-- Frontends: **Vercel** (`apps/ngo-portal` and `apps/platform-admin`)
-- Central Backend: **Render Web Service** (`backend/`, Python 3.14/FastAPI)
-- Background & Cron: **Render Cron Jobs** (Lifecycle maintenance, outbox sweep)
-- Persistence: **Render Managed PostgreSQL 16**
-- Document Storage: **Cloudflare R2** (Private S3-compatible object storage with presigned URLs)
+**Active Managed Deployment Branch:** `deploy/managed-platforms-vercel-render` (PR #17)  
+**Target Managed Hosting Infrastructure ($0.00/Month Recurring Budget):**
+- Frontends: **Vercel Hobby** (`apps/ngo-portal` and `apps/platform-admin`)
+- Central Backend: **Render Free Web Service** (`backend/`, Python 3.14/FastAPI, 512MB RAM, single worker, spins down after 15m)
+- Background & Cron: **GitHub Actions Free Scheduled Workflow** (`.github/workflows/lifecycle-scheduler.yml` every 6h, ~120 min/mo)
+- Persistence: **Neon Free Managed PostgreSQL 16** (1 GB storage, 100 compute-hours/month, scale-to-zero compute)
+- Document Storage: **Cloudflare R2 Free** (Private S3-compatible object storage, 10 GB-mo free, 10MB upload limit)
+- Total Recurring Cost: **$0.00/month (Strict Student / Non-Commercial Free-Tier Model)**
 **Unified Alembic Head:** `0009_wp6_d_lifecycle_persistence`  
 **WP6 Integration History on `main`:**  
 - **PR #12** (`d3b89f2649ce93ad036e16a22fe4f574db6c81ed`): Integrated WP6-D lifecycle persistence, linearized migrations (`0009_wp6_d_lifecycle_persistence`), and Platform Admin lifecycle UI into `main`.  
 - **PR #13** (`2bab150a9c64a7657e1230fb83ac0a905b05ef6c`): Completed cross-module WP6 integration repairs and initial acceptance report.  
 - **PR #14** (`69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`): Resolved CI evidence forensics, isolated PostgreSQL E2E schema execution, repaired same-origin frontend rewrite/auth/governance wiring, re-verified automated checks.  
 - **PR #15** (`5dcbd132922af08fb148782b941a2e6b7bbdbdc9`): Tracker metadata reconciliation.  
-- **PR #16 (Under Remediation & Managed Migration):** Audited and remediated for security, CI portability, and transition from self-managed Ubuntu hosting to managed platforms (Vercel + Render + R2).
+- **PR #16 (Historical Unmerged Reference):** Preserved at commit `607a802` for audit reference.  
+- **PR #17 (Active $0/Month Managed Hosting & WP6 Acceptance):** Converted to 100% free-tier managed cloud architecture (Vercel Hobby + Render Free + Neon Free + Cloudflare R2 Free + GitHub Actions Free). All security remediations, storage hardening, and Playwright browser journeys A–H passed in CI.
 
 ---
 
