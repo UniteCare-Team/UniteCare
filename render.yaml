@@ -15,13 +15,13 @@
 #   payment method is attached to the workspace.
 # - Without a payment method attached, services/builds are suspended or disabled when
 #   limits are reached, preventing unexpected charges.
-# - Cloudflare R2 usage above the free allowance (10 GB-mo, 1M Class A, 10M Class B)
-#   is billable. The free allowance is not an automatic spend ceiling.
+# - Supabase Storage is used for private documents. Keep the project on its Free plan;
+#   monitor the current storage and bandwidth allowances in the Supabase dashboard.
 #
 # Complementary $0/month Managed Services:
-# - Relational Database: Neon Free PostgreSQL (1 GB storage, 100 compute-hrs/mo)
-# - Web Applications: Vercel Hobby (Next.js NGO Portal & Platform Admin)
-# - Document Storage: Cloudflare R2 Free (10 GB-mo, 1M Class A, 10M Class B)
+# - Relational Database: Neon PostgreSQL
+# - Web Applications: Cloudflare Workers (Next.js NGO Portal & Platform Admin)
+# - Document Storage: Supabase Storage (private bucket)
 # - Scheduled Lifecycle Tasks: GitHub Actions Scheduled Workflow (every 6 hours)
 #
 # NOTE: Zero paid services (No Render PostgreSQL, No Render Cron, No paid workers).
@@ -53,9 +53,9 @@ services:
         value: staging
       - key: UNITECARE_LOG_LEVEL
         value: INFO
-      - key: UNITECARE_STORAGE_BACKEND
-        value: r2
-      # Trusted origins for CORS and CSRF protection (Vercel domains)
+      - key: UNITECARE_DOCUMENT_STORAGE_BACKEND
+        value: supabase
+      # Trusted origins for CORS and CSRF protection (Cloudflare Worker domains)
       - key: UNITECARE_CORS_ALLOWED_ORIGINS
         sync: false
       - key: UNITECARE_CSRF_TRUSTED_ORIGINS
@@ -68,19 +68,13 @@ services:
         generateValue: true
       - key: UNITECARE_MFA_ENCRYPTION_KEYS
         sync: false
-      # Cloudflare R2 Private S3-Compatible Object Storage Credentials
-      - key: R2_ACCOUNT_ID
+      # Supabase private document storage (service-role key is backend-only)
+      - key: SUPABASE_URL
         sync: false
-      - key: R2_ACCESS_KEY_ID
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
-      - key: R2_BUCKET_NAME
-        value: unitecare-documents-free
-      - key: R2_ENDPOINT_URL
-        sync: false
-      - key: R2_REGION
-        value: auto
+      - key: SUPABASE_STORAGE_BUCKET
+        value: unitecare-documents
       # Notification and Identity Delivery Providers ($0 budget: console & unavailable)
       - key: UNITECARE_EMAIL_BACKEND
         value: console
