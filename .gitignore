@@ -71,3 +71,7 @@ next-env.d.ts
 *.p12
 *.keystore
 *.jks
+
+# Cloudflare OpenNext build output
+.open-next/
+.wrangler/
