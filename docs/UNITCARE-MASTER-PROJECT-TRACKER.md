@@ -362,3 +362,24 @@ Before deploying the UniteCare platform to production infrastructure:
 - [ ] **Privacy & PII Protection:** Phone numbers and email addresses protected with column-level encryption or pseudonymized logging.
 - [ ] **Comprehensive Audit Trail:** All administrative decisions (application approvals, standby orders, branch closures, role grants) recorded immutably in `audit_events`.
 - [ ] **Health & Telemetry Monitoring:** Prometheus metrics export (`/metrics`) and Grafana dashboard for API latency (p95, p99), error rates (5xx), active sessions, and outbox queue depth.
+
+
+---
+
+## Deployment architecture correction — 18 November 2026
+
+**This section supersedes older deployment-provider references elsewhere in this tracker.** The active target after PR #20 is:
+
+- Frontends: Cloudflare Workers (OpenNext), Workers `unitecare-ngo-portal` and `unitecare-platform-admin`.
+- Backend: Render Free Web Service from `render.yaml`.
+- Database: Neon PostgreSQL (pooled runtime connection; direct migration and scheduler connections).
+- Private document storage: Supabase Storage, private bucket `unitecare-documents`.
+- Lifecycle scheduler: GitHub Actions workflow `.github/workflows/lifecycle-scheduler.yml`.
+
+Vercel and Cloudflare R2 are **not** the selected deployment providers for the current branch. Older Vercel/R2 references above are historical and must not be used as the current deployment runbook.
+
+**Strict budget requirement:** no payment method, paid upgrade, or billable add-on. Free-tier quotas can suspend/pause services; the team accepts service interruption rather than charges. This is not an unlimited-free guarantee.
+
+**Provider setup remains pending until verified:** Neon project and connection strings, Supabase backend credentials, Render service health and migrations, Cloudflare Worker deployment URLs, GitHub scheduler secret and a successful manual scheduler run. CI passing does not establish live provider connectivity.
+
+**Demonstration safeguards:** use synthetic data only. Email is console/demo-only and SMS OTP is unavailable until separately configured. Keep the Supabase bucket private and its service-role key exclusively on the backend.
