@@ -35,6 +35,7 @@ from app.onboarding.storage import (
     LocalDiskFileStorage,
     S3CloudflareR2FileStorage,
 )
+from app.onboarding.supabase_storage import SupabaseFileStorage
 from app.sessions.dependencies import get_current_principal
 
 logger = logging.getLogger("unitecare.onboarding.notifications")
@@ -123,6 +124,8 @@ def get_file_storage(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> BaseFileStorage:
     """Dependency injecting private FileStorageService (LocalDisk or Cloudflare R2)."""
+    if settings.document_storage_backend.strip().lower() == "supabase":
+        return SupabaseFileStorage(settings=settings)
     if settings.storage_backend.lower() in ("r2", "s3"):
         return S3CloudflareR2FileStorage(settings=settings)
     return LocalDiskFileStorage(settings=settings)
