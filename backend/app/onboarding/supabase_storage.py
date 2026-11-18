@@ -5,7 +5,6 @@ remain private; service-role credentials must never be exposed to browser client
 """
 
 import hashlib
-import json
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -37,15 +36,22 @@ class SupabaseFileStorage(LocalDiskFileStorage):
         if clean_path.is_absolute() or not clean_path.parts or ".." in clean_path.parts:
             raise StorageValidationError("Invalid storage path.")
         safe_path = quote("/".join(clean_path.parts), safe="/")
-        return f"{self._base_url}/storage/v1/object/{quote(self._bucket, safe='')}/{safe_path}"
+        bucket = quote(self._bucket, safe="")
+        return f"{self._base_url}/storage/v1/object/{bucket}/{safe_path}"
 
-    def _request(\n        self, method: str, url: str, content: bytes | None = None, content_type: str | None = None\n    ) -> bytes:
+    def _request(
+        self,
+        method: str,
+        url: str,
+        content: bytes | None = None,
+        content_type: str | None = None,
+    ) -> bytes:
         headers = {
             "apikey": self._service_key,
             "Authorization": f"Bearer {self._service_key}",
         }
         if content is not None:
-            headers["Content-Type"] = "application/octet-stream"
+            headers["Content-Type"] = content_type or "application/octet-stream"
         request = Request(url, data=content, headers=headers, method=method)
         try:
             with urlopen(request, timeout=20) as response:
@@ -58,7 +64,9 @@ class SupabaseFileStorage(LocalDiskFileStorage):
                 f"Supabase Storage request failed with HTTP {exc.code}."
             ) from exc
         except (URLError, TimeoutError, OSError) as exc:
-            raise StorageProviderError("Supabase Storage is temporarily unavailable.") from exc
+            raise StorageProviderError(
+                "Supabase Storage is temporarily unavailable."
+            ) from exc
 
     def save_file(
         self, file_content: bytes, filename: str, application_id: UUID
@@ -67,7 +75,18 @@ class SupabaseFileStorage(LocalDiskFileStorage):
         checksum = hashlib.sha256(file_content).hexdigest()
         extension = Path(filename).suffix.lower()
         storage_path = f"{application_id}/{uuid4()}{extension}"
-        content_type = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}[extension]\n        self._request("POST", self._object_url(storage_path), file_content, content_type)
+        content_type = {
+            ".pdf": "application/pdf",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+        }[extension]
+        self._request(
+            "POST",
+            self._object_url(storage_path),
+            file_content,
+            content_type,
+        )
         return storage_path, checksum, len(file_content)
 
     def read_file(self, storage_path: str) -> bytes:
