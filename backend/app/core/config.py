@@ -293,6 +293,7 @@ class Settings(BaseSettings):
             if not self.supabase_storage_bucket.strip():
                 raise ValueError("SUPABASE_STORAGE_BUCKET cannot be empty.")
         return self
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
         """Reject insecure default secrets in production."""
