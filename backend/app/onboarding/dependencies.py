@@ -125,6 +125,8 @@ def get_file_storage(
     """Dependency injecting private FileStorageService (LocalDisk or Cloudflare R2)."""
     if settings.storage_backend.lower() in ("r2", "s3"):
         return S3CloudflareR2FileStorage(settings=settings)
+    if settings.document_storage_backend.strip().lower() == "supabase":
+        return SupabaseFileStorage(settings=settings)
     return LocalDiskFileStorage(settings=settings)
 
 
