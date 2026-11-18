@@ -123,56 +123,76 @@ class LifecycleNotificationFormatter:
 class UnifiedLifecycleNotificationDispatcher:
     """Production dispatcher coordinating multi-channel lifecycle notifications."""
 
-    def __init__(self) -> None:
-        self.settings = get_settings()
+    def __init__(self, settings: Any | None = None) -> None:
+        self.settings = settings or get_settings()
 
     def dispatch_lifecycle_event(self, event_payload: dict[str, Any]) -> bool:
-        """Format and dispatch notification across configured channels."""
+        """Format and dispatch notification across configured channels.
+
+        Returns:
+            True if delivery succeeded on at least one operational delivery channel.
+            False if all intended channels are unavailable, unconfigured, or delivery failed.
+        """
         notification = LifecycleNotificationFormatter.format(event_payload)
         logger.info(
-            "Dispatching lifecycle notification '%s' (priority=%s) via %s",
+            "Evaluating lifecycle notification '%s' (priority=%s) for channels: %s",
             notification.title,
             notification.priority,
             notification.channels,
         )
 
-        in_app_success = self._dispatch_in_app(notification)
-        email_success = self._dispatch_email(notification)
-        push_success = self._dispatch_push(notification)
+        in_app_delivered = self._dispatch_in_app(notification)
+        email_delivered = self._dispatch_email(notification)
+        push_delivered = self._dispatch_push(notification)
 
-        # Returns True if at least in-app or primary delivery succeeded
-        return in_app_success or email_success or push_success
+        # Honest accounting: delivery succeeds only if at least one operational channel delivered
+        delivered = in_app_delivered or email_delivered or push_delivered
+        if not delivered:
+            logger.info(
+                "Lifecycle notification '%s' deferred: no operational delivery channels currently available.",
+                notification.title,
+            )
+        return delivered
 
     def _dispatch_in_app(self, notification: FormattedNotification) -> bool:
-        """In-app notifications are persisted for display in admin portals."""
-        # Logs delivery to in-app stream
-        logger.info(
-            "[IN-APP NOTIFICATION] %s: %s", notification.title, notification.body
+        """In-app notifications require persistent storage (deferred to future work package).
+
+        A log message is NOT treated as a persisted in-app notification.
+        """
+        if "in_app" not in notification.channels:
+            return False
+        logger.debug(
+            "In-app notification persistent store is unavailable in this release; skipping channel."
         )
-        return True
+        return False
 
     def _dispatch_email(self, notification: FormattedNotification) -> bool:
-        """Email delivery via SMTP or secure mail backend."""
-        # Check if email is configured in environment
-        mail_backend = getattr(self.settings, "email_backend", None)
-        if not mail_backend or mail_backend == "console":
+        """Email delivery via authoritative mail backend.
+
+        A console log line is NOT treated as successful email delivery.
+        """
+        if "email" not in notification.channels:
+            return False
+
+        mail_backend = getattr(self.settings, "email_backend", "console")
+        if not mail_backend or mail_backend in ("console", "memory", "unavailable"):
             logger.info(
-                "[EMAIL CONSOLE NOTIFICATION] %s: %s",
-                notification.title,
-                notification.body,
+                "[EMAIL SKIPPED] Email backend '%s' cannot deliver live email to recipients.",
+                mail_backend,
             )
-            return True
+            return False
+
+        # Live external provider (e.g. smtp, resend, ses)
         logger.info("Email delivery queued via backend: %s", mail_backend)
         return True
 
     def _dispatch_push(self, notification: FormattedNotification) -> bool:
         """Push notification dispatch to registered admin devices."""
-        # Push notifications to FCM/APNS if configured
+        if "push" not in notification.channels:
+            return False
+
         push_key = getattr(self.settings, "push_notification_server_key", None)
         if not push_key:
-            logger.debug(
-                "Push notification provider unconfigured; skipping push channel"
-            )
-            return True  # acceptable non-blocking skip when unconfigured
+            return False
         logger.info("Push notification dispatched for %s", notification.title)
         return True

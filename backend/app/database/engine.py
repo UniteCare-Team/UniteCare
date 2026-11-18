@@ -108,10 +108,27 @@ def get_engine(
             _engine = None
             _engine_url_key = None
 
+        engine_options: dict[str, Any] = {
+            "pool_pre_ping": True,
+        }
+        # Serverless scale-to-zero settings for PostgreSQL (e.g. Neon Free):
+        # 1. pool_recycle=300 (5 min) recycles idle connections, allowing Neon compute to scale down.
+        # 2. pool_size=3 and max_overflow=2 minimizes memory footprint on Render Free (512 MB) and prevents connection exhaustion.
+        # 3. pool_timeout=30 gives Neon up to 30s to complete cold-start compute wakeups.
+        if normalized_url.drivername.startswith("postgresql"):
+            engine_options.update(
+                {
+                    "pool_recycle": 300,
+                    "pool_size": 3,
+                    "max_overflow": 2,
+                    "pool_timeout": 30,
+                }
+            )
+        engine_options.update(engine_kwargs)
+
         engine = create_engine(
             normalized_url,
-            pool_pre_ping=True,
-            **engine_kwargs,
+            **engine_options,
         )
         _engine = engine
         _engine_url_key = url_key

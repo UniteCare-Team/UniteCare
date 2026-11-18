@@ -28,7 +28,7 @@ export default function LoginPage() {
     try {
       const client = new UniteCareApiClient();
       const res = await client.login({ email, password });
-      if (res.status === "authenticated") {
+      if (res.status === "authenticated" || (!res.mfa_required && res.session)) {
         router.push("/applications");
       } else {
         setError("MFA challenge is required. Please use the administrative portal.");

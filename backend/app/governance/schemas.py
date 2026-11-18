@@ -122,6 +122,7 @@ class InvitationCreationResponse(BaseSchema):
     delivery_success: bool
     delivery_successful: bool = True
     message: str
+    debug_raw_token: str | None = None
 
     @model_validator(mode="after")
     def _sync_delivery_flags(self) -> InvitationCreationResponse:

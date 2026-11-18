@@ -20,6 +20,7 @@ from app.auth.dependencies import get_client_ip
 from app.auth.exceptions import DuplicateCredentialError, TokenInvalidOrExpiredError
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
+from app.onboarding.applicant_provisioner import EmailDeliveryUnavailableError
 from app.onboarding.contracts import ApplicantAccountProvisioner
 from app.onboarding.dependencies import (
     get_applicant_provisioner,
@@ -105,6 +106,11 @@ def register_applicant(
             message=result.message,
             debug_raw_token=result.debug_raw_token,
         )
+    except EmailDeliveryUnavailableError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     except ValueError as exc:
         session.rollback()
         raise HTTPException(

@@ -40,6 +40,10 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+class EmailDeliveryUnavailableError(RuntimeError):
+    """Raised when an applicant initiates registration but no operational email delivery provider is configured."""
+
+
 class OnboardingApplicantProvisioner:
     """Concrete implementation of ApplicantAccountProvisioner extending WP5."""
 
@@ -113,10 +117,18 @@ class OnboardingApplicantProvisioner:
                 message="If this email is eligible for registration, verification instructions have been dispatched.",
             )
 
-        # 5. Check notification provider requirement in production
-        if self._settings.is_production and self._notification_dispatcher is None:
-            raise RuntimeError(
-                "Authoritative email notification dispatcher is not configured in production. Failing closed."
+        # 5. In staging or production, require an authoritative live email delivery provider
+        email_backend = (
+            getattr(self._settings, "email_backend", "console").strip().lower()
+        )
+        is_live_email = email_backend in ("smtp", "resend", "ses", "sendgrid")
+
+        if (
+            self._settings.is_staging or self._settings.is_production
+        ) and not is_live_email:
+            raise EmailDeliveryUnavailableError(
+                "Email delivery service is currently unavailable. Live applicant self-registration "
+                "requires an active email delivery provider. For demonstrations, please use seeded administrative accounts."
             )
 
         # 6. Generate cryptographically secure token and protected digest
@@ -165,7 +177,7 @@ class OnboardingApplicantProvisioner:
                 details={"email": normalized_email, "challenge_id": str(challenge.id)},
             )
 
-        debug_token = raw_token if not self._settings.is_production else None
+        debug_token = raw_token if self._settings.can_expose_test_tokens else None
 
         return ApplicantRegistrationResult(
             success=True,

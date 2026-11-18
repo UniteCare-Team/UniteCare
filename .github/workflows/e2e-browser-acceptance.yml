@@ -1,0 +1,177 @@
+name: E2E Browser Acceptance & Deployment Verification
+
+on:
+  push:
+    branches: [main, "deploy/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  e2e-browser:
+    name: Interactive Playwright Journeys A-H
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: unitecare_test_user
+          POSTGRES_PASSWORD: testunitecare@123
+          POSTGRES_DB: unitecare_test_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Set up Python
+        run: |
+          uv python install 3.14
+
+      - name: Install backend dependencies
+        run: |
+          cd backend
+          uv sync --all-groups
+
+      - name: Run database migrations to head
+        env:
+          DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+        run: |
+          cd backend
+          uv run alembic upgrade head
+
+      - name: Seed Ephemeral Platform Admin & Staging Context
+        id: seed
+        env:
+          DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+          UNITECARE_STATE_DIR: ${{ runner.temp }}/unitecare_state
+          ADMIN_TOTP_FILE: ${{ runner.temp }}/unitecare_state/admin_totp.json
+          STORAGE_ROOT_DIR: ${{ runner.temp }}/unitecare_state/storage
+        run: |
+          mkdir -p "${{ runner.temp }}/unitecare_state"
+          chmod 700 "${{ runner.temp }}/unitecare_state"
+
+          EPHEMERAL_ADMIN_PASS=$(openssl rand -base64 24 | tr -dc 'a-zA-Z0-9!@#%^&*')
+          echo "::add-mask::$EPHEMERAL_ADMIN_PASS"
+          echo "ADMIN_PASSWORD=$EPHEMERAL_ADMIN_PASS" >> "$GITHUB_ENV"
+
+          cd backend
+          ADMIN_PASSWORD="$EPHEMERAL_ADMIN_PASS" uv run python scripts/seed_staging.py
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.16.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build NGO Portal for Production
+        run: pnpm --filter @unitecare/ngo-portal build
+
+      - name: Build Platform Admin for Production
+        run: pnpm --filter @unitecare/platform-admin build
+
+      - name: Start Services & Await Strict Readiness Probes
+        id: start-services
+        env:
+          DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+          UNITECARE_ENVIRONMENT: test
+          UNITECARE_EXPOSE_TEST_TOKENS: "true"
+          UNITECARE_DOCUMENT_STORAGE_DIR: ${{ runner.temp }}/unitecare_state/storage
+          UNITECARE_CSRF_SECRET_KEY: "ci-e2e-csrf-secret-key-at-least-32-chars-long!"
+          UNITECARE_CSRF_TRUSTED_ORIGINS: "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+          UNITECARE_CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+          BACKEND_API_URL: "http://127.0.0.1:8000"
+        run: |
+          mkdir -p /tmp/unitecare_logs
+
+          echo "Starting Backend service..."
+          cd backend
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/unitecare_logs/backend.log 2>&1 &
+          echo $! > /tmp/unitecare_backend.pid
+          cd ..
+
+          echo "Starting NGO Portal on 3000..."
+          pnpm --filter @unitecare/ngo-portal start --port 3000 > /tmp/unitecare_logs/ngo_portal.log 2>&1 &
+          echo $! > /tmp/unitecare_ngo.pid
+
+          echo "Starting Platform Admin on 3001..."
+          pnpm --filter @unitecare/platform-admin start --port 3001 > /tmp/unitecare_logs/platform_admin.log 2>&1 &
+          echo $! > /tmp/unitecare_admin.pid
+
+          echo "Probing service health with fail-closed timeout (60s)..."
+          for i in {1..60}; do
+            BACKEND_LIVE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/v1/health/live || echo "000")
+            BACKEND_READY=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/v1/health/ready || echo "000")
+            NGO_PORTAL=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/login || echo "000")
+            ADMIN_PORTAL=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3001/login || echo "000")
+
+            if [ "$BACKEND_LIVE" -eq 200 ] && [ "$BACKEND_READY" -eq 200 ] && [ "$NGO_PORTAL" -eq 200 ] && [ "$ADMIN_PORTAL" -eq 200 ]; then
+              echo "All services successfully healthy and ready at attempt $i!"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "CRITICAL: Service health check timed out after 60s!"
+          echo "Backend Live: $BACKEND_LIVE, Ready: $BACKEND_READY, NGO Portal: $NGO_PORTAL, Platform Admin: $ADMIN_PORTAL"
+          echo "=== Backend Log ==="
+          cat /tmp/unitecare_logs/backend.log || true
+          echo "=== NGO Portal Log ==="
+          cat /tmp/unitecare_logs/ngo_portal.log || true
+          echo "=== Platform Admin Log ==="
+          cat /tmp/unitecare_logs/platform_admin.log || true
+          exit 1
+
+      - name: Execute Interactive Playwright Journeys A-H
+        env:
+          TEST_DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
+          ADMIN_EMAIL: platform.admin@unitecare.gov.in
+          ADMIN_PASSWORD: ${{ env.ADMIN_PASSWORD }}
+          ADMIN_TOTP_FILE: ${{ runner.temp }}/unitecare_state/admin_totp.json
+          NGO_PORTAL_URL: http://localhost:3000
+          PLATFORM_ADMIN_URL: http://localhost:3001
+          BACKEND_URL: http://127.0.0.1:8000
+        run: |
+          pnpm exec playwright test --reporter=list
+
+      - name: Teardown Services
+        if: always()
+        run: |
+          echo "Tearing down background services..."
+          [ -f /tmp/unitecare_backend.pid ] && kill -9 $(cat /tmp/unitecare_backend.pid) 2>/dev/null || true
+          [ -f /tmp/unitecare_ngo.pid ] && kill -9 $(cat /tmp/unitecare_ngo.pid) 2>/dev/null || true
+          [ -f /tmp/unitecare_admin.pid ] && kill -9 $(cat /tmp/unitecare_admin.pid) 2>/dev/null || true
+
+      - name: Upload Playwright Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: |
+            test-results/
+            playwright-report/
+            /tmp/unitecare_logs/
+          retention-days: 7

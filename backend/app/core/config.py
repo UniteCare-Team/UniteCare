@@ -6,9 +6,10 @@ except for DATABASE_URL which is mapped without prefix.
 """
 
 import base64
+import json
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,7 +40,43 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
+    # Direct migration database connection URL for Alembic DDL migrations (bypasses transaction poolers)
+    migration_database_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "MIGRATION_DATABASE_URL", "UNITECARE_MIGRATION_DATABASE_URL"
+        ),
+        repr=False,
+        exclude=True,
+    )
 
+    # Private compliance-document storage
+    document_storage_backend: str = Field(
+        default="local",
+        validation_alias=AliasChoices(
+            "UNITECARE_DOCUMENT_STORAGE_BACKEND", "DOCUMENT_STORAGE_BACKEND"
+        ),
+    )
+    supabase_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SUPABASE_URL", "UNITECARE_SUPABASE_URL"),
+        repr=False,
+        exclude=True,
+    )
+    supabase_service_role_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "SUPABASE_SERVICE_ROLE_KEY", "UNITECARE_SUPABASE_SERVICE_ROLE_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    supabase_storage_bucket: str = Field(
+        default="unitecare-documents",
+        validation_alias=AliasChoices(
+            "SUPABASE_STORAGE_BUCKET", "UNITECARE_SUPABASE_STORAGE_BUCKET"
+        ),
+    )
     # Auth & Password Policy (WP5-B)
     auth_password_min_length: int = 12
     auth_password_max_length: int = 128
@@ -92,7 +129,7 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    trusted_proxies: list[str] = Field(
+    trusted_proxies: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices("UNITECARE_TRUSTED_PROXIES", "TRUSTED_PROXIES"),
     )
@@ -136,12 +173,126 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    csrf_trusted_origins: list[str] = Field(
+    csrf_trusted_origins: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_CSRF_TRUSTED_ORIGINS", "CSRF_TRUSTED_ORIGINS"
         ),
     )
+
+    # CORS Allowed Origins
+    cors_allowed_origins: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_CORS_ALLOWED_ORIGINS", "CORS_ALLOWED_ORIGINS"
+        ),
+    )
+
+    @field_validator(
+        "trusted_proxies", "csrf_trusted_origins", "cors_allowed_origins", mode="after"
+    )
+    @classmethod
+    def _parse_string_list(cls, v: str | list[str]) -> list[str]:
+        if isinstance(v, str):
+            v_stripped = v.strip()
+            if v_stripped.startswith("[") and v_stripped.endswith("]"):
+                try:
+                    parsed = json.loads(v_stripped)
+                    if isinstance(parsed, list):
+                        return [str(x).strip() for x in parsed if str(x).strip()]
+                except ValueError, TypeError:
+                    return [
+                        x.strip()
+                        for x in v_stripped.strip("[]").split(",")
+                        if x.strip()
+                    ]
+            return [x.strip() for x in v_stripped.split(",") if x.strip()]
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()]
+        return []
+
+    # Storage Settings (Local Disk & Cloudflare R2 / S3-compatible)
+    storage_backend: str = Field(
+        default="local",
+        validation_alias=AliasChoices("UNITECARE_STORAGE_BACKEND", "STORAGE_BACKEND"),
+    )
+    document_storage_dir: str = Field(
+        default="storage/documents",
+        validation_alias=AliasChoices(
+            "UNITECARE_DOCUMENT_STORAGE_DIR",
+            "DOCUMENT_STORAGE_DIR",
+            "STORAGE_ROOT_DIR",
+        ),
+    )
+    r2_account_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_ACCOUNT_ID", "UNITECARE_R2_ACCOUNT_ID"),
+        repr=False,
+    )
+    r2_access_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_ACCESS_KEY_ID", "UNITECARE_R2_ACCESS_KEY_ID"),
+        repr=False,
+    )
+    r2_secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "R2_SECRET_ACCESS_KEY", "UNITECARE_R2_SECRET_ACCESS_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    r2_bucket_name: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_BUCKET_NAME", "UNITECARE_R2_BUCKET_NAME"),
+    )
+    r2_endpoint_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("R2_ENDPOINT_URL", "UNITECARE_R2_ENDPOINT_URL"),
+    )
+    r2_region: str = Field(
+        default="auto",
+        validation_alias=AliasChoices("R2_REGION", "UNITECARE_R2_REGION"),
+    )
+
+    # Testing & Security Isolation
+    expose_test_tokens: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_EXPOSE_TEST_TOKENS", "EXPOSE_TEST_TOKENS"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_test_token_disclosure(self) -> Settings:
+        """Ensure test token disclosure can NEVER be enabled in staging or production."""
+        if self.expose_test_tokens and (
+            self.is_production or self.is_staging or not self.is_test
+        ):
+            raise ValueError(
+                f"Security violation: EXPOSE_TEST_TOKENS is strictly forbidden in "
+                f"'{self.environment}' environment. It may only be enabled when environment is 'test'."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_document_storage_configuration(self) -> Settings:
+        """Validate the selected private document-storage provider."""
+        backend = self.document_storage_backend.strip().lower()
+        if backend not in {"local", "supabase"}:
+            raise ValueError("DOCUMENT_STORAGE_BACKEND must be 'local' or 'supabase'.")
+        if backend == "supabase":
+            if not self.supabase_url or not self.supabase_url.startswith("https://"):
+                raise ValueError(
+                    "SUPABASE_URL must be configured with an HTTPS project URL."
+                )
+            if not self.supabase_service_role_key:
+                raise ValueError(
+                    "SUPABASE_SERVICE_ROLE_KEY is required for private server-side storage."
+                )
+            if not self.supabase_storage_bucket.strip():
+                raise ValueError("SUPABASE_STORAGE_BUCKET cannot be empty.")
+        return self
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
@@ -255,6 +406,28 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Return True if the current environment is production."""
         return self.environment.strip().lower() in {"production", "prod"}
+
+    @property
+    def is_staging(self) -> bool:
+        """Return True if the current environment is staging."""
+        return self.environment.strip().lower() in {"staging", "stage"}
+
+    @property
+    def is_test(self) -> bool:
+        """Return True if the current environment is test."""
+        return self.environment.strip().lower() in {"test", "testing"}
+
+    @property
+    def can_expose_test_tokens(self) -> bool:
+        """Safe property: Never exposed in staging or production.
+
+        Permitted in development or when explicitly enabled in test.
+        """
+        if self.is_production or self.is_staging:
+            return False
+        if self.is_test:
+            return self.expose_test_tokens
+        return self.is_development
 
     @property
     def is_development(self) -> bool:

@@ -133,21 +133,25 @@ class LifecycleOutboxService:
         self.session.flush()
 
     def mark_delivery_failed(
-        self, message: LifecycleOutboxMessage, error_message: str
+        self,
+        message: LifecycleOutboxMessage,
+        error_message: str,
+        permanent: bool = False,
     ) -> None:
-        """Record a failed delivery attempt with exponential backoff."""
+        """Record a failed delivery attempt with exponential backoff or immediate permanent failure."""
         now = _utcnow()
-        message.attempts += 1
+        message.attempts = message.max_attempts if permanent else message.attempts + 1
         message.last_error = error_message[:2000]
         message.updated_at = now
 
         if message.attempts >= message.max_attempts:
             message.status = "failed"
             message.next_retry_at = None
-            logger.error(
-                "Outbox message %s permanently failed after %d attempts: %s",
+            logger.warning(
+                "Outbox message %s marked failed (attempts=%d/%d): %s",
                 message.id,
                 message.attempts,
+                message.max_attempts,
                 error_message,
             )
         else:
@@ -180,11 +184,13 @@ class LifecycleOutboxService:
                     delivered = dispatcher.dispatch_lifecycle_event(msg.payload)
                     if not delivered:
                         self.mark_delivery_failed(
-                            msg, "Dispatcher returned delivery failure"
+                            msg,
+                            "Notification channels unavailable or unconfigured (email_backend='console', in-app persistence deferred)",
+                            permanent=True,
                         )
                         continue
                 else:
-                    # Default: logged locally if no external dispatcher configured
+                    # When no external dispatcher is passed (e.g. test isolation), record local publication
                     logger.info(
                         "Outbox local publication for %s (entity %s)",
                         msg.event_name,

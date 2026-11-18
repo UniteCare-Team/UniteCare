@@ -44,7 +44,12 @@ yarn-error.log*
 pnpm-debug.log*
 .pnpm-store/
 
-# Next.js
+# Test, Staging & Document Storage
+storage/
+**/storage/
+test_storage/
+test-results/
+playwright-report/
 .next/
 out/
 next-env.d.ts
@@ -66,3 +71,7 @@ next-env.d.ts
 *.p12
 *.keystore
 *.jks
+
+# Cloudflare OpenNext build output
+.open-next/
+.wrangler/

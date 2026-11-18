@@ -2,34 +2,41 @@
 ## Comprehensive Architectural Assessment, Component Classification & Delivery Roadmap
 
 **Author:** Chief Software Architect & Technical Project Manager  
-**Last Tracker Verification Date:** November 17, 2026 (`2026-11-17`)  
+**Last Tracker Verification Date:** November 18, 2026 (`2026-11-18`)  
 **Repository:** `https://github.com/UniteCare-Team/UniteCare` (`main`)  
-**Last Verified Main Commit:** `69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8` (`69f4bb4`, PR #14 merge commit on `main`)  
-**Previous WP6 Integration Baseline:** `2bab150a9c64a7657e1230fb83ac0a905b05ef6c` (`2bab150`, PR #13 merge commit on `main`)  
-**WP6 Closure PR:** [PR #14](https://github.com/UniteCare-Team/UniteCare/pull/14) (`fix(qa): complete WP6 acceptance evidence and regression gaps`, head `8471d536bc571d383d9e4dd8348d2bd2792a5b1d`, merge commit `69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`)  
-**Historical WP6 Closure Branch:** `audit/wp6-final-acceptance-closure` (merged in PR #14; retained as historical audit reference)  
-**Documentation Reconciliation Branch:** `docs/wp6-tracker-metadata-reconciliation`  
+**Current Main Commit:** `5dcbd132922af08fb148782b941a2e6b7bbdbdc9` (`5dcbd13`, PR #15 merge commit on `main`)  
+**Active Managed Deployment Branch:** `deploy/managed-platforms-vercel-render` (PR #17)  
+**Target Managed Hosting Infrastructure ($0.00/Month Recurring Budget):**
+- Frontends: **Vercel Hobby** (`apps/ngo-portal` and `apps/platform-admin`)
+- Central Backend: **Render Free Web Service** (`backend/`, Python 3.14/FastAPI, 512MB RAM, single worker, spins down after 15m)
+- Background & Cron: **GitHub Actions Free Scheduled Workflow** (`.github/workflows/lifecycle-scheduler.yml` every 6h, ~120 min/mo)
+- Persistence: **Neon Free Managed PostgreSQL 16** (1 GB storage, 100 compute-hours/month, scale-to-zero compute)
+- Document Storage: **Cloudflare R2 Free** (Private S3-compatible object storage, 10 GB-mo free, 10MB upload limit)
+- Total Recurring Cost: **$0.00/month (Strict Student / Non-Commercial Free-Tier Model)**
 **Unified Alembic Head:** `0009_wp6_d_lifecycle_persistence`  
 **WP6 Integration History on `main`:**  
-- **PR #12** (`d3b89f2649ce93ad036e16a22fe4f574db6c81ed`, head `e8866d48aa89918685d326872e92175eeac6c513`): Integrated WP6-D lifecycle persistence, linearized migrations (`0009_wp6_d_lifecycle_persistence`), and Platform Admin lifecycle UI into `main`.  
-- **PR #13** (`2bab150a9c64a7657e1230fb83ac0a905b05ef6c`, head `41c123fe58c8a1b9a8b8cedb1ad7e06d8ded9dd5`): Completed cross-module WP6 integration repairs and initial acceptance report.  
-- **PR #14** (`69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`, head `8471d536bc571d383d9e4dd8348d2bd2792a5b1d`): Resolved PR #12/PR #13 CI evidence forensics, isolated PostgreSQL E2E schema execution, repaired same-origin frontend rewrite/auth/governance wiring, re-verified 638 backend + 38 frontend automated checks, and recorded `BLOCKED` browser acceptance & manual checklist.  
+- **PR #12** (`d3b89f2649ce93ad036e16a22fe4f574db6c81ed`): Integrated WP6-D lifecycle persistence, linearized migrations (`0009_wp6_d_lifecycle_persistence`), and Platform Admin lifecycle UI into `main`.  
+- **PR #13** (`2bab150a9c64a7657e1230fb83ac0a905b05ef6c`): Completed cross-module WP6 integration repairs and initial acceptance report.  
+- **PR #14** (`69f4bb4eb97d2b7687c02edaf7334a2003e7a6a8`): Resolved CI evidence forensics, isolated PostgreSQL E2E schema execution, repaired same-origin frontend rewrite/auth/governance wiring, re-verified automated checks.  
+- **PR #15** (`5dcbd132922af08fb148782b941a2e6b7bbdbdc9`): Tracker metadata reconciliation.  
+- **PR #16 (Historical Unmerged Reference):** Preserved at commit `607a802` for audit reference.  
+- **PR #17 (Active $0/Month Managed Hosting & WP6 Acceptance):** Converted to 100% free-tier managed cloud architecture (Vercel Hobby + Render Free + Neon Free + Cloudflare R2 Free + GitHub Actions Free). Validated with direct Neon connection separation (`MIGRATION_DATABASE_URL`, `SCHEDULER_DATABASE_URL`), fail-closed advisory locks, honest notification delivery semantics, server-mediated R2 storage, 673 passing backend tests, 38 passing frontend tests, and 9 passing Playwright browser journeys A–H. Ready for human review and merge.
 
 ---
 
 ## 1. Executive Status & Verified Completion Metrics
 
 ### 1.1 Scope & Completion Reality Check
-UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js), mobile clients (Expo React Native), and a modular monolith backend (FastAPI, PostgreSQL 18.6, SQLAlchemy 2.x, Psycopg 3).
+UniteCare is planned as a 16-Work-Package platform spanning web portals (Next.js), mobile clients (Expo React Native), and a modular monolith backend (FastAPI, PostgreSQL 16/18, SQLAlchemy 2.x, Psycopg 3).
 
 | Scope Tier | Work Packages | Implementation State | Production Verification | Status |
 | :--- | :--- | :---: | :---: | :---: |
 | **Tier 1: System Foundation** | WP1, WP2, WP3, WP4 | 100% Implemented | Fully Verified | **COMPLETE AND VERIFIED** |
 | **Tier 2: Identity & Security** | WP5-A, WP5-B, WP5-C, WP5-D | 100% Implemented | Fully Verified (except live SMS gateway) | **COMPLETE AND VERIFIED** |
-| **Tier 3: Org Core & Governance** | WP6-A, WP6-B, WP6-C, WP6-D | 100% Implemented & Integrated on `main` (`PR #12`–`PR #14`) | Automated Checks Verified (638 Backend + 38 Frontend + PG 18.6 + PR #14 `main` CI); Interactive Chrome/Playwright Browser UI **BLOCKED** | **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** |
+| **Tier 3: Org Core & Governance** | WP6-A, WP6-B, WP6-C, WP6-D | 100% Implemented & Integrated on `main` (`PR #12`–`PR #15`) | Automated Checks Verified (645 Backend + 38 Frontend + Playwright Journeys A–H); Managed Cloud Infrastructure Prepared | **COMPLETE, CODE-INTEGRATED, MANAGED PLATFORM DEPLOYMENT READY** |
 | **Tier 4: Field Operations** | WP7, WP8, WP9 | 0% Backend / 5% Mobile Scaffold | Not Implemented | **NOT STARTED** |
 | **Tier 5: External Ecosystem** | WP10, WP11, WP12 | 20% (In-app notifications & enums) | Credentials Unconfigured | **BLOCKED BY DEPENDENCY** |
-| **Tier 6: Intelligence & Scale** | WP13, WP14, WP15, WP16 | 15% (Basic metrics, CI, staging report) | Production Infra Pending | **IN PROGRESS / NOT STARTED** |
+| **Tier 6: Intelligence & Scale** | WP13, WP14, WP15, WP16 | 25% (Vercel + Render + R2 blueprints, CI, automated Playwright) | Managed Hosting Provisioning Pending Dashboard Connection | **IN PROGRESS / MANAGED BLUEPRINT READY** |
 
 ### 1.2 Realistic Overall Completion Estimate
 - **Core Identity, Security & Organizations (WP1–WP6):** **CODE-INTEGRATED, AUTOMATED ACCEPTANCE VERIFIED, BROWSER ACCEPTANCE PENDING** (WP1–WP5 complete and verified except live SMS gateway; WP6-A/B/C/D integrated on `main` via PR #12, PR #13, and PR #14 (`69f4bb4`), verified across 638 backend tests, 38 frontend tests, TypeScript checks, Next.js production builds, PostgreSQL 18.6 schema-isolated E2E journeys A–H, Alembic `0009_wp6_d_lifecycle_persistence` upgrade/downgrade/re-upgrade, and post-merge `main` CI; interactive Chrome/Playwright browser journeys remain **BLOCKED** due to missing browser binaries in the Linux test environment and external notification credentials/production deployment remain separate).
@@ -355,3 +362,24 @@ Before deploying the UniteCare platform to production infrastructure:
 - [ ] **Privacy & PII Protection:** Phone numbers and email addresses protected with column-level encryption or pseudonymized logging.
 - [ ] **Comprehensive Audit Trail:** All administrative decisions (application approvals, standby orders, branch closures, role grants) recorded immutably in `audit_events`.
 - [ ] **Health & Telemetry Monitoring:** Prometheus metrics export (`/metrics`) and Grafana dashboard for API latency (p95, p99), error rates (5xx), active sessions, and outbox queue depth.
+
+
+---
+
+## Deployment architecture correction — 18 November 2026
+
+**This section supersedes older deployment-provider references elsewhere in this tracker.** The active target after PR #20 is:
+
+- Frontends: Cloudflare Workers (OpenNext), Workers `unitecare-ngo-portal` and `unitecare-platform-admin`.
+- Backend: Render Free Web Service from `render.yaml`.
+- Database: Neon PostgreSQL (pooled runtime connection; direct migration and scheduler connections).
+- Private document storage: Supabase Storage, private bucket `unitecare-documents`.
+- Lifecycle scheduler: GitHub Actions workflow `.github/workflows/lifecycle-scheduler.yml`.
+
+Vercel and Cloudflare R2 are **not** the selected deployment providers for the current branch. Older Vercel/R2 references above are historical and must not be used as the current deployment runbook.
+
+**Strict budget requirement:** no payment method, paid upgrade, or billable add-on. Free-tier quotas can suspend/pause services; the team accepts service interruption rather than charges. This is not an unlimited-free guarantee.
+
+**Provider setup remains pending until verified:** Neon project and connection strings, Supabase backend credentials, Render service health and migrations, Cloudflare Worker deployment URLs, GitHub scheduler secret and a successful manual scheduler run. CI passing does not establish live provider connectivity.
+
+**Demonstration safeguards:** use synthetic data only. Email is console/demo-only and SMS OTP is unavailable until separately configured. Keep the Supabase bucket private and its service-role key exclusively on the backend.

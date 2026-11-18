@@ -159,6 +159,98 @@ class TestLifecycleSchedulerAndOutbox:
         assert "email" in notif.channels
         assert "in_app" in notif.channels
 
-        dispatcher = UnifiedLifecycleNotificationDispatcher()
-        res = dispatcher.dispatch_lifecycle_event(payload)
-        assert res is True
+        # 1. Console backend must NOT be counted as successful delivery
+        console_dispatcher = UnifiedLifecycleNotificationDispatcher()
+        res_console = console_dispatcher.dispatch_lifecycle_event(payload)
+        assert res_console is False
+
+        # 2. Configured live email provider counts as successful delivery
+        from unittest.mock import MagicMock
+
+        live_settings = MagicMock()
+        live_settings.email_backend = "smtp"
+        live_settings.push_notification_server_key = None
+        live_dispatcher = UnifiedLifecycleNotificationDispatcher(settings=live_settings)
+        res_live = live_dispatcher.dispatch_lifecycle_event(payload)
+        assert res_live is True
+
+    def test_scheduler_skips_when_advisory_lock_held(
+        self, session_factory, monkeypatch
+    ) -> None:
+        """Verify scheduler skips cycle and logs warning when PostgreSQL advisory lock is held."""
+        from app.lifecycle import scheduler as sched_module
+
+        # Simulate active advisory lock held by another worker
+        monkeypatch.setattr(sched_module, "_try_acquire_advisory_lock", lambda s: False)
+
+        scheduler = LifecycleScheduler(session_factory=session_factory)
+        result = scheduler.run_once()
+
+        assert result.is_success is True
+        assert result.resumed_standbys == 0
+        assert len(result.inactivity_evaluations) == 0
+        assert result.outbox_published == 0
+        assert len(result.errors) == 0
+
+    def test_scheduler_fails_closed_on_lock_acquisition_database_error(
+        self, session_factory, monkeypatch
+    ) -> None:
+        """Verify scheduler fails closed and records error when PostgreSQL lock query fails."""
+        from app.lifecycle import scheduler as sched_module
+        from app.lifecycle.scheduler import AdvisoryLockAcquisitionError
+
+        def _raise_error(s):
+            raise AdvisoryLockAcquisitionError("Connection terminated by peer")
+
+        monkeypatch.setattr(sched_module, "_try_acquire_advisory_lock", _raise_error)
+
+        scheduler = LifecycleScheduler(session_factory=session_factory)
+        result = scheduler.run_once()
+
+        assert result.is_success is False
+        assert len(result.errors) == 1
+        assert result.errors[0]["stage"] == "advisory_lock_acquisition"
+        assert "Connection terminated by peer" in result.errors[0]["error"]
+        assert result.resumed_standbys == 0
+        assert len(result.inactivity_evaluations) == 0
+        assert result.outbox_published == 0
+
+    def test_scheduler_advisory_lock_sqlite_bypass(self, session: Session) -> None:
+        """Verify SQLite dialect gracefully bypasses PostgreSQL advisory lock."""
+        from app.lifecycle.scheduler import (
+            _release_advisory_lock,
+            _try_acquire_advisory_lock,
+        )
+
+        # Should return True without error for SQLite
+        assert _try_acquire_advisory_lock(session) is True
+        # Should not raise exception
+        assert _release_advisory_lock(session) is True
+
+    def test_advisory_lock_pg_error_handling(
+        self, session: Session, monkeypatch
+    ) -> None:
+        """Verify _try_acquire_advisory_lock raises AdvisoryLockAcquisitionError on SQLAlchemyError."""
+        from unittest.mock import MagicMock
+
+        from sqlalchemy.exc import OperationalError
+
+        from app.lifecycle.scheduler import (
+            AdvisoryLockAcquisitionError,
+            _try_acquire_advisory_lock,
+        )
+
+        # Mock dialect name as postgresql and session.execute to raise OperationalError
+        mock_bind = MagicMock()
+        mock_bind.dialect.name = "postgresql"
+        monkeypatch.setattr(session, "get_bind", lambda: mock_bind)
+        monkeypatch.setattr(
+            session,
+            "execute",
+            MagicMock(side_effect=OperationalError("SELECT", {}, Exception("DB down"))),
+        )
+
+        with pytest.raises(
+            AdvisoryLockAcquisitionError, match="Advisory lock query failed"
+        ):
+            _try_acquire_advisory_lock(session)
