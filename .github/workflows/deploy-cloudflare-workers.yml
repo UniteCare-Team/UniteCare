@@ -52,6 +52,19 @@ jobs:
             echo "Configure Cloudflare credentials as Actions secrets and BACKEND_API_URL as a repository variable before deploying."
             exit 1
           fi
+          case "$BACKEND_API_URL" in
+            https://*) ;;
+            *)
+              echo "::error::BACKEND_API_URL must use https:// in production deployments."
+              exit 1
+              ;;
+          esac
+          case "$BACKEND_API_URL" in
+            *localhost*|*127.0.0.1*|*"[::1]"*)
+              echo "::error::BACKEND_API_URL must not point to localhost or loopback in production deployments."
+              exit 1
+              ;;
+          esac
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -74,6 +87,7 @@ jobs:
         working-directory: ${{ matrix.app_dir }}
         env:
           BACKEND_API_URL: ${{ vars.BACKEND_API_URL }}
+          UNITECARE_REQUIRE_REMOTE_BACKEND: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |

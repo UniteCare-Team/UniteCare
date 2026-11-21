@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  ApiClient,
-  ApiError,
-  ForbiddenError,
-  NotFoundError,
-  UnauthorizedError,
-  ValidationError,
-  ConflictError,
-} from '@unitecare/api-client';
+import { ApiClient } from '@unitecare/api-client';
 import type {
   EntityLifecycleStanding,
   ClosureReadinessReport,
@@ -25,115 +17,17 @@ import type {
 } from '@unitecare/api-client';
 
 /**
- * Minimal typed fetch wrapper for lifecycle API calls.
- * Uses the same error-mapping semantics as the base ApiClient.
- */
-async function lifecycleFetch<T>(
-  baseUrl: string,
-  path: string,
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'GET',
-  body?: unknown,
-  params?: Record<string, string | number | boolean | undefined | null>
-): Promise<T> {
-  let url = `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
-
-  if (params) {
-    const searchParams = new URLSearchParams();
-    for (const [key, val] of Object.entries(params)) {
-      if (val !== undefined && val !== null) {
-        searchParams.append(key, String(val));
-      }
-    }
-    const qs = searchParams.toString();
-    if (qs) {
-      url += (url.includes('?') ? '&' : '?') + qs;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-  };
-
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-
-  // Propagate CSRF token if present
-  if (typeof document !== 'undefined') {
-    const match =
-      document.cookie.match(/(?:^|;\s*)uc_csrf_token=([^;]*)/) ||
-      document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/) ||
-      document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/);
-    if (match && match[1]) {
-      const tokenVal = decodeURIComponent(match[1]);
-      headers['X-CSRF-Token'] = tokenVal;
-      headers['X-CSRFToken'] = tokenVal;
-    }
-  }
-
-  const response = await fetch(url, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    credentials: 'include',
-  });
-
-  if (!response.ok) {
-    let detail = '';
-    let raw: unknown = null;
-    try {
-      raw = await response.json();
-      if (typeof raw === 'object' && raw !== null && 'detail' in raw) {
-        detail = typeof (raw as Record<string, unknown>).detail === 'string'
-          ? String((raw as Record<string, unknown>).detail)
-          : JSON.stringify((raw as Record<string, unknown>).detail);
-      }
-    } catch {
-      detail = await response.text().catch(() => '');
-    }
-
-    const msg = detail || `Request failed with HTTP status ${response.status}`;
-
-    switch (response.status) {
-      case 401:
-        throw new UnauthorizedError(msg, detail, raw);
-      case 403:
-        throw new ForbiddenError(msg, detail, raw);
-      case 404:
-        throw new NotFoundError(msg, detail, raw);
-      case 409:
-        throw new ConflictError(msg, detail, raw);
-      case 422:
-        throw new ValidationError(
-          msg,
-          detail,
-          Array.isArray((raw as { detail?: unknown })?.detail)
-            ? (raw as { detail: { msg: string; type: string }[] }).detail
-            : undefined,
-          raw
-        );
-      default:
-        throw new ApiError(response.status, msg, detail, raw);
-    }
-  }
-
-  if (response.status === 204) {
-    return {} as T;
-  }
-
-  return (await response.json()) as T;
-}
-
-/**
  * Lifecycle namespace for the Platform Admin application.
+ * Delegates through ApiClient so response Content-Type validation, HTML challenge
+ * protection, timeouts, and safe error normalization stay consistent across portals.
  * All endpoints require PLATFORM_ADMIN role; the backend enforces
  * authorization independently of this client.
  */
 class LifecycleAdminApi {
-  private readonly baseUrl: string;
+  private readonly _client: ApiClient;
 
-  constructor(baseUrl: string) {
-    this.baseUrl = baseUrl;
+  constructor(client: ApiClient) {
+    this._client = client;
   }
 
   private fetch<T>(
@@ -142,7 +36,7 @@ class LifecycleAdminApi {
     body?: unknown,
     params?: Record<string, string | number | boolean | undefined | null>
   ): Promise<T> {
-    return lifecycleFetch<T>(this.baseUrl, path, method, body, params);
+    return this._client.request<T>(path, method, body, params);
   }
 
   // -------------------------------------------------------------------------
@@ -327,7 +221,7 @@ class AdminApiClient {
 
   constructor(baseUrl: string) {
     this._base = new ApiClient({ baseUrl });
-    this.lifecycle = new LifecycleAdminApi(baseUrl);
+    this.lifecycle = new LifecycleAdminApi(this._base);
     this.auth = this._base.auth;
     this.organizations = this._base.organizations;
     this.branches = this._base.branches;

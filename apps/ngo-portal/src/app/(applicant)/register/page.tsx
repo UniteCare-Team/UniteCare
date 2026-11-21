@@ -20,6 +20,7 @@ import {
   Layers,
   Copy,
   Check,
+  Clock,
   Loader2,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
@@ -27,9 +28,9 @@ import { apiClient } from '@/lib/api';
 import {
   ApplicationDraftCreateRequest,
   ApplicationDraftUpdateRequest,
+  getSafeUserErrorMessage,
 } from '@unitecare/api-client';
 
-import { OnboardingHeader } from '@/components/onboarding/OnboardingHeader';
 import { OnboardingStepper } from '@/components/onboarding/OnboardingStepper';
 import { OnboardingActionBar } from '@/components/onboarding/OnboardingActionBar';
 import { ApplicantAccountModal } from '@/components/onboarding/ApplicantAccountModal';
@@ -354,13 +355,17 @@ function RegisterWizardContent() {
       }
       return activeId;
     } catch (err: any) {
-      if (err?.status === 401 || err?.statusCode === 401 || err?.detail?.includes('Not authenticated')) {
+      const status = err?.status ?? err?.statusCode;
+      const isGenuineUnauthorized =
+        status === 401 && !err?.isUpstreamChallenge && err?.code !== 'UPSTREAM_CHALLENGE';
+
+      if (isGenuineUnauthorized || err?.detail?.includes?.('Not authenticated')) {
         // Prompt for applicant account or login
         setIsAuthModalOpen(true);
         setPendingDraftSaveAfterAuth(true);
         setGlobalError('Please create or sign into an applicant account to save your draft.');
       } else {
-        setGlobalError(err?.detail || err?.message || 'Failed to save application draft.');
+        setGlobalError(getSafeUserErrorMessage(err, 'Failed to save application draft.'));
       }
       return null;
     } finally {
@@ -454,7 +459,7 @@ function RegisterWizardContent() {
       setGlobalSuccess('Document removed.');
       setTimeout(() => setGlobalSuccess(null), 3000);
     } catch (err: any) {
-      setGlobalError(err?.detail || err?.message || 'Failed to remove document.');
+      setGlobalError(getSafeUserErrorMessage(err, 'Failed to remove document.'));
     }
   };
 
@@ -512,9 +517,10 @@ function RegisterWizardContent() {
     } catch (err: any) {
       setShowSubmitModal(false);
       setGlobalError(
-        err?.detail ||
-        err?.message ||
-        'Application submission failed. Please verify all mandatory documents and fields.'
+        getSafeUserErrorMessage(
+          err,
+          'Application submission failed. Please verify all mandatory documents and fields.'
+        )
       );
     } finally {
       setIsSubmitting(false);
@@ -531,9 +537,7 @@ function RegisterWizardContent() {
   // Post-Submission Success Screen
   if (submittedAppId) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-        <OnboardingHeader lastSavedAt={lastSavedAt} isSavingDraft={false} />
-        <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-12">
+      <div className="max-w-2xl w-full mx-auto py-4 sm:py-8 font-sans">
           <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-10 shadow-sm text-center space-y-6 animate-scale-in">
             <div className="w-16 h-16 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-center text-emerald-600 mx-auto shadow-sm">
               <CheckCircle2 className="w-9 h-9" />
@@ -619,23 +623,33 @@ function RegisterWizardContent() {
               </Link>
             </div>
           </div>
-        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
-      {/* Enterprise Header */}
-      <OnboardingHeader lastSavedAt={lastSavedAt} isSavingDraft={isSavingDraft} />
-
-      {/* Main Container */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
-        {/* Page Title & Subtitle */}
+    <div className="max-w-4xl w-full mx-auto py-2 sm:py-4 font-sans">
+        {/* Page Title, Draft Status & Subtitle */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold mb-3">
-            <Sparkles className="w-3.5 h-3.5 text-teal-600" />
-            <span>Humanitarian Organization Self-Registration</span>
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-xs font-semibold">
+              <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+              <span>Humanitarian Organization Self-Registration</span>
+            </div>
+            {isSavingDraft ? (
+              <div className="inline-flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
+                <Clock className="w-3.5 h-3.5 animate-spin" />
+                <span>{(t as any).draft_saving || 'Saving draft...'}</span>
+              </div>
+            ) : lastSavedAt ? (
+              <div className="inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {(t as any).draft_saved_at || 'Saved at'}{' '}
+                  {lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+              </div>
+            ) : null}
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {t.register_title || 'NGO Registration & Onboarding'}
@@ -741,7 +755,6 @@ function RegisterWizardContent() {
             canSubmit={declarationAccepted && documents.length >= 4}
           />
         </div>
-      </main>
 
       {/* Explicit Submission Confirmation Modal */}
       {showSubmitModal && (
@@ -847,7 +860,7 @@ export default function RegisterWizardPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="py-16 flex items-center justify-center p-4">
           <div className="text-xs text-slate-500 font-semibold">Loading registration wizard...</div>
         </div>
       }
