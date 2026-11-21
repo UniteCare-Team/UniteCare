@@ -17,6 +17,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import redact_sensitive_data
 from app.database.session import get_db
 from app.identity import (
+    AuthAssuranceLevel,
     AuthenticatedPrincipal,
     IdentityService,
     RoleCode,
@@ -239,7 +240,7 @@ def require_authenticated_applicant(
 def require_platform_admin(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
 ) -> AuthenticatedPrincipal:
-    """Ensure the principal holds Platform Admin role in platform scope."""
+    """Ensure the principal holds Platform Admin role in platform scope with verified MFA (AAL2)."""
     if not principal.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -250,6 +251,15 @@ def require_platform_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Platform Admin authorization is required to access verification workspace.",
+        )
+
+    if (
+        principal.assurance_level != AuthAssuranceLevel.AAL2
+        or not principal.mfa_verified
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform Admin MFA verification (AAL2) is required for administrative actions.",
         )
 
     return principal

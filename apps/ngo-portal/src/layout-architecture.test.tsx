@@ -325,6 +325,13 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
       );
 
       const inputs = container.querySelectorAll('input');
+      const fullNameInput = screen.getByLabelText(/Full Name/i) as HTMLInputElement;
+      assert.equal(
+        fullNameInput.placeholder,
+        'e.g. Rohit Sharma',
+        'Applicant registration full-name placeholder must be "e.g. Rohit Sharma"'
+      );
+      assert.equal(container.innerHTML.includes('Subhrangsu'), false);
       fireEvent.change(inputs[0], { target: { value: 'Priya Sen' } });
       fireEvent.change(inputs[1], { target: { value: 'priya@example-ngo.org' } });
       fireEvent.change(inputs[2], { target: { value: '+91 98300 12345' } });
@@ -372,6 +379,13 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
       );
 
       const inputs = container.querySelectorAll('input');
+      const fullNameInput = screen.getByLabelText(/Full Name/i) as HTMLInputElement;
+      assert.equal(
+        fullNameInput.placeholder,
+        'e.g. Rohit Sharma',
+        'Applicant registration full-name placeholder must be "e.g. Rohit Sharma"'
+      );
+      assert.equal(container.innerHTML.includes('Subhrangsu'), false);
       fireEvent.change(inputs[0], { target: { value: 'Priya Sen' } });
       fireEvent.change(inputs[1], { target: { value: 'priya@example-ngo.org' } });
       fireEvent.change(inputs[2], { target: { value: '+91 98300 12345' } });

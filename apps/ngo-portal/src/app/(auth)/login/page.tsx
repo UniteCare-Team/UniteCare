@@ -66,15 +66,15 @@ function LoginFormContent() {
     e.preventDefault();
     setError(null);
 
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !password) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
       setError(t.validation_error || 'Please enter both email and password.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await apiClient.auth.login({ email: trimmedEmail, password });
+      const res = await apiClient.auth.login({ email: normalizedEmail, password });
 
       if (res.mfa_required) {
         setError('Two-factor authentication (MFA) is required. Please use the administrative security portal.');
@@ -84,6 +84,12 @@ function LoginFormContent() {
 
       // 2. Fetch authoritative session and profile from backend
       const refreshed = await refreshSession();
+      if (refreshed && !refreshed.session) {
+        setError(
+          'Sign-in was accepted, but your authenticated session could not be established. Please ensure cookies are enabled and try again.'
+        );
+        return;
+      }
 
       // 3. Resolve authoritative post-login destination
       const destination = determinePostLoginRedirect({

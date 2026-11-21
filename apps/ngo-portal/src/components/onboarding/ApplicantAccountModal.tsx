@@ -279,16 +279,20 @@ export function ApplicantAccountModal({
           {mode === 'register' ? (
             <form onSubmit={handleRegister} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label
+                  htmlFor="applicant-full-name"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
                   {(t as any).full_name || 'Full Name'} <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                   <input
+                    id="applicant-full-name"
                     type="text"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Subhrangsu Sekhar Das"
+                    placeholder="e.g. Rohit Sharma"
                     required
                     className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                   />
