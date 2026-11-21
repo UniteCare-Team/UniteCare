@@ -577,6 +577,117 @@ describe('Phase 2: Authentication, Authorization & Route Protection Suite', () =
   });
 
   // =========================================================================
+  // 11b. Verified Applicant Login Refreshes Session & Routes to /applications
+  // =========================================================================
+  test('11b. Verified applicant login normalizes email, refreshes session, and routes to /applications (not /overview) while NGO approval is pending', async () => {
+    const router = createMockRouter();
+    let loginPayload: any = null;
+    let refreshCalledCount = 0;
+
+    apiClient.auth.login = async (payload) => {
+      loginPayload = payload;
+      return { status: 'authenticated', mfa_required: false };
+    };
+
+    const applicantSession = createTestSession();
+
+    render(
+      <TestWrapper
+        pathname="/login"
+        searchParams={new URLSearchParams('redirect=%2Foverview')}
+        router={router}
+        authValues={{
+          isLoading: false,
+          isAuthenticated: false,
+          refreshSession: async () => {
+            refreshCalledCount += 1;
+            return {
+              session: applicantSession,
+              organization: null,
+              applications: [],
+              applicationStatus: null,
+            };
+          },
+        }}
+      >
+        <LoginPage />
+      </TestWrapper>
+    );
+
+    const emailInput = screen.getByLabelText(/Email Address/i);
+    const passwordInput = screen.getByLabelText(/^Password/i);
+    const submitBtn = screen.getByRole('button', { name: /Sign In/i });
+
+    fireEvent.change(emailInput, { target: { value: '  Rohit.Applicant@Example.ORG ' } });
+    fireEvent.change(passwordInput, { target: { value: ' Pass12 ' } });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      assert.deepEqual(loginPayload, {
+        email: 'rohit.applicant@example.org',
+        password: ' Pass12 ',
+      });
+      assert.equal(refreshCalledCount, 1, 'Successful login must refresh authenticated session');
+      assert.ok(
+        router._calls.replace.includes('/applications'),
+        'Verified applicant without NGO approval must route to /applications'
+      );
+      assert.equal(
+        router._calls.replace.includes('/overview'),
+        false,
+        'Unapproved applicant must never be routed to /overview'
+      );
+    });
+  });
+
+  // =========================================================================
+  // 11c. Login Displays Clear Session Error If Post-Login Session Cookie Missing
+  // =========================================================================
+  test('11c. Login shows non-credential session error when post-login session refresh returns null', async () => {
+    const router = createMockRouter();
+
+    apiClient.auth.login = async () => ({ status: 'authenticated', mfa_required: false });
+
+    render(
+      <TestWrapper
+        pathname="/login"
+        router={router}
+        authValues={{
+          isLoading: false,
+          isAuthenticated: false,
+          refreshSession: async () => ({
+            session: null,
+            organization: null,
+            applications: [],
+            applicationStatus: null,
+          }),
+        }}
+      >
+        <LoginPage />
+      </TestWrapper>
+    );
+
+    fireEvent.change(screen.getByLabelText(/Email Address/i), {
+      target: { value: 'applicant@example.org' },
+    });
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
+      target: { value: 'Pass1234' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      assert.match(alert.textContent || '', /session could not be established/i);
+      assert.equal(
+        /Invalid email/i.test(alert.textContent || ''),
+        false,
+        'Missing session cookie must not be misreported as invalid credentials'
+      );
+      assert.equal(router._calls.replace.length, 0);
+    });
+  });
+
+  // =========================================================================
   // 12. Refreshing a Protected Route Preserves Correct Access Behaviour
   // =========================================================================
   test('12. Session refresh fetches backend session and maintains authorization', async () => {

@@ -187,6 +187,27 @@ def _sanitize_ctx_value(
     return _sanitize_text(str(val), raw_input=raw_input, is_sensitive=is_sensitive)
 
 
+def _is_sensitive_key(name: Any) -> bool:
+    """Return True if a field/key name matches any sensitive credential keyword."""
+    return isinstance(name, str) and any(
+        keyword in name.lower() for keyword in _SENSITIVE_FIELD_NAMES
+    )
+
+
+def _sanitize_input_value(val: Any) -> Any:
+    """Recursively redact sensitive keys and values inside validation error input payloads."""
+    if isinstance(val, str):
+        return _sanitize_text(val)
+    if isinstance(val, dict):
+        return {
+            k: "***" if _is_sensitive_key(k) else _sanitize_input_value(v)
+            for k, v in val.items()
+        }
+    if isinstance(val, list):
+        return [_sanitize_input_value(item) for item in val]
+    return val
+
+
 def _sanitize_validation_errors(
     errors: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -200,18 +221,14 @@ def _sanitize_validation_errors(
     for error in errors:
         error_copy = dict(error)
         loc = error_copy.get("loc", ())
-        is_sensitive = any(
-            isinstance(part, str)
-            and any(keyword in part.lower() for keyword in _SENSITIVE_FIELD_NAMES)
-            for part in loc
-        )
+        is_sensitive = any(_is_sensitive_key(part) for part in loc)
 
         raw_input = error.get("input")
 
         if is_sensitive and "input" in error_copy:
             error_copy["input"] = "***"
-        elif "input" in error_copy and isinstance(error_copy["input"], str):
-            error_copy["input"] = _sanitize_text(error_copy["input"])
+        elif "input" in error_copy:
+            error_copy["input"] = _sanitize_input_value(error_copy["input"])
 
         if "msg" in error_copy and isinstance(error_copy["msg"], str):
             error_copy["msg"] = _sanitize_text(

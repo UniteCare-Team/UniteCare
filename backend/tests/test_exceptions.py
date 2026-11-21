@@ -210,6 +210,23 @@ def test_request_validation_sanitizes_sensitive_inputs(
     assert password_error["input"] == "***"
 
 
+def test_request_validation_sanitizes_password_in_sibling_missing_field_dict_input(
+    app_with_handlers: FastAPI,
+) -> None:
+    """When a sibling field is missing, sensitive keys inside dict input must be masked."""
+    client = TestClient(app_with_handlers)
+    secret_password = "sibling_secret_password_789"
+    response = client.post(
+        "/test/validation",
+        json={"password": secret_password},
+    )
+    assert response.status_code == HTTP_422_STATUS
+    assert secret_password not in response.text
+    detail = response.json()["detail"]
+    username_error = next(err for err in detail if "username" in err.get("loc", []))
+    assert username_error["input"]["password"] == "***"
+
+
 def test_request_validation_sanitizes_otp_field_input(
     app_with_handlers: FastAPI,
 ) -> None:

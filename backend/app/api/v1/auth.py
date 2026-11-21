@@ -9,6 +9,7 @@ Exposes endpoints for:
 - NGO Administrator invitation password setup.
 """
 
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
@@ -95,6 +96,7 @@ from app.sessions.tokens import generate_csrf_token
 from app.sessions.transport import WebCookieTransportSink
 
 router = APIRouter()
+logger = logging.getLogger("unitecare.auth")
 
 
 def _issue_web_session(
@@ -257,6 +259,7 @@ def login_with_password(
             requested_scope=scope,
         )
     except InvalidCredentialsError as exc:
+        logger.info("Password login rejected: reason=%s", exc.internal_reason)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",

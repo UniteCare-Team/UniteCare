@@ -3,9 +3,11 @@
 import React from "react";
 import Link from "next/link";
 import { useLanguage } from "../context/LanguageContext";
+import { useAdminAuth } from "@/lib/admin-auth-context";
 
 export function AdminHeader() {
   const { locale, setLocale, t } = useLanguage();
+  const { session, logout } = useAdminAuth();
 
   return (
     <header className="admin-header">
@@ -22,9 +24,28 @@ export function AdminHeader() {
           <Link href="/admin/lifecycle/overview" style={{ color: "#FFFFFF", fontWeight: 600, fontSize: "0.9rem" }}>
             Lifecycle Governance
           </Link>
-          <Link href="/login" style={{ color: "var(--accent-amber)", fontWeight: 600, fontSize: "0.9rem" }}>
-            Admin Login
-          </Link>
+          {session ? (
+            <button
+              type="button"
+              onClick={() => logout()}
+              style={{
+                background: "rgba(255,255,255,0.12)",
+                color: "var(--accent-amber)",
+                border: "1px solid rgba(255,255,255,0.2)",
+                padding: "4px 10px",
+                borderRadius: "6px",
+                fontWeight: 600,
+                fontSize: "0.85rem",
+                cursor: "pointer",
+              }}
+            >
+              Sign Out
+            </button>
+          ) : (
+            <Link href="/login" style={{ color: "var(--accent-amber)", fontWeight: 600, fontSize: "0.9rem" }}>
+              Admin Login
+            </Link>
+          )}
 
           {/* Language Selector */}
           <div style={{ display: "flex", gap: "0.25rem", background: "rgba(255,255,255,0.1)", borderRadius: "6px", padding: "2px" }}>

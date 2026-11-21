@@ -8,7 +8,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.contracts import SecurityAuditLogger
@@ -16,10 +16,13 @@ from app.auth.exceptions import (
     DuplicateCredentialError,
     TokenInvalidOrExpiredError,
 )
+from app.auth.models import PasswordResetToken
 from app.auth.rate_limit import RateLimiter
 from app.auth.repository import PasswordCredentialRepository
 from app.auth.security import PasswordHasher, hash_token, validate_password_policy
 from app.core.config import Settings, get_settings
+from app.governance.enums import InvitationStatus
+from app.governance.models import OrganizationAdminInvitation
 from app.identity import (
     AccountStatus,
     DuplicateIdentifierError,
@@ -28,6 +31,7 @@ from app.identity import (
     InvalidIdentifierError,
     normalize_email,
 )
+from app.identity.models import UserAccount, UserIdentifier
 from app.onboarding.contracts import (
     ApplicantProvisionResult,
     ApplicantRegistrationResult,
@@ -122,31 +126,38 @@ class OnboardingApplicantProvisioner:
                 or self._settings.is_test
             )
             and not is_live_email
+            and not self._settings.can_expose_test_tokens
             and self._settings.can_use_admin_applicant_verification
         )
 
-        # 4. Check for existing verified account to prevent duplicate accounts and enumeration
+        # 4. Check for existing account to prevent duplicate accounts, credential overwrite,
+        # and email enumeration. Only incomplete/partial unprivileged applicant records with
+        # no password credential and no pending invitations are eligible for safe completion.
         existing = self._identity_service.find_user_by_identifier(
             IdentifierType.EMAIL,
             normalized_email,
-            require_verified=True,
+            require_verified=False,
         )
         if existing is not None:
-            # Generic success message to prevent enumeration in production
-            self._password_hasher.verify_dummy("constant_time_dummy_delay")
-            return ApplicantRegistrationResult(
-                success=True,
-                email=normalized_email,
-                message=(
-                    "If this email is eligible for registration, it has been queued for "
-                    "Platform Administrator verification."
+            existing_user, existing_identifier = existing
+            if not self._can_safely_complete_partial_applicant_account(
+                existing_user, existing_identifier
+            ):
+                # Generic success message to prevent enumeration in production
+                self._password_hasher.verify_dummy("constant_time_dummy_delay")
+                return ApplicantRegistrationResult(
+                    success=True,
+                    email=normalized_email,
+                    message=(
+                        "If this email is eligible for registration, it has been queued for "
+                        "Platform Administrator verification."
+                        if use_admin_verification
+                        else "If this email is eligible for registration, verification instructions have been dispatched."
+                    ),
+                    verification_mode="admin_approval"
                     if use_admin_verification
-                    else "If this email is eligible for registration, verification instructions have been dispatched."
-                ),
-                verification_mode="admin_approval"
-                if use_admin_verification
-                else "email",
-            )
+                    else "email",
+                )
 
         # 5. In staging or production, require either a live email delivery provider or
         # explicit non-production Platform Admin verification mode (strictly forbidden in production).
@@ -352,56 +363,179 @@ class OnboardingApplicantProvisioner:
 
         return self._provision_from_challenge(challenge)
 
+    def _can_safely_complete_partial_applicant_account(
+        self,
+        user: UserAccount,
+        identifier: UserIdentifier,
+    ) -> bool:
+        """Return True strictly when an existing email record is an incomplete unverified applicant account.
+
+        Guarantees that applicant verification can never:
+        - issue challenges or take over an already-verified email account,
+        - overwrite an existing password credential,
+        - reactivate a suspended/restricted/deactivated/banned account,
+        - hijack an account holding any role grant or verified mobile OTP identity, or
+        - hijack an invited NGO administrator with a pending invitation.
+        """
+        if identifier.is_verified:
+            return False
+
+        if user.account_status != AccountStatus.ACTIVE:
+            return False
+
+        if self._password_repo.get_password_credential(user.id) is not None:
+            return False
+
+        if self._identity_service.list_role_grants(user.id):
+            return False
+
+        verified_phones = self._identity_service.repository.list_user_identifiers(
+            user.id,
+            identifier_type=IdentifierType.PHONE,
+            verified_only=True,
+        )
+        if verified_phones:
+            return False
+
+        has_pending_invite_token = (
+            self._session.execute(
+                select(PasswordResetToken.id)
+                .where(PasswordResetToken.user_id == user.id)
+                .where(PasswordResetToken.token_type == "invitation")
+                .where(PasswordResetToken.consumed_at.is_(None))
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        if has_pending_invite_token:
+            return False
+
+        has_pending_admin_invite = (
+            self._session.execute(
+                select(OrganizationAdminInvitation.id)
+                .where(
+                    OrganizationAdminInvitation.status == InvitationStatus.PENDING.value
+                )
+                .where(
+                    or_(
+                        OrganizationAdminInvitation.intended_user_id == user.id,
+                        OrganizationAdminInvitation.recipient_email
+                        == identifier.normalized_value,
+                    )
+                )
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        return not has_pending_admin_invite
+
     def _provision_from_challenge(
         self,
         challenge: ApplicantEmailVerificationChallenge,
         *,
         verified_by_admin_id: UUID | None = None,
     ) -> ApplicantProvisionResult:
-        """Atomically provision canonical UserAccount + verified email + password from a challenge."""
-        # 1. Create canonical UserAccount and verified primary email identifier
-        try:
-            user, identifier = self._identity_service.create_user_with_identifier(
-                identifier_type=IdentifierType.EMAIL,
-                raw_identifier=challenge.email,
-                status=AccountStatus.ACTIVE,
-                is_verified=True,
-                is_primary=True,
-                verified_at=_utcnow(),
+        """Atomically provision canonical UserAccount + verified email + password from a challenge.
+
+        Executes inside a nested savepoint so any failure leaves zero partial account,
+        identifier, credential, or consumed-challenge state behind.
+        """
+        normalized_email = normalize_email(challenge.email)
+        now = _utcnow()
+        reused_partial_account = False
+
+        with self._session.begin_nested():
+            # 1. Inspect existing email identity before creating any UserAccount so conflicts
+            # never flush orphaned accounts and safe partial records can be completed cleanly.
+            existing = self._identity_service.find_user_by_identifier(
+                IdentifierType.EMAIL,
+                normalized_email,
+                require_verified=False,
             )
-        except DuplicateIdentifierError as exc:
-            raise DuplicateCredentialError(
-                "An account with this email address already exists. Please sign in instead."
-            ) from exc
-
-        # 2. Add unverified phone identifier if provided during registration
-        if challenge.phone:
-            try:
-                self._identity_service.register_identifier(
-                    user_id=user.id,
-                    identifier_type=IdentifierType.PHONE,
-                    raw_value=challenge.phone,
-                    is_verified=False,
-                    make_primary=False,
-                )
-            except InvalidIdentifierError, DuplicateIdentifierError, ValueError:
-                # If optional phone fails normalization or is already registered, do not break account creation
-                if self._audit_logger is not None:
-                    self._audit_logger.log_auth_event(
-                        "applicant_optional_phone_skipped",
-                        user_id=user.id,
-                        details={"challenge_id": str(challenge.id)},
+            if existing is not None:
+                existing_user, existing_identifier = existing
+                if not self._can_safely_complete_partial_applicant_account(
+                    existing_user, existing_identifier
+                ):
+                    raise DuplicateCredentialError(
+                        "An account with this email address already exists. Please sign in instead."
                     )
+                user = existing_user
+                identifier = self._identity_service.verify_identifier(
+                    existing_identifier.id,
+                    make_primary=True,
+                )
+                reused_partial_account = True
+            else:
+                try:
+                    user, identifier = (
+                        self._identity_service.create_user_with_identifier(
+                            identifier_type=IdentifierType.EMAIL,
+                            raw_identifier=normalized_email,
+                            status=AccountStatus.ACTIVE,
+                            is_verified=True,
+                            is_primary=True,
+                            verified_at=now,
+                        )
+                    )
+                except DuplicateIdentifierError as exc:
+                    raise DuplicateCredentialError(
+                        "An account with this email address already exists. Please sign in instead."
+                    ) from exc
 
-        # 3. Initialize password credential using WP5 repository and precomputed Argon2id hash
-        self._password_repo.create_password_credential(
-            user_id=user.id,
-            password_hash=challenge.password_hash,
-        )
+            # 2. Add unverified phone identifier if provided during registration
+            if challenge.phone:
+                existing_phones = (
+                    self._identity_service.repository.list_user_identifiers(
+                        user.id,
+                        identifier_type=IdentifierType.PHONE,
+                    )
+                )
+                if not existing_phones:
+                    try:
+                        self._identity_service.register_identifier(
+                            user_id=user.id,
+                            identifier_type=IdentifierType.PHONE,
+                            raw_value=challenge.phone,
+                            is_verified=False,
+                            make_primary=False,
+                        )
+                    except InvalidIdentifierError, DuplicateIdentifierError, ValueError:
+                        # If optional phone fails normalization or is already registered, do not break account creation
+                        if self._audit_logger is not None:
+                            self._audit_logger.log_auth_event(
+                                "applicant_optional_phone_skipped",
+                                user_id=user.id,
+                                details={"challenge_id": str(challenge.id)},
+                            )
 
-        # 4. Mark challenge consumed
-        challenge.consumed_at = _utcnow()
-        challenge.user_id = user.id
+            # 3. Initialize password credential using WP5 repository and precomputed Argon2id hash
+            self._password_repo.create_password_credential(
+                user_id=user.id,
+                password_hash=challenge.password_hash,
+            )
+
+            # 4. Mark challenge consumed and supersede any other pending challenges for this email
+            challenge.consumed_at = now
+            challenge.user_id = user.id
+
+            other_pending = (
+                self._session.execute(
+                    select(ApplicantEmailVerificationChallenge)
+                    .where(
+                        ApplicantEmailVerificationChallenge.email == normalized_email
+                    )
+                    .where(ApplicantEmailVerificationChallenge.id != challenge.id)
+                    .where(ApplicantEmailVerificationChallenge.consumed_at.is_(None))
+                    .where(ApplicantEmailVerificationChallenge.expires_at > now)
+                )
+                .scalars()
+                .all()
+            )
+            for other in other_pending:
+                other.expires_at = now
+
+            self._session.flush()
 
         # 5. Audit log (never logs raw tokens, hashes, or passwords)
         if self._audit_logger is not None:
@@ -411,9 +545,10 @@ class OnboardingApplicantProvisioner:
                     user_id=verified_by_admin_id,
                     details={
                         "applicant_user_id": str(user.id),
-                        "email": challenge.email,
+                        "email": normalized_email,
                         "verified_identifier_id": str(identifier.id),
                         "challenge_id": str(challenge.id),
+                        "reused_partial_account": reused_partial_account,
                     },
                 )
             else:
@@ -421,16 +556,17 @@ class OnboardingApplicantProvisioner:
                     "applicant_account_provisioned",
                     user_id=user.id,
                     details={
-                        "email": challenge.email,
+                        "email": normalized_email,
                         "verified_identifier_id": str(identifier.id),
                         "challenge_id": str(challenge.id),
+                        "reused_partial_account": reused_partial_account,
                     },
                 )
 
         return ApplicantProvisionResult(
             success=True,
             user_id=user.id,
-            email=challenge.email,
+            email=normalized_email,
             message=(
                 "Applicant account verified and provisioned by Platform Administration."
                 if verified_by_admin_id is not None
