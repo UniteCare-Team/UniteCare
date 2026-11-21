@@ -25,12 +25,10 @@ test.describe('WP6 Journey D: Approved NGO Portal Post-Approval Operations', () 
     await page.locator('input[type="password"]').fill(fixture.applicantPassword);
     await page.locator('button[type="submit"]').click();
 
-    // 2. Wait for successful login redirect to Applications
-    await page.waitForURL('**/applications', { timeout: 15000 });
+    // 2. Wait for successful login redirect to Overview (Active NGO Owner)
+    await page.waitForURL(`${NGO_PORTAL_URL}/overview`, { timeout: 15000 });
 
-    // 3. Navigate to Dashboard Overview via sidebar
-    await page.locator('nav >> text=Overview').click();
-    await page.waitForURL(`${NGO_PORTAL_URL}/`, { timeout: 15000 });
+    // 3. Verify Dashboard Overview
     await expect(page.getByRole('heading', { name: /Organization Overview & Governance/i })).toBeVisible({
       timeout: 15000,
     });

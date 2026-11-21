@@ -119,7 +119,7 @@ test.describe('WP6 Journey G: Cross-Boundary Authorization, Multi-Tenant Isolati
     await ownerPage.locator('input[type="email"]').fill(orgA.applicantEmail);
     await ownerPage.locator('input[type="password"]').fill(orgA.applicantPassword);
     await ownerPage.locator('button[type="submit"]').click();
-    await ownerPage.waitForURL('**/applications', { timeout: 15000 });
+    await ownerPage.waitForURL(`${NGO_PORTAL_URL}/overview`, { timeout: 15000 });
 
     // Now try to directly access Platform Admin Protected URL
     await ownerPage.goto(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`);

@@ -134,10 +134,22 @@ test.describe('Browser Journey B — NGO Multi-Step Onboarding Application', () 
     await expect(submitBtn).toBeEnabled();
     await submitBtn.click();
 
+    // Confirm submission modal if present
+    const confirmBtn = page.getByRole('button', { name: /Confirm & Submit Application/i });
+    if (await confirmBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await confirmBtn.click();
+    }
+
     // Verify submission feedback and redirect
     await expect(
-      page.locator('text=Application submitted successfully!')
+      page.locator('text=/Application.*(submitted successfully|successfully submitted)/i').first()
     ).toBeVisible({ timeout: 15000 });
+
+    // Navigate to tracking view if confirmation screen renders CTA
+    const trackLink = page.getByRole('link', { name: /Track Application Status/i });
+    if (await trackLink.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await trackLink.click();
+    }
 
     await page.waitForURL('**/applications/**', { timeout: 15000 });
 
