@@ -21,7 +21,7 @@ test.describe('Browser Journey B — NGO Multi-Step Onboarding Application', () 
   }) => {
     test.setTimeout(120000);
 
-    // 1. Register & verify applicant via API for clean test setup
+    // 1. Register applicant directly via API (no admin verification required)
     const regRes = await page.request.post(`${BACKEND_URL}/api/v1/onboarding/register`, {
       data: {
         full_name: applicantName,
@@ -31,17 +31,8 @@ test.describe('Browser Journey B — NGO Multi-Step Onboarding Application', () 
       headers: { 'Content-Type': 'application/json' },
     });
     expect(regRes.ok()).toBeTruthy();
-    const regJson = await regRes.json();
-    expect(regJson.debug_raw_token).toBeDefined();
 
-    // Verify email token
-    const verifyRes = await page.request.post(`${BACKEND_URL}/api/v1/onboarding/verify-email`, {
-      data: { token: regJson.debug_raw_token },
-      headers: { 'Content-Type': 'application/json' },
-    });
-    expect(verifyRes.ok()).toBeTruthy();
-
-    // 2. Log in through the NGO portal UI
+    // 2. Log in through the NGO portal UI immediately
     await page.goto(`${NGO_PORTAL_URL}/login`);
     await page.locator('input[type="email"]').fill(applicantEmail);
     await page.locator('input[type="password"]').fill(applicantPassword);

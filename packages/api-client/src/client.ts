@@ -65,7 +65,6 @@ import type {
   OwnershipTransferDTO,
   PaginatedApplications,
   PasswordLoginResponse,
-  PendingApplicantVerificationListResponse,
   RemoveOwnerRequest,
   ResendInvitationRequest,
   ResendInvitationResponse,
@@ -207,9 +206,9 @@ function formatValidationDetail(detail: unknown): {
   return { message: 'Please check the entered information and try again.' };
 }
 
-const SAFE_STRUCTURED_503_CODES = new Set<
-  'VERIFICATION_UNAVAILABLE' | 'DOCUMENT_STORAGE_UNAVAILABLE'
->(['VERIFICATION_UNAVAILABLE', 'DOCUMENT_STORAGE_UNAVAILABLE']);
+const SAFE_STRUCTURED_503_CODES = new Set<'DOCUMENT_STORAGE_UNAVAILABLE'>([
+  'DOCUMENT_STORAGE_UNAVAILABLE',
+]);
 
 function extractSafeJsonDetail(raw: unknown): {
   detail?: string;
@@ -518,7 +517,7 @@ export class ApiClient {
         if (
           resolvedErrorCode &&
           SAFE_STRUCTURED_503_CODES.has(
-            resolvedErrorCode as 'VERIFICATION_UNAVAILABLE' | 'DOCUMENT_STORAGE_UNAVAILABLE'
+            resolvedErrorCode as 'DOCUMENT_STORAGE_UNAVAILABLE'
           ) &&
           extractedDetail
         ) {
@@ -540,7 +539,7 @@ export class ApiClient {
               status: response.status,
               cfRay,
             },
-            resolvedErrorCode as 'VERIFICATION_UNAVAILABLE' | 'DOCUMENT_STORAGE_UNAVAILABLE'
+            resolvedErrorCode as 'DOCUMENT_STORAGE_UNAVAILABLE'
           );
         }
 
@@ -567,11 +566,7 @@ export class ApiClient {
         }
         case 403: {
           const msg = extractedDetail || 'Access denied.';
-          const forbiddenCode =
-            resolvedErrorCode === 'ADMIN_VERIFICATION_DISABLED'
-              ? 'ADMIN_VERIFICATION_DISABLED'
-              : 'FORBIDDEN';
-          throw new ForbiddenError(msg, msg, raw, forbiddenCode);
+          throw new ForbiddenError(msg, msg, raw, 'FORBIDDEN');
         }
         case 404: {
           const msg = extractedDetail || 'Resource not found.';
@@ -1283,14 +1278,6 @@ export class ApiClient {
     rejectApplication: (applicationId: string, payload: ReviewRejectRequest): Promise<ApplicationDetail> => {
       return this.rejectApplication(applicationId, payload);
     },
-
-    listPendingApplicantVerifications: (): Promise<PendingApplicantVerificationListResponse> => {
-      return this.listPendingApplicantVerifications();
-    },
-
-    verifyPendingApplicant: (challengeId: string): Promise<ApplicantEmailVerifyResponse> => {
-      return this.verifyPendingApplicant(challengeId);
-    },
   };
 
   // ============================================================================
@@ -1388,17 +1375,6 @@ export class ApiClient {
 
   async rejectApplication(applicationId: string, payload: ReviewRejectRequest): Promise<ApplicationDetail> {
     return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}/reject`, 'POST', payload);
-  }
-
-  async listPendingApplicantVerifications(): Promise<PendingApplicantVerificationListResponse> {
-    return this.request<PendingApplicantVerificationListResponse>('/onboarding/admin/pending-applicants', 'GET');
-  }
-
-  async verifyPendingApplicant(challengeId: string): Promise<ApplicantEmailVerifyResponse> {
-    return this.request<ApplicantEmailVerifyResponse>(
-      `/onboarding/admin/pending-applicants/${challengeId}/verify`,
-      'POST'
-    );
   }
 
   // ============================================================================

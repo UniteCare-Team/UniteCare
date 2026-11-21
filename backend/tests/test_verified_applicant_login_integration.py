@@ -1,12 +1,15 @@
-"""End-to-end backend authentication integration tests for verified applicants.
+"""End-to-end backend authentication & lifecycle integration tests for direct applicant registration.
 
-Exercises the real FastAPI stack (registration -> admin MFA login -> admin-assisted
-verification -> logout -> normal /api/v1/auth/login -> session & authorization checks)
+Exercises the real FastAPI stack (direct registration -> immediate /api/v1/auth/login without
+any Platform Admin verification -> applicant /applications access -> 403 on active org APIs ->
+cross-applicant 403 -> Platform Admin AAL2 MFA review, correction, resubmit, approval ->
+post-approval /organizations/me access -> transaction rollback safety -> partial account safety)
 WITHOUT overriding authentication dependencies.
 """
 
 from __future__ import annotations
 
+import base64
 import logging
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
@@ -20,7 +23,6 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth.exceptions import DuplicateCredentialError
 from app.auth.mfa_repository import MfaRepository
 from app.auth.mfa_service import MfaService
 from app.auth.models import UserPasswordCredential
@@ -46,13 +48,14 @@ from app.identity import (
 from app.identity.models import UserAccount, UserIdentifier
 from app.main import create_app
 from app.onboarding.applicant_provisioner import OnboardingApplicantProvisioner
-from app.onboarding.models import ApplicantEmailVerificationChallenge
+from app.onboarding.dependencies import get_file_storage
+from app.onboarding.storage import LocalDiskFileStorage
 from app.organizations.enums import (
     OrganizationCategory,
     OrganizationStatus,
     VerificationStatus,
 )
-from app.organizations.models import Organization
+from app.organizations.models import Organization, OrganizationBranch
 from app.sessions.dependencies import get_current_principal
 
 
@@ -76,12 +79,11 @@ def sqlite_engine() -> Engine:
 
 
 @pytest.fixture
-def staging_env(sqlite_engine: Engine):
-    """Build real FastAPI app configured identically to staging with zero auth overrides."""
+def staging_env(sqlite_engine: Engine, tmp_path):
+    """Build real FastAPI app configured identically to $0 staging with zero auth overrides."""
     settings = Settings(
         environment="staging",
         email_backend="console",
-        allow_admin_applicant_verification=True,
         csrf_secret_key="test-csrf-secret-key-for-staging-applicant-login-32chars!",
         csrf_trusted_origins=["https://testserver", "http://localhost:3000"],
         cors_allowed_origins=["https://testserver", "http://localhost:3000"],
@@ -96,7 +98,6 @@ def staging_env(sqlite_engine: Engine):
         expire_on_commit=False,
     )
 
-    # Seed canonical Platform Admin with TOTP MFA (mirroring scripts/seed_staging.py)
     admin_email = "platform.admin@unitecare.gov.in"
     admin_password = "AdminPassword2026!"
     ngo_owner_email = "seeded.owner@bengal-relief.org"
@@ -136,14 +137,12 @@ def staging_env(sqlite_engine: Engine):
             MfaRequired(user_id=admin_user.id, verified_identifier_id=admin_ident.id)
         )
         totp_secret = parse_qs(urlparse(enrolled.totp_uri).query)["secret"][0]
-        # Confirm enrollment using previous TOTP step so current step remains usable in test
         prev_step = int(datetime.now(UTC).timestamp()) // 30 - 1
         mfa_svc.confirm_mfa_enrollment(
             enrolled.raw_token,
             TotpManager.generate_code(totp_secret, step=prev_step),
         )
 
-        # Seed existing active NGO owner account to verify regression compatibility
         seeded_org = Organization(
             name="Bengal Relief Seeded Foundation",
             display_name="Bengal Relief Seeded",
@@ -190,8 +189,10 @@ def staging_env(sqlite_engine: Engine):
         finally:
             db.close()
 
+    storage = LocalDiskFileStorage(base_directory=tmp_path / "docs", settings=settings)
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_file_storage] = lambda: storage
 
     return {
         "app": app,
@@ -223,7 +224,6 @@ def _login_admin_with_mfa(
     session_factory,
 ) -> None:
     """Authenticate Platform Admin through real password + TOTP MFA flow."""
-    # Reset last_verified_step so multiple logins in the same 30s window succeed cleanly
     with session_factory() as db:
         mfa_repo = MfaRepository(db)
         id_svc = IdentityService(db)
@@ -261,108 +261,69 @@ def _login_admin_with_mfa(
     assert mfa_body["session"]["mfa_verified"] is True
 
 
-def test_full_staging_applicant_registration_admin_mfa_verification_and_login_flow(
+def test_direct_applicant_registration_immediate_login_and_full_ngo_approval_boundary(
     staging_env,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Proves requirements 1-12 end-to-end over real HTTP auth, MFA, session, and RBAC."""
+    """End-to-end backend proof covering direct applicant registration, immediate login without
+    Platform Admin verification, strict pre-approval NGO API isolation, cross-applicant isolation,
+    Platform Admin MFA-protected NGO approval, and post-approval organization activation."""
     app = staging_env["app"]
     session_factory = staging_env["session_factory"]
 
     original_email = "  Rohit.Applicant@BengalAid.ORG  "
     canonical_email = "rohit.applicant@bengalaid.org"
-    eight_char_password = (
-        " P@ss12 "  # Exactly 8 characters with leading/trailing spaces
-    )
+    eight_char_password = " P@ss12 "  # Exactly 8 characters with spaces (never trimmed)
 
-    caplog.set_level(logging.INFO, logger="unitecare.auth")
+    second_email = "unapproved.other@bengalaid.org"
+    second_password = "OtherPass8!"
+
+    caplog.set_level(logging.INFO, logger="unitecare.security.audit")
 
     with TestClient(app, base_url="https://testserver") as client:
-        # 1 & 2. Register with 8-character password -> pending challenge created in admin_approval mode
+        # 1. Unregistered email cannot authenticate
+        unreg_resp = client.post(
+            "/api/v1/auth/login",
+            json={"email": "nobody@bengalaid.org", "password": eight_char_password},
+        )
+        assert unreg_resp.status_code == status.HTTP_401_UNAUTHORIZED
+        assert unreg_resp.json()["detail"] == "Invalid email or password."
+
+        # 2. Direct applicant registration creates canonical account immediately (no admin verification)
         reg_resp = client.post(
             "/api/v1/onboarding/register",
             json={
                 "email": original_email,
                 "password": eight_char_password,
                 "full_name": "Rohit Sharma",
-                "phone": "+91 ",  # Mirrors default UI phone input
+                "phone": "+91 ",
             },
         )
         assert reg_resp.status_code == status.HTTP_201_CREATED
         reg_body = reg_resp.json()
         assert reg_body["success"] is True
         assert reg_body["email"] == canonical_email
-        assert reg_body["verification_mode"] == "admin_approval"
+        assert reg_body["email_verified"] is False
         assert reg_body["debug_raw_token"] is None
+        assert "Your account has been created successfully" in reg_body["message"]
+        assert "Platform Administrator" not in reg_body["message"]
 
+        # Canonical UserAccount, honest unverified UserIdentifier, Argon2id credential, ZERO roles,
+        # and ZERO new Organizations exist immediately
         with session_factory() as db:
-            challenges = (
-                db.execute(
-                    select(ApplicantEmailVerificationChallenge).where(
-                        ApplicantEmailVerificationChallenge.email == canonical_email
-                    )
+            ident = db.execute(
+                select(UserIdentifier).where(
+                    UserIdentifier.normalized_value == canonical_email
                 )
-                .scalars()
-                .all()
-            )
-            assert len(challenges) == 1
-            assert challenges[0].consumed_at is None
-            challenge_id = challenges[0].id
+            ).scalar_one()
+            applicant_user_id = ident.user_id
+            assert ident.is_verified is False
+            assert ident.is_primary is False
+            assert ident.verified_at is None
 
-        # 3 & 9. Unverified applicant CANNOT log in before verification
-        pre_verify_login = client.post(
-            "/api/v1/auth/login",
-            json={"email": canonical_email, "password": eight_char_password},
-        )
-        assert pre_verify_login.status_code == status.HTTP_401_UNAUTHORIZED
-        assert pre_verify_login.json()["detail"] == "Invalid email or password."
-        auth_logs = " ".join(
-            r.getMessage() for r in caplog.records if r.name == "unitecare.auth"
-        )
-        assert "reason=email_not_found_or_unverified" in auth_logs
-        assert eight_char_password not in caplog.text
-        assert canonical_email not in auth_logs
-
-        # 4. Platform Admin with required MFA verifies the applicant
-        _login_admin_with_mfa(
-            client,
-            email=staging_env["admin_email"],
-            password=staging_env["admin_password"],
-            totp_secret=staging_env["admin_totp_secret"],
-            session_factory=session_factory,
-        )
-
-        pending_resp = client.get("/api/v1/onboarding/admin/pending-applicants")
-        assert pending_resp.status_code == status.HTTP_200_OK
-        pending_items = pending_resp.json()["items"]
-        assert any(item["id"] == str(challenge_id) for item in pending_items)
-
-        verify_resp = client.post(
-            f"/api/v1/onboarding/admin/pending-applicants/{challenge_id}/verify",
-            headers=_csrf_headers(client),
-        )
-        assert verify_resp.status_code == status.HTTP_200_OK
-        verify_body = verify_resp.json()
-        assert verify_body["success"] is True
-        assert verify_body["email"] == canonical_email
-        applicant_user_id = UUID(verify_body["user_id"])
-
-        # 5. Canonical account, verified primary email, and Argon2id password credential exist
-        with session_factory() as db:
             user = db.get(UserAccount, applicant_user_id)
             assert user is not None
             assert user.account_status == AccountStatus.ACTIVE
-
-            ident = db.execute(
-                select(UserIdentifier).where(
-                    UserIdentifier.user_id == applicant_user_id,
-                    UserIdentifier.identifier_type == IdentifierType.EMAIL.value,
-                )
-            ).scalar_one()
-            assert ident.normalized_value == canonical_email
-            assert ident.is_verified is True
-            assert ident.is_primary is True
-            assert ident.verified_at is not None
 
             cred = db.execute(
                 select(UserPasswordCredential).where(
@@ -374,55 +335,64 @@ def test_full_staging_applicant_registration_admin_mfa_verification_and_login_fl
 
             id_svc = IdentityService(db)
             assert id_svc.list_role_grants(applicant_user_id) == ()
+            orgs = db.execute(select(Organization)).scalars().all()
+            assert len(orgs) == 1  # Only the seeded org
 
-        # 11. Repeated verification cannot create duplicate accounts or credentials
-        repeat_resp = client.post(
-            f"/api/v1/onboarding/admin/pending-applicants/{challenge_id}/verify",
-            headers=_csrf_headers(client),
+        # 3. Duplicate registration is handled safely (no duplicate rows, password NOT overwritten)
+        dup_reg = client.post(
+            "/api/v1/onboarding/register",
+            json={
+                "email": "ROHIT.APPLICANT@BENGALAID.ORG",
+                "password": "DifferentPassword99!",
+                "full_name": "Duplicate Attempt",
+            },
         )
-        assert repeat_resp.status_code == status.HTTP_404_NOT_FOUND
+        assert dup_reg.status_code == status.HTTP_201_CREATED
+        assert dup_reg.json()["debug_raw_token"] is None
 
         with session_factory() as db:
-            ident_rows = (
-                db.execute(
-                    select(UserIdentifier).where(
-                        UserIdentifier.normalized_value == canonical_email
+            assert (
+                len(
+                    db.execute(
+                        select(UserIdentifier).where(
+                            UserIdentifier.normalized_value == canonical_email
+                        )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
+                == 1
             )
-            cred_rows = (
-                db.execute(
-                    select(UserPasswordCredential).where(
-                        UserPasswordCredential.user_id == applicant_user_id
+            assert (
+                len(
+                    db.execute(
+                        select(UserPasswordCredential).where(
+                            UserPasswordCredential.user_id == applicant_user_id
+                        )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
+                == 1
             )
-            assert len(ident_rows) == 1
-            assert len(cred_rows) == 1
 
-        # Log out of Platform Admin before applicant login
-        logout_resp = client.post(
-            "/api/v1/auth/logout",
-            headers=_csrf_headers(client),
-        )
-        assert logout_resp.status_code == status.HTTP_200_OK
+        # 4. Incorrect password (including the duplicate attempt's password) remains rejected
+        for wrong_pw in ("WrongPassword!", "DifferentPassword99!"):
+            bad_pw_resp = client.post(
+                "/api/v1/auth/login",
+                json={"email": canonical_email, "password": wrong_pw},
+            )
+            assert bad_pw_resp.status_code == status.HTTP_401_UNAUTHORIZED
+            assert bad_pw_resp.json()["detail"] == "Invalid email or password."
 
-        # 8. Incorrect password still returns generic 401 authentication failure
-        bad_pw_resp = client.post(
-            "/api/v1/auth/login",
-            json={"email": canonical_email, "password": "WrongPassword!"},
-        )
-        assert bad_pw_resp.status_code == status.HTTP_401_UNAUTHORIZED
-        assert bad_pw_resp.json()["detail"] == "Invalid email or password."
-
-        # 6. Applicant logs in using the exact original registration email & password
+        # 5. Immediate login succeeds with original email & password (with mixed-case normalization!)
+        # WITHOUT any Platform Admin verification action
         login_resp = client.post(
             "/api/v1/auth/login",
-            json={"email": canonical_email, "password": eight_char_password},
+            json={
+                "email": "   ROHIT.APPLICANT@BENGALAID.ORG  ",
+                "password": eight_char_password,
+            },
         )
         assert login_resp.status_code == status.HTTP_200_OK
         login_body = login_resp.json()
@@ -432,37 +402,79 @@ def test_full_staging_applicant_registration_admin_mfa_verification_and_login_fl
         assert "uc_session" in client.cookies
         assert "uc_csrf_token" in client.cookies
 
-        # Active session endpoint succeeds
+        # Active session works
         session_resp = client.get("/api/v1/auth/session")
         assert session_resp.status_code == status.HTTP_200_OK
         assert session_resp.json()["user_id"] == str(applicant_user_id)
 
-        # 10. Verified applicant has NO NGO workspace privileges before NGO application approval
-        org_me_resp = client.get("/api/v1/organizations/me")
-        assert org_me_resp.status_code == status.HTTP_403_FORBIDDEN
-
-        my_apps_resp = client.get("/api/v1/onboarding/applications/mine")
-        assert my_apps_resp.status_code == status.HTTP_200_OK
-        assert my_apps_resp.json() == []
-
-        # Log out applicant
+        # 6. Pre-approval boundary: applicant CANNOT access active NGO operational APIs
         assert (
-            client.post(
-                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            client.get("/api/v1/organizations/me").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            client.get(
+                f"/api/v1/organizations/{staging_env['seeded_org_id']}"
             ).status_code
-            == status.HTTP_200_OK
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            client.get("/api/v1/onboarding/admin/applications").status_code
+            == status.HTTP_403_FORBIDDEN
         )
 
-        # 7. Login works with email normalization rules (mixed case + surrounding spaces)
-        mixed_login_resp = client.post(
-            "/api/v1/auth/login",
+        # 7. Applicant CAN access own onboarding application APIs (list, draft, upload, submit)
+        assert client.get("/api/v1/onboarding/applications/mine").json() == []
+
+        draft_resp = client.post(
+            "/api/v1/onboarding/applications",
+            headers=_csrf_headers(client),
             json={
-                "email": "   ROHIT.APPLICANT@BENGALAID.ORG  ",
-                "password": eight_char_password,
+                "legal_name": "Bengal Direct Relief Society",
+                "display_name": "Bengal Direct Relief",
+                "ngo_category": "society",
+                "registration_number": "WB/DIR/2026/001",
+                "official_email": "info@bengal-direct.org",
+                "official_phone": "+919830111222",
+                "address_line1": "21 Park Street",
+                "city": "Kolkata",
+                "district": "Kolkata",
+                "state": "West Bengal",
+                "postal_code": "700016",
+                "assistance_categories": ["disaster_relief"],
+                "areas_of_operation": ["Kolkata"],
+                "primary_representative_name": "Rohit Sharma",
+                "primary_representative_designation": "Secretary",
+                "primary_representative_email": canonical_email,
+                "primary_representative_phone": "+919830111222",
             },
         )
-        assert mixed_login_resp.status_code == status.HTTP_200_OK
-        assert mixed_login_resp.json()["session"]["user_id"] == str(applicant_user_id)
+        assert draft_resp.status_code == status.HTTP_201_CREATED
+        app_id = draft_resp.json()["id"]
+
+        pdf_b64 = base64.b64encode(b"%PDF-1.4 compliance test document").decode("ascii")
+        up_resp = client.post(
+            f"/api/v1/onboarding/applications/{app_id}/documents",
+            headers=_csrf_headers(client),
+            json={
+                "document_type": "registration_certificate",
+                "file_name": "reg_cert.pdf",
+                "file_content_base64": pdf_b64,
+                "mime_type": "application/pdf",
+            },
+        )
+        assert up_resp.status_code == status.HTTP_201_CREATED
+        doc_id = up_resp.json()["id"]
+
+        sub_resp = client.post(
+            f"/api/v1/onboarding/applications/{app_id}/submit",
+            headers=_csrf_headers(client),
+            json={"submission_notes": "Submitted for Platform Admin verification."},
+        )
+        assert sub_resp.status_code == status.HTTP_200_OK
+        assert sub_resp.json()["revision_number"] == 1
+
+        # Log out first applicant
         assert (
             client.post(
                 "/api/v1/auth/logout", headers=_csrf_headers(client)
@@ -470,7 +482,197 @@ def test_full_staging_applicant_registration_admin_mfa_verification_and_login_fl
             == status.HTTP_200_OK
         )
 
-        # 12. Existing seeded accounts (NGO Owner + Platform Admin) continue to work
+        # 8. Cross-applicant isolation: second newly registered applicant cannot read/download first app
+        assert (
+            client.post(
+                "/api/v1/onboarding/register",
+                json={
+                    "email": second_email,
+                    "password": second_password,
+                    "full_name": "Other Applicant",
+                },
+            ).status_code
+            == status.HTTP_201_CREATED
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"email": second_email, "password": second_password},
+            ).status_code
+            == status.HTTP_200_OK
+        )
+        assert (
+            client.get(f"/api/v1/onboarding/applications/{app_id}").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            client.get(
+                f"/api/v1/onboarding/applications/{app_id}/documents/{doc_id}/download"
+            ).status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            client.get("/api/v1/organizations/me").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
+        # 9. Platform Admin logs in with mandatory AAL2 MFA, requests correction, approves after resubmit
+        _login_admin_with_mfa(
+            client,
+            email=staging_env["admin_email"],
+            password=staging_env["admin_password"],
+            totp_secret=staging_env["admin_totp_secret"],
+            session_factory=session_factory,
+        )
+
+        corr_resp = client.post(
+            f"/api/v1/onboarding/admin/applications/{app_id}/request-correction",
+            headers=_csrf_headers(client),
+            json={
+                "general_comments": "Please clarify Kolkata address details.",
+                "requested_changes": [
+                    {
+                        "field_or_doc": "address_line1",
+                        "instructions": "Include building floor number.",
+                    }
+                ],
+            },
+        )
+        assert corr_resp.status_code == status.HTTP_200_OK
+        assert corr_resp.json()["status"] == "correction_requested"
+
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
+        # Applicant logs back in, updates, and resubmits (Rev 2)
+        assert (
+            client.post(
+                "/api/v1/auth/login",
+                json={"email": canonical_email, "password": eight_char_password},
+            ).status_code
+            == status.HTTP_200_OK
+        )
+        assert (
+            client.put(
+                f"/api/v1/onboarding/applications/{app_id}",
+                headers=_csrf_headers(client),
+                json={"address_line1": "21 Park Street, 3rd Floor"},
+            ).status_code
+            == status.HTTP_200_OK
+        )
+        resub_resp = client.post(
+            f"/api/v1/onboarding/applications/{app_id}/resubmit",
+            headers=_csrf_headers(client),
+            json={"submission_notes": "Updated floor number."},
+        )
+        assert resub_resp.status_code == status.HTTP_200_OK
+        assert resub_resp.json()["revision_number"] == 2
+
+        # Still blocked from /organizations/me BEFORE approval
+        assert (
+            client.get("/api/v1/organizations/me").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
+        # Platform Admin logs in with MFA and approves the NGO application
+        _login_admin_with_mfa(
+            client,
+            email=staging_env["admin_email"],
+            password=staging_env["admin_password"],
+            totp_secret=staging_env["admin_totp_secret"],
+            session_factory=session_factory,
+        )
+        approve_resp = client.post(
+            f"/api/v1/onboarding/admin/applications/{app_id}/approve",
+            headers=_csrf_headers(client),
+            json={"decision_reason": "Verified all statutory documents."},
+        )
+        assert approve_resp.status_code == status.HTTP_200_OK
+        approved_org_id = UUID(approve_resp.json()["organization_id"])
+        assert approve_resp.json()["status"] == "approved"
+        assert approve_resp.json()["verification_status"] == "verified"
+
+        audit_text = " ".join(r.getMessage() for r in caplog.records)
+        assert "ngo_application_approved" in audit_text
+        assert eight_char_password not in caplog.text
+
+        # Confirm canonical Organization active, HQ branch active, NGO_OWNER granted,
+        # AND email identifier honestly remains is_verified=False (not falsified by admin NGO approval)
+        with session_factory() as db:
+            org = db.get(Organization, approved_org_id)
+            assert org is not None
+            assert org.status == OrganizationStatus.ACTIVE.value
+            assert org.verification_status == VerificationStatus.VERIFIED.value
+
+            hq = db.execute(
+                select(OrganizationBranch).where(
+                    OrganizationBranch.organization_id == approved_org_id,
+                    OrganizationBranch.is_headquarters.is_(True),
+                )
+            ).scalar_one()
+            assert hq.branch_code == "HQ"
+            assert hq.operational_status == "active"
+
+            id_svc = IdentityService(db)
+            grants = id_svc.list_role_grants(applicant_user_id)
+            assert any(
+                g.role_code == RoleCode.NGO_OWNER
+                and g.scope.scope_id == approved_org_id
+                for g in grants
+            )
+
+            ident = db.execute(
+                select(UserIdentifier).where(
+                    UserIdentifier.user_id == applicant_user_id,
+                    UserIdentifier.identifier_type == IdentifierType.EMAIL.value,
+                )
+            ).scalar_one()
+            assert ident.is_verified is False
+
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
+        # 10. Approved applicant logs in and CAN now access active NGO organization APIs!
+        post_approval_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": canonical_email, "password": eight_char_password},
+        )
+        assert post_approval_login.status_code == status.HTTP_200_OK
+        assert post_approval_login.json()["status"] == "authenticated"
+
+        org_me_after = client.get("/api/v1/organizations/me")
+        assert org_me_after.status_code == status.HTTP_200_OK
+        assert org_me_after.json()["id"] == str(approved_org_id)
+        assert org_me_after.json()["status"] == "active"
+
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
+        # 11. Existing seeded NGO Owner continues to work
         owner_login = client.post(
             "/api/v1/auth/login",
             json={
@@ -479,16 +681,15 @@ def test_full_staging_applicant_registration_admin_mfa_verification_and_login_fl
             },
         )
         assert owner_login.status_code == status.HTTP_200_OK
-        assert owner_login.json()["status"] == "authenticated"
         owner_org = client.get("/api/v1/organizations/me")
         assert owner_org.status_code == status.HTTP_200_OK
         assert owner_org.json()["id"] == str(staging_env["seeded_org_id"])
 
 
-def test_platform_admin_without_mfa_cannot_verify_pending_applicants(
+def test_platform_admin_without_mfa_cannot_approve_ngo_applications(
     staging_env,
 ) -> None:
-    """Platform Admin endpoints strictly enforce AAL2 + mfa_verified=True."""
+    """Platform Admin NGO application review & approval endpoints strictly enforce AAL2 MFA."""
     app = staging_env["app"]
     aal1_admin = AuthenticatedPrincipal(
         user_id=uuid4(),
@@ -513,25 +714,32 @@ def test_platform_admin_without_mfa_cannot_verify_pending_applicants(
     app.dependency_overrides[get_current_principal] = lambda: aal1_admin
     try:
         with TestClient(app, base_url="https://testserver") as client:
-            list_resp = client.get("/api/v1/onboarding/admin/pending-applicants")
+            list_resp = client.get("/api/v1/onboarding/admin/applications")
             assert list_resp.status_code == status.HTTP_403_FORBIDDEN
             assert "MFA verification (AAL2)" in list_resp.json()["detail"]
 
-            verify_resp = client.post(
-                f"/api/v1/onboarding/admin/pending-applicants/{uuid4()}/verify"
+            approve_resp = client.post(
+                f"/api/v1/onboarding/admin/applications/{uuid4()}/approve",
+                json={"decision_reason": "Bypass attempt"},
             )
-            assert verify_resp.status_code == status.HTTP_403_FORBIDDEN
-            assert "MFA verification (AAL2)" in verify_resp.json()["detail"]
+            assert approve_resp.status_code == status.HTTP_403_FORBIDDEN
+            assert "MFA verification (AAL2)" in approve_resp.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_current_principal, None)
 
 
-def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwrite(
+def test_partial_account_recovery_invited_admin_protection_and_rollback_safety(
     staging_env,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An earlier partial applicant account (unverified email, no password, no roles/invites)
-    is completed cleanly on verification; existing password credentials and invited admins
-    are strictly protected from overwrite/hijack and leave zero partial/orphan records."""
+    """Verifies:
+    1. Eligible incomplete partial applicant account (unverified, no password, no roles/invites)
+       is safely completed on direct registration without duplicates.
+    2. Invited NGO administrator with pending invitation is strictly protected from hijack
+       and cannot sign in via unverified email before redeeming the invitation.
+    3. Transaction rollback during credential creation leaves ZERO orphan UserAccount,
+       UserIdentifier, or UserPasswordCredential rows.
+    """
     app = staging_env["app"]
     settings = staging_env["settings"]
     session_factory = staging_env["session_factory"]
@@ -542,7 +750,6 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
 
     with session_factory() as db:
         id_svc = IdentityService(db)
-        # 1. Pre-existing incomplete applicant account (unverified email, no password, no roles)
         partial_user, _ = id_svc.create_user_with_identifier(
             IdentifierType.EMAIL,
             partial_email,
@@ -552,7 +759,6 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
         )
         partial_user_id = partial_user.id
 
-        # 2. Pre-existing invited NGO administrator (unverified email, no password, pending invite)
         invited_user, _ = id_svc.create_user_with_identifier(
             IdentifierType.EMAIL,
             invited_email,
@@ -560,6 +766,7 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
             is_verified=False,
             is_primary=False,
         )
+        invited_user_id = invited_user.id
         admin_ident = id_svc.find_user_by_identifier(
             IdentifierType.EMAIL, staging_env["admin_email"]
         )
@@ -568,7 +775,7 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
             OrganizationAdminInvitation(
                 organization_id=staging_env["seeded_org_id"],
                 recipient_email=invited_email,
-                intended_user_id=invited_user.id,
+                intended_user_id=invited_user_id,
                 intended_role=RoleCode.NGO_HQ_ADMIN.value,
                 scope_type=ScopeType.ORGANIZATION.value,
                 scope_id=staging_env["seeded_org_id"],
@@ -581,7 +788,7 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
         db.commit()
 
     with TestClient(app, base_url="https://testserver") as client:
-        # Register partial email -> creates challenge cleanly
+        # 1. Partial account completed directly -> immediately authenticatable with same user_id
         r_partial = client.post(
             "/api/v1/onboarding/register",
             json={
@@ -592,7 +799,20 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
         )
         assert r_partial.status_code == status.HTTP_201_CREATED
 
-        # Register invited email -> anti-enumeration success, NO challenge created
+        login_partial = client.post(
+            "/api/v1/auth/login",
+            json={"email": partial_email, "password": recovery_password},
+        )
+        assert login_partial.status_code == status.HTTP_200_OK
+        assert login_partial.json()["session"]["user_id"] == str(partial_user_id)
+        assert (
+            client.post(
+                "/api/v1/auth/logout", headers=_csrf_headers(client)
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
+        # 2. Invited admin email -> anti-enumeration success, NO password created, login rejected
         r_invited = client.post(
             "/api/v1/onboarding/register",
             json={
@@ -604,89 +824,49 @@ def test_partial_unverified_account_recovered_safely_without_duplicate_or_overwr
         assert r_invited.status_code == status.HTTP_201_CREATED
 
         with session_factory() as db:
-            invited_challenges = (
-                db.execute(
-                    select(ApplicantEmailVerificationChallenge).where(
-                        ApplicantEmailVerificationChallenge.email == invited_email
-                    )
+            assert (
+                PasswordCredentialRepository(db).get_password_credential(
+                    invited_user_id
                 )
-                .scalars()
-                .all()
+                is None
             )
-            assert len(invited_challenges) == 0
 
-            partial_challenge = db.execute(
-                select(ApplicantEmailVerificationChallenge).where(
-                    ApplicantEmailVerificationChallenge.email == partial_email
-                )
-            ).scalar_one()
-            partial_challenge_id = partial_challenge.id
-
-        # Admin verifies partial applicant -> reuses same UserAccount ID, zero duplicates
-        _login_admin_with_mfa(
-            client,
-            email=staging_env["admin_email"],
-            password=staging_env["admin_password"],
-            totp_secret=staging_env["admin_totp_secret"],
-            session_factory=session_factory,
-        )
-        v_resp = client.post(
-            f"/api/v1/onboarding/admin/pending-applicants/{partial_challenge_id}/verify",
-            headers=_csrf_headers(client),
-        )
-        assert v_resp.status_code == status.HTTP_200_OK
-        assert v_resp.json()["user_id"] == str(partial_user_id)
-
-        assert (
-            client.post(
-                "/api/v1/auth/logout", headers=_csrf_headers(client)
-            ).status_code
-            == status.HTTP_200_OK
-        )
-
-        # Recovered applicant logs in cleanly with the original password
-        login_resp = client.post(
+        hijack_login = client.post(
             "/api/v1/auth/login",
-            json={"email": partial_email, "password": recovery_password},
+            json={"email": invited_email, "password": "HijackAttempt1!"},
         )
-        assert login_resp.status_code == status.HTTP_200_OK
-        assert login_resp.json()["session"]["user_id"] == str(partial_user_id)
+        assert hijack_login.status_code == status.HTTP_401_UNAUTHORIZED
 
-        # Direct service-level race check: verifying a stale challenge for an account that
-        # already has a password credential raises DuplicateCredentialError and leaves
-        # ZERO orphaned UserAccount rows and does NOT overwrite the password.
-        with session_factory() as db:
-            user_count_before = len(db.execute(select(UserAccount)).scalars().all())
-            hasher = PasswordHasher(settings=settings)
-            stale_challenge = ApplicantEmailVerificationChallenge(
-                email=partial_email,
-                token_hash="b" * 64,
-                password_hash=hasher.hash("DifferentPass99"),
-                full_name="Stale Duplicate",
-                expires_at=datetime.now(UTC) + timedelta(hours=1),
-            )
-            db.add(stale_challenge)
-            db.flush()
+    # 3. Simulated DB failure mid-registration rolls back nested savepoint cleanly (0 orphans)
+    with session_factory() as db:
+        users_before = len(db.execute(select(UserAccount)).scalars().all())
+        idents_before = len(db.execute(select(UserIdentifier)).scalars().all())
+        creds_before = len(db.execute(select(UserPasswordCredential)).scalars().all())
 
-            prov = OnboardingApplicantProvisioner(
-                session=db,
-                identity_service=IdentityService(db),
-                password_repo=PasswordCredentialRepository(db),
-                password_hasher=hasher,
-                settings=settings,
-            )
-            with pytest.raises(DuplicateCredentialError):
-                prov.admin_verify_and_provision_account(
-                    stale_challenge.id, reviewer_user_id=uuid4()
-                )
+        pwd_repo = PasswordCredentialRepository(db)
 
-            # Nested savepoint guarantees ZERO orphan UserAccount was flushed and password unchanged
-            user_count_after = len(db.execute(select(UserAccount)).scalars().all())
-            assert user_count_after == user_count_before
-            cred = PasswordCredentialRepository(db).get_password_credential(
-                partial_user_id
+        def _boom(*args, **kwargs):
+            raise RuntimeError("Simulated credential write failure")
+
+        monkeypatch.setattr(pwd_repo, "create_password_credential", _boom)
+
+        prov = OnboardingApplicantProvisioner(
+            session=db,
+            identity_service=IdentityService(db),
+            password_repo=pwd_repo,
+            password_hasher=PasswordHasher(settings=settings),
+            settings=settings,
+        )
+        with pytest.raises(RuntimeError, match="Simulated credential write failure"):
+            prov.initiate_registration(
+                email="rollback.orphan@bengalaid.org",
+                password="Rollback8!",
+                full_name="Rollback User",
             )
-            assert cred is not None
-            assert hasher.verify(cred.password_hash, recovery_password) is True
-            assert hasher.verify(cred.password_hash, "DifferentPass99") is False
-            db.rollback()
+
+        assert len(db.execute(select(UserAccount)).scalars().all()) == users_before
+        assert len(db.execute(select(UserIdentifier)).scalars().all()) == idents_before
+        assert (
+            len(db.execute(select(UserPasswordCredential)).scalars().all())
+            == creds_before
+        )

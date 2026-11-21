@@ -207,7 +207,7 @@ export async function provisionApprovedNgo(
   const orgLegalName = `Bengal Relief Initiative ${prefix.toUpperCase()} ${timestamp}`;
   const regNumber = `WB-SOC-${timestamp.toString().slice(-6)}`;
 
-  // 1. Register & verify email
+  // 1. Register applicant (account created immediately; optionally verify email if test token exposed)
   const regRes = await request.post(`${BACKEND_URL}/api/v1/onboarding/register`, {
     data: { full_name: applicantName, email: applicantEmail, password: applicantPassword },
     headers: { 'Content-Type': 'application/json' },
@@ -215,13 +215,13 @@ export async function provisionApprovedNgo(
   if (!regRes.ok()) throw new Error(`Register failed: ${await regRes.text()}`);
   const regJson = await regRes.json();
 
-  const verifyRes = await request.post(`${BACKEND_URL}/api/v1/onboarding/verify-email`, {
-    data: { token: regJson.debug_raw_token },
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!verifyRes.ok()) throw new Error(`Verify email failed: ${await verifyRes.text()}`);
-  const verifyJson = await verifyRes.json();
-  const applicantUserId = verifyJson.user_id;
+  if (regJson.debug_raw_token) {
+    const verifyRes = await request.post(`${BACKEND_URL}/api/v1/onboarding/verify-email`, {
+      data: { token: regJson.debug_raw_token },
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!verifyRes.ok()) throw new Error(`Verify email failed: ${await verifyRes.text()}`);
+  }
 
   // 2. Login applicant
   const loginRes = await request.post(`${BACKEND_URL}/api/v1/auth/login`, {
@@ -229,6 +229,8 @@ export async function provisionApprovedNgo(
     headers: { 'Content-Type': 'application/json' },
   });
   if (!loginRes.ok()) throw new Error(`Login failed: ${await loginRes.text()}`);
+  const loginJson = await loginRes.json();
+  const applicantUserId = loginJson.session.user_id;
   const cookieData = extractCookieMap(loginRes.headersArray());
   const authHeaders: Record<string, string> = {
     'Content-Type': 'application/json',

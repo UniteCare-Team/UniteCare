@@ -1,41 +1,51 @@
-"""Tests verifying honest notification delivery semantics and applicant registration behavior.
+"""Tests verifying honest notification delivery semantics and direct applicant registration.
 
 Verifies:
-1. When email backend is unconfigured or set to 'console' in staging/production,
-   applicant registration fails closed honestly with EmailDeliveryUnavailableError / HTTP 503.
-2. In 'test' environment (e.g. CI test harnesses), registration succeeds.
-3. Outbox does not mark items published when all channels are unavailable.
+1. When email backend is set to 'console' in staging (zero-billing deployment),
+   applicant registration creates a canonical applicant account immediately without
+   requiring Platform Admin approval and without falsely claiming email is verified.
+2. Applicants can sign in immediately via password login while holding zero NGO roles.
+3. Outbox still marks notification items as failed honestly when channels are unavailable.
 """
 
 from datetime import UTC, datetime
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
-from app.core.config import Settings
+from app.auth.repository import PasswordCredentialRepository
+from app.auth.security import PasswordHasher
+from app.auth.service import PasswordAuthService
+from app.core.config import Settings, get_settings
 from app.database.base import Base
 from app.database.session import get_db
+from app.identity import AccountStatus, IdentifierType, IdentityService
 from app.lifecycle.events import LifecycleEvent
 from app.lifecycle.notifications import UnifiedLifecycleNotificationDispatcher
 from app.lifecycle.outbox import LifecycleOutboxService
 from app.lifecycle.sql_repository import SqlAlchemyLifecycleRepository
-from app.main import app
-from app.onboarding.applicant_provisioner import (
-    EmailDeliveryUnavailableError,
-    OnboardingApplicantProvisioner,
-)
+from app.main import create_app
+from app.onboarding.applicant_provisioner import OnboardingApplicantProvisioner
 
 
 @pytest.fixture
 def db_engine():
     engine = create_engine(
-        "sqlite:///:memory:",
+        "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_fks(dbapi_connection, connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     Base.metadata.create_all(engine)
     yield engine
     engine.dispose()
@@ -43,7 +53,12 @@ def db_engine():
 
 @pytest.fixture
 def session_factory(db_engine):
-    return sessionmaker(bind=db_engine, autoflush=False, autocommit=False)
+    return sessionmaker(
+        bind=db_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
 
 
 @pytest.fixture
@@ -56,60 +71,86 @@ def session(session_factory) -> Session:
         sess.close()
 
 
-def test_applicant_registration_fails_closed_in_staging_with_console_email(
+def test_applicant_registration_succeeds_honestly_in_staging_with_console_email(
     session: Session,
 ) -> None:
-    """Verify applicant registration fails closed when email provider is unconfigured in staging."""
+    """In staging with console email backend, applicant registration succeeds immediately,
+    keeps is_verified=False honestly, omits debug tokens, and permits immediate login."""
     staging_settings = Settings(
         environment="staging",
         email_backend="console",
+        argon2_time_cost=1,
+        argon2_memory_cost=1024,
+        argon2_parallelism=1,
     )
 
-    mock_identity = MagicMock()
-    mock_identity.find_user_by_identifier.return_value = None
-
-    mock_hasher = MagicMock()
-    mock_hasher.hash.return_value = "argon2id$mockedhash"
+    identity_service = IdentityService(session)
+    password_repo = PasswordCredentialRepository(session)
+    hasher = PasswordHasher(settings=staging_settings)
 
     provisioner = OnboardingApplicantProvisioner(
         session=session,
-        identity_service=mock_identity,
-        password_repo=MagicMock(),
-        password_hasher=mock_hasher,
+        identity_service=identity_service,
+        password_repo=password_repo,
+        password_hasher=hasher,
         settings=staging_settings,
     )
 
-    with pytest.raises(
-        EmailDeliveryUnavailableError,
-        match="Email delivery service is currently unavailable",
-    ):
-        provisioner.initiate_registration(
-            email="applicant.unverified@example.org",
-            password="SecurePassword123!",
-            full_name="Dr. Sample Applicant",
-        )
-
-
-def test_applicant_registration_http_endpoint_returns_503_when_email_unavailable(
-    session: Session, monkeypatch
-) -> None:
-    """Verify FastAPI /api/v1/onboarding/register returns HTTP 503 Service Unavailable when email is unconfigured."""
-    from app.onboarding import applicant_provisioner as prov_mod
-
-    def _mock_initiate(*args, **kwargs):
-        raise EmailDeliveryUnavailableError(
-            "Email delivery service is currently unavailable. Live applicant self-registration requires an active provider."
-        )
-
-    monkeypatch.setattr(
-        prov_mod.OnboardingApplicantProvisioner,
-        "initiate_registration",
-        _mock_initiate,
+    email = "applicant.unverified@example.org"
+    password = "SecurePassword123!"
+    result = provisioner.initiate_registration(
+        email=email,
+        password=password,
+        full_name="Dr. Sample Applicant",
     )
+    session.flush()
 
-    app.dependency_overrides[get_db] = lambda: session
-    try:
-        client = TestClient(app)
+    assert result.success is True
+    assert result.user_id is not None
+    assert result.email == email
+    assert result.email_verified is False
+    assert result.debug_raw_token is None
+    assert "Platform Administrator" not in result.message
+
+    found = identity_service.find_user_by_identifier(
+        IdentifierType.EMAIL, email, require_verified=False
+    )
+    assert found is not None
+    user, ident = found
+    assert user.account_status == AccountStatus.ACTIVE
+    assert ident.is_verified is False
+    assert ident.verified_at is None
+    assert ident.is_primary is False
+    assert identity_service.list_role_grants(user.id) == ()
+
+    # Immediate login succeeds with exact email & password without any admin action
+    auth_svc = PasswordAuthService(
+        session=session,
+        identity_service=identity_service,
+        password_repo=password_repo,
+        password_hasher=hasher,
+    )
+    auth_res = auth_svc.authenticate_with_password(email, password)
+    assert auth_res.principal.user_id == user.id
+    assert auth_res.principal.identifier_verified is False
+
+
+def test_applicant_registration_http_endpoint_succeeds_in_staging_console_mode(
+    session: Session,
+) -> None:
+    """FastAPI /api/v1/onboarding/register returns HTTP 201 in staging with console email."""
+    staging_settings = Settings(
+        environment="staging",
+        email_backend="console",
+        argon2_time_cost=1,
+        argon2_memory_cost=1024,
+        argon2_parallelism=1,
+    )
+    staging_app = create_app(settings=staging_settings)
+    staging_app.dependency_overrides[get_db] = lambda: session
+    staging_app.dependency_overrides[get_settings] = lambda: staging_settings
+
+    with TestClient(staging_app) as client:
         response = client.post(
             "/api/v1/onboarding/register",
             json={
@@ -119,23 +160,53 @@ def test_applicant_registration_http_endpoint_returns_503_when_email_unavailable
             },
         )
 
-        assert response.status_code == 503
-        assert (
-            "Email delivery service is currently unavailable"
-            in response.json()["detail"]
-        )
-    finally:
-        app.dependency_overrides.pop(get_db, None)
+    assert response.status_code == 201
+    body = response.json()
+    assert body["success"] is True
+    assert body["email"] == "applicant.test@example.org"
+    assert body["email_verified"] is False
+    assert body["debug_raw_token"] is None
+    assert "account has been created successfully" in body["message"].lower()
+    assert "Platform Administrator" not in body["message"]
 
 
 def test_outbox_marks_message_failed_when_dispatcher_reports_unavailable(
     session: Session,
 ) -> None:
     """Verify outbox marks message as failed (without infinite retries) when channels are unavailable."""
+    from app.organizations.enums import (
+        OrganizationCategory,
+        OrganizationStatus,
+        VerificationStatus,
+    )
+    from app.organizations.models import Organization
+
     repo = SqlAlchemyLifecycleRepository(session)
     outbox_svc = LifecycleOutboxService(session)
     org_id = uuid4()
     now = datetime.now(UTC)
+
+    session.add(
+        Organization(
+            id=org_id,
+            name="Outbox Test Organization",
+            display_name="Outbox Test Org",
+            slug=f"outbox-test-{org_id.hex[:8]}",
+            category=OrganizationCategory.DISASTER_RELIEF.value,
+            registration_number=f"WB-OUT-{org_id.hex[:8]}",
+            contact_email="outbox@example.org",
+            contact_phone="+919830011111",
+            address_line1="10 Park Street",
+            city="Kolkata",
+            state_province="West Bengal",
+            postal_code="700016",
+            country_code="IN",
+            status=OrganizationStatus.ACTIVE.value,
+            verification_status=VerificationStatus.VERIFIED.value,
+            verified_at=now,
+        )
+    )
+    session.flush()
 
     event = LifecycleEvent(
         event_name="organization_inactivity_warning",

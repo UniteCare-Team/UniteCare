@@ -310,6 +310,7 @@ class IdentityService:
         verified_identifier: UserIdentifier | None = None,
         active_scope: ScopeContext | None = None,
         authenticated_at: datetime | None = None,
+        allow_unverified_identifier: bool = False,
     ) -> AuthenticatedPrincipal:
         """Construct a verified AuthenticatedPrincipal for cross-WP5 handoff.
 
@@ -318,7 +319,8 @@ class IdentityService:
             AccountStatusBlockedError: If account status blocks authentication.
             InvalidIdentifierError: If verified_identifier does not belong to user_id
                 or has an invalid shape.
-            IdentifierNotVerifiedError: If verified_identifier is not marked verified.
+            IdentifierNotVerifiedError: If verified_identifier is not marked verified
+                and allow_unverified_identifier is False.
             InvalidAuthMethodError: If auth_method or original_auth_method combination
                 is invalid or unsupported.
         """
@@ -330,12 +332,13 @@ class IdentityService:
 
         identifier_id: UUID | None = None
         identifier_type: IdentifierType | None = None
+        identifier_verified = True
         if verified_identifier is not None:
             if verified_identifier.user_id != user.id:
                 raise InvalidIdentifierError(
                     "Supplied identifier does not belong to the requested user."
                 )
-            if not verified_identifier.is_verified:
+            if not verified_identifier.is_verified and not allow_unverified_identifier:
                 raise IdentifierNotVerifiedError("Supplied identifier is not verified.")
             if not isinstance(verified_identifier.id, UUID):
                 raise InvalidIdentifierError(
@@ -348,6 +351,7 @@ class IdentityService:
                     "Supplied identifier has an unsupported identifier type."
                 ) from exc
             identifier_id = verified_identifier.id
+            identifier_verified = bool(verified_identifier.is_verified)
 
         timestamp = authenticated_at or _utcnow()
 
@@ -413,4 +417,5 @@ class IdentityService:
             active_scope=active_scope,
             authenticated_at=timestamp,
             original_auth_method=resolved_original_method,
+            identifier_verified=identifier_verified,
         )

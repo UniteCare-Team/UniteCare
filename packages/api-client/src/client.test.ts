@@ -515,16 +515,16 @@ test('ApiClient formats 422 Pydantic validation arrays safely without leaking pa
   );
 });
 
-test('ApiClient preserves safe structured 503 verification/storage errors and rejects unsafe SQL errors', async () => {
-  const verifDetail =
-    'Email delivery service is currently unavailable. Applicant self-registration requires an active verification channel.';
-  const verifClient = new ApiClient({
+test('ApiClient preserves safe structured 503 storage errors, rejects unsafe SQL errors, and parses direct registration', async () => {
+  const storageDetail =
+    'Document storage service is temporarily unavailable. Please try again shortly.';
+  const storageClient = new ApiClient({
     baseUrl: '',
     fetchFn: async () =>
       new Response(
         JSON.stringify({
-          detail: verifDetail,
-          error_code: 'VERIFICATION_UNAVAILABLE',
+          detail: storageDetail,
+          error_code: 'DOCUMENT_STORAGE_UNAVAILABLE',
         }),
         { status: 503, headers: { 'Content-Type': 'application/json' } }
       ),
@@ -533,16 +533,16 @@ test('ApiClient preserves safe structured 503 verification/storage errors and re
 
   await assert.rejects(
     async () =>
-      verifClient.registerApplicant({
-        full_name: 'Applicant',
-        email: 'a@example.org',
-        password: 'Valid8Ch',
+      storageClient.uploadDocument('app-1', {
+        document_type: 'registration_certificate',
+        file_name: 'cert.pdf',
+        file_content_base64: 'JVBERi0xLjQ=',
       }),
     (err: unknown) => {
       assert(err instanceof ServiceUnavailableError);
       assert.equal(err.status, 503);
-      assert.equal(err.code, 'VERIFICATION_UNAVAILABLE');
-      assert.equal(err.detail, verifDetail);
+      assert.equal(err.code, 'DOCUMENT_STORAGE_UNAVAILABLE');
+      assert.equal(err.detail, storageDetail);
       return true;
     }
   );
@@ -554,7 +554,7 @@ test('ApiClient preserves safe structured 503 verification/storage errors and re
       new Response(
         JSON.stringify({
           detail: 'sqlalchemy.exc.OperationalError: SELECT * FROM users failed',
-          error_code: 'VERIFICATION_UNAVAILABLE',
+          error_code: 'DOCUMENT_STORAGE_UNAVAILABLE',
         }),
         { status: 503, headers: { 'Content-Type': 'application/json' } }
       ),
@@ -571,28 +571,33 @@ test('ApiClient preserves safe structured 503 verification/storage errors and re
     }
   );
 
-  // Admin verification disabled returns ForbiddenError with ADMIN_VERIFICATION_DISABLED code
-  const adminDisabledClient = new ApiClient({
+  // Direct applicant registration response includes honest email_verified state
+  const directRegClient = new ApiClient({
     baseUrl: '',
     fetchFn: async () =>
       new Response(
         JSON.stringify({
-          detail: 'Admin-assisted applicant verification is disabled in this environment.',
-          error_code: 'ADMIN_VERIFICATION_DISABLED',
+          success: true,
+          email: 'applicant@example.org',
+          message:
+            'Your account has been created successfully. You can now sign in and complete your NGO application.',
+          email_verified: false,
+          debug_raw_token: null,
         }),
-        { status: 403, headers: { 'Content-Type': 'application/json' } }
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
       ),
   });
 
-  await assert.rejects(
-    async () => adminDisabledClient.listPendingApplicantVerifications(),
-    (err: unknown) => {
-      assert(err instanceof ForbiddenError);
-      assert.equal(err.status, 403);
-      assert.equal(err.code, 'ADMIN_VERIFICATION_DISABLED');
-      return true;
-    }
-  );
+  const regRes = await directRegClient.registerApplicant({
+    full_name: 'Rohit Sharma',
+    email: 'applicant@example.org',
+    password: 'Valid8Ch',
+  });
+  assert.equal(regRes.success, true);
+  assert.equal(regRes.email_verified, false);
+  assert.match(regRes.message, /account has been created successfully/i);
+  assert.equal('listPendingApplicantVerifications' in directRegClient, false);
+  assert.equal('verifyPendingApplicant' in directRegClient, false);
 });
 
 test('ApiClient maps 429, 500, and 503 JSON responses safely without exposing stack traces', async () => {

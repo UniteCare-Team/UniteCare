@@ -1,5 +1,6 @@
-"""Comprehensive tests for password policy (8-char minimum), controlled staging verification,
-registration 503 safety, production fail-closed guards, and full onboarding lifecycle isolation.
+"""Comprehensive tests for password policy (8-char minimum), direct applicant
+registration without Platform Admin verification, obsolete endpoint removal,
+separate email ownership verification, and full onboarding lifecycle isolation.
 """
 
 import base64
@@ -11,19 +12,19 @@ import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.auth.exceptions import PasswordPolicyViolationError
+from app.auth.exceptions import PasswordPolicyViolationError, TokenInvalidOrExpiredError
 from app.auth.repository import PasswordCredentialRepository
 from app.auth.schemas import (
     InvitationSetupRequest,
     PasswordChangeRequestSchema,
     PasswordResetConfirmSchema,
 )
-from app.auth.security import PasswordHasher, validate_password_policy
+from app.auth.security import PasswordHasher, hash_token, validate_password_policy
 from app.core.config import Settings, get_settings
 from app.database.base import Base
 from app.database.session import get_db
@@ -41,10 +42,7 @@ from app.identity import (
 )
 from app.identity.models import UserAccount, UserIdentifier
 from app.main import create_app
-from app.onboarding.applicant_provisioner import (
-    AdminVerificationDisabledError,
-    OnboardingApplicantProvisioner,
-)
+from app.onboarding.applicant_provisioner import OnboardingApplicantProvisioner
 from app.onboarding.dependencies import (
     get_file_storage,
     require_authenticated_applicant,
@@ -231,79 +229,19 @@ def test_registration_endpoint_password_boundary_7_8_9(db_session: Session) -> N
 
 
 # ==============================================================================
-# 2. Production Fail-Closed Guards & Registration 503 Zero-Partial-State
+# 2. Obsolete Admin-Assisted Applicant Verification Workflow Removed
 # ==============================================================================
 
 
-def test_admin_verification_strictly_forbidden_in_production_settings() -> None:
-    """Enabling ALLOW_ADMIN_APPLICANT_VERIFICATION in production fails closed at startup."""
-    valid_key_b64 = base64.b64encode(b"k" * 32).decode("ascii")
-    with pytest.raises(
-        ValueError,
-        match="ALLOW_ADMIN_APPLICANT_VERIFICATION is strictly forbidden in 'production'",
-    ):
-        Settings(
-            environment="production",
-            allow_admin_applicant_verification=True,
-            email_backend="resend",
-            otp_delivery_provider="twilio",
-            otp_hmac_secret="s" * 40,
-            csrf_secret_key="c" * 40,
-            rate_limit_hmac_secret="r" * 40,
-            csrf_trusted_origins=["https://portal.unitecare.org"],
-            mfa_encryption_keys={"v1": valid_key_b64},
-        )
-
-
-def test_registration_503_leaves_zero_partial_records_and_retries_cleanly(
+def test_obsolete_admin_verification_config_and_routes_removed(
     db_session: Session,
 ) -> None:
-    """When verification channel is unavailable, HTTP 503 returns structured VERIFICATION_UNAVAILABLE
-    and leaves 0 partial DB rows across retries."""
-    staging_settings = Settings(
-        environment="staging",
-        email_backend="console",
-        allow_admin_applicant_verification=False,
-    )
-    app = create_app(settings=staging_settings)
-    app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_settings] = lambda: staging_settings
+    """Obsolete UNITECARE_ALLOW_ADMIN_APPLICANT_VERIFICATION flag and admin pending-applicant
+    endpoints are removed; unknown legacy env vars are ignored safely by Settings."""
+    settings = Settings(environment="staging", email_backend="console")
+    assert not hasattr(settings, "allow_admin_applicant_verification")
+    assert not hasattr(settings, "can_use_admin_applicant_verification")
 
-    payload = {
-        "email": "retry.probe@example.org",
-        "password": "Valid8Ch",
-        "full_name": "Probe Applicant",
-    }
-
-    with TestClient(app) as client:
-        for _ in range(2):
-            resp = client.post("/api/v1/onboarding/register", json=payload)
-            assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-            body = resp.json()
-            assert body["error_code"] == "VERIFICATION_UNAVAILABLE"
-            assert "Email delivery service is currently unavailable" in body["detail"]
-            assert (
-                resp.headers.get("X-UniteCare-Error-Code") == "VERIFICATION_UNAVAILABLE"
-            )
-
-    # Zero partial records created in DB
-    challenges = (
-        db_session.execute(select(ApplicantEmailVerificationChallenge)).scalars().all()
-    )
-    users = db_session.execute(select(UserAccount)).scalars().all()
-    assert len(challenges) == 0
-    assert len(users) == 0
-
-
-def test_admin_verification_endpoints_blocked_when_disabled_or_non_admin(
-    db_session: Session,
-) -> None:
-    """Admin pending-applicant endpoints return 403 when disabled, and 403 for non-admins."""
-    staging_disabled = Settings(
-        environment="staging",
-        email_backend="console",
-        allow_admin_applicant_verification=False,
-    )
     admin_principal = _make_principal(
         uuid4(),
         role=RoleCode.PLATFORM_ADMIN,
@@ -311,69 +249,48 @@ def test_admin_verification_endpoints_blocked_when_disabled_or_non_admin(
         mfa_verified=True,
     )
 
-    app = create_app(settings=staging_disabled)
+    app = create_app(settings=settings)
     app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_settings] = lambda: staging_disabled
+    app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[require_platform_admin] = lambda: admin_principal
 
     with TestClient(app) as client:
         list_resp = client.get("/api/v1/onboarding/admin/pending-applicants")
-        assert list_resp.status_code == status.HTTP_403_FORBIDDEN
-        assert list_resp.json()["error_code"] == "ADMIN_VERIFICATION_DISABLED"
+        assert list_resp.status_code == status.HTTP_404_NOT_FOUND
 
         verify_resp = client.post(
             f"/api/v1/onboarding/admin/pending-applicants/{uuid4()}/verify"
         )
-        assert verify_resp.status_code == status.HTTP_403_FORBIDDEN
-        assert verify_resp.json()["error_code"] == "ADMIN_VERIFICATION_DISABLED"
-
-    # Also verify non-admin cannot call endpoints even when staging mode IS enabled
-    staging_enabled = Settings(
-        environment="staging",
-        email_backend="console",
-        allow_admin_applicant_verification=True,
-    )
-    app_enabled = create_app(settings=staging_enabled)
-    app_enabled.dependency_overrides[get_db] = lambda: db_session
-    app_enabled.dependency_overrides[get_settings] = lambda: staging_enabled
-    from app.sessions.dependencies import get_current_principal
-
-    non_admin = _make_principal(uuid4(), role=None)
-    app_enabled.dependency_overrides[get_current_principal] = lambda: non_admin
-
-    with TestClient(app_enabled) as client:
-        resp = client.get("/api/v1/onboarding/admin/pending-applicants")
-        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        assert verify_resp.status_code == status.HTTP_404_NOT_FOUND
 
 
 # ==============================================================================
-# 3. Controlled Staging Admin Verification + Complete Lifecycle (Stages A-G)
+# 3. Direct Applicant Registration + Full Onboarding Lifecycle Security
 # ==============================================================================
 
 
-def test_staging_admin_verification_and_full_lifecycle_security(
+def test_direct_applicant_registration_and_full_lifecycle_security(
     db_session: Session, caplog
 ) -> None:
     """End-to-end test:
-    - Stage A: Applicant registers in staging with 8-char password -> admin_approval mode, no token leaked.
-    - Retry registration supersedes prior challenge cleanly.
-    - Stage A2: Platform Admin lists pending applicants (no hashes/tokens leaked) and verifies applicant
-      (audit logged, no NGO role granted).
-    - Stage B-D: Applicant creates draft, uploads doc, submits (Rev 1); double-submit -> 409 Conflict;
-      cross-applicant access -> 403 Forbidden; storage failure -> 503 DOCUMENT_STORAGE_UNAVAILABLE.
+    - Stage A: Applicant registers directly in staging (email_backend=console) with 8-char password
+      -> canonical account & Argon2id credential created immediately, no token leaked,
+      is_verified=False honestly, zero NGO roles granted.
+    - Duplicate registration does NOT overwrite existing password or create duplicates.
+    - Stage B-D: Applicant creates draft, uploads doc, submits (Rev 1); double-submit -> 409;
+      cross-applicant access -> 403; storage failure -> 503 DOCUMENT_STORAGE_UNAVAILABLE.
     - Stage E-G: Platform Admin requests correction -> Applicant resubmits (Rev 2) -> Platform Admin
       approves -> Organization activated, HQ branch created, NGO_OWNER granted.
     """
     staging_settings = Settings(
         environment="staging",
         email_backend="console",
-        allow_admin_applicant_verification=True,
         argon2_time_cost=1,
         argon2_memory_cost=1024,
         argon2_parallelism=1,
     )
 
-    # Seed Platform Admin user in DB
+    # Seed Platform Admin & unrelated applicant in DB
     admin_u = UserAccount(
         id=uuid4(),
         status=AccountStatus.ACTIVE.value,
@@ -429,7 +346,7 @@ def test_staging_admin_verification_and_full_lifecycle_security(
     caplog.set_level(logging.INFO, logger="unitecare.security.audit")
 
     with TestClient(app) as client:
-        # 1. Applicant registers with 8-char password (including space - never trimmed)
+        # 1. Applicant registers directly with 8-char password (including spaces - never trimmed)
         reg1 = client.post(
             "/api/v1/onboarding/register",
             json={
@@ -442,15 +359,21 @@ def test_staging_admin_verification_and_full_lifecycle_security(
         assert reg1.status_code == status.HTTP_201_CREATED
         reg1_body = reg1.json()
         assert reg1_body["success"] is True
-        assert reg1_body["verification_mode"] == "admin_approval"
+        assert reg1_body["email_verified"] is False
         assert reg1_body["debug_raw_token"] is None  # Strictly NO token exposed!
+        assert "Platform Administrator" not in reg1_body["message"]
 
-        # 2. Retry registration with updated password -> supersedes prior challenge cleanly
+        # Audit log recorded without exposing password
+        audit_messages = " ".join(r.getMessage() for r in caplog.records)
+        assert "applicant_account_registered" in audit_messages
+        assert "Pass 123" not in audit_messages
+
+        # 2. Duplicate registration does NOT overwrite existing password or create duplicates
         reg2 = client.post(
             "/api/v1/onboarding/register",
             json={
                 "email": "staging.founder@bengal-aid.org",
-                "password": "NewP@ss8",
+                "password": "OverwriteAttempt8",
                 "full_name": "Ananya Chatterjee",
                 "phone": "+919830111222",
             },
@@ -458,65 +381,33 @@ def test_staging_admin_verification_and_full_lifecycle_security(
         assert reg2.status_code == status.HTTP_201_CREATED
         assert reg2.json()["debug_raw_token"] is None
 
-        # 3. Platform Admin lists pending applicants -> exactly 1 active pending entry, zero secret fields
-        pending_resp = client.get("/api/v1/onboarding/admin/pending-applicants")
-        assert pending_resp.status_code == status.HTTP_200_OK
-        pending_data = pending_resp.json()
-        assert pending_data["enabled"] is True
-        assert len(pending_data["items"]) == 1
-        item = pending_data["items"][0]
-        assert item["email"] == "staging.founder@bengal-aid.org"
-        assert item["full_name"] == "Ananya Chatterjee"
-        assert "password_hash" not in item
-        assert "token_hash" not in item
-        challenge_id = item["id"]
-
-        # 4. Platform Admin verifies pending applicant
-        verif_resp = client.post(
-            f"/api/v1/onboarding/admin/pending-applicants/{challenge_id}/verify"
-        )
-        assert verif_resp.status_code == status.HTTP_200_OK
-        verif_body = verif_resp.json()
-        assert verif_body["success"] is True
-        applicant_user_id = verif_body["user_id"]
-
-        # Audit log recorded without exposing password or token
-        audit_messages = " ".join(r.getMessage() for r in caplog.records)
-        assert "admin_verified_applicant_account" in audit_messages
-        assert "NewP@ss8" not in audit_messages
-
-        # Applicant password works via Argon2id and NO NGO roles granted yet
+        # Canonical account exists immediately with original Argon2id password, is_verified=False,
+        # and ZERO NGO role grants
         id_svc = IdentityService(db_session)
         pwd_repo = PasswordCredentialRepository(db_session)
         hasher = PasswordHasher(settings=staging_settings)
-        cred = pwd_repo.get_password_credential(
-            uuid4()
-            if not applicant_user_id
-            else next(
-                u.id
-                for u in db_session.execute(select(UserAccount)).scalars().all()
-                if str(u.id) == applicant_user_id
-            )
+
+        found = id_svc.find_user_by_identifier(
+            IdentifierType.EMAIL,
+            "staging.founder@bengal-aid.org",
+            require_verified=False,
         )
+        assert found is not None
+        applicant_user, applicant_ident = found
+        assert applicant_user.account_status == AccountStatus.ACTIVE
+        assert applicant_ident.is_verified is False
+        assert applicant_ident.is_primary is False
+        assert applicant_ident.verified_at is None
+
+        cred = pwd_repo.get_password_credential(applicant_user.id)
         assert cred is not None
         assert cred.password_hash.startswith("$argon2id$")
-        assert hasher.verify(cred.password_hash, "NewP@ss8") is True
-        assert len(id_svc.list_role_grants(cred.user_id)) == 0
+        assert hasher.verify(cred.password_hash, "Pass 123") is True
+        assert hasher.verify(cred.password_hash, "OverwriteAttempt8") is False
+        assert len(id_svc.list_role_grants(applicant_user.id)) == 0
 
-        # Re-verifying the same challenge fails cleanly
-        replay_resp = client.post(
-            f"/api/v1/onboarding/admin/pending-applicants/{challenge_id}/verify"
-        )
-        assert replay_resp.status_code == status.HTTP_404_NOT_FOUND
-
-        # Pending queue is now empty
-        assert (
-            client.get("/api/v1/onboarding/admin/pending-applicants").json()["items"]
-            == []
-        )
-
-        # 5. Applicant creates draft, uploads document, submits
-        applicant_principal = _make_principal(cred.user_id, role=None)
+        # 3. Applicant creates draft, uploads document, submits
+        applicant_principal = _make_principal(applicant_user.id, role=None)
         active_applicant_holder["current"] = applicant_principal
 
         create_resp = client.post(
@@ -610,7 +501,7 @@ def test_staging_admin_verification_and_full_lifecycle_security(
         assert dup_sub.status_code == status.HTTP_409_CONFLICT
         assert "already been submitted" in dup_sub.json()["detail"]
 
-        # Self-approval prevention: applicant cannot approve own application even if admin override swapped
+        # Self-approval prevention
         app.dependency_overrides[require_platform_admin] = lambda: applicant_principal
         self_approve = client.post(
             f"/api/v1/onboarding/admin/applications/{app_id}/approve",
@@ -651,63 +542,64 @@ def test_staging_admin_verification_and_full_lifecycle_security(
         assert approve_resp.json()["verification_status"] == "verified"
 
         # Applicant now holds NGO_OWNER role on activated organization
-        grants = id_svc.list_role_grants(cred.user_id)
+        grants = id_svc.list_role_grants(applicant_user.id)
         assert any(g.role_code == RoleCode.NGO_OWNER for g in grants)
 
 
-def test_provisioner_rejects_admin_verify_when_disabled(db_session: Session) -> None:
-    """Direct service call to admin_verify_and_provision_account raises AdminVerificationDisabledError when disabled."""
-    settings = Settings(
-        environment="staging",
-        email_backend="console",
-        allow_admin_applicant_verification=False,
-    )
-    prov = OnboardingApplicantProvisioner(
-        session=db_session,
-        identity_service=IdentityService(db_session),
-        password_repo=PasswordCredentialRepository(db_session),
-        password_hasher=PasswordHasher(settings=settings),
-        settings=settings,
-    )
-    with pytest.raises(AdminVerificationDisabledError):
-        prov.list_pending_verifications()
-    with pytest.raises(AdminVerificationDisabledError):
-        prov.admin_verify_and_provision_account(uuid4(), reviewer_user_id=uuid4())
-
-
-def test_provisioner_expired_challenge_cannot_be_admin_verified(
+def test_legacy_unconsumed_challenge_still_verifies_and_expired_rejected(
     db_session: Session,
 ) -> None:
-    """Expired challenge cannot be verified even by a Platform Admin in staging."""
+    """Lossless compatibility for legacy unconsumed verification challenges and expiry rejection."""
     settings = Settings(
-        environment="staging",
-        email_backend="console",
-        allow_admin_applicant_verification=True,
+        environment="test",
+        expose_test_tokens=True,
         argon2_time_cost=1,
         argon2_memory_cost=1024,
         argon2_parallelism=1,
     )
+    hasher = PasswordHasher(settings=settings)
+    id_svc = IdentityService(db_session)
+    pwd_repo = PasswordCredentialRepository(db_session)
     prov = OnboardingApplicantProvisioner(
         session=db_session,
-        identity_service=IdentityService(db_session),
-        password_repo=PasswordCredentialRepository(db_session),
-        password_hasher=PasswordHasher(settings=settings),
+        identity_service=id_svc,
+        password_repo=pwd_repo,
+        password_hasher=hasher,
         settings=settings,
     )
-    res = prov.initiate_registration(
-        email="expired.applicant@example.org",
-        password="Valid8Ch",
-        full_name="Expired User",
-    )
-    assert res.challenge_id is not None
-    ch = db_session.get(ApplicantEmailVerificationChallenge, res.challenge_id)
-    assert ch is not None
-    ch.expires_at = datetime.now(UTC) - timedelta(minutes=1)
-    db_session.flush()
 
-    from app.auth.exceptions import TokenInvalidOrExpiredError
-
-    with pytest.raises(TokenInvalidOrExpiredError, match="expired"):
-        prov.admin_verify_and_provision_account(
-            res.challenge_id, reviewer_user_id=uuid4()
+    # 1. Expired challenge is rejected cleanly
+    expired_raw = "expired_token_value_1234567890"
+    db_session.add(
+        ApplicantEmailVerificationChallenge(
+            email="expired.legacy@example.org",
+            token_hash=hash_token(expired_raw),
+            password_hash=hasher.hash("Legacy88"),
+            full_name="Expired Legacy",
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
         )
+    )
+    db_session.flush()
+    with pytest.raises(TokenInvalidOrExpiredError, match="expired"):
+        prov.verify_email_and_provision_account(expired_raw)
+
+    # 2. Valid legacy challenge provisions account without data loss
+    valid_raw = "valid_legacy_token_value_1234567890"
+    db_session.add(
+        ApplicantEmailVerificationChallenge(
+            email="valid.legacy@example.org",
+            token_hash=hash_token(valid_raw),
+            password_hash=hasher.hash("Legacy88"),
+            full_name="Valid Legacy",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    db_session.flush()
+    res = prov.verify_email_and_provision_account(valid_raw)
+    assert res.success is True
+    assert res.email == "valid.legacy@example.org"
+    found = id_svc.find_user_by_identifier(
+        IdentifierType.EMAIL, "valid.legacy@example.org", require_verified=True
+    )
+    assert found is not None
+    assert found[1].is_verified is True

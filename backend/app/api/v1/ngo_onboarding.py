@@ -23,13 +23,8 @@ from app.auth.exceptions import (
     RateLimitExceededError,
     TokenInvalidOrExpiredError,
 )
-from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
-from app.onboarding.applicant_provisioner import (
-    AdminVerificationDisabledError,
-    EmailDeliveryUnavailableError,
-)
 from app.onboarding.contracts import ApplicantAccountProvisioner
 from app.onboarding.dependencies import (
     get_applicant_provisioner,
@@ -60,8 +55,6 @@ from app.onboarding.schemas import (
     DocumentResponseSchema,
     DocumentUploadRequest,
     PaginatedApplicationsResponse,
-    PendingApplicantVerificationItem,
-    PendingApplicantVerificationListResponse,
     ReviewApproveRequest,
     ReviewRejectRequest,
 )
@@ -102,7 +95,7 @@ def register_applicant(
         ApplicantAccountProvisioner, Depends(get_applicant_provisioner)
     ],
 ) -> ApplicantRegistrationResponse:
-    """Initiate applicant registration and dispatch email verification challenge."""
+    """Create canonical applicant account immediately for direct sign-in."""
     client_ip = get_client_ip(request)
     try:
         result = provisioner.initiate_registration(
@@ -117,18 +110,8 @@ def register_applicant(
             success=result.success,
             email=result.email,
             message=result.message,
+            email_verified=result.email_verified,
             debug_raw_token=result.debug_raw_token,
-            verification_mode=result.verification_mode,
-        )
-    except EmailDeliveryUnavailableError as exc:
-        session.rollback()
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": str(exc),
-                "error_code": "VERIFICATION_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "VERIFICATION_UNAVAILABLE"},
         )
     except PasswordPolicyViolationError as exc:
         session.rollback()
@@ -612,114 +595,6 @@ def withdraw_application(
         session.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from exc
-    except Exception:
-        session.rollback()
-        raise
-
-
-# ==============================================================================
-# Platform Admin Controlled Applicant Verification (Non-Production Only)
-# ==============================================================================
-
-
-@router.get(
-    "/admin/pending-applicants",
-    response_model=PendingApplicantVerificationListResponse,
-    summary="List Pending Applicant Verifications (Non-Production Only)",
-)
-def list_pending_applicant_verifications(
-    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
-    provisioner: Annotated[
-        ApplicantAccountProvisioner, Depends(get_applicant_provisioner)
-    ],
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> PendingApplicantVerificationListResponse:
-    """List pending applicant account verifications when controlled staging mode is enabled."""
-    if not settings.can_use_admin_applicant_verification:
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={
-                "detail": "Admin-assisted applicant verification is disabled in this environment.",
-                "error_code": "ADMIN_VERIFICATION_DISABLED",
-            },
-            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
-        )
-    try:
-        items = provisioner.list_pending_verifications()
-        return PendingApplicantVerificationListResponse(
-            enabled=True,
-            items=[
-                PendingApplicantVerificationItem.model_validate(item) for item in items
-            ],
-        )
-    except AdminVerificationDisabledError as exc:
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={
-                "detail": str(exc),
-                "error_code": "ADMIN_VERIFICATION_DISABLED",
-            },
-            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
-        )
-
-
-@router.post(
-    "/admin/pending-applicants/{challenge_id}/verify",
-    response_model=ApplicantEmailVerifyResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Verify Pending Applicant Account (Non-Production Only)",
-)
-def admin_verify_pending_applicant(
-    challenge_id: UUID,
-    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
-    session: Annotated[Session, Depends(get_db)],
-    provisioner: Annotated[
-        ApplicantAccountProvisioner, Depends(get_applicant_provisioner)
-    ],
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> ApplicantEmailVerifyResponse:
-    """Verify a pending applicant registration in controlled non-production environments."""
-    if not settings.can_use_admin_applicant_verification:
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={
-                "detail": "Admin-assisted applicant verification is disabled in this environment.",
-                "error_code": "ADMIN_VERIFICATION_DISABLED",
-            },
-            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
-        )
-    try:
-        result = provisioner.admin_verify_and_provision_account(
-            challenge_id,
-            reviewer_user_id=admin.user_id,
-        )
-        session.commit()
-        return ApplicantEmailVerifyResponse(
-            success=result.success,
-            user_id=result.user_id,
-            email=result.email,
-            message=result.message,
-        )
-    except AdminVerificationDisabledError as exc:
-        session.rollback()
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={
-                "detail": str(exc),
-                "error_code": "ADMIN_VERIFICATION_DISABLED",
-            },
-            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
-        )
-    except TokenInvalidOrExpiredError as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-        ) from exc
-    except DuplicateCredentialError as exc:
-        session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except Exception:
         session.rollback()

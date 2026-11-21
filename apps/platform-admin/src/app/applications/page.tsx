@@ -6,7 +6,6 @@ import { useLanguage } from "../../context/LanguageContext";
 import {
   UniteCareApiClient,
   ApplicationSummary,
-  PendingApplicantVerificationItem,
   getSafeUserErrorMessage,
 } from "@unitecare/api-client";
 
@@ -21,13 +20,6 @@ export default function AdminApplicationsDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Controlled staging/non-production applicant account verification queue
-  const [adminVerificationEnabled, setAdminVerificationEnabled] = useState(false);
-  const [pendingApplicants, setPendingApplicants] = useState<PendingApplicantVerificationItem[]>([]);
-  const [verifyingChallengeId, setVerifyingChallengeId] = useState<string | null>(null);
-  const [verificationFeedback, setVerificationFeedback] = useState<string | null>(null);
-  const [verificationError, setVerificationError] = useState<string | null>(null);
-
   // Filters
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("submitted");
@@ -37,50 +29,6 @@ export default function AdminApplicationsDashboard() {
   useEffect(() => {
     fetchApplications();
   }, [page, statusFilter, categoryFilter, districtFilter]);
-
-  useEffect(() => {
-    fetchPendingApplicants();
-  }, []);
-
-  const fetchPendingApplicants = async () => {
-    setVerificationError(null);
-    try {
-      const client = new UniteCareApiClient();
-      const res = await client.listPendingApplicantVerifications();
-      if (res.enabled) {
-        setAdminVerificationEnabled(true);
-        setPendingApplicants(res.items || []);
-      } else {
-        setAdminVerificationEnabled(false);
-        setPendingApplicants([]);
-      }
-    } catch (err: any) {
-      // Disabled in production or unauthorized -> keep section hidden silently
-      setAdminVerificationEnabled(false);
-      setPendingApplicants([]);
-    }
-  };
-
-  const handleVerifyPendingApplicant = async (item: PendingApplicantVerificationItem) => {
-    if (verifyingChallengeId) return;
-    setVerifyingChallengeId(item.id);
-    setVerificationError(null);
-    setVerificationFeedback(null);
-    try {
-      const client = new UniteCareApiClient();
-      await client.verifyPendingApplicant(item.id);
-      setVerificationFeedback(
-        `Verified applicant account for ${item.email}. They may now sign in to submit their NGO application.`
-      );
-      await fetchPendingApplicants();
-    } catch (err: any) {
-      setVerificationError(
-        getSafeUserErrorMessage(err, "Failed to verify pending applicant account.")
-      );
-    } finally {
-      setVerifyingChallengeId(null);
-    }
-  };
 
   const fetchApplications = async () => {
     setLoading(true);
@@ -137,7 +85,6 @@ export default function AdminApplicationsDashboard() {
           <button
             onClick={() => {
               fetchApplications();
-              fetchPendingApplicants();
             }}
             className="btn btn-secondary"
             title="Refresh application queue"
@@ -146,102 +93,6 @@ export default function AdminApplicationsDashboard() {
           </button>
         </div>
       </div>
-
-      {/* Staging / Non-Production Controlled Applicant Account Verifications */}
-      {adminVerificationEnabled && (
-        <div
-          className="card"
-          style={{
-            padding: "1.25rem",
-            marginBottom: "1.5rem",
-            borderLeft: "4px solid var(--primary-teal)",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: "0.75rem",
-              flexWrap: "wrap",
-              gap: "0.5rem",
-            }}
-          >
-            <div>
-              <h2
-                style={{
-                  fontSize: "1.1rem",
-                  color: "var(--primary-navy)",
-                  fontWeight: 700,
-                  marginBottom: "0.15rem",
-                }}
-              >
-                Pending Applicant Account Verifications ({pendingApplicants.length})
-              </h2>
-              <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", margin: 0 }}>
-                Controlled staging verification queue. Verifying an applicant activates only their applicant login; NGO approval still requires full application review.
-              </p>
-            </div>
-          </div>
-
-          {verificationFeedback && (
-            <div className="alert alert-success" style={{ marginBottom: "0.75rem" }}>
-              ✓ {verificationFeedback}
-            </div>
-          )}
-          {verificationError && (
-            <div className="alert alert-error" style={{ marginBottom: "0.75rem" }}>
-              ⚠ {verificationError}
-            </div>
-          )}
-
-          {pendingApplicants.length === 0 ? (
-            <p style={{ color: "var(--text-muted)", fontSize: "0.875rem", margin: 0 }}>
-              No pending applicant account registrations awaiting verification.
-            </p>
-          ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "0.875rem" }}>
-                <thead style={{ background: "#F8FAFC", borderBottom: "1px solid var(--border-color)" }}>
-                  <tr>
-                    <th style={{ padding: "0.65rem 0.85rem", fontWeight: 700, color: "var(--primary-navy)" }}>Applicant</th>
-                    <th style={{ padding: "0.65rem 0.85rem", fontWeight: 700, color: "var(--primary-navy)" }}>Phone</th>
-                    <th style={{ padding: "0.65rem 0.85rem", fontWeight: 700, color: "var(--primary-navy)" }}>Requested</th>
-                    <th style={{ padding: "0.65rem 0.85rem", fontWeight: 700, color: "var(--primary-navy)" }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pendingApplicants.map((item) => (
-                    <tr key={item.id} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                      <td style={{ padding: "0.65rem 0.85rem" }}>
-                        <div style={{ fontWeight: 700, color: "var(--primary-navy)" }}>{item.full_name}</div>
-                        <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>{item.email}</div>
-                      </td>
-                      <td style={{ padding: "0.65rem 0.85rem" }}>{item.phone || "—"}</td>
-                      <td style={{ padding: "0.65rem 0.85rem", fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                        {new Date(item.created_at).toLocaleString()}
-                      </td>
-                      <td style={{ padding: "0.65rem 0.85rem" }}>
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          disabled={verifyingChallengeId === item.id}
-                          onClick={() => handleVerifyPendingApplicant(item)}
-                          style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}
-                        >
-                          {verifyingChallengeId === item.id
-                            ? "Verifying..."
-                            : "Verify Applicant Account"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Search & Filter Bar */}
       <div className="card" style={{ padding: "1.25rem", marginBottom: "1.5rem" }}>

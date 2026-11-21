@@ -64,6 +64,7 @@ class AuthenticatedPrincipal:
     active_scope: ScopeContext | None
     authenticated_at: datetime
     original_auth_method: AuthMethod | None = None
+    identifier_verified: bool = True
 
     @property
     def is_active(self) -> bool:

@@ -8,7 +8,7 @@ on:
 
 jobs:
   e2e-browser:
-    name: Interactive Playwright Journeys A-H
+    name: Interactive Playwright Journeys A-I
     runs-on: ubuntu-latest
 
     services:
@@ -99,7 +99,6 @@ jobs:
           DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
           UNITECARE_ENVIRONMENT: test
           UNITECARE_EXPOSE_TEST_TOKENS: "true"
-          UNITECARE_ALLOW_ADMIN_APPLICANT_VERIFICATION: "true"
           UNITECARE_DOCUMENT_STORAGE_DIR: ${{ runner.temp }}/unitecare_state/storage
           UNITECARE_CSRF_SECRET_KEY: "ci-e2e-csrf-secret-key-at-least-32-chars-long!"
           UNITECARE_CSRF_TRUSTED_ORIGINS: "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
@@ -146,7 +145,7 @@ jobs:
           cat /tmp/unitecare_logs/platform_admin.log || true
           exit 1
 
-      - name: Execute Interactive Playwright Journeys A-H
+      - name: Execute Interactive Playwright Journeys A-I
         env:
           TEST_DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
           ADMIN_EMAIL: platform.admin@unitecare.gov.in
