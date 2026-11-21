@@ -90,3 +90,15 @@ class GovernancePolicyError(GovernanceError):
 
 class NotificationDeliveryError(GovernanceError):
     """Raised when invitation notification dispatch fails."""
+
+
+class MembershipRequestNotFoundError(GovernanceError):
+    """Raised when an organization membership request is not found."""
+
+
+class DuplicateMembershipRequestError(GovernanceError):
+    """Raised when an active pending membership request or membership already exists."""
+
+
+class InvalidMembershipRequestStateError(GovernanceError):
+    """Raised when a membership request is not in a state allowing review decisions."""

@@ -2,6 +2,8 @@
 
 import base64
 import io
+import logging
+from dataclasses import asdict
 from typing import Annotated
 from uuid import UUID
 
@@ -11,20 +13,41 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     status,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_client_ip
+from app.api.v1.auth import _issue_web_session
+from app.api.v1.governance import _map_governance_exception
+from app.auth.contracts import SessionIssuer, SessionRevoker
+from app.auth.dependencies import (
+    get_client_ip,
+    get_session_issuer,
+    get_session_revoker,
+)
 from app.auth.exceptions import (
     DuplicateCredentialError,
     PasswordPolicyViolationError,
     RateLimitExceededError,
     TokenInvalidOrExpiredError,
 )
+from app.core.config import Settings, get_settings
 from app.database.session import get_db
+from app.governance.dependencies import get_governance_service
+from app.governance.exceptions import GovernanceError
+from app.governance.schemas import (
+    MembershipRequestListResponse,
+    MembershipRequestResponse,
+)
+from app.governance.service import GovernanceService
+from app.identity import IdentifierType, IdentityService, ScopeContext, ScopeType
 from app.identity.contracts import AuthenticatedPrincipal
+from app.onboarding.applicant_provisioner import (
+    ExistingAccountSignInRequiredError,
+    OnboardingApplicantProvisioner,
+)
 from app.onboarding.contracts import ApplicantAccountProvisioner
 from app.onboarding.dependencies import (
     get_applicant_provisioner,
@@ -54,6 +77,10 @@ from app.onboarding.schemas import (
     CorrectionRequestPayload,
     DocumentResponseSchema,
     DocumentUploadRequest,
+    EligibleOrganizationItem,
+    EligibleOrganizationListResponse,
+    FirstTimeNgoRegistrationRequest,
+    IntegratedMembershipRequestCreate,
     PaginatedApplicationsResponse,
     ReviewApproveRequest,
     ReviewRejectRequest,
@@ -65,8 +92,415 @@ from app.onboarding.service import (
     NgoOnboardingService,
 )
 from app.onboarding.supabase_storage import StorageProviderError
+from app.organizations.dependencies import get_organization_service
+from app.organizations.service import OrganizationService
+from app.sessions.dependencies import get_optional_principal
 
 router = APIRouter()
+
+
+# ==============================================================================
+# Organization-First Public NGO Discovery & Unified Registration Endpoints
+# ==============================================================================
+
+
+@router.get(
+    "/organizations",
+    response_model=EligibleOrganizationListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List Verified Active NGOs for Path A Membership Selection (Public)",
+)
+def list_eligible_onboarding_organizations(
+    org_service: Annotated[OrganizationService, Depends(get_organization_service)],
+    search: Annotated[str | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> EligibleOrganizationListResponse:
+    """Return minimal public identifying fields for verified, active NGOs."""
+    items, total = org_service.list_eligible_organizations_for_joining(
+        search=search,
+        category=category,
+        skip=skip,
+        limit=limit,
+    )
+    return EligibleOrganizationListResponse(
+        items=[EligibleOrganizationItem(**item) for item in items],
+        total=total,
+        skip=skip,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/membership-requests",
+    response_model=MembershipRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit Membership Request to Join an Existing NGO (Path A)",
+)
+def submit_membership_request_to_join_ngo(
+    payload: IntegratedMembershipRequestCreate,
+    request: Request,
+    response: Response,
+    session: Annotated[Session, Depends(get_db)],
+    principal: Annotated[
+        AuthenticatedPrincipal | None, Depends(get_optional_principal)
+    ],
+    provisioner: Annotated[
+        OnboardingApplicantProvisioner, Depends(get_applicant_provisioner)
+    ],
+    governance_service: Annotated[GovernanceService, Depends(get_governance_service)],
+    session_issuer: Annotated[SessionIssuer, Depends(get_session_issuer)],
+    session_revoker: Annotated[SessionRevoker, Depends(get_session_revoker)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> MembershipRequestResponse | JSONResponse:
+    """Apply to join a verified, active NGO (Path A).
+
+    - When unauthenticated: creates the individual account + Argon2id password credential
+      and submits the membership request atomically, issuing an authenticated web session.
+      If the email already belongs to an existing account, returns 409 Conflict directing
+      the person to sign in with their existing account without overwriting credentials.
+    - When already authenticated: uses the caller's existing account to submit the request.
+    """
+    client_ip = get_client_ip(request)
+    identity_service = IdentityService(session)
+    created_new_account = False
+    identifier = None
+
+    try:
+        if principal is not None:
+            user = identity_service.get_user(principal.user_id, raise_if_missing=True)
+            assert user is not None
+            if not user.full_name and payload.applicant_full_name:
+                user.full_name = payload.applicant_full_name.strip()
+
+            email_identifiers = identity_service.repository.list_user_identifiers(
+                user.id,
+                identifier_type=IdentifierType.EMAIL,
+            )
+            primary_email = next(
+                (i.normalized_value for i in email_identifiers if i.is_primary),
+                email_identifiers[0].normalized_value if email_identifiers else None,
+            )
+            applicant_email = primary_email or (payload.applicant_email or "").strip()
+            if not applicant_email:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="An email address is required to submit a membership request.",
+                )
+            applicant_user_id = user.id
+        else:
+            if not payload.applicant_email or not payload.password:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Email address and password are required when applying without an active session.",
+                )
+            user, identifier = provisioner.provision_or_require_existing_sign_in(
+                email=payload.applicant_email,
+                password=payload.password,
+                full_name=payload.applicant_full_name,
+                phone=payload.applicant_phone,
+                client_ip=client_ip,
+            )
+            applicant_user_id = user.id
+            applicant_email = identifier.normalized_value
+            created_new_account = True
+
+        dto = governance_service.submit_membership_request(
+            organization_id=payload.organization_id,
+            applicant_user_id=applicant_user_id,
+            applicant_full_name=payload.applicant_full_name,
+            applicant_email=applicant_email,
+            applicant_phone=payload.applicant_phone,
+            requested_role=payload.requested_role,
+            branch_id=payload.branch_id,
+            message=payload.message,
+        )
+
+        if created_new_account:
+            new_principal = identity_service.build_authenticated_principal(
+                applicant_user_id,
+                verified_identifier=identifier,
+                allow_unverified_identifier=True,
+            )
+            _issue_web_session(
+                new_principal,
+                session_issuer,
+                session_revoker,
+                response,
+                session,
+                settings,
+            )
+        else:
+            session.commit()
+
+        return MembershipRequestResponse(**asdict(dto))
+    except ExistingAccountSignInRequiredError as exc:
+        session.rollback()
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": str(exc),
+                "error_code": "EXISTING_ACCOUNT_SIGN_IN_REQUIRED",
+            },
+            headers={"X-UniteCare-Error-Code": "EXISTING_ACCOUNT_SIGN_IN_REQUIRED"},
+        )
+    except PasswordPolicyViolationError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except RateLimitExceededError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
+    except GovernanceError as exc:
+        session.rollback()
+        raise _map_governance_exception(exc) from exc
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except HTTPException:
+        session.rollback()
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+
+@router.get(
+    "/membership-requests/mine",
+    response_model=MembershipRequestListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List Caller's Own NGO Membership Requests",
+)
+def list_my_membership_requests(
+    principal: Annotated[
+        AuthenticatedPrincipal, Depends(require_authenticated_applicant)
+    ],
+    governance_service: Annotated[GovernanceService, Depends(get_governance_service)],
+) -> MembershipRequestListResponse:
+    """Return all NGO membership requests submitted by the authenticated user."""
+    items = governance_service.list_my_membership_requests(
+        applicant_user_id=principal.user_id
+    )
+    return MembershipRequestListResponse(
+        items=[MembershipRequestResponse(**asdict(r)) for r in items],
+        total=len(items),
+    )
+
+
+@router.post(
+    "/register-ngo",
+    response_model=ApplicationDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a New NGO and Initial Administrator Atomically (Path B)",
+)
+def register_first_time_ngo(
+    payload: FirstTimeNgoRegistrationRequest,
+    request: Request,
+    response: Response,
+    session: Annotated[Session, Depends(get_db)],
+    principal: Annotated[
+        AuthenticatedPrincipal | None, Depends(get_optional_principal)
+    ],
+    provisioner: Annotated[
+        OnboardingApplicantProvisioner, Depends(get_applicant_provisioner)
+    ],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
+    session_issuer: Annotated[SessionIssuer, Depends(get_session_issuer)],
+    session_revoker: Annotated[SessionRevoker, Depends(get_session_revoker)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ApplicationDetailResponse | JSONResponse:
+    """Atomically register a new NGO, create/link its initial administrator, and submit or save draft (Path B).
+
+    - Executes inside a single transaction with compensating storage deletion so any failure
+      leaves zero partial accounts, zero orphan organizations, and zero leaked storage objects.
+    - Links the initial administrator via OrganizationOwner(is_primary_representative=True)
+      and UserRoleGrant(NGO_OWNER) while keeping Organization.status='pending' until
+      Platform Admin approval.
+    """
+    client_ip = get_client_ip(request)
+    identity_service = IdentityService(session)
+    created_new_account = False
+    identifier = None
+    uploaded_storage_paths: list[str] = []
+
+    def _compensate_uploaded_files() -> None:
+        for storage_path in uploaded_storage_paths:
+            try:
+                service._storage.delete_file(storage_path)
+            except OSError, RuntimeError, StorageProviderError:
+                logging.getLogger("unitecare.onboarding").warning(
+                    "Failed to delete compensated storage object path=%s after rollback",
+                    storage_path,
+                )
+
+    try:
+        if principal is not None:
+            user = identity_service.get_user(principal.user_id, raise_if_missing=True)
+            assert user is not None
+            if not user.full_name and payload.primary_representative_name:
+                user.full_name = payload.primary_representative_name.strip()
+            founder_user_id = user.id
+        else:
+            if not payload.password:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Initial administrator login password is required when registering without an active session.",
+                )
+            user, identifier = provisioner.provision_or_require_existing_sign_in(
+                email=payload.primary_representative_email,
+                password=payload.password,
+                full_name=payload.primary_representative_name,
+                phone=payload.primary_representative_phone,
+                client_ip=client_ip,
+            )
+            founder_user_id = user.id
+            created_new_account = True
+
+        app = service.create_draft_application(
+            applicant_user_id=founder_user_id,
+            legal_name=payload.legal_name,
+            display_name=payload.display_name,
+            ngo_category=payload.ngo_category,
+            registration_number=payload.registration_number,
+            registration_date=payload.registration_date,
+            official_email=payload.official_email,
+            official_phone=payload.official_phone,
+            website_url=payload.website_url,
+            address_line1=payload.address_line1,
+            address_line2=payload.address_line2,
+            city=payload.city,
+            district=payload.district,
+            state=payload.state,
+            postal_code=payload.postal_code,
+            country=payload.country,
+            mission_statement=payload.mission_statement,
+            assistance_categories=payload.assistance_categories,
+            areas_of_operation=payload.areas_of_operation,
+            primary_representative_name=payload.primary_representative_name,
+            primary_representative_designation=payload.primary_representative_designation,
+            primary_representative_email=payload.primary_representative_email,
+            primary_representative_phone=payload.primary_representative_phone,
+            previous_application_id=payload.previous_application_id,
+        )
+
+        for doc_payload in payload.documents:
+            try:
+                content = base64.b64decode(doc_payload.file_content_base64)
+            except Exception as exc:
+                raise ApplicationValidationError(
+                    f"Invalid base64 encoding for document '{doc_payload.file_name}'."
+                ) from exc
+
+            doc = service.upload_document(
+                application_id=app.id,
+                applicant_user_id=founder_user_id,
+                document_type=doc_payload.document_type,
+                filename=doc_payload.file_name,
+                file_content=content,
+                mime_type=doc_payload.mime_type,
+            )
+            if doc.storage_path:
+                uploaded_storage_paths.append(doc.storage_path)
+
+        session.flush()
+        session.expire(app)
+
+        if payload.submit_immediately:
+            service.submit_application(
+                application_id=app.id,
+                applicant_user_id=founder_user_id,
+                submission_notes=payload.submission_notes,
+            )
+            session.flush()
+            session.expire(app)
+
+        refreshed_app = service.get_application(
+            application_id=app.id,
+            requesting_user_id=founder_user_id,
+        )
+        result_schema = ApplicationDetailResponse.model_validate(refreshed_app)
+
+        if created_new_account:
+            active_scope = (
+                ScopeContext(
+                    scope_type=ScopeType.ORGANIZATION,
+                    scope_id=refreshed_app.organization_id,
+                )
+                if refreshed_app.organization_id is not None
+                else None
+            )
+            new_principal = identity_service.build_authenticated_principal(
+                founder_user_id,
+                verified_identifier=identifier,
+                active_scope=active_scope,
+                allow_unverified_identifier=True,
+            )
+            _issue_web_session(
+                new_principal,
+                session_issuer,
+                session_revoker,
+                response,
+                session,
+                settings,
+            )
+        else:
+            session.commit()
+
+        return result_schema
+    except ExistingAccountSignInRequiredError as exc:
+        session.rollback()
+        _compensate_uploaded_files()
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": str(exc),
+                "error_code": "EXISTING_ACCOUNT_SIGN_IN_REQUIRED",
+            },
+            headers={"X-UniteCare-Error-Code": "EXISTING_ACCOUNT_SIGN_IN_REQUIRED"},
+        )
+    except PasswordPolicyViolationError as exc:
+        session.rollback()
+        _compensate_uploaded_files()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except RateLimitExceededError as exc:
+        session.rollback()
+        _compensate_uploaded_files()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
+    except StorageProviderError:
+        session.rollback()
+        _compensate_uploaded_files()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
+    except (ApplicationValidationError, ValueError) as exc:
+        session.rollback()
+        _compensate_uploaded_files()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except HTTPException:
+        session.rollback()
+        _compensate_uploaded_files()
+        raise
+    except Exception:
+        session.rollback()
+        _compensate_uploaded_files()
+        raise
 
 
 # ==============================================================================

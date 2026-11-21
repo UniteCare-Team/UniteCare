@@ -20,6 +20,7 @@ function InvitationAcceptContent() {
 
   const [loading, setLoading] = useState(true);
   const [details, setDetails] = useState<{
+    recipientName?: string | null;
     recipientEmail: string;
     intendedRole: string;
     organizationName: string;
@@ -32,6 +33,8 @@ function InvitationAcceptContent() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [declining, setDeclining] = useState(false);
+  const [declined, setDeclined] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<boolean>(false);
 
@@ -51,6 +54,7 @@ function InvitationAcceptContent() {
         }
         setHasExistingAccount(Boolean(res?.has_existing_account ?? inv?.hasExistingAccount));
         setDetails({
+          recipientName: inv.recipientName ?? inv.recipient_name ?? null,
           recipientEmail: inv.recipientEmail ?? inv.recipient_email ?? '',
           intendedRole: inv.intendedRole ?? inv.intended_role ?? 'branch_admin',
           organizationName:
@@ -121,12 +125,49 @@ function InvitationAcceptContent() {
     }
   };
 
+  const handleDeclineInvitation = async () => {
+    setDeclining(true);
+    setError(null);
+    try {
+      await apiClient.invitations.reject(token);
+      setDeclined(true);
+    } catch (err: unknown) {
+      setError(getSafeUserErrorMessage(err, 'Failed to decline invitation.'));
+    } finally {
+      setDeclining(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="bg-white p-8 rounded-xl shadow-sm border border-slate-200 text-center space-y-3">
           <div className="w-8 h-8 border-2 border-teal-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
           <p className="text-sm font-medium text-slate-600">Validating secure invitation token...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (declined) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="bg-white p-8 rounded-2xl shadow-xl border border-slate-200 max-w-md w-full text-center space-y-5">
+          <div className="w-16 h-16 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center mx-auto">
+            <Shield className="w-8 h-8" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Invitation Declined</h1>
+            <p className="text-xs text-slate-500 mt-1">
+              You have declined the invitation to join {details?.organizationName}. No roles or permissions were granted.
+            </p>
+          </div>
+          <a
+            href="/login"
+            className="w-full inline-flex items-center justify-center space-x-2 py-2.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm transition-colors"
+          >
+            <span>Return to Sign In</span>
+          </a>
         </div>
       </div>
     );
@@ -203,8 +244,14 @@ function InvitationAcceptContent() {
 
           {/* Invitation Details Summary */}
           <div className="p-4 bg-teal-50/50 rounded-xl border border-teal-100 space-y-2 text-xs">
+            {details?.recipientName && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Prospective Member:</span>
+                <span className="font-semibold text-slate-800">{details.recipientName}</span>
+              </div>
+            )}
             <div className="flex justify-between">
-              <span className="text-slate-500">Invited Recipient:</span>
+              <span className="text-slate-500">Invited Email:</span>
               <span className="font-semibold text-slate-800">{details?.recipientEmail}</span>
             </div>
             <div className="flex justify-between">
@@ -313,13 +360,24 @@ function InvitationAcceptContent() {
               <button
                 type="button"
                 onClick={handleAcceptExisting}
-                disabled={submitting}
+                disabled={submitting || declining}
                 className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm shadow-sm transition-colors flex items-center justify-center space-x-2"
               >
                 <span>{submitting ? 'Verifying & Claiming...' : 'Claim Role with Existing Account'}</span>
               </button>
             </div>
           )}
+
+          <div className="pt-3 border-t border-slate-100 text-center">
+            <button
+              type="button"
+              onClick={handleDeclineInvitation}
+              disabled={submitting || declining}
+              className="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline disabled:opacity-50"
+            >
+              {declining ? 'Declining Invitation...' : 'Decline / Reject Invitation'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -302,7 +302,11 @@ def test_alembic_revision_chain_includes_0003() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0009_wp6_d_lifecycle_persistence"]
+    assert heads == ["0010_unified_ngo_registration_and_membership"]
+
+    rev_0010 = script.get_revision("0010_unified_ngo_registration_and_membership")
+    assert rev_0010 is not None
+    assert rev_0010.down_revision == "0009_wp6_d_lifecycle_persistence"
 
     rev_0009 = script.get_revision("0009_wp6_d_lifecycle_persistence")
     assert rev_0009 is not None

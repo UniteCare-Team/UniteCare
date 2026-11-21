@@ -236,22 +236,171 @@ class OrganizationService:
         self,
         principal: AuthenticatedPrincipal,
     ) -> Organization | None:
-        """Resolve the primary organization for an authenticated principal based on grants."""
+        """Resolve the primary organization for an authenticated principal based on grants.
+
+        Prefers active/operational organizations over pending-review organizations.
+        """
+        from app.organizations.enums import OrganizationStatus, VerificationStatus
+
         # 1. Check if user holds an organization admin grant
         org_ids = OrganizationAccessPolicy.get_authorized_organization_ids(principal)
-        if org_ids:
-            return self._org_repo.get_by_id(next(iter(org_ids)))
+        fallback_org: Organization | None = None
+        for oid in sorted(org_ids):
+            candidate = self._org_repo.get_by_id(oid)
+            if candidate is None:
+                continue
+            if (
+                candidate.status != OrganizationStatus.PENDING.value
+                and candidate.verification_status != VerificationStatus.REJECTED.value
+            ):
+                return candidate
+            if fallback_org is None:
+                fallback_org = candidate
 
         # 2. Check if user holds a branch admin grant and find its parent organization
         branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
-        if branch_ids:
-            branch = self._branch_repo.get_by_id(next(iter(branch_ids)))
+        for bid in sorted(branch_ids):
+            branch = self._branch_repo.get_by_id(bid)
             if branch:
-                return self._org_repo.get_by_id(branch.organization_id)
+                candidate = self._org_repo.get_by_id(branch.organization_id)
+                if candidate is None:
+                    continue
+                if (
+                    candidate.status != OrganizationStatus.PENDING.value
+                    and candidate.verification_status
+                    != VerificationStatus.REJECTED.value
+                ):
+                    return candidate
+                if fallback_org is None:
+                    fallback_org = candidate
 
-        # Note: Non-admin users (such as volunteers) or arbitrary active scopes
-        # must NOT resolve to an administrative primary organization.
-        return None
+        # 3. Check if user holds a non-admin operational org/branch role (e.g. operations/finance manager)
+        from app.identity.enums import RoleCode, ScopeType
+
+        for grant in principal.grants:
+            if grant.role_code in (
+                RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+                RoleCode.FINANCE_MANAGER,
+            ):
+                if (
+                    grant.scope.scope_type == ScopeType.ORGANIZATION
+                    and grant.scope.scope_id is not None
+                ):
+                    candidate = self._org_repo.get_by_id(grant.scope.scope_id)
+                    if (
+                        candidate is not None
+                        and candidate.status != OrganizationStatus.PENDING.value
+                        and candidate.verification_status
+                        != VerificationStatus.REJECTED.value
+                    ):
+                        return candidate
+                elif (
+                    grant.scope.scope_type == ScopeType.BRANCH
+                    and grant.scope.scope_id is not None
+                ):
+                    branch = self._branch_repo.get_by_id(grant.scope.scope_id)
+                    if branch:
+                        candidate = self._org_repo.get_by_id(branch.organization_id)
+                        if (
+                            candidate is not None
+                            and candidate.status != OrganizationStatus.PENDING.value
+                            and candidate.verification_status
+                            != VerificationStatus.REJECTED.value
+                        ):
+                            return candidate
+
+        return fallback_org
+
+    def list_eligible_organizations_for_joining(
+        self,
+        *,
+        search: str | None = None,
+        category: str | None = None,
+        skip: int = 0,
+        limit: int = 20,
+    ) -> tuple[list[dict[str, str | None]], int]:
+        """List verified, active NGOs eligible for Path A membership applications.
+
+        Refinement #4: Exposes only minimum necessary identifying fields (id, name,
+        display_name, category, city, district, state_province). Excludes pending,
+        unverified, rejected, suspended, inactive, or closed organizations and never
+        exposes internal branch records or private contact/tax data.
+        """
+        from sqlalchemy import func, or_, select
+        from sqlalchemy import inspect as sa_inspect
+
+        from app.organizations.enums import OrganizationStatus, VerificationStatus
+
+        stmt = select(Organization).where(
+            Organization.status == OrganizationStatus.ACTIVE.value,
+            Organization.verification_status == VerificationStatus.VERIFIED.value,
+        )
+
+        bind = self._session.get_bind()
+        inspector = sa_inspect(bind) if bind is not None else None
+        if inspector is None or inspector.has_table("lifecycle_entity_states"):
+            from app.lifecycle.models import LifecycleEntityState
+
+            non_active_org_ids = select(LifecycleEntityState.organization_id).where(
+                LifecycleEntityState.branch_id.is_(None),
+                LifecycleEntityState.current_state.in_(
+                    [
+                        "pending_activation",
+                        "suspended",
+                        "inactive",
+                        "closure_pending",
+                        "closed",
+                    ]
+                ),
+            )
+            stmt = stmt.where(Organization.id.not_in(non_active_org_ids))
+
+        if category and category.strip():
+            stmt = stmt.where(Organization.category == category.strip().lower())
+
+        if search and search.strip():
+            term = f"%{search.strip().lower()}%"
+            stmt = stmt.where(
+                or_(
+                    func.lower(Organization.name).like(term),
+                    func.lower(func.coalesce(Organization.display_name, "")).like(term),
+                    func.lower(func.coalesce(Organization.city, "")).like(term),
+                    func.lower(func.coalesce(Organization.state_province, "")).like(
+                        term
+                    ),
+                    func.lower(func.coalesce(Organization.jurisdiction, "")).like(term),
+                )
+            )
+
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = int(self._session.scalar(count_stmt) or 0)
+
+        rows = list(
+            self._session.scalars(
+                stmt.order_by(Organization.name.asc()).offset(skip).limit(limit)
+            ).all()
+        )
+
+        results: list[dict[str, str | None]] = []
+        for org in rows:
+            district = org.city
+            if org.jurisdiction and "/" in org.jurisdiction:
+                parts = [p.strip() for p in org.jurisdiction.split("/") if p.strip()]
+                if len(parts) >= 2:
+                    district = parts[-1]
+            results.append(
+                {
+                    "id": str(org.id),
+                    "name": org.name,
+                    "display_name": org.display_name or org.name,
+                    "category": org.category,
+                    "city": org.city,
+                    "district": district,
+                    "state_province": org.state_province,
+                }
+            )
+
+        return results, total
 
     def compute_organization_capabilities(
         self,

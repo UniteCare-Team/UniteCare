@@ -514,11 +514,90 @@ export interface CorrectionRequestPayload {
   requested_changes: CorrectionItem[];
 }
 
+export interface EligibleOrganizationItem {
+  id: string;
+  name: string;
+  display_name: string | null;
+  category: string;
+  city: string;
+  district?: string | null;
+  state_province: string;
+}
+
+export interface EligibleOrganizationListResponse {
+  items: EligibleOrganizationItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface IntegratedMembershipRequestCreate {
+  organization_id: string;
+  applicant_full_name: string;
+  applicant_email?: string | null;
+  applicant_phone?: string | null;
+  password?: string | null;
+  requested_role?: string;
+  branch_id?: string | null;
+  message?: string | null;
+}
+
+export interface FirstTimeNgoRegistrationRequest extends ApplicationDraftCreateRequest {
+  password?: string | null;
+  documents?: DocumentUploadRequest[];
+  submit_immediately?: boolean;
+  submission_notes?: string | null;
+  previous_application_id?: string | null;
+}
+
 // ==============================================================================
 // 4. Governance, Ownership & Invitations Types (WP6-C)
 // ==============================================================================
 
-export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
+export type InvitationStatus = 'pending' | 'accepted' | 'rejected' | 'expired' | 'revoked';
+
+export type MembershipRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
+
+export interface MembershipRequestDTO {
+  id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  applicant_user_id: string;
+  applicant_full_name: string;
+  applicant_email: string;
+  applicant_phone?: string | null;
+  requested_role: string;
+  assigned_role?: string | null;
+  branch_id?: string | null;
+  scope_type: string;
+  status: MembershipRequestStatus | string;
+  message?: string | null;
+  reviewed_by_user_id?: string | null;
+  reviewed_at?: string | null;
+  decision_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MembershipRequestListResponse {
+  items: MembershipRequestDTO[];
+  total: number;
+}
+
+export interface ApproveMembershipRequestPayload {
+  assigned_role?: string | null;
+  branch_id?: string | null;
+  scope_type?: 'organization' | 'branch' | null;
+  decision_reason?: string | null;
+}
+
+export interface RejectMembershipRequestPayload {
+  decision_reason: string;
+}
+
+export interface RejectInvitationRequest {
+  token: string;
+}
 
 export type TransferStatus =
   | 'draft'
@@ -560,12 +639,16 @@ export interface AdministratorDTO {
   isOwner: boolean;
   email?: string;
   name?: string;
+  fullName?: string | null;
+  full_name?: string | null;
 }
 
 export interface InvitationDTO {
   id: string;
   organizationId: string;
   branchId: string | null;
+  recipientName?: string | null;
+  recipient_name?: string | null;
   recipientEmail: string;
   intendedRole: string;
   scopeType: string;
@@ -577,6 +660,8 @@ export interface InvitationDTO {
   personalMessage: string | null;
   acceptedAt: string | null;
   acceptedByUserId: string | null;
+  rejectedAt?: string | null;
+  rejected_at?: string | null;
   revokedAt: string | null;
   revokedByUserId: string | null;
 }
@@ -628,7 +713,9 @@ export interface GovernanceHistoryDTO {
 }
 
 export interface InviteAdministratorRequest {
-  recipient_email: string;
+  recipient_name?: string;
+  recipient_email?: string;
+  email?: string;
   role_code: string;
   scope_type?: string;
   scope_id?: string;

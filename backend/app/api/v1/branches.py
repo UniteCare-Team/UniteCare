@@ -95,6 +95,8 @@ def list_branches(
         )
 
     # NGO Admin or Branch Admin
+    from app.organizations.enums import OrganizationStatus, VerificationStatus
+
     org_ids = OrganizationAccessPolicy.get_authorized_organization_ids(principal)
     branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
 
@@ -103,6 +105,12 @@ def list_branches(
     if not organization_id or organization_id in org_ids:
         target_orgs = [organization_id] if organization_id else list(org_ids)
         for o_id in target_orgs:
+            org_obj = service.org_repo.get_by_id(o_id)
+            if org_obj is None or (
+                org_obj.status == OrganizationStatus.PENDING.value
+                or org_obj.verification_status == VerificationStatus.REJECTED.value
+            ):
+                continue
             raw, _ = service.list_organization_branches(
                 o_id,
                 skip=0,

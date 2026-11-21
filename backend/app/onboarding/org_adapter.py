@@ -57,8 +57,9 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         website_url: str | None = None,
         operating_areas: str | None = None,
         jurisdiction: str | None = None,
+        applicant_user_id: UUID | None = None,
     ) -> UUID:
-        """Create a draft/pending organization in Organization Core."""
+        """Create a draft/pending organization in Organization Core and link initial administrator."""
         base_slug = _slugify(display_name or legal_name)
         slug = base_slug
         counter = 1
@@ -115,6 +116,52 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
             ),
             sync_core=False,
         )
+
+        # Link initial administrator to the pending organization (operational APIs remain
+        # blocked until Platform Admin approves and activates the organization)
+        if applicant_user_id is not None:
+            from app.governance.models import OrganizationOwner, OwnerStatus
+            from app.identity import IdentityService, RoleCode, ScopeType
+
+            id_svc = IdentityService(self._session)
+            applicant_user = id_svc.get_user(applicant_user_id)
+            if applicant_user is not None:
+                user_grants = id_svc.list_role_grants(applicant_user_id)
+                has_owner_grant = any(
+                    g.role_code == RoleCode.NGO_OWNER
+                    and g.scope.scope_type == ScopeType.ORGANIZATION
+                    and g.scope.scope_id == org.id
+                    for g in user_grants
+                )
+                if not has_owner_grant:
+                    id_svc.grant_role(
+                        user_id=applicant_user_id,
+                        role_code=RoleCode.NGO_OWNER,
+                        scope_type=ScopeType.ORGANIZATION,
+                        scope_id=org.id,
+                        granted_by_user_id=applicant_user_id,
+                    )
+
+                existing_owner = (
+                    self._session.query(OrganizationOwner)
+                    .filter(
+                        OrganizationOwner.organization_id == org.id,
+                        OrganizationOwner.user_id == applicant_user_id,
+                        OrganizationOwner.status == OwnerStatus.ACTIVE.value,
+                    )
+                    .first()
+                )
+                if not existing_owner:
+                    owner = OrganizationOwner(
+                        organization_id=org.id,
+                        user_id=applicant_user_id,
+                        is_primary_representative=True,
+                        status=OwnerStatus.ACTIVE.value,
+                        appointed_by_user_id=applicant_user_id,
+                    )
+                    self._session.add(owner)
+                    self._session.flush()
+
         return org.id
 
     def activate_organization(

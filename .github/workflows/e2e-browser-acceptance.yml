@@ -8,7 +8,7 @@ on:
 
 jobs:
   e2e-browser:
-    name: Interactive Playwright Journeys A-I
+    name: Interactive Playwright Journeys A-J
     runs-on: ubuntu-latest
 
     services:
@@ -145,7 +145,7 @@ jobs:
           cat /tmp/unitecare_logs/platform_admin.log || true
           exit 1
 
-      - name: Execute Interactive Playwright Journeys A-I
+      - name: Execute Interactive Playwright Journeys A-J
         env:
           TEST_DATABASE_URL: postgresql://unitecare_test_user:testunitecare%40123@127.0.0.1:5433/unitecare_test_db
           ADMIN_EMAIL: platform.admin@unitecare.gov.in

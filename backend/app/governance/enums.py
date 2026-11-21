@@ -11,8 +11,18 @@ class InvitationStatus(StrEnum):
 
     PENDING = "pending"
     ACCEPTED = "accepted"
+    REJECTED = "rejected"
     REVOKED = "revoked"
     EXPIRED = "expired"
+
+
+class MembershipRequestStatus(StrEnum):
+    """Lifecycle states of a self-service NGO membership request (Path A)."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    REVOKED = "revoked"
 
 
 class TransferStatus(StrEnum):

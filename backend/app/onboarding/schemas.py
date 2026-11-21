@@ -347,3 +347,130 @@ class PaginatedApplicationsResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+# ==============================================================================
+# Organization-First Unified Registration & Membership Schemas
+# ==============================================================================
+
+
+class EligibleOrganizationItem(BaseModel):
+    """Minimal public identifying fields for a verified, active NGO eligible for Path A joining."""
+
+    id: UUID
+    name: str
+    display_name: str | None = None
+    category: str
+    city: str
+    district: str | None = None
+    state_province: str
+
+
+class EligibleOrganizationListResponse(BaseModel):
+    """Paginated response for the public searchable NGO dropdown."""
+
+    items: list[EligibleOrganizationItem]
+    total: int
+    skip: int = 0
+    limit: int = 50
+
+
+class IntegratedMembershipRequestCreate(BaseModel):
+    """Payload to apply to join an existing verified, active NGO (Path A).
+
+    Supports both unauthenticated new applicants (creating an individual account +
+    membership request atomically) and already-authenticated users.
+    Note: Does NOT strip whitespace globally so passwords preserve exact user input.
+    """
+
+    organization_id: UUID
+    applicant_full_name: str = Field(..., min_length=2, max_length=255)
+    applicant_email: str | None = Field(default=None, min_length=5, max_length=320)
+    applicant_phone: str | None = Field(default=None, max_length=32)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+    requested_role: str = Field(default="volunteer", max_length=64)
+    branch_id: UUID | None = None
+    message: str | None = Field(default=None, max_length=1000)
+
+    @field_validator(
+        "applicant_full_name",
+        "applicant_email",
+        "applicant_phone",
+        "requested_role",
+        "message",
+        mode="before",
+    )
+    @classmethod
+    def _strip_non_password_fields(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class FirstTimeNgoRegistrationRequest(BaseModel):
+    """Payload to register a new NGO and its initial administrator atomically (Path B).
+
+    Note: Does NOT strip whitespace globally so passwords preserve exact user input.
+    """
+
+    legal_name: str = Field(..., min_length=2, max_length=255)
+    display_name: str = Field(..., min_length=2, max_length=255)
+    ngo_category: str = Field(default="society", max_length=64)
+    registration_number: str = Field(..., min_length=2, max_length=128)
+    registration_date: date | None = None
+
+    official_email: str = Field(..., min_length=5, max_length=320)
+    official_phone: str = Field(..., min_length=6, max_length=32)
+    website_url: str | None = Field(default=None, max_length=255)
+
+    address_line1: str = Field(..., min_length=2, max_length=255)
+    address_line2: str | None = Field(default=None, max_length=255)
+    city: str = Field(default="Kolkata", min_length=2, max_length=100)
+    district: str = Field(default="Kolkata", min_length=2, max_length=100)
+    state: str = Field(default="West Bengal", min_length=2, max_length=100)
+    postal_code: str = Field(..., min_length=4, max_length=20)
+    country: str = Field(default="India", min_length=2, max_length=50)
+
+    mission_statement: str | None = None
+    assistance_categories: list[str] = Field(default_factory=list)
+    areas_of_operation: list[str] = Field(default_factory=list)
+
+    primary_representative_name: str = Field(..., min_length=2, max_length=255)
+    primary_representative_designation: str = Field(..., min_length=2, max_length=128)
+    primary_representative_email: str = Field(..., min_length=5, max_length=320)
+    primary_representative_phone: str = Field(..., min_length=6, max_length=32)
+
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+    documents: list[DocumentUploadRequest] = Field(default_factory=list)
+    submit_immediately: bool = False
+    submission_notes: str | None = None
+    previous_application_id: UUID | None = None
+
+    @field_validator(
+        "legal_name",
+        "display_name",
+        "ngo_category",
+        "registration_number",
+        "official_email",
+        "official_phone",
+        "website_url",
+        "address_line1",
+        "address_line2",
+        "city",
+        "district",
+        "state",
+        "postal_code",
+        "country",
+        "mission_statement",
+        "primary_representative_name",
+        "primary_representative_designation",
+        "primary_representative_email",
+        "primary_representative_phone",
+        "submission_notes",
+        mode="before",
+    )
+    @classmethod
+    def _strip_non_password_fields(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip()
+        return value

@@ -3,7 +3,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
-import type { AdministratorDTO, Branch } from '@unitecare/api-client';
+import type {
+  AdministratorDTO,
+  Branch,
+  MembershipRequestDTO,
+} from '@unitecare/api-client';
 import {
   UserPlus,
   Search,
@@ -13,17 +17,34 @@ import {
   AlertCircle,
   Building,
   RefreshCw,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Users,
 } from 'lucide-react';
 import { InviteAdministratorDialog } from '@/components/InviteAdministratorDialog';
+
+const ASSIGNABLE_ROLES = [
+  { code: 'volunteer', label: 'Volunteer / Member (Org-wide)' },
+  { code: 'branch_admin', label: 'Branch Administrator (Branch Scope)' },
+  { code: 'department_operations_manager', label: 'Operations Manager (Org-wide)' },
+  { code: 'finance_manager', label: 'Finance Manager (Org-wide)' },
+  { code: 'ngo_hq_admin', label: 'HQ Administrator (Org-wide)' },
+];
 
 export default function AdministratorsPage() {
   const { organization, isLoading: authLoading } = useAuth();
   const orgId = organization?.id;
 
   const [administrators, setAdministrators] = useState<AdministratorDTO[]>([]);
+  const [membershipRequests, setMembershipRequests] = useState<MembershipRequestDTO[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'organization' | 'branch'>('all');
+  const [requestStatusFilter, setRequestStatusFilter] = useState<string>('pending');
+  const [assignedRoleMap, setAssignedRoleMap] = useState<Record<string, string>>({});
+  const [assignedBranchMap, setAssignedBranchMap] = useState<Record<string, string>>({});
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
   const [isInviteDialogOpen, setIsInviteDialogOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
@@ -35,29 +56,118 @@ export default function AdministratorsPage() {
     if (!orgId) return;
     setLoading(true);
     try {
-      const [data, branchRes] = await Promise.all([
+      const [data, branchRes, reqList] = await Promise.all([
         apiClient.governance.listAdministrators(
           orgId,
           'active',
           scopeFilter === 'all' ? undefined : scopeFilter,
         ),
         apiClient.organizations.getBranches(orgId, { limit: 100 }).catch(() => ({ items: [] })),
+        apiClient.governance
+          .listMembershipRequests(
+            orgId,
+            requestStatusFilter === 'all' ? undefined : requestStatusFilter,
+          )
+          .catch(() => [] as MembershipRequestDTO[]),
       ]);
       setAdministrators(data);
-      setBranches(branchRes.items || []);
+      const loadedBranches = branchRes.items || [];
+      setBranches(loadedBranches);
+      setMembershipRequests(reqList);
+
+      const defaultBranchId = loadedBranches[0]?.id || '';
+      setAssignedRoleMap((prev) => {
+        const next = { ...prev };
+        for (const r of reqList) {
+          if (!next[r.id]) next[r.id] = r.requested_role || 'volunteer';
+        }
+        return next;
+      });
+      setAssignedBranchMap((prev) => {
+        const next = { ...prev };
+        for (const r of reqList) {
+          if (!next[r.id]) next[r.id] = r.branch_id || defaultBranchId;
+        }
+        return next;
+      });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load administrators directory.';
       setFeedback({ type: 'error', message: msg });
     } finally {
       setLoading(false);
     }
-  }, [orgId, scopeFilter]);
+  }, [orgId, scopeFilter, requestStatusFilter]);
 
   useEffect(() => {
     if (orgId) {
       fetchAdministrators();
     }
   }, [orgId, fetchAdministrators]);
+
+  const handleApproveRequest = async (req: MembershipRequestDTO) => {
+    if (!orgId) return;
+    const roleToAssign = assignedRoleMap[req.id] || req.requested_role || 'volunteer';
+    const isBranchRole = roleToAssign === 'branch_admin';
+    const branchToAssign = isBranchRole ? assignedBranchMap[req.id] || branches[0]?.id : undefined;
+
+    if (isBranchRole && !branchToAssign) {
+      setFeedback({
+        type: 'error',
+        message: 'Please select a branch before approving a Branch Administrator role.',
+      });
+      return;
+    }
+
+    setProcessingRequestId(req.id);
+    setFeedback(null);
+    try {
+      await apiClient.governance.approveMembershipRequest(orgId, req.id, {
+        assigned_role: roleToAssign,
+        branch_id: branchToAssign || null,
+        scope_type: isBranchRole ? 'branch' : 'organization',
+        decision_reason: `Approved as ${roleToAssign.replace(/_/g, ' ')}`,
+      });
+      setFeedback({
+        type: 'success',
+        message: `Approved membership request for ${req.applicant_full_name} (${req.applicant_email}).`,
+      });
+      await fetchAdministrators();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to approve membership request.';
+      setFeedback({ type: 'error', message: msg });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleRejectRequest = async (req: MembershipRequestDTO) => {
+    if (!orgId) return;
+    const reason = prompt(
+      `Enter reason for rejecting ${req.applicant_full_name}'s membership request:`,
+      'Position requirements not met at this time.',
+    );
+    if (!reason || reason.trim().length < 3) return;
+
+    setProcessingRequestId(req.id);
+    setFeedback(null);
+    try {
+      await apiClient.governance.rejectMembershipRequest(orgId, req.id, {
+        decision_reason: reason.trim(),
+      });
+      setFeedback({
+        type: 'success',
+        message: `Rejected membership request for ${req.applicant_full_name}.`,
+      });
+      await fetchAdministrators();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to reject membership request.';
+      setFeedback({ type: 'error', message: msg });
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
 
   const handleRevoke = async (admin: AdministratorDTO) => {
     if (!orgId) return;
@@ -66,10 +176,9 @@ export default function AdministratorsPage() {
       return;
     }
 
+    const displayName = admin.fullName || admin.full_name || admin.name || admin.email || admin.userId;
     const confirmRevoke = confirm(
-      `Are you sure you want to revoke ${admin.roleCode.replace(/_/g, ' ')} permissions for ${
-        admin.email || admin.name || admin.userId
-      }?`,
+      `Are you sure you want to revoke ${admin.roleCode.replace(/_/g, ' ')} permissions for ${displayName}?`,
     );
     if (!confirmRevoke) return;
 
@@ -86,7 +195,7 @@ export default function AdministratorsPage() {
       );
       setFeedback({
         type: 'success',
-        message: `Successfully revoked role permissions for ${admin.email || admin.name}.`,
+        message: `Successfully revoked role permissions for ${displayName}.`,
       });
       setAdministrators((prev) => prev.filter((a) => a.grantId !== admin.grantId));
     } catch (err: unknown) {
@@ -99,8 +208,9 @@ export default function AdministratorsPage() {
   };
 
   const filteredAdmins = administrators.filter((admin) => {
+    const fullName = admin.fullName || admin.full_name || admin.name || '';
     const matchesSearch =
-      (admin.name?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
+      fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (admin.email?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
       admin.roleCode.toLowerCase().includes(searchQuery.toLowerCase());
 
@@ -115,9 +225,9 @@ export default function AdministratorsPage() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Administrators Directory</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Administrators & Membership</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Manage authorized administrators, scope boundaries, and role assignments.
+            Manage authorized administrators, review incoming NGO membership requests, and assign roles.
           </p>
         </div>
         <button
@@ -139,6 +249,173 @@ export default function AdministratorsPage() {
         >
           <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
           <span>{feedback.message}</span>
+        </div>
+      )}
+
+      {/* Membership Requests Review Section (Path A) */}
+      {orgId && (
+        <div
+          data-testid="membership-requests-section"
+          className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+        >
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50/60">
+            <div className="flex items-center space-x-2.5">
+              <Users className="w-5 h-5 text-teal-600" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Incoming NGO Membership Applications
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Review people who applied to join your NGO and confirm their assigned role.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center space-x-2">
+              {(['pending', 'approved', 'rejected', 'all'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setRequestStatusFilter(st)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize transition-colors ${
+                    requestStatusFilter === st
+                      ? 'bg-teal-600 text-white shadow-sm'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {membershipRequests.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              No {requestStatusFilter === 'all' ? '' : requestStatusFilter} membership requests found.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {membershipRequests.map((req) => {
+                const selectedRole = assignedRoleMap[req.id] || req.requested_role || 'volunteer';
+                const isBranchScoped = selectedRole === 'branch_admin';
+                return (
+                  <div
+                    key={req.id}
+                    data-testid={`membership-request-row-${req.id}`}
+                    className="p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 hover:bg-slate-50/50 transition-colors"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900 text-sm">
+                          {req.applicant_full_name}
+                        </span>
+                        <span className="text-xs text-slate-500">({req.applicant_email})</span>
+                        {req.applicant_phone && (
+                          <span className="text-xs text-slate-500">• {req.applicant_phone}</span>
+                        )}
+                        {req.status === 'pending' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                            <Clock className="w-3 h-3" />
+                            <span>Pending Review</span>
+                          </span>
+                        )}
+                        {req.status === 'approved' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Approved ({(req.assigned_role || req.requested_role).replace(/_/g, ' ')})</span>
+                          </span>
+                        )}
+                        {req.status === 'rejected' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200">
+                            <XCircle className="w-3 h-3" />
+                            <span>Rejected</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        Requested Role:{' '}
+                        <strong className="capitalize">
+                          {req.requested_role.replace(/_/g, ' ')}
+                        </strong>{' '}
+                        • Applied {new Date(req.created_at).toLocaleDateString()}
+                      </div>
+                      {req.message && (
+                        <p className="text-xs text-slate-600 italic bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200 mt-1">
+                          &quot;{req.message}&quot;
+                        </p>
+                      )}
+                      {req.decision_reason && (
+                        <p className="text-xs text-slate-500 mt-1">
+                          Decision Note: <span className="font-medium">{req.decision_reason}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    {req.status === 'pending' && (
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <select
+                          aria-label={`Assign role for ${req.applicant_full_name}`}
+                          value={selectedRole}
+                          onChange={(e) =>
+                            setAssignedRoleMap((prev) => ({
+                              ...prev,
+                              [req.id]: e.target.value,
+                            }))
+                          }
+                          className="text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        >
+                          {ASSIGNABLE_ROLES.map((r) => (
+                            <option key={r.code} value={r.code}>
+                              {r.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        {isBranchScoped && branches.length > 0 && (
+                          <select
+                            aria-label={`Assign branch for ${req.applicant_full_name}`}
+                            value={assignedBranchMap[req.id] || branches[0]?.id || ''}
+                            onChange={(e) =>
+                              setAssignedBranchMap((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value,
+                              }))
+                            }
+                            className="text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          >
+                            {branches.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={processingRequestId === req.id}
+                          onClick={() => handleApproveRequest(req)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Approve</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={processingRequestId === req.id}
+                          onClick={() => handleRejectRequest(req)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-bold transition-colors disabled:opacity-50"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -232,73 +509,77 @@ export default function AdministratorsPage() {
                   </td>
                 </tr>
               ) : (
-                filteredAdmins.map((admin) => (
-                  <tr key={admin.grantId} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="py-4 px-5">
-                      <div className="flex items-center space-x-3">
-                        <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs">
-                          {(admin.name || admin.email || 'U').substring(0, 2).toUpperCase()}
+                filteredAdmins.map((admin) => {
+                  const displayName =
+                    admin.fullName || admin.full_name || admin.name || admin.email || 'Unnamed';
+                  return (
+                    <tr key={admin.grantId} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="py-4 px-5">
+                        <div className="flex items-center space-x-3">
+                          <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs">
+                            {displayName.substring(0, 2).toUpperCase()}
+                          </div>
+                          <div>
+                            <p className="font-semibold text-slate-900">{displayName}</p>
+                            <p className="text-xs text-slate-500">{admin.email || admin.userId}</p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="font-semibold text-slate-900">{admin.name || 'Unnamed'}</p>
-                          <p className="text-xs text-slate-500">{admin.email || admin.userId}</p>
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <div className="flex items-center space-x-1.5">
+                          {admin.isOwner && <Shield className="w-4 h-4 text-amber-600" />}
+                          <span className="font-medium text-slate-800 capitalize">
+                            {admin.roleCode.replace(/_/g, ' ')}
+                          </span>
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    <td className="py-4 px-5">
-                      <div className="flex items-center space-x-1.5">
-                        {admin.isOwner && <Shield className="w-4 h-4 text-amber-600" />}
-                        <span className="font-medium text-slate-800 capitalize">
-                          {admin.roleCode.replace(/_/g, ' ')}
+                      <td className="py-4 px-5">
+                        <div className="flex items-center space-x-1.5">
+                          <Building className="w-3.5 h-3.5 text-slate-400" />
+                          <span className="text-xs font-medium text-slate-700">
+                            {admin.scopeType === 'organization'
+                              ? 'Headquarters (Org-wide)'
+                              : branches.find((b) => b.id === admin.branchId)?.name ||
+                                'Branch Scoped'}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="py-4 px-5 text-xs text-slate-500">
+                        {new Date(admin.grantedAt).toLocaleDateString(undefined, {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                        })}
+                      </td>
+
+                      <td className="py-4 px-5">
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Active
                         </span>
-                      </div>
-                    </td>
+                      </td>
 
-                    <td className="py-4 px-5">
-                      <div className="flex items-center space-x-1.5">
-                        <Building className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="text-xs font-medium text-slate-700">
-                          {admin.scopeType === 'organization'
-                            ? 'Headquarters (Org-wide)'
-                            : branches.find((b) => b.id === admin.branchId)?.name ||
-                              'Branch Scoped'}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td className="py-4 px-5 text-xs text-slate-500">
-                      {new Date(admin.grantedAt).toLocaleDateString(undefined, {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric',
-                      })}
-                    </td>
-
-                    <td className="py-4 px-5">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Active
-                      </span>
-                    </td>
-
-                    <td className="py-4 px-5 text-right">
-                      {admin.isOwner ? (
-                        <span className="text-xs font-medium text-slate-400 italic">
-                          Protected Owner
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => handleRevoke(admin)}
-                          disabled={revokingGrantId === admin.grantId}
-                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Revoke Administrator"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      <td className="py-4 px-5 text-right">
+                        {admin.isOwner ? (
+                          <span className="text-xs font-medium text-slate-400 italic">
+                            Protected Owner
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => handleRevoke(admin)}
+                            disabled={revokingGrantId === admin.grantId}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Revoke Administrator"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -316,4 +597,3 @@ export default function AdministratorsPage() {
     </div>
   );
 }
-

@@ -30,7 +30,10 @@ from app.identity import (
     ScopeContext,
     normalize_email,
 )
-from app.identity.eligibility import is_unverified_email_login_eligible
+from app.identity.eligibility import (
+    has_approved_membership_password_role,
+    is_unverified_email_login_eligible,
+)
 
 PASSWORD_LOGIN_ALLOWED_ROLES: Final[frozenset[RoleCode]] = frozenset(
     {
@@ -118,10 +121,17 @@ class PasswordAuthService:
             )
 
         # 5. Check password-login role eligibility
-        # Users possessing role grants must hold at least one administrative password role.
+        # Users possessing role grants must hold at least one administrative password role
+        # or an approved NGO membership role from Path A.
         # Role-less authenticated accounts (e.g. newly registered NGO onboarding applicants)
         # are permitted to authenticate to access the onboarding portal.
-        if user_roles and not (user_roles & PASSWORD_LOGIN_ALLOWED_ROLES):
+        if (
+            user_roles
+            and not (user_roles & PASSWORD_LOGIN_ALLOWED_ROLES)
+            and not has_approved_membership_password_role(
+                self._session, user.id, user_roles
+            )
+        ):
             self._password_hasher.verify_dummy(password)
             raise InvalidCredentialsError(internal_reason="ineligible_role")
 

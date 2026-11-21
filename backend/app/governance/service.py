@@ -21,6 +21,7 @@ from app.core.config import Settings, get_settings
 from app.governance.contracts import (
     AdministratorDTO,
     ApprovalDTO,
+    MembershipRequestDTO,
     NotificationDispatcher,
     OrganizationOwnerDTO,
     OrganizationValidator,
@@ -31,6 +32,7 @@ from app.governance.enums import (
     ApprovalMode,
     ApprovalType,
     InvitationStatus,
+    MembershipRequestStatus,
     OwnerStatus,
     TransferStatus,
 )
@@ -39,29 +41,36 @@ from app.governance.exceptions import (
     BranchNotFoundError,
     CannotRemoveSoleOwnerError,
     DuplicateInvitationError,
+    DuplicateMembershipRequestError,
     GovernanceError,
+    GovernancePolicyError,
     InvalidInvitationError,
+    InvalidMembershipRequestStateError,
     InvalidOwnershipTransferError,
     InvalidRoleScopeError,
     InvitationAlreadyConsumedError,
     InvitationExpiredError,
     InvitationNotFoundError,
     InvitationRevokedError,
+    MembershipRequestNotFoundError,
     OrganizationNotActiveError,
     OrganizationNotFoundError,
     OwnerAlreadyExistsError,
     OwnerNotFoundError,
+    RoleEscalationError,
     UnauthorizedGovernanceActionError,
 )
 from app.governance.models import (
     OrganizationAdminInvitation,
     OrganizationGovernancePolicy,
+    OrganizationMembershipRequest,
     OrganizationOwner,
     OwnershipTransferRequest,
 )
 from app.governance.org_adapter import DefaultOrganizationValidator
 from app.governance.repository import GovernanceRepository
 from app.identity import (
+    AuthenticatedPrincipal,
     IdentifierType,
     IdentityService,
     RoleCode,
@@ -479,6 +488,7 @@ class GovernanceService:
                 AdministratorDTO(
                     user_id=grant.user_id,
                     email=email,
+                    full_name=user.full_name,
                     role_code=grant.role_code,
                     scope_type=grant.scope_type,
                     scope_id=grant.scope_id,
@@ -596,6 +606,7 @@ class GovernanceService:
         *,
         organization_id: UUID,
         recipient_email: str,
+        recipient_name: str | None = None,
         intended_role: RoleCode | str | None = None,
         role_code: RoleCode | str | None = None,
         scope_type: ScopeType | str = ScopeType.ORGANIZATION,
@@ -639,6 +650,11 @@ class GovernanceService:
             )
 
         # Determine user existence
+        cleaned_recipient_name = (
+            recipient_name.strip()
+            if recipient_name and recipient_name.strip()
+            else None
+        )
         intended_user_id: UUID | None = None
         user_and_ident = self._identity.find_user_by_identifier(
             IdentifierType.EMAIL,
@@ -649,6 +665,8 @@ class GovernanceService:
         if user_and_ident is not None:
             existing_user, _ = user_and_ident
             intended_user_id = existing_user.id
+            if cleaned_recipient_name and not existing_user.full_name:
+                existing_user.full_name = cleaned_recipient_name
             # Check if user already holds this exact role grant
             active_grants = self._identity.list_role_grants(existing_user.id)
             for g in active_grants:
@@ -665,6 +683,7 @@ class GovernanceService:
             new_user, _ = self._identity.create_user_with_identifier(
                 identifier_type=IdentifierType.EMAIL,
                 raw_identifier=norm_email,
+                full_name=cleaned_recipient_name,
                 is_verified=False,
                 is_primary=False,
             )
@@ -685,6 +704,7 @@ class GovernanceService:
             organization_id=organization_id,
             branch_id=branch_id,
             recipient_email=norm_email,
+            recipient_name=cleaned_recipient_name,
             intended_user_id=intended_user_id,
             intended_role=clean_role.value,
             scope_type=clean_scope.value,
@@ -846,6 +866,13 @@ class GovernanceService:
                 "message": "This invitation has been revoked.",
                 "organization_id": str(invitation.organization_id),
             }
+        if invitation.status == InvitationStatus.REJECTED.value:
+            return {
+                "is_valid": False,
+                "reason": "rejected",
+                "message": "This invitation has been declined.",
+                "organization_id": str(invitation.organization_id),
+            }
         if now >= _as_utc(invitation.expires_at):
             return {
                 "is_valid": False,
@@ -878,19 +905,51 @@ class GovernanceService:
                 "organization_id": str(invitation.organization_id),
             }
 
-        # Check if recipient already has an active verified account
+        # Check if recipient already has an active account with an established password credential
+        # or verified email identifier
         user_and_ident = self._identity.find_user_by_identifier(
             IdentifierType.EMAIL,
             invitation.recipient_email,
-            require_verified=True,
+            require_verified=False,
         )
-        has_existing_account = user_and_ident is not None
+        has_existing_account = False
+        if user_and_ident is not None:
+            found_user, found_ident = user_and_ident
+            if found_ident.is_verified:
+                has_existing_account = True
+            else:
+                from app.auth.repository import PasswordCredentialRepository
+
+                has_existing_account = (
+                    PasswordCredentialRepository(self._session).get_password_credential(
+                        found_user.id
+                    )
+                    is not None
+                )
+
+        organization_name: str | None = None
+        branch_name: str | None = None
+        try:
+            from app.organizations.models import Organization, OrganizationBranch
+
+            org_obj = self._session.get(Organization, invitation.organization_id)
+            if org_obj is not None:
+                organization_name = org_obj.display_name or org_obj.name
+            if invitation.branch_id is not None:
+                br_obj = self._session.get(OrganizationBranch, invitation.branch_id)
+                if br_obj is not None:
+                    branch_name = br_obj.name
+        except Exception:  # noqa: BLE001, S110
+            pass
 
         return {
             "is_valid": True,
             "invitation_id": str(invitation.id),
             "organization_id": str(invitation.organization_id),
+            "organization_name": organization_name,
             "branch_id": str(invitation.branch_id) if invitation.branch_id else None,
+            "branch_name": branch_name,
+            "recipient_name": invitation.recipient_name,
             "recipient_email": invitation.recipient_email,
             "intended_role": invitation.intended_role,
             "scope_type": invitation.scope_type,
@@ -906,7 +965,13 @@ class GovernanceService:
         raw_token: str,
         authenticated_user_id: UUID,
     ) -> AdministratorDTO:
-        """Accept an invitation by an authenticated user who already owns the account."""
+        """Accept an invitation by an authenticated user who already owns the account.
+
+        Refinement #8: Enforces dual proof of control:
+        1. Valid, unconsumed, non-expired single-use cryptographic raw_token sent to recipient_email.
+        2. Authenticated user must own the exact email identifier matching invitation.recipient_email
+           (and match intended_user_id if set).
+        """
         token_digest = hash_token(raw_token)
         invitation = self._repo.get_invitation_by_token_hash(
             token_digest, for_update=True
@@ -922,24 +987,43 @@ class GovernanceService:
         now = _utcnow()
         if invitation.status == InvitationStatus.ACCEPTED.value:
             raise InvitationAlreadyConsumedError("Invitation already consumed.")
-        if invitation.status == InvitationStatus.REVOKED.value:
-            raise InvitationRevokedError("Invitation has been revoked.")
+        if invitation.status in (
+            InvitationStatus.REVOKED.value,
+            InvitationStatus.REJECTED.value,
+        ):
+            raise InvitationRevokedError("Invitation has been revoked or declined.")
         if now >= _as_utc(invitation.expires_at):
             raise InvitationExpiredError("Invitation has expired.")
 
-        # Verify that authenticated user owns the email of the invitation
-        user = self._identity.get_user(authenticated_user_id, raise_if_missing=True)
-        assert user is not None
-
-        user_emails = [
-            i.normalized_value
-            for i in user.identifiers
-            if i.identifier_type == IdentifierType.EMAIL.value and i.is_verified
-        ]
-        if invitation.recipient_email not in user_emails:
+        if (
+            invitation.intended_user_id is not None
+            and invitation.intended_user_id != authenticated_user_id
+        ):
             raise UnauthorizedGovernanceActionError(
                 f"Authenticated account does not own the verified email '{invitation.recipient_email}'."
             )
+
+        # Verify that authenticated user owns the verified email of the invitation (Refinement #8)
+        user = self._identity.get_user(authenticated_user_id, raise_if_missing=True)
+        assert user is not None
+
+        matching_ident = next(
+            (
+                i
+                for i in user.identifiers
+                if i.identifier_type == IdentifierType.EMAIL.value
+                and i.normalized_value == invitation.recipient_email
+                and i.is_verified
+            ),
+            None,
+        )
+        if matching_ident is None:
+            raise UnauthorizedGovernanceActionError(
+                f"Authenticated account does not own the verified email '{invitation.recipient_email}'."
+            )
+
+        if not user.full_name and invitation.recipient_name:
+            user.full_name = invitation.recipient_name
 
         # Mark invitation accepted
         self._repo.mark_invitation_accepted(
@@ -983,6 +1067,7 @@ class GovernanceService:
         return AdministratorDTO(
             user_id=authenticated_user_id,
             email=invitation.recipient_email,
+            full_name=user.full_name,
             role_code=invitation.intended_role,
             scope_type=invitation.scope_type,
             scope_id=invitation.scope_id,
@@ -992,6 +1077,441 @@ class GovernanceService:
             is_primary_representative=False,
             status="active",
         )
+
+    def reject_invitation_by_token(
+        self,
+        *,
+        raw_token: str,
+        actor_user_id: UUID | None = None,
+    ) -> OrganizationAdminInvitation:
+        """Decline/reject a pending invitation using its cryptographic token."""
+        token_digest = hash_token(raw_token)
+        invitation = self._repo.get_invitation_by_token_hash(
+            token_digest, for_update=True
+        )
+        if invitation is None:
+            raise InvitationNotFoundError("Invitation token not found.")
+
+        now = _utcnow()
+        if invitation.status == InvitationStatus.ACCEPTED.value:
+            raise InvitationAlreadyConsumedError("Invitation already accepted.")
+        if invitation.status in (
+            InvitationStatus.REVOKED.value,
+            InvitationStatus.REJECTED.value,
+        ):
+            raise InvitationRevokedError(
+                "Invitation has already been revoked or declined."
+            )
+        if now >= _as_utc(invitation.expires_at):
+            raise InvitationExpiredError("Invitation has expired.")
+
+        rejected = self._repo.reject_invitation(invitation)
+        self._events.emit_event(
+            "organization.admin.invitation_rejected",
+            organization_id=rejected.organization_id,
+            entity_id=rejected.id,
+            actor_user_id=actor_user_id or rejected.intended_user_id,
+            branch_id=rejected.branch_id,
+            payload={"recipient_email": rejected.recipient_email},
+        )
+        return rejected
+
+    # =========================================================================
+    # Path A: Self-Service NGO Membership Requests & Approval Workflow
+    # =========================================================================
+
+    _PERMITTED_MEMBERSHIP_REQUEST_ROLES: frozenset[RoleCode] = frozenset(
+        {
+            RoleCode.VOLUNTEER,
+            RoleCode.BRANCH_ADMIN,
+            RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+            RoleCode.FINANCE_MANAGER,
+            RoleCode.NGO_HQ_ADMIN,
+        }
+    )
+
+    def _membership_model_to_dto(
+        self, req: OrganizationMembershipRequest
+    ) -> MembershipRequestDTO:
+        org_name: str | None = None
+        org_display_name: str | None = None
+        branch_name: str | None = None
+        try:
+            from app.organizations.models import Organization, OrganizationBranch
+
+            org = self._session.get(Organization, req.organization_id)
+            if org is not None:
+                org_name = org.name
+                org_display_name = org.display_name or org.name
+            if req.branch_id is not None:
+                branch = self._session.get(OrganizationBranch, req.branch_id)
+                if branch is not None:
+                    branch_name = branch.name
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+        return MembershipRequestDTO(
+            id=req.id,
+            organization_id=req.organization_id,
+            organization_name=org_name,
+            organization_display_name=org_display_name,
+            applicant_user_id=req.applicant_user_id,
+            branch_id=req.branch_id,
+            branch_name=branch_name,
+            applicant_full_name=req.applicant_full_name,
+            applicant_email=req.applicant_email,
+            applicant_phone=req.applicant_phone,
+            requested_role=req.requested_role,
+            assigned_role=req.assigned_role,
+            scope_type=req.scope_type,
+            scope_id=req.scope_id,
+            message=req.message,
+            status=req.status,
+            reviewed_by_user_id=req.reviewed_by_user_id,
+            reviewed_at=req.reviewed_at,
+            decision_reason=req.decision_reason,
+            created_at=req.created_at,
+            updated_at=req.updated_at,
+        )
+
+    def submit_membership_request(
+        self,
+        *,
+        organization_id: UUID,
+        applicant_user_id: UUID,
+        applicant_full_name: str,
+        applicant_email: str,
+        applicant_phone: str | None = None,
+        requested_role: str = "volunteer",
+        branch_id: UUID | None = None,
+        message: str | None = None,
+    ) -> MembershipRequestDTO:
+        """Create a pending membership request for an existing active NGO (Path A)."""
+        self._ensure_org_active(organization_id)
+        if branch_id is not None:
+            self._ensure_branch_valid(branch_id, organization_id)
+
+        try:
+            role_enum = RoleCode(requested_role.strip().lower())
+        except ValueError as exc:
+            raise InvalidRoleScopeError(
+                f"Invalid requested role '{requested_role}'."
+            ) from exc
+
+        if role_enum not in self._PERMITTED_MEMBERSHIP_REQUEST_ROLES:
+            raise RoleEscalationError(
+                f"Role '{role_enum.value}' cannot be requested through NGO membership application."
+            )
+
+        norm_email = normalize_email(applicant_email)
+
+        existing_pending = self._repo.get_pending_membership_request(
+            organization_id, applicant_user_id
+        )
+        if existing_pending is not None:
+            raise DuplicateMembershipRequestError(
+                "You already have a pending membership request for this NGO."
+            )
+
+        # Ensure user does not already hold an active membership grant in this NGO
+        active_grants = self._identity.list_role_grants(applicant_user_id)
+        for g in active_grants:
+            if (
+                g.scope.scope_type == ScopeType.ORGANIZATION
+                and g.scope.scope_id == organization_id
+            ):
+                raise DuplicateMembershipRequestError(
+                    "You are already an active member of this NGO."
+                )
+            if (
+                branch_id is not None
+                and g.scope.scope_type == ScopeType.BRANCH
+                and g.scope.scope_id == branch_id
+            ):
+                raise DuplicateMembershipRequestError(
+                    "You are already an active member of this branch."
+                )
+
+        scope_type = (
+            ScopeType.BRANCH.value
+            if branch_id is not None and role_enum != RoleCode.NGO_HQ_ADMIN
+            else ScopeType.ORGANIZATION.value
+        )
+        scope_id = (
+            branch_id if scope_type == ScopeType.BRANCH.value else organization_id
+        )
+
+        user = self._identity.get_user(applicant_user_id)
+        if user is not None and not user.full_name and applicant_full_name.strip():
+            user.full_name = applicant_full_name.strip()
+
+        req = self._repo.create_membership_request(
+            organization_id=organization_id,
+            applicant_user_id=applicant_user_id,
+            applicant_full_name=applicant_full_name.strip(),
+            applicant_email=norm_email,
+            applicant_phone=applicant_phone,
+            requested_role=role_enum.value,
+            branch_id=branch_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            message=message,
+        )
+
+        self._events.emit_event(
+            "organization.membership_request.submitted",
+            organization_id=organization_id,
+            entity_id=req.id,
+            actor_user_id=applicant_user_id,
+            branch_id=branch_id,
+            payload={
+                "applicant_user_id": str(applicant_user_id),
+                "applicant_email": norm_email,
+                "requested_role": role_enum.value,
+            },
+        )
+        return self._membership_model_to_dto(req)
+
+    def list_my_membership_requests(
+        self,
+        applicant_user_id: UUID,
+    ) -> list[MembershipRequestDTO]:
+        """List all membership requests submitted by the authenticated user."""
+        rows = self._repo.list_membership_requests_by_user(applicant_user_id)
+        return [self._membership_model_to_dto(r) for r in rows]
+
+    def list_organization_membership_requests(
+        self,
+        organization_id: UUID,
+        *,
+        status: str | None = None,
+    ) -> list[MembershipRequestDTO]:
+        """List membership requests for an active organization (NGO Admin view)."""
+        self._ensure_org_active(organization_id)
+        rows = self._repo.list_membership_requests_by_organization(
+            organization_id, status=status
+        )
+        return [self._membership_model_to_dto(r) for r in rows]
+
+    def approve_membership_request(
+        self,
+        *,
+        organization_id: UUID,
+        request_id: UUID,
+        reviewer_principal: AuthenticatedPrincipal,
+        assigned_role: str | None = None,
+        branch_id: UUID | None = None,
+        scope_type: str | None = None,
+        decision_reason: str | None = None,
+    ) -> MembershipRequestDTO:
+        """Approve a pending membership request and grant authorized role & scope (Refinement #3)."""
+        self._ensure_org_active(organization_id)
+
+        req = self._repo.get_membership_request_by_id(request_id, for_update=True)
+        if req is None or req.organization_id != organization_id:
+            raise MembershipRequestNotFoundError(
+                f"Membership request '{request_id}' not found in organization '{organization_id}'."
+            )
+
+        if req.status != MembershipRequestStatus.PENDING.value:
+            raise InvalidMembershipRequestStateError(
+                f"Membership request in status '{req.status}' cannot be approved."
+            )
+
+        raw_role = (assigned_role or req.requested_role).strip().lower()
+        try:
+            final_role = RoleCode(raw_role)
+        except ValueError as exc:
+            raise InvalidRoleScopeError(f"Invalid assigned role '{raw_role}'.") from exc
+
+        if final_role not in self._PERMITTED_MEMBERSHIP_REQUEST_ROLES:
+            raise RoleEscalationError(
+                f"Role '{final_role.value}' cannot be granted through NGO membership approval."
+            )
+
+        # Enforce role hierarchy: HQ Admin cannot grant HQ Admin or Owner
+        from app.identity.contracts import ScopeContext
+
+        org_scope = ScopeContext(
+            scope_type=ScopeType.ORGANIZATION, scope_id=organization_id
+        )
+        is_owner_or_platform = reviewer_principal.has_role(
+            RoleCode.PLATFORM_ADMIN
+        ) or reviewer_principal.has_role(RoleCode.NGO_OWNER, scope=org_scope)
+
+        if final_role == RoleCode.NGO_HQ_ADMIN and not is_owner_or_platform:
+            raise RoleEscalationError(
+                "Only an NGO Owner may grant HQ Administrator privileges."
+            )
+
+        final_branch_id = branch_id if branch_id is not None else req.branch_id
+
+        # Resolve scope_type and target_scope_id
+        if final_role == RoleCode.BRANCH_ADMIN:
+            if final_branch_id is None:
+                # Attempt to resolve HQ branch if available
+                try:
+                    from app.organizations.models import OrganizationBranch
+
+                    hq_id = self._session.scalars(
+                        select(OrganizationBranch.id).where(
+                            OrganizationBranch.organization_id == organization_id,
+                            OrganizationBranch.is_headquarters.is_(True),
+                        )
+                    ).first()
+                    final_branch_id = hq_id
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            if final_branch_id is None:
+                raise InvalidRoleScopeError(
+                    "A valid branch_id is required when assigning the 'branch_admin' role."
+                )
+            self._ensure_branch_valid(final_branch_id, organization_id)
+            final_scope_type = ScopeType.BRANCH
+            target_scope_id = final_branch_id
+        elif final_role == RoleCode.NGO_HQ_ADMIN:
+            final_scope_type = ScopeType.ORGANIZATION
+            target_scope_id = organization_id
+            final_branch_id = None
+        else:
+            if final_branch_id is not None or scope_type == ScopeType.BRANCH.value:
+                if final_branch_id is None:
+                    raise InvalidRoleScopeError(
+                        f"Branch scope requires a valid branch_id for role '{final_role.value}'."
+                    )
+                self._ensure_branch_valid(final_branch_id, organization_id)
+                final_scope_type = ScopeType.BRANCH
+                target_scope_id = final_branch_id
+            else:
+                final_scope_type = ScopeType.ORGANIZATION
+                target_scope_id = organization_id
+
+        # Preserve volunteer-specific constraint: one active primary NGO
+        existing_grants = self._identity.list_role_grants(req.applicant_user_id)
+        if final_role == RoleCode.VOLUNTEER:
+            for g in existing_grants:
+                if g.role_code != RoleCode.VOLUNTEER:
+                    continue
+                if (
+                    g.scope.scope_type == ScopeType.ORGANIZATION
+                    and g.scope.scope_id is not None
+                    and g.scope.scope_id != organization_id
+                ):
+                    raise GovernancePolicyError(
+                        "Volunteer already holds an active primary NGO membership in another organization."
+                    )
+                if (
+                    g.scope.scope_type == ScopeType.BRANCH
+                    and g.scope.scope_id is not None
+                ):
+                    try:
+                        from app.organizations.models import OrganizationBranch
+
+                        br = self._session.get(OrganizationBranch, g.scope.scope_id)
+                        if br is not None and br.organization_id != organization_id:
+                            raise GovernancePolicyError(
+                                "Volunteer already holds an active branch membership in another organization."
+                            )
+                    except GovernancePolicyError:
+                        raise
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+
+        already_has_exact_grant = any(
+            g.role_code == final_role
+            and g.scope.scope_type == final_scope_type
+            and g.scope.scope_id == target_scope_id
+            for g in existing_grants
+        )
+        if not already_has_exact_grant:
+            self._identity.grant_role(
+                user_id=req.applicant_user_id,
+                role_code=final_role,
+                scope_type=final_scope_type,
+                scope_id=target_scope_id,
+                granted_by_user_id=reviewer_principal.user_id,
+            )
+
+        user = self._identity.get_user(req.applicant_user_id)
+        if user is not None and not user.full_name and req.applicant_full_name:
+            user.full_name = req.applicant_full_name
+
+        now = _utcnow()
+        req.status = MembershipRequestStatus.APPROVED.value
+        req.assigned_role = final_role.value
+        req.branch_id = final_branch_id
+        req.scope_type = final_scope_type.value
+        req.scope_id = target_scope_id
+        req.reviewed_by_user_id = reviewer_principal.user_id
+        req.reviewed_at = now
+        req.decision_reason = (
+            decision_reason.strip()
+            if decision_reason and decision_reason.strip()
+            else "Approved by NGO Administrator."
+        )
+        req.updated_at = now
+        self._session.flush()
+
+        self._events.emit_event(
+            "organization.membership_request.approved",
+            organization_id=organization_id,
+            entity_id=req.id,
+            actor_user_id=reviewer_principal.user_id,
+            branch_id=final_branch_id,
+            payload={
+                "applicant_user_id": str(req.applicant_user_id),
+                "assigned_role": final_role.value,
+                "scope_type": final_scope_type.value,
+                "scope_id": str(target_scope_id),
+            },
+        )
+        return self._membership_model_to_dto(req)
+
+    def reject_membership_request(
+        self,
+        *,
+        organization_id: UUID,
+        request_id: UUID,
+        reviewer_user_id: UUID,
+        decision_reason: str,
+    ) -> MembershipRequestDTO:
+        """Reject a pending membership request without deleting the personal account."""
+        self._ensure_org_active(organization_id)
+
+        if not decision_reason or not decision_reason.strip():
+            raise GovernancePolicyError("A clear rejection reason is required.")
+
+        req = self._repo.get_membership_request_by_id(request_id, for_update=True)
+        if req is None or req.organization_id != organization_id:
+            raise MembershipRequestNotFoundError(
+                f"Membership request '{request_id}' not found in organization '{organization_id}'."
+            )
+
+        if req.status != MembershipRequestStatus.PENDING.value:
+            raise InvalidMembershipRequestStateError(
+                f"Membership request in status '{req.status}' cannot be rejected."
+            )
+
+        now = _utcnow()
+        req.status = MembershipRequestStatus.REJECTED.value
+        req.reviewed_by_user_id = reviewer_user_id
+        req.reviewed_at = now
+        req.decision_reason = decision_reason.strip()
+        req.updated_at = now
+        self._session.flush()
+
+        self._events.emit_event(
+            "organization.membership_request.rejected",
+            organization_id=organization_id,
+            entity_id=req.id,
+            actor_user_id=reviewer_user_id,
+            branch_id=req.branch_id,
+            payload={
+                "applicant_user_id": str(req.applicant_user_id),
+                "reason": req.decision_reason,
+            },
+        )
+        return self._membership_model_to_dto(req)
 
     # =========================================================================
     # Ownership Transfers & Governance Workflows

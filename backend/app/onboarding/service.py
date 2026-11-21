@@ -127,6 +127,7 @@ class NgoOnboardingService:
                     if areas_of_operation
                     else None,
                     jurisdiction=f"{state.strip()} / {district.strip()}",
+                    applicant_user_id=applicant_user_id,
                 )
             except TypeError:
                 org_id = self._org_core.create_draft_organization(

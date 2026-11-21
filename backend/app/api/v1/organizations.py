@@ -8,6 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
+from app.onboarding.schemas import (
+    EligibleOrganizationItem,
+    EligibleOrganizationListResponse,
+)
 from app.organizations.authorization import (
     OrganizationAccessPolicy,
     enforce_branch_create,
@@ -15,7 +19,11 @@ from app.organizations.authorization import (
     enforce_organization_update,
 )
 from app.organizations.dependencies import get_organization_service
-from app.organizations.enums import OrganizationCategory, OrganizationStatus
+from app.organizations.enums import (
+    OrganizationCategory,
+    OrganizationStatus,
+    VerificationStatus,
+)
 from app.organizations.exceptions import (
     DuplicateBranchCodeError,
     DuplicateOrganizationRegistrationError,
@@ -40,6 +48,34 @@ from app.organizations.service import OrganizationService
 from app.sessions.dependencies import get_current_principal
 
 router = APIRouter()
+
+
+@router.get(
+    "/eligible",
+    response_model=EligibleOrganizationListResponse,
+    summary="List Verified Active NGOs Eligible for Membership Applications (Public)",
+    description="Public read-only listing of verified, active NGOs exposing only minimal identifying fields for the 'Apply to Join an Existing NGO' searchable dropdown.",
+)
+def list_eligible_organizations(
+    service: Annotated[OrganizationService, Depends(get_organization_service)],
+    search: Annotated[str | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> EligibleOrganizationListResponse:
+    """Return minimal identifying fields for verified, active NGOs."""
+    items, total = service.list_eligible_organizations_for_joining(
+        search=search,
+        category=category,
+        skip=skip,
+        limit=limit,
+    )
+    return EligibleOrganizationListResponse(
+        items=[EligibleOrganizationItem(**item) for item in items],
+        total=total,
+        skip=skip,
+        limit=limit,
+    )
 
 
 @router.get(
@@ -68,6 +104,14 @@ def get_my_organization(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No organization associated with current user account.",
+        )
+    if not OrganizationAccessPolicy.is_platform_admin(principal) and (
+        org.status == OrganizationStatus.PENDING.value
+        or org.verification_status == VerificationStatus.REJECTED.value
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization is pending Platform Admin approval and operational access is not yet active.",
         )
     return service.sanitize_organization_for_principal(org, principal)
 
@@ -101,11 +145,16 @@ def list_organizations(
         if not org_ids:
             return OrganizationListResponse(items=[], total=0, skip=skip, limit=limit)
 
-        # Retrieve authorized organizations
+        # Retrieve authorized organizations (excluding unapproved pending/rejected organizations for non-platform-admin)
         orgs = []
         for o_id in sorted(org_ids):
             o = service.org_repo.get_by_id(o_id)
             if o:
+                if (
+                    o.status == OrganizationStatus.PENDING.value
+                    or o.verification_status == VerificationStatus.REJECTED.value
+                ):
+                    continue
                 if status_filter and o.status != status_filter.value:
                     continue
                 if category and o.category != category.value:
@@ -199,6 +248,14 @@ def get_organization_profile(
 
         enforce_organization_read(principal, organization_id, branch_parent_orgs)
         org = service.get_organization(organization_id)
+        if not OrganizationAccessPolicy.is_platform_admin(principal) and (
+            org.status == OrganizationStatus.PENDING.value
+            or org.verification_status == VerificationStatus.REJECTED.value
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization is pending Platform Admin approval and operational access is not yet active.",
+            )
         return service.sanitize_organization_for_principal(org, principal)
     except OrganizationAccessDeniedError as exc:
         raise HTTPException(
@@ -226,6 +283,15 @@ def update_organization_profile(
     """Update permitted organization fields with tenant authorization enforcement."""
     try:
         enforce_organization_update(principal, organization_id)
+        existing_org = service.get_organization(organization_id)
+        if not OrganizationAccessPolicy.is_platform_admin(principal) and (
+            existing_org.status == OrganizationStatus.PENDING.value
+            or existing_org.verification_status == VerificationStatus.REJECTED.value
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization is pending Platform Admin approval and operational access is not yet active.",
+            )
         org = service.update_organization(organization_id, updates)
         db.commit()
         return service.sanitize_organization_for_principal(org, principal)
@@ -275,6 +341,16 @@ def get_organization_summary(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="User does not have permission to view summary for this organization.",
+            )
+
+        target_org = service.get_organization(organization_id)
+        if not OrganizationAccessPolicy.is_platform_admin(principal) and (
+            target_org.status == OrganizationStatus.PENDING.value
+            or target_org.verification_status == VerificationStatus.REJECTED.value
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization is pending Platform Admin approval and operational access is not yet active.",
             )
 
         summary = service.get_organization_summary(
@@ -330,6 +406,16 @@ def list_organization_branches(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="User does not have permission to view branches for this organization.",
+            )
+
+        target_org = service.get_organization(organization_id)
+        if not OrganizationAccessPolicy.is_platform_admin(principal) and (
+            target_org.status == OrganizationStatus.PENDING.value
+            or target_org.verification_status == VerificationStatus.REJECTED.value
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization is pending Platform Admin approval and operational access is not yet active.",
             )
 
         items, total = service.list_organization_branches(
@@ -391,6 +477,15 @@ def create_branch(
     """Create a new branch for an organization."""
     try:
         enforce_branch_create(principal, organization_id)
+        target_org = service.get_organization(organization_id)
+        if not OrganizationAccessPolicy.is_platform_admin(principal) and (
+            target_org.status == OrganizationStatus.PENDING.value
+            or target_org.verification_status == VerificationStatus.REJECTED.value
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization is pending Platform Admin approval and operational access is not yet active.",
+            )
         branch = service.create_branch(organization_id, data)
         db.commit()
         resp = BranchResponse.model_validate(branch)

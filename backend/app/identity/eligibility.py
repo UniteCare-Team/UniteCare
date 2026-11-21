@@ -1,9 +1,11 @@
 """Shared eligibility rules for unverified-email password authentication and sessions.
 
-Keeps applicant account creation, authentication, email ownership verification, and
-NGO application approval cleanly separated without weakening verification requirements
-for Platform Administrators, invited administrators, or sensitive recovery flows.
+Keeps account creation, authentication, email ownership verification, NGO organization
+approval, and NGO membership approval cleanly separated without weakening verification
+requirements for Platform Administrators, invited administrators, or sensitive recovery flows.
 """
+
+from uuid import UUID
 
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import or_, select
@@ -22,6 +24,93 @@ _ELIGIBLE_APPROVED_APPLICANT_ROLES: frozenset[RoleCode] = frozenset(
     }
 )
 
+_ELIGIBLE_MEMBERSHIP_ROLES: frozenset[RoleCode] = (
+    _ELIGIBLE_APPROVED_APPLICANT_ROLES | frozenset({RoleCode.VOLUNTEER})
+)
+
+
+def _has_pending_invitation(
+    session: Session,
+    inspector,
+    user_id: UUID,
+    normalized_email: str,
+) -> bool:
+    """Return True if user or email has an unconsumed pending administrator invitation."""
+    if inspector is None or inspector.has_table("password_reset_tokens"):
+        from app.auth.models import PasswordResetToken
+
+        has_pending_invite_token = (
+            session.execute(
+                select(PasswordResetToken.id)
+                .where(PasswordResetToken.user_id == user_id)
+                .where(PasswordResetToken.token_type == "invitation")
+                .where(PasswordResetToken.consumed_at.is_(None))
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        if has_pending_invite_token:
+            return True
+
+    if inspector is None or inspector.has_table("organization_admin_invitations"):
+        from app.governance.enums import InvitationStatus
+        from app.governance.models import OrganizationAdminInvitation
+
+        has_pending_admin_invite = (
+            session.execute(
+                select(OrganizationAdminInvitation.id)
+                .where(
+                    OrganizationAdminInvitation.status == InvitationStatus.PENDING.value
+                )
+                .where(
+                    or_(
+                        OrganizationAdminInvitation.intended_user_id == user_id,
+                        OrganizationAdminInvitation.recipient_email == normalized_email,
+                    )
+                )
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        if has_pending_admin_invite:
+            return True
+
+    return False
+
+
+def has_approved_membership_password_role(
+    session: Session,
+    user_id: UUID,
+    user_roles: frozenset[RoleCode],
+) -> bool:
+    """Return True when a user holding non-admin membership roles (e.g. VOLUNTEER)
+    was approved via an NGO membership request (Path A) and is eligible for password login."""
+    if not user_roles or not (user_roles <= _ELIGIBLE_MEMBERSHIP_ROLES):
+        return False
+
+    bind = session.get_bind()
+    inspector = sa_inspect(bind) if bind is not None else None
+    if inspector is not None and not inspector.has_table(
+        "organization_membership_requests"
+    ):
+        return False
+
+    from app.governance.enums import MembershipRequestStatus
+    from app.governance.models import OrganizationMembershipRequest
+
+    return (
+        session.execute(
+            select(OrganizationMembershipRequest.id)
+            .where(OrganizationMembershipRequest.applicant_user_id == user_id)
+            .where(
+                OrganizationMembershipRequest.status
+                == MembershipRequestStatus.APPROVED.value
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        is not None
+    )
+
 
 def is_unverified_email_login_eligible(
     session: Session,
@@ -32,19 +121,20 @@ def is_unverified_email_login_eligible(
     """Return True strictly when an unverified email identifier may authenticate via password.
 
     Permitted cases:
-    1. Role-less self-registered NGO onboarding applicant (ACTIVE/RESTRICTED, zero active
-       role grants, no pending administrator invitation).
-    2. Self-registered applicant whose NGO application was formally approved by a Platform
-       Administrator (granting eligible non-Platform-Admin NGO roles such as NGO_OWNER)
-       while their email ownership remains accurately recorded as unverified.
+    1. Role-less self-registered account (ACTIVE/RESTRICTED, zero active role grants,
+       no pending administrator invitation) — e.g. applicant or pending Path A requester.
+    2. Self-registered initial administrator / founder of an NGO onboarding application
+       (OrganizationApplication exists for applicant_user_id == user.id in pending,
+       correction_requested, approved, or rejected state) holding eligible NGO roles.
+    3. Self-registered Path A member whose OrganizationMembershipRequest was approved by
+       an NGO administrator while their email ownership remains accurately unverified.
 
     Strictly denied cases:
     - Non-email identifiers (mobile OTP always requires verified phone).
     - Blocked account statuses (SUSPENDED, DEACTIVATED, BANNED).
     - Any account holding PLATFORM_ADMIN (always requires verified email + AAL2 MFA).
-    - Non-password roles (VOLUNTEER, DONOR, FIELD_REPORTER, etc.).
-    - Unverified seeded/invited NGO administrators who do not have an approved onboarding
-      application (or who still have a pending invitation).
+    - Unverified seeded/invited NGO administrators who do not have an onboarding
+      application or approved membership request (or who still have a pending invitation).
     """
     if identifier.is_verified:
         return True
@@ -61,66 +151,33 @@ def is_unverified_email_login_eligible(
     bind = session.get_bind()
     inspector = sa_inspect(bind) if bind is not None else None
 
+    if _has_pending_invitation(
+        session, inspector, user.id, identifier.normalized_value
+    ):
+        return False
+
     if not user_roles:
-        if inspector is None or inspector.has_table("password_reset_tokens"):
-            from app.auth.models import PasswordResetToken
-
-            has_pending_invite_token = (
-                session.execute(
-                    select(PasswordResetToken.id)
-                    .where(PasswordResetToken.user_id == user.id)
-                    .where(PasswordResetToken.token_type == "invitation")
-                    .where(PasswordResetToken.consumed_at.is_(None))
-                    .limit(1)
-                ).scalar_one_or_none()
-                is not None
-            )
-            if has_pending_invite_token:
-                return False
-
-        if inspector is None or inspector.has_table("organization_admin_invitations"):
-            from app.governance.enums import InvitationStatus
-            from app.governance.models import OrganizationAdminInvitation
-
-            has_pending_admin_invite = (
-                session.execute(
-                    select(OrganizationAdminInvitation.id)
-                    .where(
-                        OrganizationAdminInvitation.status
-                        == InvitationStatus.PENDING.value
-                    )
-                    .where(
-                        or_(
-                            OrganizationAdminInvitation.intended_user_id == user.id,
-                            OrganizationAdminInvitation.recipient_email
-                            == identifier.normalized_value,
-                        )
-                    )
-                    .limit(1)
-                ).scalar_one_or_none()
-                is not None
-            )
-            if has_pending_admin_invite:
-                return False
-
         return True
 
-    if not (user_roles <= _ELIGIBLE_APPROVED_APPLICANT_ROLES):
+    if not (user_roles <= _ELIGIBLE_MEMBERSHIP_ROLES):
         return False
 
-    if inspector is not None and not inspector.has_table("organization_applications"):
-        return False
+    # Case 2: Initial administrator / applicant of an NGO onboarding application (Path B)
+    if user_roles <= _ELIGIBLE_APPROVED_APPLICANT_ROLES and (
+        inspector is None or inspector.has_table("organization_applications")
+    ):
+        from app.onboarding.models import OrganizationApplication
 
-    from app.onboarding.enums import ApplicationStatus
-    from app.onboarding.models import OrganizationApplication
+        has_onboarding_application = (
+            session.execute(
+                select(OrganizationApplication.id)
+                .where(OrganizationApplication.applicant_user_id == user.id)
+                .limit(1)
+            ).scalar_one_or_none()
+            is not None
+        )
+        if has_onboarding_application:
+            return True
 
-    has_approved_application = (
-        session.execute(
-            select(OrganizationApplication.id)
-            .where(OrganizationApplication.applicant_user_id == user.id)
-            .where(OrganizationApplication.status == ApplicationStatus.APPROVED.value)
-            .limit(1)
-        ).scalar_one_or_none()
-        is not None
-    )
-    return has_approved_application
+    # Case 3: Approved Path A membership applicant
+    return has_approved_membership_password_role(session, user.id, user_roles)

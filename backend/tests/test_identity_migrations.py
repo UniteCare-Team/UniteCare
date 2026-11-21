@@ -31,6 +31,7 @@ DEPENDENT_WP6_TABLES = [
     "organization_standby_periods",
     "organization_activity_logs",
     # WP6-C governance tables
+    "organization_membership_requests",
     "organization_outbox_events",
     "organization_governance_history",
     "organization_governance_policies",
@@ -57,6 +58,9 @@ def _cleanup_dependent_wp6_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         for table in DEPENDENT_WP6_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
+        conn.execute(
+            text("ALTER TABLE IF EXISTS users DROP COLUMN IF EXISTS full_name")
+        )
 
         # Reset any unknown revision stamped by another worktree on a shared test DB.
         has_alembic = conn.execute(
@@ -90,7 +94,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0009_wp6_d_lifecycle_persistence"]
+    assert heads == ["0010_unified_ngo_registration_and_membership"]
+
+    rev_0010 = script.get_revision("0010_unified_ngo_registration_and_membership")
+    assert rev_0010 is not None
+    assert rev_0010.down_revision == "0009_wp6_d_lifecycle_persistence"
 
     rev_0009 = script.get_revision("0009_wp6_d_lifecycle_persistence")
     assert rev_0009 is not None

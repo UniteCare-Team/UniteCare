@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -27,6 +28,7 @@ from app.governance.enums import (
     ApprovalMode,
     ApprovalType,
     InvitationStatus,
+    MembershipRequestStatus,
     OwnerStatus,
     TransferStatus,
 )
@@ -164,6 +166,10 @@ class OrganizationAdminInvitation(Base):
         nullable=True,
         index=True,
     )
+    recipient_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
     recipient_email: Mapped[str] = mapped_column(
         String(320),
         nullable=False,
@@ -223,6 +229,10 @@ class OrganizationAdminInvitation(Base):
     accepted_by_user_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    rejected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )
     revoked_at: Mapped[datetime | None] = mapped_column(
@@ -630,3 +640,122 @@ class OrganizationOutboxEvent(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+class OrganizationMembershipRequest(Base):
+    """Self-service application to join an existing active NGO (Path A)."""
+
+    __tablename__ = "organization_membership_requests"
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'revoked')",
+            name="ck_membership_request_status_valid",
+        ),
+        CheckConstraint(
+            "requested_role IN ('ngo_hq_admin', 'branch_admin', 'department_operations_manager', 'finance_manager', 'volunteer')",
+            name="ck_membership_request_role_valid",
+        ),
+        Index("ix_org_membership_requests_org_id", "organization_id"),
+        Index("ix_org_membership_requests_applicant_id", "applicant_user_id"),
+        Index("ix_org_membership_requests_status", "status"),
+        Index(
+            "uq_org_membership_requests_pending_user",
+            "organization_id",
+            "applicant_user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    applicant_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    applicant_full_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+    applicant_email: Mapped[str] = mapped_column(
+        String(320),
+        nullable=False,
+        index=True,
+    )
+    applicant_phone: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+    requested_role: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="volunteer",
+    )
+    assigned_role: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    scope_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="organization",
+    )
+    scope_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+    )
+    message: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default=MembershipRequestStatus.PENDING.value,
+        nullable=False,
+    )
+    reviewed_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    decision_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=_utcnow,
+        default=_utcnow,
+    )
+
+    applicant = relationship("UserAccount", foreign_keys=[applicant_user_id])
+    reviewed_by = relationship("UserAccount", foreign_keys=[reviewed_by_user_id])
