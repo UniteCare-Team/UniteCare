@@ -31,33 +31,13 @@ class ApplicantRegistrationRequest(BaseModel):
 
 
 class ApplicantRegistrationResponse(BaseModel):
-    """Response returned upon applicant registration initiation."""
+    """Response returned upon applicant account registration."""
 
     success: bool
     email: str
     message: str
+    email_verified: bool = False
     debug_raw_token: str | None = None
-    verification_mode: str = "email"
-
-
-class PendingApplicantVerificationItem(BaseModel):
-    """Safe metadata for a pending staging applicant verification (no secrets/hashes)."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    email: str
-    full_name: str
-    phone: str | None = None
-    created_at: datetime
-    expires_at: datetime
-
-
-class PendingApplicantVerificationListResponse(BaseModel):
-    """Response listing pending applicant verifications for Platform Admin review."""
-
-    enabled: bool
-    items: list[PendingApplicantVerificationItem] = Field(default_factory=list)
 
 
 class ApplicantEmailVerifyRequest(BaseModel):

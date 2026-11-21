@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // ---------------------------------------------------------------------------
 // Platform Admin lifecycle UI logic tests
@@ -207,21 +209,25 @@ test('Lifecycle audit events have required fields', () => {
   assert.ok(!Number.isNaN(parsed.getTime()), 'timestamp must be a valid ISO date');
 });
 
-// Test: Pending applicant verification item exposes only safe metadata (never secrets/hashes)
-test('Pending applicant verification contract excludes credential hashes and raw tokens', () => {
-  const safeItem = {
-    id: '550e8400-e29b-41d4-a716-446655440001',
-    email: 'applicant@example-ngo.org',
-    full_name: 'Priya Sen',
-    phone: '+919830012345',
-    created_at: '2026-11-21T10:00:00Z',
-    expires_at: '2026-11-22T10:00:00Z',
-  };
+// Test: Platform Admin applications workspace removes obsolete pending-applicant panel while keeping NGO review workspace
+test('Platform Admin applications page omits obsolete pending-applicant verification UI and retains NGO review', () => {
+  const pageSource = fs.readFileSync(
+    path.join(process.cwd(), 'src/app/applications/page.tsx'),
+    'utf-8'
+  );
 
-  assert.ok('id' in safeItem && 'email' in safeItem && 'full_name' in safeItem);
-  assert.equal('password_hash' in safeItem, false);
-  assert.equal('token_hash' in safeItem, false);
-  assert.equal('debug_raw_token' in safeItem, false);
+  assert.equal(
+    pageSource.includes('Pending Applicant Account Verifications'),
+    false,
+    'Obsolete pending-applicant verification panel must be removed from Platform Admin UI'
+  );
+  assert.equal(pageSource.includes('listPendingApplicantVerifications'), false);
+  assert.equal(pageSource.includes('verifyPendingApplicant'), false);
+  assert.equal(pageSource.includes('Verify Applicant Account'), false);
+
+  // Legitimate NGO application review workspace must remain intact
+  assert.ok(pageSource.includes('listApplicationsForReview'));
+  assert.ok(pageSource.includes('Review Workspace'));
 });
 
 // Test: Correction request document keys align with authoritative backend DocumentType enum

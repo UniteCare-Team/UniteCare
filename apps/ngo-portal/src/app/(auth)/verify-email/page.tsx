@@ -121,7 +121,7 @@ function VerifyEmailContent() {
               {(t as any).applicant_email_verification || 'Applicant Email Verification'}
             </h1>
             <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
-              {(t as any).verify_email_subtitle || 'Confirm your email address to activate your authorized onboarding account.'}
+              {(t as any).verify_email_subtitle || 'Confirm ownership of your email address for your UniteCare account.'}
             </p>
           </div>
 
@@ -200,7 +200,7 @@ function VerifyEmailContent() {
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    The token provided in your applicant registration confirmation or administrator dispatch.
+                    The verification token sent to your registered email address.
                   </p>
                 </div>
 

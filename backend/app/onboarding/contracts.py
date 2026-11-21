@@ -8,19 +8,20 @@ from uuid import UUID
 
 @dataclass(frozen=True, slots=True)
 class ApplicantRegistrationResult:
-    """Outcome of initiating applicant self-registration."""
+    """Outcome of public applicant self-registration."""
 
     success: bool
     email: str
     message: str
+    user_id: UUID | None = None
+    email_verified: bool = False
     challenge_id: UUID | None = None
     debug_raw_token: str | None = None  # Populated only in non-production/testing
-    verification_mode: str = "email"  # "email" or "admin_approval"
 
 
 @dataclass(frozen=True, slots=True)
 class ApplicantProvisionResult:
-    """Outcome of verifying email and provisioning the canonical user account."""
+    """Outcome of separate email ownership verification for an applicant account."""
 
     success: bool
     user_id: UUID
@@ -51,27 +52,14 @@ class ApplicantAccountProvisioner(Protocol):
         phone: str | None = None,
         client_ip: str | None = None,
     ) -> ApplicantRegistrationResult:
-        """Validate applicant credentials and issue an email verification challenge."""
+        """Create canonical applicant account immediately for direct password login."""
         ...
 
     def verify_email_and_provision_account(
         self,
         raw_token: str,
     ) -> ApplicantProvisionResult:
-        """Validate token, create canonical UserAccount + verified email, and initialize password."""
-        ...
-
-    def list_pending_verifications(self) -> list[Any]:
-        """List unconsumed, unexpired applicant verifications (controlled non-production admin workflow)."""
-        ...
-
-    def admin_verify_and_provision_account(
-        self,
-        challenge_id: UUID,
-        *,
-        reviewer_user_id: UUID,
-    ) -> ApplicantProvisionResult:
-        """Verify an applicant challenge via Platform Admin action in non-production environments."""
+        """Redeem a separate email ownership verification token for an applicant account."""
         ...
 
 

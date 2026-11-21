@@ -14,17 +14,12 @@ export type ApiErrorCode =
   | 'UPSTREAM_CHALLENGE'
   | 'INVALID_RESPONSE'
   | 'SERVICE_UNAVAILABLE'
-  | 'VERIFICATION_UNAVAILABLE'
   | 'DOCUMENT_STORAGE_UNAVAILABLE'
-  | 'ADMIN_VERIFICATION_DISABLED'
   | 'NETWORK_ERROR'
   | 'TIMEOUT';
 
 export const SERVICE_UNAVAILABLE_MESSAGE =
   'The service is temporarily unavailable. Please try again shortly.';
-
-export const VERIFICATION_UNAVAILABLE_MESSAGE =
-  'Applicant email verification is temporarily unavailable because email delivery is not configured. Please try again later or contact your platform administrator.';
 
 export const NETWORK_FAILURE_MESSAGE =
   'Unable to reach the service. Check your connection and try again.';
@@ -89,7 +84,7 @@ export class ForbiddenError extends ApiError {
     message = 'Access denied',
     detail?: string,
     raw?: unknown,
-    code: 'FORBIDDEN' | 'ADMIN_VERIFICATION_DISABLED' = 'FORBIDDEN'
+    code: 'FORBIDDEN' = 'FORBIDDEN'
   ) {
     super(403, message, detail ?? message, raw, {
       code,
@@ -157,7 +152,6 @@ export class ServiceUnavailableError extends ApiError {
       | 'SERVICE_UNAVAILABLE'
       | 'UPSTREAM_CHALLENGE'
       | 'INVALID_RESPONSE'
-      | 'VERIFICATION_UNAVAILABLE'
       | 'DOCUMENT_STORAGE_UNAVAILABLE' = 'SERVICE_UNAVAILABLE'
   ) {
     super(status, message, message, raw, {
@@ -232,17 +226,12 @@ export function getSafeUserErrorMessage(
   fallback = SERVICE_UNAVAILABLE_MESSAGE
 ): string {
   if (err instanceof ApiError) {
-    if (
-      err.code === 'VERIFICATION_UNAVAILABLE' ||
-      err.code === 'DOCUMENT_STORAGE_UNAVAILABLE'
-    ) {
+    if (err.code === 'DOCUMENT_STORAGE_UNAVAILABLE') {
       const candidate = err.detail || err.message;
       if (candidate && !containsUnsafeUpstreamContent(candidate) && candidate.length <= 500) {
         return candidate;
       }
-      return err.code === 'VERIFICATION_UNAVAILABLE'
-        ? VERIFICATION_UNAVAILABLE_MESSAGE
-        : SERVICE_UNAVAILABLE_MESSAGE;
+      return SERVICE_UNAVAILABLE_MESSAGE;
     }
     if (
       err.isUpstreamChallenge ||
@@ -271,10 +260,7 @@ export function getSafeUserErrorMessage(
       detail?: unknown;
       message?: unknown;
     };
-    if (
-      obj.code === 'VERIFICATION_UNAVAILABLE' ||
-      obj.code === 'DOCUMENT_STORAGE_UNAVAILABLE'
-    ) {
+    if (obj.code === 'DOCUMENT_STORAGE_UNAVAILABLE') {
       const candidate =
         typeof obj.detail === 'string'
           ? obj.detail
@@ -284,9 +270,7 @@ export function getSafeUserErrorMessage(
       if (candidate && !containsUnsafeUpstreamContent(candidate) && candidate.length <= 500) {
         return candidate;
       }
-      return obj.code === 'VERIFICATION_UNAVAILABLE'
-        ? VERIFICATION_UNAVAILABLE_MESSAGE
-        : SERVICE_UNAVAILABLE_MESSAGE;
+      return SERVICE_UNAVAILABLE_MESSAGE;
     }
     if (
       obj.isUpstreamChallenge ||

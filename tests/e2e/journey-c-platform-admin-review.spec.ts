@@ -25,7 +25,7 @@ test.describe('Browser Journey C — Platform Admin Application Review & Approva
   let applicantUserId: string;
 
   test.beforeAll(async ({ request }) => {
-    // 1. Provision applicant
+    // 1. Provision applicant directly (immediate login without admin verification)
     const regRes = await request.post(`${BACKEND_URL}/api/v1/onboarding/register`, {
       data: {
         full_name: applicantName,
@@ -35,22 +35,15 @@ test.describe('Browser Journey C — Platform Admin Application Review & Approva
       headers: { 'Content-Type': 'application/json' },
     });
     expect(regRes.ok()).toBeTruthy();
-    const regJson = await regRes.json();
 
-    const verifyRes = await request.post(`${BACKEND_URL}/api/v1/onboarding/verify-email`, {
-      data: { token: regJson.debug_raw_token },
-      headers: { 'Content-Type': 'application/json' },
-    });
-    expect(verifyRes.ok()).toBeTruthy();
-    const verifyJson = await verifyRes.json();
-    applicantUserId = verifyJson.user_id;
-
-    // 2. Login applicant to get session cookie
+    // 2. Login applicant immediately to get session cookie and user_id
     const loginRes = await request.post(`${BACKEND_URL}/api/v1/auth/login`, {
       data: { email: applicantEmail, password: applicantPassword },
       headers: { 'Content-Type': 'application/json' },
     });
     expect(loginRes.ok()).toBeTruthy();
+    const loginJson = await loginRes.json();
+    applicantUserId = loginJson.session.user_id;
     const cookieData = extractCookieMap(loginRes.headersArray());
     const authHeaders: Record<string, string> = {
       'Content-Type': 'application/json',

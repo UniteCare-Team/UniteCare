@@ -17,6 +17,7 @@ from app.identity import (
     ScopeType,
 )
 from app.identity.contracts import AuthenticatedPrincipal
+from app.identity.eligibility import is_unverified_email_login_eligible
 from app.identity.exceptions import AccountStatusBlockedError, IdentityError
 from app.sessions.contracts import (
     SessionHandoffResult,
@@ -235,13 +236,25 @@ class SessionService:
             )
             raise SessionRevokedError("Session authentication identifier mismatch.")
 
+        allow_unverified_identifier = False
         if not identifier.is_verified:
-            self._repo.revoke(
-                session_record, reason=SessionRevocationReason.IDENTIFIER_UNVERIFIED
-            )
-            raise SessionRevokedError(
-                "Session authentication identifier is no longer verified."
-            )
+            user = self._id_repo.get_user_by_id(session_record.user_id)
+            grants = self._id_service.list_role_grants(session_record.user_id)
+            user_roles = frozenset(g.role_code for g in grants)
+            if (
+                user is None
+                or session_record.original_auth_method != AuthMethod.PASSWORD.value
+                or not is_unverified_email_login_eligible(
+                    self._session, user, identifier, user_roles
+                )
+            ):
+                self._repo.revoke(
+                    session_record, reason=SessionRevocationReason.IDENTIFIER_UNVERIFIED
+                )
+                raise SessionRevokedError(
+                    "Session authentication identifier is no longer verified."
+                )
+            allow_unverified_identifier = True
 
         # Reconstruct canonical principal
         client_type = ClientType(session_record.client_type)
@@ -264,6 +277,7 @@ class SessionService:
                 active_scope=active_scope,
                 authenticated_at=_ensure_utc(session_record.authenticated_at)
                 or _utcnow(),
+                allow_unverified_identifier=allow_unverified_identifier,
             )
         except AccountStatusBlockedError as exc:
             self._repo.revoke(

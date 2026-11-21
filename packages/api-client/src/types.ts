@@ -309,22 +309,8 @@ export interface ApplicantRegistrationResponse {
   success: boolean;
   email: string;
   message: string;
+  email_verified?: boolean;
   debug_raw_token?: string | null;
-  verification_mode?: 'email' | 'admin_approval';
-}
-
-export interface PendingApplicantVerificationItem {
-  id: string;
-  email: string;
-  full_name: string;
-  phone?: string | null;
-  created_at: string;
-  expires_at: string;
-}
-
-export interface PendingApplicantVerificationListResponse {
-  enabled: boolean;
-  items: PendingApplicantVerificationItem[];
 }
 
 export interface ApplicantEmailVerifyRequest {

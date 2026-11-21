@@ -356,7 +356,7 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
     }
   });
 
-  test('4e. Applicant signup modal enforces 7/8/9 password boundary, preserves spaces, shows VERIFICATION_UNAVAILABLE and admin_approval guidance', async () => {
+  test('4e. Applicant signup modal enforces 7/8/9 password boundary, preserves spaces, shows direct creation message without admin verification, and continues directly to Sign In', async () => {
     const origRegister = apiClient.registerApplicant;
     const submittedPasswords: string[] = [];
     try {
@@ -366,8 +366,8 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
           success: true,
           email: payload.email,
           message:
-            'Registration received. A Platform Administrator must verify your applicant account before you can sign in.',
-          verification_mode: 'admin_approval',
+            'Your account has been created successfully. You can now sign in and complete your NGO application.',
+          email_verified: false,
           debug_raw_token: null,
         };
       };
@@ -405,26 +405,27 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
       fireEvent.submit(container.querySelector('form')!);
       await waitFor(() => {
         assert.ok(
-          screen.getByText(/A Platform Administrator must verify your applicant account/i)
+          screen.getByText(
+            /Your account has been created successfully\. You can now sign in and complete your NGO application\./i
+          )
         );
-        assert.ok(screen.getByRole('button', { name: /Switch to Sign In/i }));
+        assert.equal(
+          /Platform Administrator must verify/i.test(container.textContent || ''),
+          false,
+          'Registration success UI must never require Platform Admin applicant verification'
+        );
+        assert.ok(screen.getByRole('button', { name: /Continue to Sign In/i }));
       });
       assert.equal(submittedPasswords[0], ' Abc123!');
 
-      // 9-char password accepted; VERIFICATION_UNAVAILABLE preserves actionable message
-      const verifMsg =
-        'Email delivery service is currently unavailable. Applicant self-registration requires an active verification channel.';
-      apiClient.registerApplicant = async (payload) => {
-        submittedPasswords.push(payload.password);
-        throw new ServiceUnavailableError(503, verifMsg, undefined, 'VERIFICATION_UNAVAILABLE');
-      };
-      fireEvent.change(inputs[3], { target: { value: 'Abc12345!' } });
-      fireEvent.change(inputs[4], { target: { value: 'Abc12345!' } });
-      fireEvent.submit(container.querySelector('form')!);
+      // Clicking "Continue to Sign In" switches directly to Sign In mode with email preserved
+      fireEvent.click(screen.getByRole('button', { name: /Continue to Sign In/i }));
       await waitFor(() => {
-        assert.ok(screen.getByText(verifMsg));
+        const loginEmailInput = container.querySelector('input[type="email"]') as HTMLInputElement;
+        assert.equal(loginEmailInput.value, 'priya@example-ngo.org');
+        const submitBtn = container.querySelector('form button[type="submit"]');
+        assert.ok(submitBtn && /Sign In/i.test(submitBtn.textContent || ''));
       });
-      assert.equal(submittedPasswords[1], 'Abc12345!');
     } finally {
       apiClient.registerApplicant = origRegister;
     }

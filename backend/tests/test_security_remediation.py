@@ -120,9 +120,8 @@ def test_applicant_registration_token_omitted_in_staging(
         "CRITICAL SECURITY FAILURE: Staging environment must NEVER return debug_raw_token!"
     )
 
-    # In staging with console email backend, registration fails closed honestly
-    from app.onboarding.applicant_provisioner import EmailDeliveryUnavailableError
-
+    # In staging with console email backend, registration creates canonical applicant
+    # immediately without disclosing tokens or falsely marking email as verified
     console_settings = Settings(environment="staging", email_backend="console")
     console_provisioner = OnboardingApplicantProvisioner(
         session=db_session,
@@ -131,12 +130,21 @@ def test_applicant_registration_token_omitted_in_staging(
         password_hasher=hasher,
         settings=console_settings,
     )
-    with pytest.raises(EmailDeliveryUnavailableError):
-        console_provisioner.initiate_registration(
-            email=f"console_applicant_{uuid4().hex[:8]}@unitecare.test",
-            password="ValidPassword2026!",
-            full_name="Console Test Applicant",
-        )
+    console_email = f"console_applicant_{uuid4().hex[:8]}@unitecare.test"
+    console_res = console_provisioner.initiate_registration(
+        email=console_email,
+        password="ValidPassword2026!",
+        full_name="Console Test Applicant",
+    )
+    db_session.commit()
+    assert console_res.success is True
+    assert console_res.debug_raw_token is None
+    assert console_res.email_verified is False
+    found_console = identity_service.find_user_by_identifier(
+        IdentifierType.EMAIL, console_email, require_verified=False
+    )
+    assert found_console is not None
+    assert found_console[1].is_verified is False
 
 
 def test_governance_invitation_token_omitted_in_staging():

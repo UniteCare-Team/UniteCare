@@ -36,8 +36,7 @@ export function ApplicantAccountModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [verificationToken, setVerificationToken] = useState<string | null>(null);
-  const [verificationMode, setVerificationMode] = useState<'email' | 'admin_approval' | null>(null);
+  const [registrationComplete, setRegistrationComplete] = useState(false);
 
   if (!isOpen) return null;
 
@@ -46,8 +45,7 @@ export function ApplicantAccountModal({
     if (loading) return;
     setError(null);
     setSuccessMessage(null);
-    setVerificationToken(null);
-    setVerificationMode(null);
+    setRegistrationComplete(false);
 
     if (!fullName.trim() || !email.trim() || !password) {
       setError(t.validation_error || 'Please fill in all required fields.');
@@ -78,13 +76,11 @@ export function ApplicantAccountModal({
         password,
       });
 
-      setVerificationMode(res.verification_mode ?? 'email');
+      setRegistrationComplete(true);
       setSuccessMessage(
-        res.message || 'Applicant registration successful! Please verify your email or sign in to continue.'
+        res.message ||
+          'Your account has been created successfully. You can now sign in and complete your NGO application.'
       );
-      if (res.debug_raw_token) {
-        setVerificationToken(res.debug_raw_token);
-      }
     } catch (err: any) {
       setError(getSafeUserErrorMessage(err, 'Applicant registration failed. Please check your details and try again.'));
     } finally {
@@ -140,27 +136,10 @@ export function ApplicantAccountModal({
     }
   };
 
-  const handleAutoVerify = async () => {
-    if (!verificationToken) return;
-    setLoading(true);
+  const handleContinueToSignIn = () => {
+    setMode('login');
     setError(null);
-    try {
-      await apiClient.verifyApplicantEmail({ token: verificationToken });
-      setSuccessMessage('Email verified successfully! Signing you in...');
-      // Automatically attempt login
-      try {
-        await apiClient.login({ email: email.trim().toLowerCase(), password });
-        onAuthenticated(email);
-        setTimeout(() => onClose(), 800);
-      } catch {
-        setMode('login');
-        setVerificationToken(null);
-      }
-    } catch (err: any) {
-      setError(getSafeUserErrorMessage(err, 'Email verification failed.'));
-    } finally {
-      setLoading(false);
-    }
+    setRegistrationComplete(false);
   };
 
   return (
@@ -241,35 +220,17 @@ export function ApplicantAccountModal({
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <div className="font-medium">{successMessage}</div>
               </div>
-              {verificationMode === 'admin_approval' && !verificationToken && (
+              {registrationComplete && mode === 'register' && (
                 <div className="mt-3 pt-3 border-t border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span className="text-[11px] text-emerald-700">
-                    Once a Platform Administrator verifies your applicant account, sign in to continue your NGO application.
+                    Sign in now with the email and password you just created to continue your NGO application.
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setMode('login');
-                      setError(null);
-                      setSuccessMessage(null);
-                      setVerificationMode(null);
-                    }}
-                    className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold shadow-sm transition-colors shrink-0"
+                    onClick={handleContinueToSignIn}
+                    className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold shadow-sm transition-colors shrink-0"
                   >
-                    Switch to Sign In
-                  </button>
-                </div>
-              )}
-              {verificationToken && (
-                <div className="mt-3 pt-3 border-t border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-2">
-                  <span className="text-[11px] text-emerald-700">Test token detected in development mode.</span>
-                  <button
-                    type="button"
-                    onClick={handleAutoVerify}
-                    disabled={loading}
-                    className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold shadow-sm transition-colors"
-                  >
-                    Verify Instantly & Continue
+                    Continue to Sign In
                   </button>
                 </div>
               )}

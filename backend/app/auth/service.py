@@ -30,6 +30,7 @@ from app.identity import (
     ScopeContext,
     normalize_email,
 )
+from app.identity.eligibility import is_unverified_email_login_eligible
 
 PASSWORD_LOGIN_ALLOWED_ROLES: Final[frozenset[RoleCode]] = frozenset(
     {
@@ -79,11 +80,12 @@ class PasswordAuthService:
             self._password_hasher.verify_dummy(password)
             raise InvalidCredentialsError(internal_reason="invalid_email_format")
 
-        # 2. Find email identifier (must be verified)
+        # 2. Find email identifier (verified required for privileged accounts; unverified
+        # self-registered NGO applicants are permitted when eligible below)
         user_ident = self._identity_service.find_user_by_identifier(
             IdentifierType.EMAIL,
             cleaned_email,
-            require_verified=True,
+            require_verified=False,
         )
         if user_ident is None:
             self._password_hasher.verify_dummy(password)
@@ -104,9 +106,20 @@ class PasswordAuthService:
         grants = self._identity_service.list_role_grants(user.id)
         user_roles = frozenset(g.role_code for g in grants)
 
+        # 4b. Enforce verified-email requirement for privileged / invited accounts while
+        # permitting self-registered NGO applicants (and approved onboarding NGO owners)
+        # to authenticate without falsifying email verification state.
+        if not identifier.is_verified and not is_unverified_email_login_eligible(
+            self._session, user, identifier, user_roles
+        ):
+            self._password_hasher.verify_dummy(password)
+            raise InvalidCredentialsError(
+                internal_reason="email_not_found_or_unverified"
+            )
+
         # 5. Check password-login role eligibility
         # Users possessing role grants must hold at least one administrative password role.
-        # Role-less authenticated accounts (e.g. newly verified NGO onboarding applicants)
+        # Role-less authenticated accounts (e.g. newly registered NGO onboarding applicants)
         # are permitted to authenticate to access the onboarding portal.
         if user_roles and not (user_roles & PASSWORD_LOGIN_ALLOWED_ROLES):
             self._password_hasher.verify_dummy(password)
@@ -147,7 +160,7 @@ class PasswordAuthService:
                 verified_identifier_id=identifier.id,
             )
 
-        # For eligible non-Platform-Admin NGO administrators, construct AuthenticatedPrincipal
+        # For eligible non-Platform-Admin NGO administrators and applicants, construct AuthenticatedPrincipal
         principal = self._identity_service.build_authenticated_principal(
             user_id=user.id,
             auth_method=AuthMethod.PASSWORD,
@@ -155,5 +168,6 @@ class PasswordAuthService:
             mfa_verified=False,
             verified_identifier=identifier,
             active_scope=requested_scope,
+            allow_unverified_identifier=not identifier.is_verified,
         )
         return PasswordAuthCompleted(principal=principal)
