@@ -39,6 +39,18 @@ const defaultTranslations = {
   corrections_required_notice: "Corrections Requested by Reviewer",
   reviewer_comments: "Reviewer Comments",
   requested_changes: "Requested Changes",
+  back: "Back",
+  next: "Continue",
+  submit: "Submit Application",
+  saving: "Saving...",
+  submitting: "Submitting...",
+  status_draft: "Draft",
+  status_submitted: "Submitted",
+  status_under_review: "Under Review",
+  status_correction_requested: "Correction Requested",
+  status_approved: "Approved & Verified",
+  status_rejected: "Rejected",
+  status_withdrawn: "Withdrawn",
 };
 
 export function getTranslation(locale: Locale = "en"): Record<string, string> {
