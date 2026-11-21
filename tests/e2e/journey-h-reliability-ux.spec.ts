@@ -47,10 +47,10 @@ test.describe('WP6 Journey H: Multi-Viewport Responsive UX & System Reliability'
     await page.locator('input[type="email"]').fill(fixture.applicantEmail);
     await page.locator('input[type="password"]').fill(fixture.applicantPassword);
     await page.locator('button[type="submit"]').click({ force: true });
-    await page.waitForURL('**/applications', { timeout: 15000 });
+    await page.waitForURL(`${NGO_PORTAL_URL}/overview`, { timeout: 15000 });
 
     // 2. Visit core NGO Portal routes
-    const ngoRoutes = ['/', '/branches', '/profile', '/administrators', '/invitations'];
+    const ngoRoutes = ['/', '/overview', '/branches', '/profile', '/administrators', '/invitations'];
     for (const route of ngoRoutes) {
       await page.goto(`${NGO_PORTAL_URL}${route}`);
       await page.waitForLoadState('domcontentloaded');
