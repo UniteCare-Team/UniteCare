@@ -12,12 +12,11 @@ import {
   Building2,
   GitFork,
 } from 'lucide-react';
-import { DEMO_CONTEXT } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 
 export default function OverviewPage() {
   const { organization } = useAuth();
-  const orgName = organization?.display_name || organization?.name || DEMO_CONTEXT.currentOrgName;
+  const orgName = organization?.display_name || organization?.name || 'NGO Operational Workspace';
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">

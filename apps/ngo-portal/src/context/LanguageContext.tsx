@@ -1,14 +1,67 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { Locale, getTranslation } from "@unitecare/api-client";
+import * as ApiClientModule from "@unitecare/api-client";
+
+export type Locale = "en" | "hi" | "bn";
+
+// Default standard translations dictionary for standalone reliability
+const defaultTranslations = {
+  platform_name: "UniteCare",
+  loading: "Loading, please wait...",
+  empty_state: "No records found.",
+  error_state: "An unexpected error occurred. Please try again.",
+  validation_error: "Please correct the highlighted errors.",
+  session_expired: "Your session has expired. Please log in again to continue.",
+  unauthorized: "Please sign in to access this page.",
+  forbidden: "You do not have permission to view or manage this resource.",
+  network_failure: "Network error: Unable to reach the UniteCare server.",
+  login_title: "Sign in to UniteCare",
+  ngo_login: "NGO Administrator Login",
+  email: "Email Address",
+  password: "Password",
+  sign_in: "Sign In",
+  forgot_password: "Forgot Password?",
+  reset_password: "Reset Password",
+  reset_password_instructions: "Enter your registered email address to receive password reset instructions.",
+  send_reset_link: "Send Reset Link",
+  new_password: "New Password",
+  confirm_password: "Confirm Password",
+  set_password: "Set Password",
+  register_title: "NGO Onboarding & Self-Registration",
+  register_subtitle: "Register your non-profit organization on the UniteCare platform",
+  application_tracking: "NGO Application Tracking & Verification Status",
+  save_draft: "Save Draft",
+  resubmit: "Resubmit Application",
+  address_line1: "Registered Address Line 1",
+  postal_code: "Postal PIN Code",
+  download: "Download",
+  corrections_required_notice: "Corrections Requested by Reviewer",
+  reviewer_comments: "Reviewer Comments",
+  requested_changes: "Requested Changes",
+};
+
+export function getTranslation(locale: Locale = "en"): Record<string, string> {
+  const upstreamFn = (ApiClientModule as any).getTranslation;
+  if (typeof upstreamFn === "function") {
+    try {
+      const upstream = upstreamFn(locale);
+      if (upstream && typeof upstream === "object") {
+        return { ...defaultTranslations, ...upstream };
+      }
+    } catch {
+      // Fallback to default
+    }
+  }
+  return defaultTranslations;
+}
 
 interface LanguageContextType {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   language: Locale;
   setLanguage: (locale: Locale) => void;
-  t: ReturnType<typeof getTranslation>;
+  t: Record<string, string>;
 }
 
 const LanguageContext = createContext<LanguageContextType>({
@@ -16,22 +69,33 @@ const LanguageContext = createContext<LanguageContextType>({
   setLocale: () => {},
   language: "en",
   setLanguage: () => {},
-  t: getTranslation("en"),
+  t: defaultTranslations,
 });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>("en");
 
   useEffect(() => {
-    const saved = localStorage.getItem("unitecare_locale") as Locale | null;
-    if (saved && ["en", "hi", "bn"].includes(saved)) {
-      setLocaleState(saved);
+    if (typeof window === "undefined" || typeof localStorage === "undefined") return;
+    try {
+      const saved = localStorage.getItem("unitecare_locale") as Locale | null;
+      if (saved && ["en", "hi", "bn"].includes(saved)) {
+        setLocaleState(saved);
+      }
+    } catch {
+      // Ignore localStorage errors
     }
   }, []);
 
   const setLocale = (newLocale: Locale) => {
     setLocaleState(newLocale);
-    localStorage.setItem("unitecare_locale", newLocale);
+    if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
+      try {
+        localStorage.setItem("unitecare_locale", newLocale);
+      } catch {
+        // Ignore localStorage quota errors
+      }
+    }
   };
 
   const t = getTranslation(locale);

@@ -8,9 +8,9 @@ import type { Organization, Branch, SessionMetadata } from '@unitecare/api-clien
 
 import { AuthContext, AuthProvider, useAuth } from '@/lib/auth-context';
 import { apiClient } from '@/lib/api';
-import BranchDirectoryPage from '@/app/branches/page';
-import OrganizationProfilePage from '@/app/profile/page';
-import BranchDetailPage from './app/branches/[id]/page';
+import BranchDirectoryPage from '@/app/(workspace)/branches/page';
+import OrganizationProfilePage from '@/app/(workspace)/profile/page';
+import BranchDetailPage from './app/(workspace)/branches/[id]/page';
 
 // Mock Router stub conforming to AppRouterContext
 const mockRouter = {

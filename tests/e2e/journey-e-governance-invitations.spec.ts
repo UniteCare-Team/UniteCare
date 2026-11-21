@@ -32,7 +32,7 @@ test.describe('WP6 Journey E: Governance, Branch Admin Invitations & Scoped RBAC
     await page.locator('input[type="email"]').fill(fixture.applicantEmail);
     await page.locator('input[type="password"]').fill(fixture.applicantPassword);
     await page.locator('button[type="submit"]').click();
-    await page.waitForURL('**/applications', { timeout: 15000 });
+    await page.waitForURL(`${NGO_PORTAL_URL}/overview`, { timeout: 15000 });
 
     // 2. Navigate to Administrators Directory
     await page.locator('nav >> text=Administrators').click();
