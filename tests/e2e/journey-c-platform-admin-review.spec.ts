@@ -7,6 +7,7 @@ import {
   getAdminTotpSecret,
   generateTotp,
   queryDb,
+  resetTestAdminMfaState,
   createSyntheticDocFile,
   extractCookieMap,
 } from './helpers';
@@ -120,6 +121,7 @@ test.describe('Browser Journey C — Platform Admin Application Review & Approva
     test.setTimeout(120000);
 
     // 1. Navigate to Platform Admin Login
+    resetTestAdminMfaState(ADMIN_EMAIL);
     await page.goto(`${PLATFORM_ADMIN_URL}/login`);
     await page.locator('input[type="email"]').fill(ADMIN_EMAIL);
     await page.locator('input[type="password"]').fill(ADMIN_PASSWORD);
