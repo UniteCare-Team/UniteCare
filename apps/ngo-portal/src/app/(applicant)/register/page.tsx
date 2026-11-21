@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertCircle,
@@ -10,6 +11,16 @@ import {
   LogIn,
   RotateCcw,
   Sparkles,
+  SendHorizontal,
+  Building2,
+  Calendar,
+  ArrowRight,
+  ExternalLink,
+  FileCheck,
+  Layers,
+  Copy,
+  Check,
+  Loader2,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
@@ -45,6 +56,12 @@ function RegisterWizardContent() {
   // Status feedback
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [globalSuccess, setGlobalSuccess] = useState<string | null>(null);
+
+  // Submit confirmation modal and post-submission state
+  const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [submittedAppId, setSubmittedAppId] = useState<string | null>(null);
+  const [submittedTimestamp, setSubmittedTimestamp] = useState<Date | null>(null);
+  const [copiedSubmittedId, setCopiedSubmittedId] = useState(false);
 
   // Auth modal
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -441,8 +458,9 @@ function RegisterWizardContent() {
     }
   };
 
-  // Final Submission
-  const handleSubmitApplication = async () => {
+  // Final Submission Initiation (Opens Confirmation Modal)
+  const handleInitiateSubmission = async () => {
+    if (isSubmitting) return;
     setGlobalError(null);
 
     // Validate all 5 previous steps + declaration
@@ -465,23 +483,34 @@ function RegisterWizardContent() {
       return;
     }
 
+    setShowSubmitModal(true);
+  };
+
+  // Execution of Confirmed Submission
+  const handleExecuteSubmission = async () => {
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setGlobalError(null);
+
     let activeId = applicationId;
     if (!activeId) {
       activeId = await handleSaveDraft(true);
       if (!activeId) {
+        setIsSubmitting(false);
+        setShowSubmitModal(false);
         setGlobalError('Please sign in to complete application submission.');
         return;
       }
     }
 
-    setIsSubmitting(true);
     try {
       await apiClient.submitApplication(activeId, submissionNotes.trim() || undefined);
-      setGlobalSuccess('Application submitted successfully! Redirecting to application tracking...');
-      setTimeout(() => {
-        router.push(`/applications/${activeId}`);
-      }, 1200);
+      setShowSubmitModal(false);
+      setSubmittedAppId(activeId);
+      setSubmittedTimestamp(new Date());
+      setGlobalSuccess('Application submitted successfully!');
     } catch (err: any) {
+      setShowSubmitModal(false);
       setGlobalError(
         err?.detail ||
         err?.message ||
@@ -491,6 +520,109 @@ function RegisterWizardContent() {
       setIsSubmitting(false);
     }
   };
+
+  const handleCopySubmittedId = () => {
+    if (!submittedAppId) return;
+    navigator.clipboard.writeText(submittedAppId);
+    setCopiedSubmittedId(true);
+    setTimeout(() => setCopiedSubmittedId(false), 2000);
+  };
+
+  // Post-Submission Success Screen
+  if (submittedAppId) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
+        <OnboardingHeader lastSavedAt={lastSavedAt} isSavingDraft={false} />
+        <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 py-12">
+          <div className="bg-white border border-slate-200 rounded-3xl p-8 sm:p-10 shadow-sm text-center space-y-6 animate-scale-in">
+            <div className="w-16 h-16 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-center text-emerald-600 mx-auto shadow-sm">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                Application Successfully Submitted!
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                Your statutory NGO registration application has been received and queued for review with the UniteCare Platform Verification Committee.
+              </p>
+            </div>
+
+            {/* Application Reference ID Box */}
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-left space-y-3">
+              <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-200 pb-2">
+                <span className="font-semibold text-slate-700">Official Reference Details</span>
+                <span>
+                  {submittedTimestamp ? submittedTimestamp.toLocaleDateString() : 'Just now'}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[11px] text-slate-400 font-medium block">
+                  Application Reference ID
+                </span>
+                <div className="flex items-center justify-between bg-white px-3 py-2 border border-slate-200 rounded-lg">
+                  <code className="font-mono text-xs text-slate-800 font-bold select-all">
+                    {submittedAppId}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={handleCopySubmittedId}
+                    className="p-1 hover:bg-slate-100 rounded text-slate-500 transition-colors"
+                    title="Copy Reference ID"
+                  >
+                    {copiedSubmittedId ? (
+                      <Check className="w-4 h-4 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Organization Name</span>
+                  <span className="font-semibold text-slate-800">{step1.legalName}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Registration Number</span>
+                  <span className="font-semibold text-slate-800">{step1.registrationNumber}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Next Steps Guidance */}
+            <div className="p-4 bg-sky-50 border border-sky-200 rounded-xl text-left text-xs text-sky-900 space-y-1.5">
+              <span className="font-bold block text-sky-950">Next Steps & What to Expect:</span>
+              <ul className="list-disc pl-4 space-y-1 text-sky-800">
+                <li>Revision #1 immutable snapshot has been frozen and logged in our audit registry.</li>
+                <li>The verification team typically completes compliance checks within 3–5 working days.</li>
+                <li>If clarifications or document replacements are required, you will see actionable remarks in your application tracker.</li>
+                <li>Upon platform admin approval, your organization will be activated on the network.</li>
+              </ul>
+            </div>
+
+            {/* Navigation Actions */}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+              <Link
+                href={`/applications/${submittedAppId}`}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors"
+              >
+                <span>Track Application Status →</span>
+              </Link>
+              <Link
+                href="/applications"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-colors"
+              >
+                <span>All Applications</span>
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
@@ -603,13 +735,96 @@ function RegisterWizardContent() {
             onBack={handleBackStep}
             onNext={handleNextStep}
             onSaveDraft={() => handleSaveDraft(false)}
-            onSubmit={handleSubmitApplication}
+            onSubmit={handleInitiateSubmission}
             isSavingDraft={isSavingDraft}
             isSubmitting={isSubmitting}
             canSubmit={declarationAccepted && documents.length >= 4}
           />
         </div>
       </main>
+
+      {/* Explicit Submission Confirmation Modal */}
+      {showSubmitModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 font-sans animate-fade-in"
+        >
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl space-y-5 animate-scale-in">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-700 shrink-0">
+                <SendHorizontal className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  Confirm Statutory Application Submission
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Review summary of legal entity registration before final dispatch.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2.5">
+              <div className="flex justify-between border-b border-slate-200 pb-2">
+                <span className="text-slate-500">Legal Name:</span>
+                <span className="font-bold text-slate-900 text-right">{step1.legalName}</span>
+              </div>
+              <div className="flex justify-between border-b border-slate-200 pb-2">
+                <span className="text-slate-500">Registration Number:</span>
+                <code className="font-mono text-slate-800">{step1.registrationNumber}</code>
+              </div>
+              <div className="flex justify-between border-b border-slate-200 pb-2">
+                <span className="text-slate-500">Entity Category:</span>
+                <span className="uppercase font-semibold text-slate-800">{step1.ngoCategory}</span>
+              </div>
+              <div className="flex justify-between border-b border-slate-200 pb-2">
+                <span className="text-slate-500">Primary Representative:</span>
+                <span className="font-semibold text-slate-800">{step4.representativeName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Compliance Documents:</span>
+                <span className="font-bold text-emerald-700">
+                  {documents.length} document(s) attached
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong>Statutory Affirmation:</strong> Once submitted, Revision #1 snapshot will be frozen in the official audit registry. You will not be able to edit information while under verification review.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowSubmitModal(false)}
+                disabled={isSubmitting}
+                className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                Back to Review
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteSubmission}
+                disabled={isSubmitting}
+                className="inline-flex items-center justify-center gap-1.5 px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-md shadow-teal-900/20 transition-all disabled:opacity-50"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                    <span>Submitting Application...</span>
+                  </>
+                ) : (
+                  <span>Confirm & Submit Application</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Applicant Account Setup / Sign In Modal */}
       <ApplicantAccountModal
