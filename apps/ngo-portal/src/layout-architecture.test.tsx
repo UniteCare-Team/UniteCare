@@ -23,6 +23,7 @@ import {
   NETWORK_FAILURE_MESSAGE,
   NetworkError,
   SERVICE_UNAVAILABLE_MESSAGE,
+  ServiceUnavailableError,
   UnauthorizedError,
   UpstreamChallengeError,
   ValidationError,
@@ -336,13 +337,80 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
       });
 
       apiClient.registerApplicant = async () => {
-        throw new ValidationError('Password: String should have at least 12 characters');
+        throw new ValidationError('Password: String should have at least 8 characters');
       };
       fireEvent.click(screen.getByRole('button', { name: /Create Applicant Account/i }));
 
       await waitFor(() => {
-        assert.ok(screen.getByText('Password: String should have at least 12 characters'));
+        assert.ok(screen.getByText('Password: String should have at least 8 characters'));
       });
+    } finally {
+      apiClient.registerApplicant = origRegister;
+    }
+  });
+
+  test('4e. Applicant signup modal enforces 7/8/9 password boundary, preserves spaces, shows VERIFICATION_UNAVAILABLE and admin_approval guidance', async () => {
+    const origRegister = apiClient.registerApplicant;
+    const submittedPasswords: string[] = [];
+    try {
+      apiClient.registerApplicant = async (payload) => {
+        submittedPasswords.push(payload.password);
+        return {
+          success: true,
+          email: payload.email,
+          message:
+            'Registration received. A Platform Administrator must verify your applicant account before you can sign in.',
+          verification_mode: 'admin_approval',
+          debug_raw_token: null,
+        };
+      };
+
+      const { container } = render(
+        <Wrapper pathname="/register">
+          <ApplicantAccountModal isOpen={true} onClose={() => {}} onAuthenticated={() => {}} />
+        </Wrapper>
+      );
+
+      const inputs = container.querySelectorAll('input');
+      fireEvent.change(inputs[0], { target: { value: 'Priya Sen' } });
+      fireEvent.change(inputs[1], { target: { value: 'priya@example-ngo.org' } });
+      fireEvent.change(inputs[2], { target: { value: '+91 98300 12345' } });
+
+      // 7-char password rejected client-side without calling backend
+      fireEvent.change(inputs[3], { target: { value: '1234567' } });
+      fireEvent.change(inputs[4], { target: { value: '1234567' } });
+      fireEvent.submit(container.querySelector('form')!);
+      await waitFor(() => {
+        assert.ok(screen.getByText('Password must be at least 8 characters long.'));
+      });
+      assert.equal(submittedPasswords.length, 0);
+
+      // 8-char password with leading space accepted and NOT trimmed
+      fireEvent.change(inputs[3], { target: { value: ' Abc123!' } });
+      fireEvent.change(inputs[4], { target: { value: ' Abc123!' } });
+      fireEvent.submit(container.querySelector('form')!);
+      await waitFor(() => {
+        assert.ok(
+          screen.getByText(/A Platform Administrator must verify your applicant account/i)
+        );
+        assert.ok(screen.getByRole('button', { name: /Switch to Sign In/i }));
+      });
+      assert.equal(submittedPasswords[0], ' Abc123!');
+
+      // 9-char password accepted; VERIFICATION_UNAVAILABLE preserves actionable message
+      const verifMsg =
+        'Email delivery service is currently unavailable. Applicant self-registration requires an active verification channel.';
+      apiClient.registerApplicant = async (payload) => {
+        submittedPasswords.push(payload.password);
+        throw new ServiceUnavailableError(503, verifMsg, undefined, 'VERIFICATION_UNAVAILABLE');
+      };
+      fireEvent.change(inputs[3], { target: { value: 'Abc12345!' } });
+      fireEvent.change(inputs[4], { target: { value: 'Abc12345!' } });
+      fireEvent.submit(container.querySelector('form')!);
+      await waitFor(() => {
+        assert.ok(screen.getByText(verifMsg));
+      });
+      assert.equal(submittedPasswords[1], 'Abc12345!');
     } finally {
       apiClient.registerApplicant = origRegister;
     }

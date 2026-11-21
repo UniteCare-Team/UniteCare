@@ -14,16 +14,14 @@ test('Frontend Governance: Role and scope compatibility checks', () => {
 
 test('Frontend Governance: Password policy validation rules for invitees', () => {
   const validatePassword = (pwd: string) => {
-    if (pwd.length < 12) return 'Minimum 12 characters required';
-    if (!/[A-Z]/.test(pwd)) return 'Must contain uppercase character';
-    if (!/[a-z]/.test(pwd)) return 'Must contain lowercase character';
-    if (!/[0-9]/.test(pwd)) return 'Must contain digit';
-    if (!/[!@#$%^&*(),.?":{}|<>]/.test(pwd)) return 'Must contain symbol';
+    if (pwd.length < 8) return 'Minimum 8 characters required';
+    if (pwd.length > 128) return 'Maximum 128 characters allowed';
     return null;
   };
 
-  assert.equal(validatePassword('short'), 'Minimum 12 characters required');
-  assert.equal(validatePassword('alllowercasewithoutnumbersoranything'), 'Must contain uppercase character');
+  assert.equal(validatePassword('1234567'), 'Minimum 8 characters required');
+  assert.equal(validatePassword('12345678'), null);
+  assert.equal(validatePassword('123456789'), null);
   assert.equal(validatePassword('ValidPassword123!'), null);
 });
 

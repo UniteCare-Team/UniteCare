@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
+import { getSafeUserErrorMessage } from '@unitecare/api-client';
 
 function VerifyEmailContent() {
   const { t, language, setLanguage } = useLanguage();
@@ -34,7 +35,9 @@ function VerifyEmailContent() {
       await apiClient.verifyApplicantEmail({ token: tok.trim() });
       setVerified(true);
     } catch (err: any) {
-      setError(err?.detail || err?.message || 'Verification token is invalid, expired, or already used.');
+      setError(
+        getSafeUserErrorMessage(err, 'Verification token is invalid, expired, or already used.')
+      );
     } finally {
       setLoading(false);
     }

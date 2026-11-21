@@ -13,14 +13,23 @@ from fastapi import (
     Request,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_client_ip
-from app.auth.exceptions import DuplicateCredentialError, TokenInvalidOrExpiredError
+from app.auth.exceptions import (
+    DuplicateCredentialError,
+    PasswordPolicyViolationError,
+    RateLimitExceededError,
+    TokenInvalidOrExpiredError,
+)
+from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
-from app.onboarding.applicant_provisioner import EmailDeliveryUnavailableError
+from app.onboarding.applicant_provisioner import (
+    AdminVerificationDisabledError,
+    EmailDeliveryUnavailableError,
+)
 from app.onboarding.contracts import ApplicantAccountProvisioner
 from app.onboarding.dependencies import (
     get_applicant_provisioner,
@@ -51,14 +60,18 @@ from app.onboarding.schemas import (
     DocumentResponseSchema,
     DocumentUploadRequest,
     PaginatedApplicationsResponse,
+    PendingApplicantVerificationItem,
+    PendingApplicantVerificationListResponse,
     ReviewApproveRequest,
     ReviewRejectRequest,
 )
 from app.onboarding.service import (
+    ApplicationAlreadySubmittedError,
     ApplicationAuthorizationError,
     ApplicationValidationError,
     NgoOnboardingService,
 )
+from app.onboarding.supabase_storage import StorageProviderError
 
 router = APIRouter()
 
@@ -105,11 +118,27 @@ def register_applicant(
             email=result.email,
             message=result.message,
             debug_raw_token=result.debug_raw_token,
+            verification_mode=result.verification_mode,
         )
     except EmailDeliveryUnavailableError as exc:
         session.rollback()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": str(exc),
+                "error_code": "VERIFICATION_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "VERIFICATION_UNAVAILABLE"},
+        )
+    except PasswordPolicyViolationError as exc:
+        session.rollback()
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except RateLimitExceededError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
     except ValueError as exc:
         session.rollback()
@@ -355,6 +384,16 @@ def upload_document(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
+    except StorageProviderError:
+        session.rollback()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
     except Exception:
         session.rollback()
         raise
@@ -392,6 +431,16 @@ def delete_document(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
+    except StorageProviderError:
+        session.rollback()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
     except Exception:
         session.rollback()
         raise
@@ -431,6 +480,15 @@ def download_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+    except StorageProviderError:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
 
 
 @router.post(
@@ -461,6 +519,11 @@ def submit_application(
         session.rollback()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except ApplicationAlreadySubmittedError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except ApplicationValidationError as exc:
         session.rollback()
@@ -500,6 +563,11 @@ def resubmit_application(
         session.rollback()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except ApplicationAlreadySubmittedError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except ApplicationValidationError as exc:
         session.rollback()
@@ -544,6 +612,114 @@ def withdraw_application(
         session.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except Exception:
+        session.rollback()
+        raise
+
+
+# ==============================================================================
+# Platform Admin Controlled Applicant Verification (Non-Production Only)
+# ==============================================================================
+
+
+@router.get(
+    "/admin/pending-applicants",
+    response_model=PendingApplicantVerificationListResponse,
+    summary="List Pending Applicant Verifications (Non-Production Only)",
+)
+def list_pending_applicant_verifications(
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    provisioner: Annotated[
+        ApplicantAccountProvisioner, Depends(get_applicant_provisioner)
+    ],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> PendingApplicantVerificationListResponse:
+    """List pending applicant account verifications when controlled staging mode is enabled."""
+    if not settings.can_use_admin_applicant_verification:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": "Admin-assisted applicant verification is disabled in this environment.",
+                "error_code": "ADMIN_VERIFICATION_DISABLED",
+            },
+            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
+        )
+    try:
+        items = provisioner.list_pending_verifications()
+        return PendingApplicantVerificationListResponse(
+            enabled=True,
+            items=[
+                PendingApplicantVerificationItem.model_validate(item) for item in items
+            ],
+        )
+    except AdminVerificationDisabledError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": str(exc),
+                "error_code": "ADMIN_VERIFICATION_DISABLED",
+            },
+            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
+        )
+
+
+@router.post(
+    "/admin/pending-applicants/{challenge_id}/verify",
+    response_model=ApplicantEmailVerifyResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Verify Pending Applicant Account (Non-Production Only)",
+)
+def admin_verify_pending_applicant(
+    challenge_id: UUID,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    session: Annotated[Session, Depends(get_db)],
+    provisioner: Annotated[
+        ApplicantAccountProvisioner, Depends(get_applicant_provisioner)
+    ],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ApplicantEmailVerifyResponse:
+    """Verify a pending applicant registration in controlled non-production environments."""
+    if not settings.can_use_admin_applicant_verification:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": "Admin-assisted applicant verification is disabled in this environment.",
+                "error_code": "ADMIN_VERIFICATION_DISABLED",
+            },
+            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
+        )
+    try:
+        result = provisioner.admin_verify_and_provision_account(
+            challenge_id,
+            reviewer_user_id=admin.user_id,
+        )
+        session.commit()
+        return ApplicantEmailVerifyResponse(
+            success=result.success,
+            user_id=result.user_id,
+            email=result.email,
+            message=result.message,
+        )
+    except AdminVerificationDisabledError as exc:
+        session.rollback()
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": str(exc),
+                "error_code": "ADMIN_VERIFICATION_DISABLED",
+            },
+            headers={"X-UniteCare-Error-Code": "ADMIN_VERIFICATION_DISABLED"},
+        )
+    except TokenInvalidOrExpiredError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except DuplicateCredentialError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except Exception:
         session.rollback()

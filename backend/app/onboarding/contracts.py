@@ -15,6 +15,7 @@ class ApplicantRegistrationResult:
     message: str
     challenge_id: UUID | None = None
     debug_raw_token: str | None = None  # Populated only in non-production/testing
+    verification_mode: str = "email"  # "email" or "admin_approval"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +59,19 @@ class ApplicantAccountProvisioner(Protocol):
         raw_token: str,
     ) -> ApplicantProvisionResult:
         """Validate token, create canonical UserAccount + verified email, and initialize password."""
+        ...
+
+    def list_pending_verifications(self) -> list[Any]:
+        """List unconsumed, unexpired applicant verifications (controlled non-production admin workflow)."""
+        ...
+
+    def admin_verify_and_provision_account(
+        self,
+        challenge_id: UUID,
+        *,
+        reviewer_user_id: UUID,
+    ) -> ApplicantProvisionResult:
+        """Verify an applicant challenge via Platform Admin action in non-production environments."""
         ...
 
 

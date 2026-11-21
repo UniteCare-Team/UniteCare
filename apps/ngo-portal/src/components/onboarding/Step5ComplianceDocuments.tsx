@@ -14,6 +14,7 @@ import {
   Info,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
+import { getSafeUserErrorMessage } from '@unitecare/api-client';
 
 export interface UploadedDocItem {
   id: string;
@@ -168,7 +169,10 @@ export function Step5ComplianceDocuments({
     } catch (err: any) {
       setSlotError((prev) => ({
         ...prev,
-        [type]: err?.message || 'Failed to upload document.',
+        [type]: getSafeUserErrorMessage(
+          err,
+          'Failed to upload document. Please verify the file format and try again.'
+        ),
       }));
     } finally {
       setActiveUploadType(null);

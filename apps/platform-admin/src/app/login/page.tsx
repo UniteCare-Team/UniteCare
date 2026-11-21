@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLanguage } from "../../context/LanguageContext";
-import { UniteCareApiClient } from "@unitecare/api-client";
+import { UniteCareApiClient, getSafeUserErrorMessage } from "@unitecare/api-client";
 
 export default function PlatformAdminLoginPage() {
   const { t } = useLanguage();
@@ -39,7 +39,7 @@ export default function PlatformAdminLoginPage() {
         router.push("/applications");
       }
     } catch (err: any) {
-      setError(err?.detail || t.error_state);
+      setError(getSafeUserErrorMessage(err, t.error_state));
     } finally {
       setLoading(false);
     }

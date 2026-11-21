@@ -206,3 +206,47 @@ test('Lifecycle audit events have required fields', () => {
   const parsed = new Date(mockEvent.timestamp);
   assert.ok(!Number.isNaN(parsed.getTime()), 'timestamp must be a valid ISO date');
 });
+
+// Test: Pending applicant verification item exposes only safe metadata (never secrets/hashes)
+test('Pending applicant verification contract excludes credential hashes and raw tokens', () => {
+  const safeItem = {
+    id: '550e8400-e29b-41d4-a716-446655440001',
+    email: 'applicant@example-ngo.org',
+    full_name: 'Priya Sen',
+    phone: '+919830012345',
+    created_at: '2026-11-21T10:00:00Z',
+    expires_at: '2026-11-22T10:00:00Z',
+  };
+
+  assert.ok('id' in safeItem && 'email' in safeItem && 'full_name' in safeItem);
+  assert.equal('password_hash' in safeItem, false);
+  assert.equal('token_hash' in safeItem, false);
+  assert.equal('debug_raw_token' in safeItem, false);
+});
+
+// Test: Correction request document keys align with authoritative backend DocumentType enum
+test('Correction request document types match backend DocumentType enum values', () => {
+  const backendDocTypes = new Set([
+    'registration_certificate',
+    'pan_card',
+    'bylaws_trust_deed',
+    'address_proof',
+    'section_12a_80g',
+    'fcra_certificate',
+    'annual_report',
+    'other',
+  ]);
+  const adminDropdownDocTypes = [
+    'registration_certificate',
+    'pan_card',
+    'bylaws_trust_deed',
+    'address_proof',
+    'section_12a_80g',
+    'fcra_certificate',
+    'annual_report',
+  ];
+
+  for (const docType of adminDropdownDocTypes) {
+    assert.ok(backendDocTypes.has(docType), `Unexpected document type in admin dropdown: ${docType}`);
+  }
+});

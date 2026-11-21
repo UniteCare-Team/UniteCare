@@ -14,11 +14,17 @@ export type ApiErrorCode =
   | 'UPSTREAM_CHALLENGE'
   | 'INVALID_RESPONSE'
   | 'SERVICE_UNAVAILABLE'
+  | 'VERIFICATION_UNAVAILABLE'
+  | 'DOCUMENT_STORAGE_UNAVAILABLE'
+  | 'ADMIN_VERIFICATION_DISABLED'
   | 'NETWORK_ERROR'
   | 'TIMEOUT';
 
 export const SERVICE_UNAVAILABLE_MESSAGE =
   'The service is temporarily unavailable. Please try again shortly.';
+
+export const VERIFICATION_UNAVAILABLE_MESSAGE =
+  'Applicant email verification is temporarily unavailable because email delivery is not configured. Please try again later or contact your platform administrator.';
 
 export const NETWORK_FAILURE_MESSAGE =
   'Unable to reach the service. Check your connection and try again.';
@@ -79,9 +85,14 @@ export const AuthenticationError = UnauthorizedError;
 export type AuthenticationError = UnauthorizedError;
 
 export class ForbiddenError extends ApiError {
-  constructor(message = 'Access denied', detail?: string, raw?: unknown) {
+  constructor(
+    message = 'Access denied',
+    detail?: string,
+    raw?: unknown,
+    code: 'FORBIDDEN' | 'ADMIN_VERIFICATION_DISABLED' = 'FORBIDDEN'
+  ) {
     super(403, message, detail ?? message, raw, {
-      code: 'FORBIDDEN',
+      code,
       retryable: false,
     });
     this.name = 'ForbiddenError';
@@ -142,7 +153,12 @@ export class ServiceUnavailableError extends ApiError {
     status = 503,
     message = SERVICE_UNAVAILABLE_MESSAGE,
     raw?: unknown,
-    code: 'SERVICE_UNAVAILABLE' | 'UPSTREAM_CHALLENGE' | 'INVALID_RESPONSE' = 'SERVICE_UNAVAILABLE'
+    code:
+      | 'SERVICE_UNAVAILABLE'
+      | 'UPSTREAM_CHALLENGE'
+      | 'INVALID_RESPONSE'
+      | 'VERIFICATION_UNAVAILABLE'
+      | 'DOCUMENT_STORAGE_UNAVAILABLE' = 'SERVICE_UNAVAILABLE'
   ) {
     super(status, message, message, raw, {
       code,
@@ -193,6 +209,8 @@ const UNSAFE_RESPONSE_PATTERNS = [
   /traceback \(most recent call last\)/i,
   /\bFile "[^"]+", line \d+/i,
   /\bat\s+[A-Za-z0-9_$.]+\s+\([^)]+:\d+:\d+\)/,
+  /\b(?:psycopg2?|sqlalchemy\.exc|OperationalError|IntegrityError|ProgrammingError)\b/i,
+  /\bSELECT\s+.+\s+FROM\s+/i,
 ];
 
 /**
@@ -207,13 +225,25 @@ export function containsUnsafeUpstreamContent(value: string): boolean {
 
 /**
  * Returns a clean, user-safe message for any error thrown during API requests.
- * Never returns raw upstream HTML, challenge tokens, or stack traces.
+ * Never returns raw upstream HTML, challenge tokens, SQL errors, or stack traces.
  */
 export function getSafeUserErrorMessage(
   err: unknown,
   fallback = SERVICE_UNAVAILABLE_MESSAGE
 ): string {
   if (err instanceof ApiError) {
+    if (
+      err.code === 'VERIFICATION_UNAVAILABLE' ||
+      err.code === 'DOCUMENT_STORAGE_UNAVAILABLE'
+    ) {
+      const candidate = err.detail || err.message;
+      if (candidate && !containsUnsafeUpstreamContent(candidate) && candidate.length <= 500) {
+        return candidate;
+      }
+      return err.code === 'VERIFICATION_UNAVAILABLE'
+        ? VERIFICATION_UNAVAILABLE_MESSAGE
+        : SERVICE_UNAVAILABLE_MESSAGE;
+    }
     if (
       err.isUpstreamChallenge ||
       err.code === 'UPSTREAM_CHALLENGE' ||
@@ -241,6 +271,23 @@ export function getSafeUserErrorMessage(
       detail?: unknown;
       message?: unknown;
     };
+    if (
+      obj.code === 'VERIFICATION_UNAVAILABLE' ||
+      obj.code === 'DOCUMENT_STORAGE_UNAVAILABLE'
+    ) {
+      const candidate =
+        typeof obj.detail === 'string'
+          ? obj.detail
+          : typeof obj.message === 'string'
+            ? obj.message
+            : '';
+      if (candidate && !containsUnsafeUpstreamContent(candidate) && candidate.length <= 500) {
+        return candidate;
+      }
+      return obj.code === 'VERIFICATION_UNAVAILABLE'
+        ? VERIFICATION_UNAVAILABLE_MESSAGE
+        : SERVICE_UNAVAILABLE_MESSAGE;
+    }
     if (
       obj.isUpstreamChallenge ||
       obj.code === 'UPSTREAM_CHALLENGE' ||

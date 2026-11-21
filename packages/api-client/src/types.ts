@@ -285,6 +285,9 @@ export type ApplicationStatus =
 export type DocumentType =
   | 'registration_certificate'
   | 'pan_card'
+  | 'bylaws_trust_deed'
+  | 'address_proof'
+  | 'section_12a_80g'
   | 'trust_deed'
   | 'bylaws'
   | 'tax_exemption_12a_80g'
@@ -307,6 +310,21 @@ export interface ApplicantRegistrationResponse {
   email: string;
   message: string;
   debug_raw_token?: string | null;
+  verification_mode?: 'email' | 'admin_approval';
+}
+
+export interface PendingApplicantVerificationItem {
+  id: string;
+  email: string;
+  full_name: string;
+  phone?: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface PendingApplicantVerificationListResponse {
+  enabled: boolean;
+  items: PendingApplicantVerificationItem[];
 }
 
 export interface ApplicantEmailVerifyRequest {

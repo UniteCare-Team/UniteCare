@@ -37,6 +37,10 @@ class ApplicationValidationError(Exception):
     """Raised when application payload or state fails validation."""
 
 
+class ApplicationAlreadySubmittedError(ApplicationValidationError):
+    """Raised when attempting to submit an application that is already submitted or under review."""
+
+
 class ApplicationAuthorizationError(Exception):
     """Raised when an applicant attempts unauthorized operations on an application."""
 
@@ -374,6 +378,14 @@ class NgoOnboardingService:
                 "You do not have permission to submit this application."
             )
 
+        if app.status in (
+            ApplicationStatus.SUBMITTED.value,
+            ApplicationStatus.UNDER_REVIEW.value,
+        ):
+            raise ApplicationAlreadySubmittedError(
+                "This application has already been submitted and is currently under review."
+            )
+
         if app.status != ApplicationStatus.DRAFT.value:
             raise ApplicationValidationError(
                 f"Application can only be submitted from 'draft' status. Current status: '{app.status}'."
@@ -441,6 +453,14 @@ class NgoOnboardingService:
         if app.applicant_user_id != applicant_user_id:
             raise ApplicationAuthorizationError(
                 "You do not have permission to resubmit this application."
+            )
+
+        if app.status in (
+            ApplicationStatus.SUBMITTED.value,
+            ApplicationStatus.UNDER_REVIEW.value,
+        ):
+            raise ApplicationAlreadySubmittedError(
+                "This application has already been submitted and is currently under review."
             )
 
         if app.status != ApplicationStatus.CORRECTION_REQUESTED.value:

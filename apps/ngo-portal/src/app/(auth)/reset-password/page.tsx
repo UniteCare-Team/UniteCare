@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLanguage } from "@/context/LanguageContext";
-import { UniteCareApiClient } from "@unitecare/api-client";
+import { UniteCareApiClient, getSafeUserErrorMessage } from "@unitecare/api-client";
 
 export default function ResetPasswordPage() {
   const { t } = useLanguage();
@@ -39,8 +39,13 @@ export default function ResetPasswordPage() {
       return;
     }
 
-    if (newPassword.length < 12) {
-      setError("Password must be at least 12 characters long.");
+    if (newPassword.length < 8) {
+      setError("Password must be at least 8 characters long.");
+      return;
+    }
+
+    if (newPassword.length > 128) {
+      setError("Password cannot exceed 128 characters.");
       return;
     }
 
@@ -50,7 +55,7 @@ export default function ResetPasswordPage() {
       await client.confirmPasswordReset({ token, new_password: newPassword });
       setSuccess(true);
     } catch (err: any) {
-      setError(err?.detail || t.error_state);
+      setError(getSafeUserErrorMessage(err, t.error_state));
     } finally {
       setLoading(false);
     }
@@ -97,7 +102,9 @@ export default function ResetPasswordPage() {
                 className="form-input"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="At least 12 characters"
+                placeholder="At least 8 characters"
+                minLength={8}
+                maxLength={128}
                 required
               />
             </div>
@@ -110,6 +117,8 @@ export default function ResetPasswordPage() {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter new password"
+                minLength={8}
+                maxLength={128}
                 required
               />
             </div>

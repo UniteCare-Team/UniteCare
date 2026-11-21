@@ -8,6 +8,7 @@ import {
   UniteCareApiClient,
   ApplicationDetail,
   CorrectionItem,
+  getSafeUserErrorMessage,
 } from "@unitecare/api-client";
 
 export default function AdminApplicationReviewWorkspace() {
@@ -62,10 +63,16 @@ export default function AdminApplicationReviewWorkspace() {
       const data = await client.getAdminApplicationReviewBundle(applicationId);
       setApplication(data);
     } catch (err: any) {
-      if (err?.status === 403 || err?.status === 401) {
+      if (
+        (err?.status === 403 || err?.status === 401) &&
+        !err?.isUpstreamChallenge &&
+        err?.code !== "UPSTREAM_CHALLENGE"
+      ) {
         setError("Unauthorized: Platform Admin credentials and active session required.");
+      } else if (err?.status === 404) {
+        setError("Application not found.");
       } else {
-        setError(err?.detail || t.error_state);
+        setError(getSafeUserErrorMessage(err, t.error_state));
       }
     } finally {
       setLoading(false);
@@ -93,7 +100,7 @@ export default function AdminApplicationReviewWorkspace() {
       setActionSuccess("Application approved successfully! Draft organization activated.");
       await fetchApplication();
     } catch (err: any) {
-      setError(err?.detail || "Failed to approve application.");
+      setError(getSafeUserErrorMessage(err, "Failed to approve application."));
     } finally {
       setIsApproving(false);
     }
@@ -115,7 +122,7 @@ export default function AdminApplicationReviewWorkspace() {
       setActionSuccess("Application has been formally rejected.");
       await fetchApplication();
     } catch (err: any) {
-      setError(err?.detail || "Failed to reject application.");
+      setError(getSafeUserErrorMessage(err, "Failed to reject application."));
     } finally {
       setIsRejecting(false);
     }
@@ -160,7 +167,7 @@ export default function AdminApplicationReviewWorkspace() {
       setActionSuccess("Correction request sent to applicant successfully.");
       await fetchApplication();
     } catch (err: any) {
-      setError(err?.detail || "Failed to request corrections.");
+      setError(getSafeUserErrorMessage(err, "Failed to request corrections."));
     } finally {
       setIsRequestingCorrection(false);
     }
@@ -733,9 +740,11 @@ export default function AdminApplicationReviewWorkspace() {
                     >
                       <option value="registration_certificate">Doc: Registration Certificate</option>
                       <option value="pan_card">Doc: PAN Card</option>
-                      <option value="trust_deed">Doc: Trust Deed / Bylaws</option>
-                      <option value="tax_exemption_12a_80g">Doc: 12A / 80G Certificate</option>
+                      <option value="bylaws_trust_deed">Doc: Trust Deed / Memorandum &amp; Bylaws</option>
+                      <option value="address_proof">Doc: Registered Office Address Proof</option>
+                      <option value="section_12a_80g">Doc: 12A / 80G Certificate</option>
                       <option value="fcra_certificate">Doc: FCRA Certificate</option>
+                      <option value="annual_report">Doc: Annual Report / Audited Financials</option>
                       <option value="address_line1">Field: Address Line 1</option>
                       <option value="postal_code">Field: Postal PIN Code</option>
                       <option value="primary_representative_designation">Field: Representative Designation</option>

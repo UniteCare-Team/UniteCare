@@ -197,12 +197,18 @@ export default function ApplicationDetailPage({
     return application.correction_requests.filter((c) => c.status === 'pending');
   }, [application]);
 
-  // Map of requested changes
+  // Map of requested changes (normalizing legacy document key aliases for backward compatibility)
   const requestedChangesMap = useMemo(() => {
+    const aliasMap: Record<string, string> = {
+      trust_deed: 'bylaws_trust_deed',
+      bylaws: 'bylaws_trust_deed',
+      tax_exemption_12a_80g: 'section_12a_80g',
+    };
     const map = new Map<string, string>();
     pendingCorrections.forEach((corr) => {
       corr.requested_changes.forEach((item) => {
-        map.set(item.field_or_doc, item.instructions);
+        const canonicalKey = aliasMap[item.field_or_doc] || item.field_or_doc;
+        map.set(canonicalKey, item.instructions);
       });
     });
     return map;
@@ -302,7 +308,7 @@ export default function ApplicationDetailPage({
 
   // Final Resubmit Handler
   const handleConfirmResubmit = async () => {
-    if (!applicationId) return;
+    if (!applicationId || resubmitting) return;
     setResubmitting(true);
     setError(null);
     try {
@@ -315,6 +321,7 @@ export default function ApplicationDetailPage({
       setResubmitSuccess('Application successfully resubmitted for verification review!');
       await fetchDetail();
     } catch (err: any) {
+      setShowResubmitModal(false);
       setError(getSafeUserErrorMessage(err, 'Failed to resubmit application.'));
     } finally {
       setResubmitting(false);
