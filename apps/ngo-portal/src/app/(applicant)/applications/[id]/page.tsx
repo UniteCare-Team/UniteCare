@@ -38,6 +38,7 @@ import {
   CorrectionItem,
   DocumentResponse,
   ApplicationDraftUpdateRequest,
+  getSafeUserErrorMessage,
 } from '@unitecare/api-client';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -162,14 +163,16 @@ export default function ApplicationDetailPage({
         primary_representative_phone: data.primary_representative_phone,
       });
     } catch (err: any) {
-      if (err?.status === 401) {
+      if (err?.isUpstreamChallenge || err?.code === 'UPSTREAM_CHALLENGE') {
+        setError(getSafeUserErrorMessage(err));
+      } else if (err?.status === 401) {
         setError(t.unauthorized || 'Please sign in to view this application.');
       } else if (err?.status === 403) {
         setError(t.forbidden || 'You do not have authorization to view this application.');
       } else if (err?.status === 404) {
         setError('Application not found.');
       } else {
-        setError(err?.detail || t.error_state || 'Failed to load application details.');
+        setError(getSafeUserErrorMessage(err, t.error_state || 'Failed to load application details.'));
       }
     } finally {
       setLoading(false);
@@ -223,7 +226,7 @@ export default function ApplicationDetailPage({
       await fetchDetail();
       setTimeout(() => setEditSuccessMsg(null), 4000);
     } catch (err: any) {
-      setError(err?.detail || err?.message || 'Failed to save amendments.');
+      setError(getSafeUserErrorMessage(err, 'Failed to save amendments.'));
     } finally {
       setSavingEdits(false);
     }
@@ -291,7 +294,7 @@ export default function ApplicationDetailPage({
       await fetchDetail();
       setTimeout(() => setDocUploadSuccess(null), 4000);
     } catch (err: any) {
-      setDocUploadError(err?.detail || err?.message || 'Failed to upload replacement document.');
+      setDocUploadError(getSafeUserErrorMessage(err, 'Failed to upload replacement document.'));
     } finally {
       setUploadingDocType(null);
     }
@@ -312,7 +315,7 @@ export default function ApplicationDetailPage({
       setResubmitSuccess('Application successfully resubmitted for verification review!');
       await fetchDetail();
     } catch (err: any) {
-      setError(err?.detail || err?.message || 'Failed to resubmit application.');
+      setError(getSafeUserErrorMessage(err, 'Failed to resubmit application.'));
     } finally {
       setResubmitting(false);
     }

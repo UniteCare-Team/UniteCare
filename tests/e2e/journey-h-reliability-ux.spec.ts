@@ -50,11 +50,15 @@ test.describe('WP6 Journey H: Multi-Viewport Responsive UX & System Reliability'
     await page.waitForURL(`${NGO_PORTAL_URL}/overview`, { timeout: 15000 });
 
     // 2. Visit core NGO Portal routes
-    const ngoRoutes = ['/', '/overview', '/branches', '/profile', '/administrators', '/invitations'];
+    const ngoRoutes = ['/', '/register', '/overview', '/branches', '/profile', '/administrators', '/invitations'];
     for (const route of ngoRoutes) {
       await page.goto(`${NGO_PORTAL_URL}${route}`);
       await page.waitForLoadState('domcontentloaded');
       await expect(page.locator('main')).toBeVisible({ timeout: 15000 });
+      if (route === '/register') {
+        await expect(page.locator('header')).toHaveCount(1);
+        await expect(page.locator('header').getByText('NGO Onboarding', { exact: true })).toBeVisible();
+      }
     }
 
     // 3. Authenticate to Platform Admin in a fresh context

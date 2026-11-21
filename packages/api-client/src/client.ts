@@ -9,9 +9,18 @@ import {
   ApiError,
   ConflictError,
   ForbiddenError,
+  NETWORK_FAILURE_MESSAGE,
+  NetworkError,
   NotFoundError,
+  RATE_LIMIT_MESSAGE,
+  RateLimitError,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  ServiceUnavailableError,
+  TimeoutError,
   UnauthorizedError,
+  UpstreamChallengeError,
   ValidationError,
+  containsUnsafeUpstreamContent,
 } from './errors';
 
 import type {
@@ -74,10 +83,31 @@ export {
   ApiError,
   ConflictError,
   ForbiddenError,
+  NetworkError,
   NotFoundError,
+  RateLimitError,
+  ServiceUnavailableError,
+  TimeoutError,
   UnauthorizedError,
+  UpstreamChallengeError,
   ValidationError,
 };
+
+export interface SafeApiDiagnosticLog {
+  event:
+    | 'api_upstream_challenge'
+    | 'api_invalid_response'
+    | 'api_server_error'
+    | 'api_network_error'
+    | 'api_timeout';
+  code: string;
+  method: string;
+  path: string;
+  status?: number;
+  contentType?: string;
+  cfRay?: string;
+  timeoutMs?: number;
+}
 
 export interface ApiClientOptions {
   baseUrl?: string;
@@ -86,9 +116,123 @@ export interface ApiClientOptions {
   getAuthToken?: () => string | null | Promise<string | null>;
   getCsrfToken?: () => string | null | Promise<string | null>;
   fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  onDiagnostic?: (entry: SafeApiDiagnosticLog) => void;
 }
 
 export type ApiClientConfig = ApiClientOptions;
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+function sanitizePathForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl, 'https://unitecare.local');
+    return parsed.pathname;
+  } catch {
+    return rawUrl.split('?')[0].split('#')[0];
+  }
+}
+
+function defaultDiagnosticLogger(entry: SafeApiDiagnosticLog): void {
+  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn('[UniteCare API]', JSON.stringify(entry));
+  }
+}
+
+function isCloudflareOrHtmlChallenge(
+  contentType: string,
+  cfMitigated: string,
+  bodyText: string
+): boolean {
+  if (cfMitigated.includes('challenge')) {
+    return true;
+  }
+  const ct = contentType.toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) {
+    return true;
+  }
+  const trimmed = bodyText.trimStart();
+  if (
+    /^<!doctype\s+html/i.test(trimmed) ||
+    /^<html[\s>]/i.test(trimmed) ||
+    /just a moment/i.test(bodyText) ||
+    /\/cdn-cgi\/challenge-platform/i.test(bodyText) ||
+    /_cf_chl_opt/i.test(bodyText) ||
+    /attention required!\s*\|\s*cloudflare/i.test(bodyText) ||
+    /^\s*error code:\s*10\d{2}\s*$/i.test(bodyText)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function formatValidationDetail(detail: unknown): {
+  message: string;
+  items?: unknown[];
+} {
+  if (typeof detail === 'string') {
+    return { message: detail };
+  }
+  if (Array.isArray(detail)) {
+    const parts: string[] = [];
+    for (const entry of detail) {
+      if (entry && typeof entry === 'object') {
+        const rec = entry as { loc?: unknown; msg?: unknown };
+        const msg = typeof rec.msg === 'string' ? rec.msg.trim() : '';
+        if (!msg) continue;
+        let fieldLabel = '';
+        if (Array.isArray(rec.loc)) {
+          const fieldParts = rec.loc
+            .filter((part) => typeof part === 'string' && part !== 'body' && part !== 'query')
+            .map((part) => String(part).replace(/_/g, ' '));
+          if (fieldParts.length > 0) {
+            const rawField = fieldParts.join(' ');
+            fieldLabel = rawField.charAt(0).toUpperCase() + rawField.slice(1);
+          }
+        }
+        parts.push(fieldLabel ? `${fieldLabel}: ${msg}` : msg);
+      } else if (typeof entry === 'string' && entry.trim()) {
+        parts.push(entry.trim());
+      }
+    }
+    return {
+      message:
+        parts.length > 0
+          ? parts.join('; ')
+          : 'Please check the entered information and try again.',
+      items: detail,
+    };
+  }
+  return { message: 'Please check the entered information and try again.' };
+}
+
+function extractSafeJsonDetail(raw: unknown): {
+  detail?: string;
+  validationItems?: unknown[];
+} {
+  if (typeof raw !== 'object' || raw === null) {
+    return {};
+  }
+  const rawObj = raw as Record<string, unknown>;
+  if (Array.isArray(rawObj.detail)) {
+    const formatted = formatValidationDetail(rawObj.detail);
+    return {
+      detail: formatted.message,
+      validationItems: formatted.items,
+    };
+  }
+  const candidate =
+    typeof rawObj.detail === 'string'
+      ? rawObj.detail.trim()
+      : typeof rawObj.message === 'string'
+        ? rawObj.message.trim()
+        : '';
+
+  if (!candidate || containsUnsafeUpstreamContent(candidate) || candidate.length > 500) {
+    return {};
+  }
+  return { detail: candidate };
+}
 
 export class ApiClient {
   private readonly baseUrl: string;
@@ -96,6 +240,8 @@ export class ApiClient {
   private readonly getAuthToken?: () => string | null | Promise<string | null>;
   private readonly getCsrfToken?: () => string | null | Promise<string | null>;
   private readonly fetch: typeof fetch;
+  private readonly timeoutMs: number;
+  private readonly onDiagnostic: (entry: SafeApiDiagnosticLog) => void;
 
   constructor(options: ApiClientOptions = {}) {
     const defaultBase = typeof window !== 'undefined' ? '' : 'http://localhost:8000';
@@ -108,6 +254,8 @@ export class ApiClient {
     this.getAuthToken = options.getBearerToken ?? options.getAuthToken;
     this.getCsrfToken = options.getCsrfToken;
     this.fetch = options.fetchFn ?? globalThis.fetch.bind(globalThis);
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.onDiagnostic = options.onDiagnostic ?? defaultDiagnosticLogger;
   }
 
   public setBearerToken(token: string | null): void {
@@ -207,66 +355,198 @@ export class ApiClient {
       }
     }
 
-    const response = await this.fetch(url, {
-      method,
-      headers,
-      body: requestBody as BodyInit | null | undefined,
-      credentials: 'include',
-    });
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+
+    if (controller && this.timeoutMs > 0) {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, this.timeoutMs);
+    }
+
+    let response: Response;
+    try {
+      response = await this.fetch(url, {
+        method,
+        headers,
+        body: requestBody as BodyInit | null | undefined,
+        credentials: 'include',
+        signal: controller?.signal,
+      });
+    } catch (err: unknown) {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      const safePath = sanitizePathForLog(url);
+      if (timedOut || (err instanceof Error && err.name === 'AbortError')) {
+        this.onDiagnostic({
+          event: 'api_timeout',
+          code: 'TIMEOUT',
+          method: method.toUpperCase(),
+          path: safePath,
+          timeoutMs: this.timeoutMs,
+        });
+        throw new TimeoutError(SERVICE_UNAVAILABLE_MESSAGE, {
+          kind: 'timeout',
+          timeoutMs: this.timeoutMs,
+        });
+      }
+      this.onDiagnostic({
+        event: 'api_network_error',
+        code: 'NETWORK_ERROR',
+        method: method.toUpperCase(),
+        path: safePath,
+      });
+      throw new NetworkError(NETWORK_FAILURE_MESSAGE, { kind: 'network_error' });
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+    }
 
     if (response.status === 204) {
       return undefined as unknown as T;
     }
 
-    let detail = `Request failed with HTTP status ${response.status}`;
-    let raw: unknown = null;
+    const contentType = response.headers.get('content-type') || '';
+    const cfMitigated = (response.headers.get('cf-mitigated') || '').toLowerCase();
+    const cfRay = response.headers.get('cf-ray') || undefined;
+    const safePath = sanitizePathForLog(url);
 
+    let text = '';
     try {
-      const text = await response.text();
-      if (text) {
-        try {
-          raw = JSON.parse(text);
-        } catch {
-          raw = text;
-        }
-      }
+      text = await response.text();
     } catch {
-      raw = null;
+      text = '';
     }
 
-    if (typeof raw === 'object' && raw !== null) {
-      const rawObj = raw as Record<string, unknown>;
-      if (rawObj.detail) {
-        detail = typeof rawObj.detail === 'string' ? rawObj.detail : JSON.stringify(rawObj.detail);
-      } else if (rawObj.message) {
-        detail = typeof rawObj.message === 'string' ? rawObj.message : JSON.stringify(rawObj.message);
+    // Detect Cloudflare managed challenge or unexpected HTML interstitials before JSON parsing
+    if (isCloudflareOrHtmlChallenge(contentType, cfMitigated, text)) {
+      this.onDiagnostic({
+        event: 'api_upstream_challenge',
+        code: 'UPSTREAM_CHALLENGE',
+        method: method.toUpperCase(),
+        path: safePath,
+        status: response.status,
+        contentType,
+        cfRay,
+      });
+      throw new UpstreamChallengeError(response.status, SERVICE_UNAVAILABLE_MESSAGE, {
+        kind: 'upstream_challenge',
+        status: response.status,
+        contentType,
+        cfRay,
+      });
+    }
+
+    const isJsonContentType =
+      contentType.toLowerCase().includes('application/json') ||
+      contentType.toLowerCase().includes('+json');
+    const trimmedText = text.trim();
+
+    let raw: unknown = null;
+    let parsedJson = false;
+
+    if (trimmedText.length > 0) {
+      if (isJsonContentType) {
+        try {
+          raw = JSON.parse(trimmedText);
+          parsedJson = true;
+        } catch {
+          this.onDiagnostic({
+            event: 'api_invalid_response',
+            code: 'INVALID_RESPONSE',
+            method: method.toUpperCase(),
+            path: safePath,
+            status: response.status,
+            contentType,
+            cfRay,
+          });
+          throw new ServiceUnavailableError(
+            response.status,
+            SERVICE_UNAVAILABLE_MESSAGE,
+            { kind: 'invalid_json', status: response.status, contentType, cfRay },
+            'INVALID_RESPONSE'
+          );
+        }
+      } else if (trimmedText.startsWith('{') || trimmedText.startsWith('[')) {
+        try {
+          raw = JSON.parse(trimmedText);
+          parsedJson = true;
+        } catch {
+          parsedJson = false;
+        }
       }
-    } else if (typeof raw === 'string') {
-      detail = raw;
+
+      if (!parsedJson) {
+        this.onDiagnostic({
+          event: 'api_invalid_response',
+          code: 'INVALID_RESPONSE',
+          method: method.toUpperCase(),
+          path: safePath,
+          status: response.status,
+          contentType,
+          cfRay,
+        });
+        throw new ServiceUnavailableError(
+          response.status,
+          SERVICE_UNAVAILABLE_MESSAGE,
+          { kind: 'unexpected_content_type', status: response.status, contentType, cfRay },
+          'INVALID_RESPONSE'
+        );
+      }
     }
 
     if (!response.ok) {
-      const msg = detail || `Request failed with HTTP status ${response.status}`;
+      const { detail: extractedDetail, validationItems } = extractSafeJsonDetail(raw);
+
+      if (response.status >= 500) {
+        this.onDiagnostic({
+          event: 'api_server_error',
+          code: 'SERVICE_UNAVAILABLE',
+          method: method.toUpperCase(),
+          path: safePath,
+          status: response.status,
+          contentType,
+          cfRay,
+        });
+        throw new ServiceUnavailableError(response.status, SERVICE_UNAVAILABLE_MESSAGE, {
+          kind: 'server_error',
+          status: response.status,
+          cfRay,
+        });
+      }
 
       switch (response.status) {
-        case 401:
-          throw new UnauthorizedError(msg, detail, raw);
-        case 403:
-          throw new ForbiddenError(msg, detail, raw);
-        case 404:
-          throw new NotFoundError(msg, detail, raw);
-        case 409:
-          throw new ConflictError(msg, detail, raw);
+        case 401: {
+          const msg = extractedDetail || 'Authentication required.';
+          throw new UnauthorizedError(msg, msg, raw);
+        }
+        case 403: {
+          const msg = extractedDetail || 'Access denied.';
+          throw new ForbiddenError(msg, msg, raw);
+        }
+        case 404: {
+          const msg = extractedDetail || 'Resource not found.';
+          throw new NotFoundError(msg, msg, raw);
+        }
+        case 409: {
+          const msg = extractedDetail || 'Resource conflict.';
+          throw new ConflictError(msg, msg, raw);
+        }
         case 422:
-        case 400:
-          throw new ValidationError(
-            msg,
-            detail,
-            Array.isArray((raw as any)?.detail) ? (raw as any).detail : undefined,
-            raw
-          );
-        default:
-          throw new ApiError(response.status, msg, detail, raw);
+        case 400: {
+          const msg =
+            extractedDetail || 'Please check the entered information and try again.';
+          throw new ValidationError(msg, msg, validationItems, raw, response.status);
+        }
+        case 429: {
+          const msg = extractedDetail || RATE_LIMIT_MESSAGE;
+          throw new RateLimitError(msg, msg, raw);
+        }
+        default: {
+          const msg = extractedDetail || SERVICE_UNAVAILABLE_MESSAGE;
+          throw new ApiError(response.status, msg, msg, raw);
+        }
       }
     }
 

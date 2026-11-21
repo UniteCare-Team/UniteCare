@@ -4,6 +4,11 @@ import React, { useState } from 'react';
 import { X, UserPlus, LogIn, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Mail, Lock, Phone, User } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
+import {
+  NETWORK_FAILURE_MESSAGE,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  getSafeUserErrorMessage,
+} from '@unitecare/api-client';
 
 interface ApplicantAccountModalProps {
   isOpen: boolean;
@@ -71,7 +76,7 @@ export function ApplicantAccountModal({
         setVerificationToken(res.debug_raw_token);
       }
     } catch (err: any) {
-      setError(err?.detail || err?.message || 'Applicant registration failed.');
+      setError(getSafeUserErrorMessage(err, 'Applicant registration failed.'));
     } finally {
       setLoading(false);
     }
@@ -101,7 +106,24 @@ export function ApplicantAccountModal({
         setError('MFA challenge required. Please log in through the primary login portal.');
       }
     } catch (err: any) {
-      setError(err?.detail || err?.message || 'Sign in failed. Check your credentials.');
+      const errCode = err?.code;
+      const status = err?.status ?? err?.statusCode;
+      if (
+        err?.isUpstreamChallenge ||
+        errCode === 'UPSTREAM_CHALLENGE' ||
+        errCode === 'INVALID_RESPONSE' ||
+        errCode === 'SERVICE_UNAVAILABLE' ||
+        errCode === 'TIMEOUT' ||
+        (typeof status === 'number' && status >= 500)
+      ) {
+        setError(SERVICE_UNAVAILABLE_MESSAGE);
+      } else if (errCode === 'NETWORK_ERROR' || err?.name === 'TypeError') {
+        setError(NETWORK_FAILURE_MESSAGE);
+      } else if (status === 401) {
+        setError('Invalid email address or password. Please verify your credentials and try again.');
+      } else {
+        setError(getSafeUserErrorMessage(err, 'Sign in failed. Please try again.'));
+      }
     } finally {
       setLoading(false);
     }
@@ -124,7 +146,7 @@ export function ApplicantAccountModal({
         setVerificationToken(null);
       }
     } catch (err: any) {
-      setError(err?.detail || 'Email verification failed.');
+      setError(getSafeUserErrorMessage(err, 'Email verification failed.'));
     } finally {
       setLoading(false);
     }

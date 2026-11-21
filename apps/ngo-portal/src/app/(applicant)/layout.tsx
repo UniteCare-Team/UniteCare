@@ -71,31 +71,38 @@ export default function ApplicantLayout({
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
-      {/* Dedicated Applicant Header */}
+      {/* Dedicated Applicant Primary Header */}
       <header className="bg-slate-900 border-b border-slate-800 text-white sticky top-0 z-40 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-16 py-2 flex items-center justify-between gap-2 sm:gap-3">
           {/* Brand & Portal Type */}
-          <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2.5 group">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <Link href="/" className="flex items-center gap-2 sm:gap-2.5 group shrink-0">
               <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shadow-md shadow-teal-900/30 group-hover:bg-teal-500 transition-colors">
                 <ShieldCheck className="w-5 h-5 text-white" />
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-base tracking-tight text-white">UniteCare</span>
+                  <span className="font-bold text-sm sm:text-base tracking-tight text-white">UniteCare</span>
                   <span className="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
                 </div>
-                <span className="text-[10px] text-slate-400 font-medium block -mt-0.5">
-                  NGO Onboarding & Verification
+                <span className="hidden sm:block text-[10px] text-slate-400 font-medium -mt-0.5">
+                  NGO Onboarding &amp; Verification
                 </span>
               </div>
             </Link>
 
+            <span
+              data-testid="primary-header-onboarding-label"
+              className="inline-flex items-center text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-teal-300 bg-teal-950/70 border border-teal-800/60 px-2 sm:px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0"
+            >
+              NGO Onboarding
+            </span>
+
             {/* Quick Navigation for Applicants */}
-            <nav className="hidden md:flex items-center ml-6 pl-6 border-l border-slate-800 gap-1">
+            <nav className="hidden md:flex items-center ml-2 pl-4 border-l border-slate-800 gap-1">
               <Link
                 href="/applications"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                   pathname.startsWith('/applications')
                     ? 'bg-teal-950/80 text-teal-300 border border-teal-800/60'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -106,7 +113,7 @@ export default function ApplicantLayout({
               </Link>
               <Link
                 href="/register"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                   pathname === '/register'
                     ? 'bg-teal-950/80 text-teal-300 border border-teal-800/60'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -119,10 +126,10 @@ export default function ApplicantLayout({
           </div>
 
           {/* Right Controls */}
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {/* Language Switcher */}
-            <div className="flex items-center bg-slate-800 border border-slate-700/80 rounded-lg p-0.5 text-xs">
-              <div className="px-1.5 text-slate-400 hidden xs:block">
+            <div className="flex items-center bg-slate-800 border border-slate-700/80 rounded-lg p-0.5 text-[11px] sm:text-xs">
+              <div className="px-1.5 text-slate-400 hidden sm:block">
                 <Globe className="w-3.5 h-3.5" />
               </div>
               {(['en', 'hi', 'bn'] as Locale[]).map((lang) => (
@@ -130,7 +137,7 @@ export default function ApplicantLayout({
                   key={lang}
                   type="button"
                   onClick={() => setLanguage(lang)}
-                  className={`px-2 py-1 rounded font-medium uppercase transition-all ${
+                  className={`px-1.5 sm:px-2 py-1 rounded font-medium uppercase transition-all ${
                     language === lang
                       ? 'bg-teal-600 text-white shadow-sm'
                       : 'text-slate-300 hover:text-white'
@@ -143,8 +150,8 @@ export default function ApplicantLayout({
 
             {/* Session Info or Login CTA */}
             {session ? (
-              <div className="flex items-center gap-2.5 pl-2 border-l border-slate-800">
-                <div className="hidden sm:flex flex-col text-right">
+              <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
+                <div className="hidden lg:flex flex-col text-right">
                   <span className="text-xs font-medium text-slate-200">
                     {session.user_id ? `Applicant (${session.user_id.slice(0, 8)})` : 'Applicant Account'}
                   </span>
@@ -153,7 +160,7 @@ export default function ApplicantLayout({
                 <button
                   type="button"
                   onClick={() => logout()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-800/60 border border-slate-700 text-xs font-medium text-slate-300 transition-colors"
+                  className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-950/60 hover:text-rose-300 hover:border-rose-800/60 border border-slate-700 text-xs font-medium text-slate-300 transition-colors whitespace-nowrap"
                   title="Sign out of applicant account"
                 >
                   <LogOut className="w-3.5 h-3.5" />
@@ -163,7 +170,7 @@ export default function ApplicantLayout({
             ) : (
               <Link
                 href="/login"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Sign In</span>

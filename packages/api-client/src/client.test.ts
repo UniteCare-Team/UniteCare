@@ -4,8 +4,16 @@ import { ApiClient, UniteCareApiClient } from './client';
 import {
   ApiError,
   ForbiddenError,
+  NETWORK_FAILURE_MESSAGE,
+  NetworkError,
   NotFoundError,
+  RateLimitError,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  ServiceUnavailableError,
+  TimeoutError,
   UnauthorizedError,
+  UpstreamChallengeError,
+  ValidationError,
 } from './errors';
 
 // ==============================================================================
@@ -358,4 +366,243 @@ test('ApiClient preserves explicit empty baseUrl for same-origin Next.js rewrite
   const client = new ApiClient({ baseUrl: '', fetchFn: mockFetch });
   await client.request('/auth/session');
   assert.equal(calledUrl, '/api/v1/auth/session');
+});
+
+// ==============================================================================
+// Resilient Response & Upstream Challenge Handling Tests
+// ==============================================================================
+
+test('ApiClient detects Cloudflare managed challenge HTML and never leaks raw HTML or tokens', async () => {
+  const diagnostics: unknown[] = [];
+  const challengeHtml = `<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title></head><body><script>window._cf_chl_opt={cType:'managed',cRay:'abc123',cH:'secret_challenge_token_xyz',host:'unitecare-backend.onrender.com',path:'/api/v1/onboarding/applications'};</script><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>`;
+
+  const mockFetch: typeof fetch = async () => {
+    return new Response(challengeHtml, {
+      status: 403,
+      headers: {
+        'Content-Type': 'text/html; charset=UTF-8',
+        'cf-mitigated': 'challenge',
+        'cf-ray': 'abc123-BOM',
+      },
+    });
+  };
+
+  const client = new ApiClient({
+    baseUrl: '',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'super-secret-bearer-token',
+    onDiagnostic: (entry) => diagnostics.push(entry),
+  });
+
+  await assert.rejects(
+    async () => {
+      await client.request('/onboarding/applications', 'POST', {
+        legal_name: 'Test Org',
+        password: 'DoNotLogThisPassword123!',
+      });
+    },
+    (err: unknown) => {
+      assert(err instanceof UpstreamChallengeError);
+      assert(err instanceof ServiceUnavailableError);
+      assert(!(err instanceof ForbiddenError));
+      assert.equal(err.code, 'UPSTREAM_CHALLENGE');
+      assert.equal(err.isUpstreamChallenge, true);
+      assert.equal(err.status, 403);
+      assert.equal(err.message, SERVICE_UNAVAILABLE_MESSAGE);
+      assert.equal(err.detail, SERVICE_UNAVAILABLE_MESSAGE);
+      assert(!err.message.includes('<html'));
+      assert(!err.detail.includes('Just a moment'));
+      assert(!JSON.stringify(err.raw).includes('secret_challenge_token_xyz'));
+      return true;
+    }
+  );
+
+  assert.equal(diagnostics.length, 1);
+  const serializedDiag = JSON.stringify(diagnostics[0]);
+  assert(serializedDiag.includes('"code":"UPSTREAM_CHALLENGE"'));
+  assert(serializedDiag.includes('"/api/v1/onboarding/applications"'));
+  assert(!serializedDiag.includes('DoNotLogThisPassword123!'));
+  assert(!serializedDiag.includes('super-secret-bearer-token'));
+  assert(!serializedDiag.includes('secret_challenge_token_xyz'));
+  assert(!serializedDiag.includes('<html'));
+});
+
+test('ApiClient rejects malformed JSON response with safe ServiceUnavailableError', async () => {
+  const diagnostics: unknown[] = [];
+  const mockFetch: typeof fetch = async () => {
+    return new Response('{"truncated": true', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const client = new ApiClient({
+    baseUrl: '',
+    fetchFn: mockFetch,
+    onDiagnostic: (entry) => diagnostics.push(entry),
+  });
+
+  await assert.rejects(
+    async () => client.request('/auth/session'),
+    (err: unknown) => {
+      assert(err instanceof ServiceUnavailableError);
+      assert.equal(err.code, 'INVALID_RESPONSE');
+      assert.equal(err.message, SERVICE_UNAVAILABLE_MESSAGE);
+      return true;
+    }
+  );
+  assert.equal(diagnostics.length, 1);
+});
+
+test('ApiClient handles empty 204, empty 200, and empty 503 responses safely', async () => {
+  const client204 = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () => new Response(null, { status: 204 }),
+  });
+  assert.equal(await client204.request('/onboarding/applications/1/documents/2', 'DELETE'), undefined);
+
+  const clientEmpty200 = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () => new Response('', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  });
+  assert.equal(await clientEmpty200.request('/auth/logout', 'POST'), undefined);
+
+  const clientEmpty503 = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () => new Response('', { status: 503 }),
+    onDiagnostic: () => {},
+  });
+  await assert.rejects(
+    async () => clientEmpty503.request('/auth/session'),
+    (err: unknown) => {
+      assert(err instanceof ServiceUnavailableError);
+      assert.equal(err.status, 503);
+      assert.equal(err.message, SERVICE_UNAVAILABLE_MESSAGE);
+      return true;
+    }
+  );
+});
+
+test('ApiClient formats 422 Pydantic validation arrays safely without leaking password input', async () => {
+  const mockFetch: typeof fetch = async () => {
+    return new Response(
+      JSON.stringify({
+        detail: [
+          {
+            type: 'string_too_short',
+            loc: ['body', 'password'],
+            msg: 'String should have at least 12 characters',
+            input: 'SensitivePwd',
+          },
+        ],
+      }),
+      { status: 422, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({ baseUrl: '', fetchFn: mockFetch });
+  await assert.rejects(
+    async () => client.registerApplicant({ full_name: 'Test', email: 't@example.org', password: 'short' }),
+    (err: unknown) => {
+      assert(err instanceof ValidationError);
+      assert.equal(err.status, 422);
+      assert.equal(err.code, 'VALIDATION_ERROR');
+      assert.equal(err.detail, 'Password: String should have at least 12 characters');
+      assert(!err.detail.includes('SensitivePwd'));
+      assert(!err.detail.includes('[{'));
+      return true;
+    }
+  );
+});
+
+test('ApiClient maps 429, 500, and 503 JSON responses safely without exposing stack traces', async () => {
+  const client429 = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () =>
+      new Response(JSON.stringify({ detail: 'Rate limit exceeded. Try again later.' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  });
+  await assert.rejects(
+    async () => client429.auth.login({ email: 'u@example.org', password: 'Password1234!' }),
+    (err: unknown) => {
+      assert(err instanceof RateLimitError);
+      assert.equal(err.status, 429);
+      assert.equal(err.code, 'RATE_LIMIT_EXCEEDED');
+      assert.equal(err.retryable, true);
+      assert.match(err.detail, /Rate limit exceeded/);
+      return true;
+    }
+  );
+
+  for (const statusCode of [500, 503]) {
+    const client5xx = new ApiClient({
+      baseUrl: '',
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({ detail: 'Traceback (most recent call last): File "app/main.py", line 10' }),
+          { status: statusCode, headers: { 'Content-Type': 'application/json' } }
+        ),
+      onDiagnostic: () => {},
+    });
+    await assert.rejects(
+      async () => client5xx.request('/auth/login', 'POST', { email: 'u@example.org', password: 'x' }),
+      (err: unknown) => {
+        assert(err instanceof ServiceUnavailableError);
+        assert.equal(err.status, statusCode);
+        assert.equal(err.message, SERVICE_UNAVAILABLE_MESSAGE);
+        assert(!err.detail.includes('Traceback'));
+        return true;
+      }
+    );
+  }
+});
+
+test('ApiClient maps network failures to NetworkError and request timeouts to TimeoutError', async () => {
+  const netDiagnostics: unknown[] = [];
+  const networkClient = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () => {
+      throw new TypeError('Failed to fetch');
+    },
+    onDiagnostic: (entry) => netDiagnostics.push(entry),
+  });
+
+  await assert.rejects(
+    async () => networkClient.request('/auth/login?token=secret_query_token', 'POST', { password: 'Hidden' }),
+    (err: unknown) => {
+      assert(err instanceof NetworkError);
+      assert.equal(err.code, 'NETWORK_ERROR');
+      assert.equal(err.message, NETWORK_FAILURE_MESSAGE);
+      return true;
+    }
+  );
+  assert.equal(netDiagnostics.length, 1);
+  assert(!JSON.stringify(netDiagnostics[0]).includes('secret_query_token'));
+  assert(!JSON.stringify(netDiagnostics[0]).includes('Hidden'));
+
+  const timeoutClient = new ApiClient({
+    baseUrl: '',
+    timeoutMs: 25,
+    fetchFn: async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('The operation was aborted.');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      }),
+    onDiagnostic: () => {},
+  });
+
+  await assert.rejects(
+    async () => timeoutClient.request('/onboarding/applications', 'POST', {}),
+    (err: unknown) => {
+      assert(err instanceof TimeoutError);
+      assert.equal(err.code, 'TIMEOUT');
+      assert.equal(err.message, SERVICE_UNAVAILABLE_MESSAGE);
+      return true;
+    }
+  );
 });

@@ -53,6 +53,8 @@ test.describe('Browser Journey B — NGO Multi-Step Onboarding Application', () 
     // 3. Navigate to registration onboarding wizard
     await page.goto(`${NGO_PORTAL_URL}/register`);
     await page.waitForSelector('text=NGO Onboarding & Self-Registration', { timeout: 15000 });
+    await expect(page.locator('header')).toHaveCount(1);
+    await expect(page.locator('header').getByText('NGO Onboarding', { exact: true })).toBeVisible();
 
     // Step 1: Organization Information
     await expect(page.locator('text=Organization Information').first()).toBeVisible();

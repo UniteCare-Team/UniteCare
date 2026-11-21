@@ -1,7 +1,7 @@
 import test, { describe, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 
@@ -9,11 +9,24 @@ import PublicWelcomePage from '@/app/(public)/page';
 import PublicLayout from '@/app/(public)/layout';
 import AuthLayout from '@/app/(auth)/layout';
 import ApplicantLayout from '@/app/(applicant)/layout';
+import RegisterWizardPage from '@/app/(applicant)/register/page';
+import LoginPage from '@/app/(auth)/login/page';
 import WorkspaceLayout from '@/app/(workspace)/layout';
 import OverviewPage from '@/app/(workspace)/overview/page';
+import { ApplicantAccountModal } from '@/components/onboarding/ApplicantAccountModal';
 
 import { LanguageProvider } from '@/context/LanguageContext';
 import { AuthContext } from '@/lib/auth-context';
+import { apiClient } from '@/lib/api';
+import {
+  ForbiddenError,
+  NETWORK_FAILURE_MESSAGE,
+  NetworkError,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  UnauthorizedError,
+  UpstreamChallengeError,
+  ValidationError,
+} from '@unitecare/api-client';
 
 const mockRouter = {
   push: () => {},
@@ -188,6 +201,7 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
 
     assert.ok(screen.getByText('Applicant Wizard Content'));
     assert.ok(screen.getByText('NGO Onboarding & Verification'));
+    assert.ok(screen.getByText('NGO Onboarding'));
 
     // Operational sidebar must not exist
     const aside = container.querySelector('aside');
@@ -196,6 +210,142 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
     // Quick links for applicants must be present
     assert.ok(screen.getByText('My Applications'));
     assert.ok(screen.getByText('New Registration'));
+  });
+
+  test('4b. Signup page (/register) renders exactly one primary header with visible "NGO Onboarding" label', () => {
+    const origListMyApps = apiClient.listMyApplications;
+    apiClient.listMyApplications = async () => [];
+    try {
+      const { container } = render(
+        <Wrapper pathname="/register">
+          <ApplicantLayout>
+            <RegisterWizardPage />
+          </ApplicantLayout>
+        </Wrapper>
+      );
+
+      // Must render exactly ONE <header> (no duplicate secondary header bar)
+      const headers = container.querySelectorAll('header');
+      assert.equal(headers.length, 1, `Expected exactly 1 header on /register, found ${headers.length}`);
+
+      // Must render exactly ONE <main> landmark
+      const mains = container.querySelectorAll('main');
+      assert.equal(mains.length, 1, `Expected exactly 1 main landmark on /register, found ${mains.length}`);
+
+      // Primary header must visibly include "NGO Onboarding"
+      const headerLabel = screen.getByTestId('primary-header-onboarding-label');
+      assert.equal(headerLabel.textContent?.trim(), 'NGO Onboarding');
+      assert.ok(headers[0].contains(headerLabel), '"NGO Onboarding" label must be inside the primary header');
+
+      // Wizard title and progress sections remain intact
+      assert.ok(screen.getByText(/NGO Onboarding & Self-Registration/i));
+      assert.ok(screen.getByRole('button', { name: /Save Draft/i }));
+    } finally {
+      apiClient.listMyApplications = origListMyApps;
+    }
+  });
+
+  test('4c. Login page handles Cloudflare upstream challenge, network error, 401, and genuine 403 without misclassification', async () => {
+    const origLogin = apiClient.auth.login;
+    try {
+      // Case 1: Upstream Cloudflare challenge (HTTP 403 HTML) must NOT be misclassified as suspended account or bad password
+      apiClient.auth.login = async () => {
+        throw new UpstreamChallengeError(403, SERVICE_UNAVAILABLE_MESSAGE, { kind: 'upstream_challenge' });
+      };
+      const { container } = render(
+        <Wrapper pathname="/login">
+          <LoginPage />
+        </Wrapper>
+      );
+      const emailInput = container.querySelector('#login-email') as HTMLInputElement;
+      const passwordInput = container.querySelector('#login-password') as HTMLInputElement;
+      fireEvent.change(emailInput, { target: { value: 'ngo@example.org' } });
+      fireEvent.change(passwordInput, { target: { value: 'ValidPassword123!' } });
+      fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+      await waitFor(() => {
+        const alert = screen.getByRole('alert');
+        assert.equal(alert.textContent?.trim(), SERVICE_UNAVAILABLE_MESSAGE);
+        assert(!alert.textContent?.includes('suspended'));
+        assert(!alert.textContent?.includes('<html'));
+      });
+
+      // Case 2: Network failure
+      apiClient.auth.login = async () => {
+        throw new NetworkError(NETWORK_FAILURE_MESSAGE);
+      };
+      fireEvent.change(passwordInput, { target: { value: 'ValidPassword123!' } });
+      fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+      await waitFor(() => {
+        const alert = screen.getByRole('alert');
+        assert.equal(alert.textContent?.trim(), NETWORK_FAILURE_MESSAGE);
+      });
+
+      // Case 3: Genuine 401 invalid credentials
+      apiClient.auth.login = async () => {
+        throw new UnauthorizedError('Invalid email or password.');
+      };
+      fireEvent.change(passwordInput, { target: { value: 'WrongPassword123!' } });
+      fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+      await waitFor(() => {
+        const alert = screen.getByRole('alert');
+        assert.match(alert.textContent || '', /Invalid email address or password/i);
+      });
+
+      // Case 4: Genuine JSON 403 suspended account
+      apiClient.auth.login = async () => {
+        throw new ForbiddenError('Account suspended');
+      };
+      fireEvent.change(passwordInput, { target: { value: 'ValidPassword123!' } });
+      fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
+
+      await waitFor(() => {
+        const alert = screen.getByRole('alert');
+        assert.match(alert.textContent || '', /suspended or restricted/i);
+      });
+    } finally {
+      apiClient.auth.login = origLogin;
+    }
+  });
+
+  test('4d. Applicant signup modal shows safe service error on upstream challenge and clean validation error on 422', async () => {
+    const origRegister = apiClient.registerApplicant;
+    try {
+      apiClient.registerApplicant = async () => {
+        throw new UpstreamChallengeError(403, SERVICE_UNAVAILABLE_MESSAGE);
+      };
+
+      const { container } = render(
+        <Wrapper pathname="/register">
+          <ApplicantAccountModal isOpen={true} onClose={() => {}} onAuthenticated={() => {}} />
+        </Wrapper>
+      );
+
+      const inputs = container.querySelectorAll('input');
+      fireEvent.change(inputs[0], { target: { value: 'Priya Sen' } });
+      fireEvent.change(inputs[1], { target: { value: 'priya@example-ngo.org' } });
+      fireEvent.change(inputs[2], { target: { value: '+91 98300 12345' } });
+      fireEvent.change(inputs[3], { target: { value: 'SecurePassword2026!' } });
+      fireEvent.change(inputs[4], { target: { value: 'SecurePassword2026!' } });
+      fireEvent.click(screen.getByRole('button', { name: /Create Applicant Account/i }));
+
+      await waitFor(() => {
+        assert.ok(screen.getByText(SERVICE_UNAVAILABLE_MESSAGE));
+      });
+
+      apiClient.registerApplicant = async () => {
+        throw new ValidationError('Password: String should have at least 12 characters');
+      };
+      fireEvent.click(screen.getByRole('button', { name: /Create Applicant Account/i }));
+
+      await waitFor(() => {
+        assert.ok(screen.getByText('Password: String should have at least 12 characters'));
+      });
+    } finally {
+      apiClient.registerApplicant = origRegister;
+    }
   });
 
   test('5. Workspace Layout renders operational Sidebar and Header for internal workspace', () => {

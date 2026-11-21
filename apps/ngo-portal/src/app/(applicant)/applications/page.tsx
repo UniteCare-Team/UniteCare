@@ -25,6 +25,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import {
   UniteCareApiClient,
   OnboardingApplicationSummary as ApplicationSummary,
+  getSafeUserErrorMessage,
 } from '@unitecare/api-client';
 
 export default function ApplicationsListPage() {
@@ -51,10 +52,10 @@ export default function ApplicationsListPage() {
       const list = await client.listMyApplications();
       setApplications(list || []);
     } catch (err: any) {
-      if (err?.status === 401) {
+      if (err?.status === 401 && !err?.isUpstreamChallenge) {
         setError(t.unauthorized || 'Please sign in to view your applications.');
       } else {
-        setError(err?.detail || t.error_state || 'Unable to load applications.');
+        setError(getSafeUserErrorMessage(err, t.error_state || 'Unable to load applications.'));
       }
     } finally {
       setLoading(false);

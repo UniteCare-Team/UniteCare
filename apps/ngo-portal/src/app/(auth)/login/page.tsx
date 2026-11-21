@@ -6,6 +6,11 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/lib/auth-context';
 import { apiClient } from '@/lib/api';
+import {
+  NETWORK_FAILURE_MESSAGE,
+  SERVICE_UNAVAILABLE_MESSAGE,
+  getSafeUserErrorMessage,
+} from '@unitecare/api-client';
 import { determinePostLoginRedirect } from '@/lib/route-policy';
 import {
   ShieldCheck,
@@ -90,14 +95,32 @@ function LoginFormContent() {
       router.replace(destination);
     } catch (err: any) {
       setPassword('');
-      if (err?.status === 401 || err?.statusCode === 401) {
+      const errCode = err?.code;
+      const status = err?.status ?? err?.statusCode;
+
+      if (
+        err?.isUpstreamChallenge ||
+        errCode === 'UPSTREAM_CHALLENGE' ||
+        errCode === 'INVALID_RESPONSE' ||
+        errCode === 'SERVICE_UNAVAILABLE' ||
+        errCode === 'TIMEOUT' ||
+        (typeof status === 'number' && status >= 500)
+      ) {
+        setError(SERVICE_UNAVAILABLE_MESSAGE);
+      } else if (
+        errCode === 'NETWORK_ERROR' ||
+        err?.name === 'TypeError' ||
+        err?.message?.includes('fetch')
+      ) {
+        setError(NETWORK_FAILURE_MESSAGE);
+      } else if (status === 401) {
         setError('Invalid email address or password. Please verify your credentials and try again.');
-      } else if (err?.status === 403 || err?.statusCode === 403) {
+      } else if (status === 403) {
         setError('This account or organization has been suspended or restricted by Platform Administration.');
-      } else if (err?.name === 'TypeError' || err?.message?.includes('fetch')) {
-        setError(t.network_failure || 'Unable to connect to UniteCare authentication service. Please check your network.');
+      } else if (status === 429) {
+        setError(getSafeUserErrorMessage(err, 'Too many sign-in attempts. Please wait a moment and try again.'));
       } else {
-        setError(err?.detail || err?.message || t.error_state || 'Authentication failed.');
+        setError(getSafeUserErrorMessage(err, t.error_state || 'Authentication failed.'));
       }
     } finally {
       setLoading(false);
