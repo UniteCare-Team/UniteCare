@@ -146,6 +146,7 @@ GOVERNANCE_AND_SCAFFOLDING_TABLES = [
     "organization_governance_policies",
     "governance_approvals",
     "ownership_transfer_requests",
+    "organization_membership_requests",
     "organization_admin_invitations",
     "organization_owners",
     # WP6-B onboarding tables
