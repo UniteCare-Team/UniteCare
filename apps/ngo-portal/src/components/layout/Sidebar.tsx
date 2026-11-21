@@ -29,9 +29,9 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const mainNavItems = [
     {
       name: 'HQ Dashboard',
-      href: '/',
+      href: '/overview',
       icon: LayoutDashboard,
-      active: pathname === '/',
+      active: pathname === '/overview',
     },
     {
       name: 'Branch Directory',
