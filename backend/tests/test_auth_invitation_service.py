@@ -230,7 +230,7 @@ def test_invitation_setup_duplicate_credential_rejected(db_session: Session) -> 
 
 
 def test_invitation_setup_invalid_password_policy_rejected(db_session: Session) -> None:
-    """Short password (<12 chars) rejected by policy."""
+    """Short password (<8 chars) rejected by policy."""
     user, ident = _setup_invited_user_and_identifier(
         db_session, "short_pwd@unitecare.org"
     )
@@ -257,7 +257,7 @@ def test_invitation_setup_invalid_password_policy_rejected(db_session: Session) 
     )
 
     with pytest.raises(PasswordPolicyViolationError):
-        svc.setup_invited_password(raw_token, "short123")
+        svc.setup_invited_password(raw_token, "short12")
 
 
 def test_invitation_setup_expired_token_rejected(db_session: Session) -> None:
@@ -479,7 +479,7 @@ def test_invitation_setup_transaction_rollback_on_failure(db_session: Session) -
         reset_token_repo=reset_repo,
     )
 
-    # Attempt with invalid password policy (<12 chars)
+    # Attempt with invalid password policy (<8 chars)
     with pytest.raises(PasswordPolicyViolationError):
         svc.setup_invited_password(raw_token, "short")
 

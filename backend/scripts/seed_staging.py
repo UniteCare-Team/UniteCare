@@ -102,10 +102,10 @@ def seed_staging() -> dict[str, str]:
         )
 
         if admin is None:
-            if not ADMIN_PASSWORD or len(ADMIN_PASSWORD) < 12:
+            if not ADMIN_PASSWORD or len(ADMIN_PASSWORD) < 8:
                 raise ValueError(
                     "ADMIN_PASSWORD or STAGING_ADMIN_PASSWORD must be provided "
-                    "via environment variable with at least 12 characters to seed a new administrator."
+                    "via environment variable with at least 8 characters to seed a new administrator."
                 )
 
             admin, ident = id_svc.create_user_with_identifier(

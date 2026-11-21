@@ -3,6 +3,7 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { apiClient } from '@/lib/api';
+import { getSafeUserErrorMessage } from '@unitecare/api-client';
 import {
   CheckCircle2,
   AlertCircle,
@@ -78,8 +79,12 @@ function InvitationAcceptContent() {
     e.preventDefault();
     setError(null);
 
-    if (password.length < 12) {
-      setError('Password must contain at least 12 characters.');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (password.length > 128) {
+      setError('Password cannot exceed 128 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -95,8 +100,7 @@ function InvitationAcceptContent() {
       });
       setSuccess(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to redeem invitation token.';
-      setError(msg);
+      setError(getSafeUserErrorMessage(err, 'Failed to redeem invitation token.'));
     } finally {
       setSubmitting(false);
     }
@@ -254,7 +258,9 @@ function InvitationAcceptContent() {
                   <input
                     type="password"
                     required
-                    placeholder="Min 12 chars (upper, lower, digit, symbol)"
+                    minLength={8}
+                    maxLength={128}
+                    placeholder="Minimum 8 characters"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full pl-9 pr-3.5 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
@@ -271,6 +277,8 @@ function InvitationAcceptContent() {
                   <input
                     type="password"
                     required
+                    minLength={8}
+                    maxLength={128}
                     placeholder="Repeat password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
@@ -281,7 +289,7 @@ function InvitationAcceptContent() {
 
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-500 space-y-0.5">
                 <p className="font-semibold text-slate-700">Security Requirements:</p>
-                <p>• Minimum 12 characters long</p>
+                <p>• Minimum 8 characters long</p>
                 <p>• Stored with Argon2id cryptographic hashing</p>
                 <p>• Verifies your primary email identifier atomically</p>
               </div>

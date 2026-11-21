@@ -37,13 +37,17 @@ export function ApplicantAccountModal({
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [verificationToken, setVerificationToken] = useState<string | null>(null);
+  const [verificationMode, setVerificationMode] = useState<'email' | 'admin_approval' | null>(null);
 
   if (!isOpen) return null;
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setSuccessMessage(null);
+    setVerificationToken(null);
+    setVerificationMode(null);
 
     if (!fullName.trim() || !email.trim() || !password) {
       setError(t.validation_error || 'Please fill in all required fields.');
@@ -52,6 +56,11 @@ export function ApplicantAccountModal({
 
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
+      return;
+    }
+
+    if (password.length > 128) {
+      setError('Password cannot exceed 128 characters.');
       return;
     }
 
@@ -69,6 +78,7 @@ export function ApplicantAccountModal({
         password,
       });
 
+      setVerificationMode(res.verification_mode ?? 'email');
       setSuccessMessage(
         res.message || 'Applicant registration successful! Please verify your email or sign in to continue.'
       );
@@ -76,7 +86,7 @@ export function ApplicantAccountModal({
         setVerificationToken(res.debug_raw_token);
       }
     } catch (err: any) {
-      setError(getSafeUserErrorMessage(err, 'Applicant registration failed.'));
+      setError(getSafeUserErrorMessage(err, 'Applicant registration failed. Please check your details and try again.'));
     } finally {
       setLoading(false);
     }
@@ -84,6 +94,7 @@ export function ApplicantAccountModal({
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setSuccessMessage(null);
 
@@ -230,6 +241,25 @@ export function ApplicantAccountModal({
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <div className="font-medium">{successMessage}</div>
               </div>
+              {verificationMode === 'admin_approval' && !verificationToken && (
+                <div className="mt-3 pt-3 border-t border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-[11px] text-emerald-700">
+                    Once a Platform Administrator verifies your applicant account, sign in to continue your NGO application.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setError(null);
+                      setSuccessMessage(null);
+                      setVerificationMode(null);
+                    }}
+                    className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-xs font-semibold shadow-sm transition-colors shrink-0"
+                  >
+                    Switch to Sign In
+                  </button>
+                </div>
+              )}
               {verificationToken && (
                 <div className="mt-3 pt-3 border-t border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-2">
                   <span className="text-[11px] text-emerald-700">Test token detected in development mode.</span>
@@ -310,12 +340,14 @@ export function ApplicantAccountModal({
                       type="password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••••"
+                      placeholder="Minimum 8 characters"
                       required
                       minLength={8}
+                      maxLength={128}
                       className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                     />
                   </div>
+                  <p className="text-[11px] text-slate-500 mt-1">At least 8 characters</p>
                 </div>
 
                 <div>
@@ -328,9 +360,10 @@ export function ApplicantAccountModal({
                       type="password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="••••••••••••"
+                      placeholder="Re-enter password"
                       required
                       minLength={8}
+                      maxLength={128}
                       className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500"
                     />
                   </div>

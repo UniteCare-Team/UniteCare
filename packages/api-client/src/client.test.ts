@@ -491,7 +491,7 @@ test('ApiClient formats 422 Pydantic validation arrays safely without leaking pa
           {
             type: 'string_too_short',
             loc: ['body', 'password'],
-            msg: 'String should have at least 12 characters',
+            msg: 'String should have at least 8 characters',
             input: 'SensitivePwd',
           },
         ],
@@ -507,9 +507,89 @@ test('ApiClient formats 422 Pydantic validation arrays safely without leaking pa
       assert(err instanceof ValidationError);
       assert.equal(err.status, 422);
       assert.equal(err.code, 'VALIDATION_ERROR');
-      assert.equal(err.detail, 'Password: String should have at least 12 characters');
+      assert.equal(err.detail, 'Password: String should have at least 8 characters');
       assert(!err.detail.includes('SensitivePwd'));
       assert(!err.detail.includes('[{'));
+      return true;
+    }
+  );
+});
+
+test('ApiClient preserves safe structured 503 verification/storage errors and rejects unsafe SQL errors', async () => {
+  const verifDetail =
+    'Email delivery service is currently unavailable. Applicant self-registration requires an active verification channel.';
+  const verifClient = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          detail: verifDetail,
+          error_code: 'VERIFICATION_UNAVAILABLE',
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      ),
+    onDiagnostic: () => {},
+  });
+
+  await assert.rejects(
+    async () =>
+      verifClient.registerApplicant({
+        full_name: 'Applicant',
+        email: 'a@example.org',
+        password: 'Valid8Ch',
+      }),
+    (err: unknown) => {
+      assert(err instanceof ServiceUnavailableError);
+      assert.equal(err.status, 503);
+      assert.equal(err.code, 'VERIFICATION_UNAVAILABLE');
+      assert.equal(err.detail, verifDetail);
+      return true;
+    }
+  );
+
+  // Unsafe SQL details even with error_code must collapse to generic SERVICE_UNAVAILABLE_MESSAGE
+  const sqlLeakClient = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          detail: 'sqlalchemy.exc.OperationalError: SELECT * FROM users failed',
+          error_code: 'VERIFICATION_UNAVAILABLE',
+        }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      ),
+    onDiagnostic: () => {},
+  });
+
+  await assert.rejects(
+    async () => sqlLeakClient.request('/onboarding/register', 'POST', {}),
+    (err: unknown) => {
+      assert(err instanceof ServiceUnavailableError);
+      assert.equal(err.detail, SERVICE_UNAVAILABLE_MESSAGE);
+      assert(!err.detail.includes('sqlalchemy'));
+      return true;
+    }
+  );
+
+  // Admin verification disabled returns ForbiddenError with ADMIN_VERIFICATION_DISABLED code
+  const adminDisabledClient = new ApiClient({
+    baseUrl: '',
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          detail: 'Admin-assisted applicant verification is disabled in this environment.',
+          error_code: 'ADMIN_VERIFICATION_DISABLED',
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      ),
+  });
+
+  await assert.rejects(
+    async () => adminDisabledClient.listPendingApplicantVerifications(),
+    (err: unknown) => {
+      assert(err instanceof ForbiddenError);
+      assert.equal(err.status, 403);
+      assert.equal(err.code, 'ADMIN_VERIFICATION_DISABLED');
       return true;
     }
   );

@@ -3,6 +3,7 @@
 # ==============================================================================
 # In-memory Notification & Adapter Implementations (Development / Fallback)
 # ==============================================================================
+import json
 import logging
 from typing import Annotated
 
@@ -13,6 +14,7 @@ from app.auth.rate_limit import RateLimiter
 from app.auth.repository import PasswordCredentialRepository
 from app.auth.security import PasswordHasher
 from app.core.config import Settings, get_settings
+from app.core.logging import redact_sensitive_data
 from app.database.session import get_db
 from app.identity import (
     AuthenticatedPrincipal,
@@ -39,6 +41,7 @@ from app.onboarding.supabase_storage import SupabaseFileStorage
 from app.sessions.dependencies import get_current_principal
 
 logger = logging.getLogger("unitecare.onboarding.notifications")
+audit_logger = logging.getLogger("unitecare.security.audit")
 
 
 class ConsoleOnboardingNotificationDispatcher:
@@ -81,13 +84,31 @@ class ConsoleOnboardingNotificationDispatcher:
 
 
 class DefaultSecurityAuditLogger:
-    """Default audit logger interface."""
+    """Structured security audit logger for onboarding & verification actions.
+
+    Redacts sensitive patterns before emitting so secrets, passwords, tokens,
+    OTPs, or cookies are never written to application logs.
+    """
+
+    def _emit(
+        self, category: str, event_name: str, *, user_id=None, details=None
+    ) -> None:
+        safe_details = (
+            redact_sensitive_data(json.dumps(details, default=str)) if details else "{}"
+        )
+        audit_logger.info(
+            "audit_event category=%s event=%s actor_user_id=%s details=%s",
+            category,
+            event_name,
+            str(user_id) if user_id else "anonymous",
+            safe_details,
+        )
 
     def log_auth_event(self, event_name: str, *, user_id=None, details=None) -> None:
-        pass
+        self._emit("auth", event_name, user_id=user_id, details=details)
 
     def log_audit_event(self, event_name: str, *, user_id=None, details=None) -> None:
-        pass
+        self._emit("onboarding", event_name, user_id=user_id, details=details)
 
 
 # Global singleton adapters

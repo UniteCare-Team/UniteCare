@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ==============================================================================
 # Applicant Account Provisioning Schemas
@@ -12,14 +12,22 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ApplicantRegistrationRequest(BaseModel):
-    """Payload to initiate applicant account registration."""
+    """Payload to initiate applicant account registration.
 
-    model_config = ConfigDict(str_strip_whitespace=True)
+    Note: Does NOT strip whitespace globally so passwords preserve exact user input.
+    """
 
     email: str = Field(..., min_length=5, max_length=320)
-    password: str = Field(..., min_length=12, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
     full_name: str = Field(..., min_length=2, max_length=255)
     phone: str | None = Field(default=None, max_length=32)
+
+    @field_validator("email", "full_name", "phone", mode="before")
+    @classmethod
+    def _strip_non_password_fields(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
 
 class ApplicantRegistrationResponse(BaseModel):
@@ -29,6 +37,27 @@ class ApplicantRegistrationResponse(BaseModel):
     email: str
     message: str
     debug_raw_token: str | None = None
+    verification_mode: str = "email"
+
+
+class PendingApplicantVerificationItem(BaseModel):
+    """Safe metadata for a pending staging applicant verification (no secrets/hashes)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: str
+    full_name: str
+    phone: str | None = None
+    created_at: datetime
+    expires_at: datetime
+
+
+class PendingApplicantVerificationListResponse(BaseModel):
+    """Response listing pending applicant verifications for Platform Admin review."""
+
+    enabled: bool
+    items: list[PendingApplicantVerificationItem] = Field(default_factory=list)
 
 
 class ApplicantEmailVerifyRequest(BaseModel):

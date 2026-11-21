@@ -400,6 +400,6 @@ def test_confirm_password_reset_violating_password_policy_rejected(
     svc.request_password_reset("policy@unitecare.org")
     raw_token = str(dispatcher.sent_emails[0]["raw_token"])
 
-    # Less than 12 characters
+    # Less than 8 characters
     with pytest.raises(PasswordPolicyViolationError):
-        svc.confirm_password_reset(raw_token, "short123")
+        svc.confirm_password_reset(raw_token, "short12")

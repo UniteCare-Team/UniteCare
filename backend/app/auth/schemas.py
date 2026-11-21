@@ -168,7 +168,7 @@ class PasswordResetConfirmSchema(BaseModel):
 
     token: str = Field(..., description="Raw password reset token")
     new_password: str = Field(
-        ..., min_length=12, max_length=128, description="Replacement password"
+        ..., min_length=8, max_length=128, description="Replacement password"
     )
 
 
@@ -192,7 +192,7 @@ class PasswordChangeRequestSchema(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     current_password: str = Field(..., min_length=1, max_length=128)
-    new_password: str = Field(..., min_length=12, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 class PasswordChangeResponseSchema(BaseModel):
@@ -216,7 +216,7 @@ class InvitationSetupRequest(BaseModel):
 
     token: str = Field(..., description="Raw invitation token")
     password: str = Field(
-        ..., min_length=12, max_length=128, description="Initial account password"
+        ..., min_length=8, max_length=128, description="Initial account password"
     )
 
 

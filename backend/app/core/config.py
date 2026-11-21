@@ -78,7 +78,7 @@ class Settings(BaseSettings):
         ),
     )
     # Auth & Password Policy (WP5-B)
-    auth_password_min_length: int = 12
+    auth_password_min_length: int = 8
     auth_password_max_length: int = 128
 
     # Argon2id Hashing Parameters (OWASP Recommended)
@@ -262,6 +262,15 @@ class Settings(BaseSettings):
             "UNITECARE_EXPOSE_TEST_TOKENS", "EXPOSE_TEST_TOKENS"
         ),
     )
+    # Controlled non-production applicant verification (Platform Admin assisted)
+    # Strictly forbidden in production; requires explicit opt-in in staging/dev/test.
+    allow_admin_applicant_verification: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_ALLOW_ADMIN_APPLICANT_VERIFICATION",
+            "ALLOW_ADMIN_APPLICANT_VERIFICATION",
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_test_token_disclosure(self) -> Settings:
@@ -272,6 +281,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"Security violation: EXPOSE_TEST_TOKENS is strictly forbidden in "
                 f"'{self.environment}' environment. It may only be enabled when environment is 'test'."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_admin_applicant_verification(self) -> Settings:
+        """Ensure admin-assisted applicant verification can NEVER be enabled in production."""
+        if self.allow_admin_applicant_verification and self.is_production:
+            raise ValueError(
+                "Security violation: ALLOW_ADMIN_APPLICANT_VERIFICATION is strictly forbidden in "
+                "'production' environment. Production applicant registration requires a live email delivery provider."
             )
         return self
 
@@ -428,6 +447,17 @@ class Settings(BaseSettings):
         if self.is_test:
             return self.expose_test_tokens
         return self.is_development
+
+    @property
+    def can_use_admin_applicant_verification(self) -> bool:
+        """Safe property: Controlled Platform Admin applicant verification.
+
+        Strictly disabled in production. Requires explicit opt-in via
+        UNITECARE_ALLOW_ADMIN_APPLICANT_VERIFICATION=true in non-production environments.
+        """
+        if self.is_production:
+            return False
+        return self.allow_admin_applicant_verification
 
     @property
     def is_development(self) -> bool:

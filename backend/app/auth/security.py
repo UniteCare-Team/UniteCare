@@ -308,10 +308,10 @@ def hash_token(raw_token: str) -> str:
 def validate_password_policy(
     password: str,
     *,
-    min_length: int = 12,
+    min_length: int = 8,
     max_length: int = 128,
 ) -> None:
-    """Validate password conforms to minimum 12, maximum 128 character policy.
+    """Validate password conforms to minimum 8, maximum 128 character policy.
 
     Spaces and passphrases allowed. No silent trimming or truncation.
     Raises PasswordPolicyViolationError on failure.

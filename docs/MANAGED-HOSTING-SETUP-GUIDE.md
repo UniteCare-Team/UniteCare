@@ -96,6 +96,10 @@ Use the repository's staging seed script only after the database is connected an
 ## 7. What is not enabled under the $0 budget
 
 - Real applicant email delivery is not active with the console email backend.
+- **Controlled Staging/Demo Applicant Verification ($0 option):** Because `UNITECARE_EMAIL_BACKEND=console` cannot send emails, public registration fails closed with HTTP 503 (`VERIFICATION_UNAVAILABLE`) by default. To test the full self-registration → NGO onboarding → Platform Admin review lifecycle in **staging** without paid email infrastructure, you may explicitly set `UNITECARE_ALLOW_ADMIN_APPLICANT_VERIFICATION=true` in the Render staging environment. When enabled in staging:
+  - New applicant registrations are queued in `applicant_email_verifications` with Argon2id-hashed passwords and zero token exposure in responses or logs.
+  - An authenticated Platform Administrator (with AAL2 MFA) verifies the pending applicant account in the Platform Admin Verification Workspace (`/applications`), which provisions the canonical verified applicant account with an audit log entry (without granting NGO roles or activating any NGO).
+  - The backend startup validator strictly forbids enabling `UNITECARE_ALLOW_ADMIN_APPLICANT_VERIFICATION=true` when `UNITECARE_ENVIRONMENT=production`.
 - Volunteer SMS OTP delivery is unavailable until a compliant SMS provider is configured.
 - A successful CI run does not verify live Neon, Supabase, Render, or Cloudflare credentials.
 - Do not use real beneficiary health records or real statutory NGO documents in this demonstration environment.

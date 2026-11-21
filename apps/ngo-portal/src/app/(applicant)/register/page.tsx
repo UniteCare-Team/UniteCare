@@ -24,6 +24,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
+import { useAuth } from '@/lib/auth-context';
 import { apiClient } from '@/lib/api';
 import {
   ApplicationDraftCreateRequest,
@@ -44,6 +45,7 @@ import { Step6ReviewSubmit } from '@/components/onboarding/Step6ReviewSubmit';
 
 function RegisterWizardContent() {
   const { t } = useLanguage();
+  const { refreshSession } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -119,6 +121,12 @@ function RegisterWizardContent() {
     try {
       const app = await apiClient.getApplication(id);
       if (app) {
+        if (app.status !== 'draft') {
+          setGlobalError(
+            `Application "${app.legal_name}" is currently in "${app.status.replace(/_/g, ' ')}" status and cannot be edited in the registration wizard. Open My Applications to track status or respond to reviewer remarks.`
+          );
+          return;
+        }
         setApplicationId(app.id);
         setStep1({
           legalName: app.legal_name || '',
@@ -165,7 +173,16 @@ function RegisterWizardContent() {
         setGlobalSuccess('Active draft restored successfully.');
       }
     } catch (err: any) {
-      console.warn('Could not restore draft:', err);
+      const status = err?.status ?? err?.statusCode;
+      if (status === 404) {
+        setGlobalError('The requested application draft could not be found.');
+      } else if (status === 403) {
+        setGlobalError('You do not have permission to access this application draft.');
+      } else if (status === 401 && !err?.isUpstreamChallenge) {
+        setGlobalError('Your session has expired. Please sign in to continue your draft.');
+      } else {
+        console.warn('Could not restore draft:', err);
+      }
     }
   }, []);
 
@@ -180,14 +197,13 @@ function RegisterWizardContent() {
     if (appIdParam) {
       loadDraftById(appIdParam);
     } else {
-      // Check if user has an existing draft in listMyApplications
+      // Check if user has an existing active draft in listMyApplications
+      // Only restore an actual 'draft' so users can start a fresh application after submission/rejection.
       apiClient
         .listMyApplications()
         .then((list) => {
           if (list && list.length > 0) {
-            const latestDraft = list.find(
-              (a) => a.status === 'draft' || a.status === 'correction_requested'
-            ) || list[0];
+            const latestDraft = list.find((a) => a.status === 'draft');
             if (latestDraft && latestDraft.id) {
               loadDraftById(latestDraft.id);
             }
@@ -421,6 +437,16 @@ function RegisterWizardContent() {
       activeId = await handleSaveDraft(true);
       if (!activeId) {
         throw new Error('Please sign in or save draft before uploading documents.');
+      }
+    }
+
+    // Remove existing document for the same slot before replacing it to avoid orphan duplicates
+    const existingForSlot = documents.find((d) => d.type === type);
+    if (existingForSlot) {
+      try {
+        await apiClient.deleteDocument(activeId, existingForSlot.id);
+      } catch {
+        // Proceed with upload even if prior record was already deleted
       }
     }
 
@@ -843,11 +869,12 @@ function RegisterWizardContent() {
       <ApplicantAccountModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        onAuthenticated={() => {
+        onAuthenticated={async () => {
           setIsAuthModalOpen(false);
           setGlobalSuccess('Applicant account authenticated. Saving draft...');
+          await refreshSession();
           if (pendingDraftSaveAfterAuth) {
-            handleSaveDraft(false);
+            await handleSaveDraft(false);
             setPendingDraftSaveAfterAuth(false);
           }
         }}
