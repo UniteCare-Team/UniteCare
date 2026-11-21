@@ -232,6 +232,65 @@ def get_current_principal(
     return context.principal
 
 
+def get_optional_principal(
+    request: Request,
+    service: Annotated[SessionService, Depends(get_session_service)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> AuthenticatedPrincipal | None:
+    """Resolve an AuthenticatedPrincipal if a valid session is supplied; otherwise return None.
+
+    Used by unified entry endpoints (e.g., Path A membership requests and Path B first-time
+    NGO registration) that support both unauthenticated new users and already-signed-in users.
+    """
+    raw_token: str | None = None
+    client_type: ClientType = ClientType.WEB
+    is_bearer_auth = False
+
+    if authorization and authorization.strip().lower().startswith("bearer "):
+        raw_token = authorization.strip()[7:].strip()
+        is_bearer_auth = True
+        client_type = ClientType.ANDROID
+    elif "uc_session" in request.cookies:
+        # For cookie-authenticated state-changing requests, only treat as an active
+        # session if the caller also supplied a CSRF token header.
+        if request.method in (
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+        ) and not request.headers.get("X-CSRF-Token"):
+            return None
+        raw_token = request.cookies.get("uc_session")
+        client_type = ClientType.WEB
+
+    if not raw_token:
+        return None
+
+    try:
+        principal, session_record = service.validate_session(raw_token)
+        session_client_type = ClientType(session_record.client_type)
+    except (
+        InvalidSessionTokenError,
+        SessionExpiredError,
+        SessionRevokedError,
+        TypeError,
+        ValueError,
+    ):
+        return None
+
+    if session_client_type == ClientType.API or session_client_type != client_type:
+        return None
+
+    if not principal.is_active:
+        return None
+
+    if not is_bearer_auth and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        _enforce_csrf(request, session_record.id, settings)
+
+    return principal
+
+
 def require_active_account(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
 ) -> AuthenticatedPrincipal:

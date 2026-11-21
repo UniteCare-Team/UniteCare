@@ -55,6 +55,10 @@ DIRECT_REGISTRATION_SUCCESS_MESSAGE: Final[str] = (
 _CREDENTIAL_ALREADY_PROVISIONED_MARKER: Final[str] = "credential_provisioned"
 
 
+class ExistingAccountSignInRequiredError(Exception):
+    """Raised when an unauthenticated registration attempt uses an email belonging to an existing account."""
+
+
 def _utcnow() -> datetime:
     """Return timezone-aware current UTC datetime."""
     return datetime.now(UTC)
@@ -192,6 +196,7 @@ class OnboardingApplicantProvisioner:
                         debug_raw_token=None,
                     )
                 user = existing_user
+                user.full_name = full_name.strip()
                 identifier = existing_identifier
                 reused_partial_account = True
             else:
@@ -207,6 +212,7 @@ class OnboardingApplicantProvisioner:
                             is_verified=False,
                             is_primary=False,
                             verified_at=None,
+                            full_name=full_name.strip(),
                         )
                     )
                 except DuplicateIdentifierError:
@@ -350,6 +356,62 @@ class OnboardingApplicantProvisioner:
             challenge_id=challenge.id if challenge is not None else None,
             debug_raw_token=debug_token,
         )
+
+    def provision_or_require_existing_sign_in(
+        self,
+        *,
+        email: str,
+        password: str,
+        full_name: str,
+        phone: str | None = None,
+        client_ip: str | None = None,
+    ) -> tuple[UserAccount, UserIdentifier]:
+        """Provision a new individual account or raise ExistingAccountSignInRequiredError if email belongs to an existing account.
+
+        Used by integrated Path A (apply to join an existing NGO) and Path B (register a new NGO)
+        when submitted without an authenticated session. Never overwrites existing passwords
+        or duplicates existing accounts.
+        """
+        try:
+            normalized_email = normalize_email(email)
+        except InvalidIdentifierError as exc:
+            raise ValueError(f"Invalid email format: {exc}") from exc
+
+        existing = self._identity_service.find_user_by_identifier(
+            IdentifierType.EMAIL,
+            normalized_email,
+            require_verified=False,
+        )
+        if existing is not None:
+            existing_user, existing_identifier = existing
+            if not self._can_safely_complete_partial_applicant_account(
+                existing_user, existing_identifier
+            ):
+                self._password_hasher.verify_dummy("constant_time_dummy_delay")
+                raise ExistingAccountSignInRequiredError(
+                    "An account with this email address already exists. Please sign in with your existing account or use password recovery to continue."
+                )
+
+        result = self.initiate_registration(
+            email=email,
+            password=password,
+            full_name=full_name,
+            phone=phone,
+            client_ip=client_ip,
+        )
+        if result.user_id is None:
+            raise ExistingAccountSignInRequiredError(
+                "An account with this email address already exists. Please sign in with your existing account or use password recovery to continue."
+            )
+
+        resolved = self._identity_service.find_user_by_identifier(
+            IdentifierType.EMAIL,
+            result.email,
+            require_verified=False,
+        )
+        if resolved is None:
+            raise RuntimeError("Provisioned user account could not be resolved.")
+        return resolved
 
     def verify_email_and_provision_account(
         self,

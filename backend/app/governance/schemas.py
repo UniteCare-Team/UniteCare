@@ -22,6 +22,7 @@ class AdministratorResponse(BaseSchema):
 
     user_id: UUID
     email: str
+    full_name: str | None = None
     role_code: str
     scope_type: str
     scope_id: UUID | None = None
@@ -70,6 +71,14 @@ class InviteAdministratorRequest(BaseSchema):
     recipient_email: str | None = Field(
         default=None, max_length=320, description="Invitee's email address (alias)."
     )
+    recipient_name: str | None = Field(
+        default=None, max_length=255, description="Invitee's full personal name."
+    )
+    full_name: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Invitee's full personal name (alias).",
+    )
     role_code: str
     scope_type: str = "organization"
     scope_id: UUID | None = None
@@ -83,6 +92,10 @@ class InviteAdministratorRequest(BaseSchema):
         if not resolved or not resolved.strip():
             raise ValueError("Either 'email' or 'recipient_email' is required.")
         self.email = resolved.strip()
+        resolved_name = self.recipient_name or self.full_name
+        self.recipient_name = (
+            resolved_name.strip() if resolved_name and resolved_name.strip() else None
+        )
         if (
             self.scope_type == "branch"
             and self.branch_id is None
@@ -98,6 +111,7 @@ class InvitationResponse(BaseSchema):
     id: UUID
     organization_id: UUID
     branch_id: UUID | None = None
+    recipient_name: str | None = None
     recipient_email: str
     intended_role: str
     scope_type: str
@@ -106,6 +120,7 @@ class InvitationResponse(BaseSchema):
     status: str
     expires_at: datetime
     accepted_at: datetime | None = None
+    rejected_at: datetime | None = None
     revoked_at: datetime | None = None
     created_at: datetime
     resend_count: int = 0
@@ -151,7 +166,10 @@ class InvitationDetailsResponse(BaseSchema):
     message: str | None = None
     invitation_id: str | None = None
     organization_id: str | None = None
+    organization_name: str | None = None
     branch_id: str | None = None
+    branch_name: str | None = None
+    recipient_name: str | None = None
     recipient_email: str | None = None
     intended_role: str | None = None
     scope_type: str | None = None
@@ -165,6 +183,72 @@ class AcceptInvitationRequest(BaseSchema):
     """Request payload for authenticated existing account invitation acceptance."""
 
     token: str = Field(..., min_length=16, max_length=128)
+
+
+class RejectInvitationRequest(BaseSchema):
+    """Request payload for declining/rejecting an invitation token."""
+
+    token: str = Field(..., min_length=16, max_length=128)
+
+
+class MembershipRequestResponse(BaseSchema):
+    """Public representation of an NGO membership request (Path A)."""
+
+    id: UUID
+    organization_id: UUID
+    organization_name: str | None = None
+    organization_display_name: str | None = None
+    applicant_user_id: UUID
+    branch_id: UUID | None = None
+    branch_name: str | None = None
+    applicant_full_name: str
+    applicant_email: str
+    applicant_phone: str | None = None
+    requested_role: str
+    assigned_role: str | None = None
+    scope_type: str
+    scope_id: UUID | None = None
+    message: str | None = None
+    status: str
+    reviewed_by_user_id: UUID | None = None
+    reviewed_at: datetime | None = None
+    decision_reason: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MembershipRequestListResponse(BaseSchema):
+    """List of NGO membership requests."""
+
+    items: list[MembershipRequestResponse]
+    total: int
+
+
+class ApproveMembershipRequestPayload(BaseSchema):
+    """NGO administrator payload to approve a membership request and assign role/branch."""
+
+    assigned_role: str | None = Field(
+        default=None,
+        description="Final assigned role confirmed by the NGO administrator (defaults to requested_role).",
+    )
+    branch_id: UUID | None = Field(
+        default=None,
+        description="Optional branch assignment when branch-scoped.",
+    )
+    scope_type: str | None = Field(
+        default=None,
+        description="Optional scope_type override ('organization' or 'branch').",
+    )
+    decision_reason: str | None = Field(
+        default="Approved by NGO Administrator.",
+        max_length=1000,
+    )
+
+
+class RejectMembershipRequestPayload(BaseSchema):
+    """NGO administrator payload to reject a membership request with a reason."""
+
+    decision_reason: str = Field(..., min_length=3, max_length=1000)
 
 
 class RevokeInvitationRequest(BaseSchema):

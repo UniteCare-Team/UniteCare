@@ -239,8 +239,16 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
       assert.ok(headers[0].contains(headerLabel), '"NGO Onboarding" label must be inside the primary header');
 
       // Wizard title and progress sections remain intact
+      assert.ok(screen.getByText(/Join or Register an NGO/i));
       assert.ok(screen.getByText(/NGO Onboarding & Self-Registration/i));
+      assert.ok(screen.getByTestId('mode-join-existing-ngo'));
+      assert.ok(screen.getByTestId('mode-register-new-ngo'));
       assert.ok(screen.getByRole('button', { name: /Save Draft/i }));
+
+      // Switching to Option A ("Apply to Join an Existing NGO") displays the searchable NGO dropdown
+      fireEvent.click(screen.getByTestId('mode-join-existing-ngo'));
+      assert.ok(screen.getByText(/Which NGO are you applying under\?/i));
+      assert.ok(screen.getByTestId('eligible-ngo-select'));
     } finally {
       apiClient.listMyApplications = origListMyApps;
     }

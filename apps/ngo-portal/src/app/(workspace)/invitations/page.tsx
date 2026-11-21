@@ -133,6 +133,12 @@ export default function InvitationsPage() {
             <span>Accepted</span>
           </span>
         );
+      case 'rejected':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 w-fit">
+            Declined
+          </span>
+        );
       case 'expired':
         return (
           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-300 w-fit">
@@ -188,7 +194,7 @@ export default function InvitationsPage() {
 
       {/* Status Tabs */}
       <div className="flex border-b border-slate-200 space-x-6 text-sm font-medium">
-        {(['all', 'pending', 'accepted', 'expired', 'revoked'] as const).map((tab) => (
+        {(['all', 'pending', 'accepted', 'rejected', 'expired', 'revoked'] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -231,7 +237,22 @@ export default function InvitationsPage() {
                     <td className="py-4 px-5">
                       <div className="flex items-center space-x-2.5">
                         <Mail className="w-4 h-4 text-slate-400" />
-                        <span className="font-semibold text-slate-900">{inv.recipientEmail}</span>
+                        <div>
+                          {(inv.recipientName || inv.recipient_name) && (
+                            <p className="font-semibold text-slate-900">
+                              {inv.recipientName || inv.recipient_name}
+                            </p>
+                          )}
+                          <p
+                            className={
+                              inv.recipientName || inv.recipient_name
+                                ? 'text-xs text-slate-500'
+                                : 'font-semibold text-slate-900'
+                            }
+                          >
+                            {inv.recipientEmail}
+                          </p>
+                        </div>
                       </div>
                     </td>
 

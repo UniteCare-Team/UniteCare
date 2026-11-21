@@ -12,19 +12,19 @@ import {
   Search,
   Filter,
   PlusCircle,
-  ExternalLink,
   RefreshCw,
   Building2,
   MapPin,
   Calendar,
   Layers,
-  ArrowRight,
   ShieldAlert,
+  Users,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import {
   UniteCareApiClient,
   OnboardingApplicationSummary as ApplicationSummary,
+  MembershipRequestDTO,
   getSafeUserErrorMessage,
 } from '@unitecare/api-client';
 
@@ -32,6 +32,7 @@ export default function ApplicationsListPage() {
   const { t } = useLanguage();
 
   const [applications, setApplications] = useState<ApplicationSummary[]>([]);
+  const [membershipRequests, setMembershipRequests] = useState<MembershipRequestDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,8 +50,12 @@ export default function ApplicationsListPage() {
     setError(null);
     try {
       const client = new UniteCareApiClient();
-      const list = await client.listMyApplications();
+      const [list, memRes] = await Promise.all([
+        client.listMyApplications(),
+        client.listMyMembershipRequests().catch(() => ({ items: [], total: 0 })),
+      ]);
       setApplications(list || []);
+      setMembershipRequests(memRes?.items || []);
     } catch (err: any) {
       if (err?.status === 401 && !err?.isUpstreamChallenge) {
         setError(t.unauthorized || 'Please sign in to view your applications.');
@@ -86,15 +91,18 @@ export default function ApplicationsListPage() {
   // Counts for top metric counters
   const counts = useMemo(() => {
     return {
-      total: applications.length,
-      underReview: applications.filter(
-        (a) => a.status === 'submitted' || a.status === 'under_review'
-      ).length,
+      total: applications.length + membershipRequests.length,
+      underReview:
+        applications.filter(
+          (a) => a.status === 'submitted' || a.status === 'under_review'
+        ).length + membershipRequests.filter((m) => m.status === 'pending').length,
       corrections: applications.filter((a) => a.status === 'correction_requested')
         .length,
-      approved: applications.filter((a) => a.status === 'approved').length,
+      approved:
+        applications.filter((a) => a.status === 'approved').length +
+        membershipRequests.filter((m) => m.status === 'approved').length,
     };
-  }, [applications]);
+  }, [applications, membershipRequests]);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -106,10 +114,11 @@ export default function ApplicationsListPage() {
           </span>
         );
       case 'submitted':
+      case 'pending':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-800 border border-sky-200">
             <Clock className="w-3.5 h-3.5 text-sky-600" />
-            <span>Submitted (Awaiting Review)</span>
+            <span>{status === 'pending' ? 'Pending NGO Admin Approval' : 'Submitted (Awaiting Review)'}</span>
           </span>
         );
       case 'under_review':
@@ -215,14 +224,14 @@ export default function ApplicationsListPage() {
           <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-1">
             <span>UniteCare Portal</span>
             <span>/</span>
-            <span className="text-teal-700 font-semibold">Application Tracking</span>
+            <span className="text-teal-700 font-semibold">Application & Membership Tracking</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             NGO Applications & Status Tracking
           </h1>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Track onboarding applications, view verification review status, amend requested
-            corrections, and monitor statutory approvals.
+            Track NGO onboarding registrations, monitor membership requests to join existing NGOs,
+            amend requested corrections, and view verification status.
           </p>
         </div>
 
@@ -244,7 +253,7 @@ export default function ApplicationsListPage() {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors"
           >
             <PlusCircle className="w-4 h-4" />
-            <span>New NGO Application</span>
+            <span>Join or Register an NGO</span>
           </Link>
         </div>
       </div>
@@ -252,11 +261,11 @@ export default function ApplicationsListPage() {
       {/* Metrics Banner */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 my-6">
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500">Total Applications</div>
+          <div className="text-xs font-semibold text-slate-500">Total Submissions</div>
           <div className="text-2xl font-black text-slate-900 mt-1">{counts.total}</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-          <div className="text-xs font-semibold text-sky-600">In Verification Review</div>
+          <div className="text-xs font-semibold text-sky-600">Awaiting Review</div>
           <div className="text-2xl font-black text-sky-900 mt-1">
             {counts.underReview}
           </div>
@@ -280,6 +289,69 @@ export default function ApplicationsListPage() {
           </div>
         </div>
       </div>
+
+      {/* Path A Membership Requests Section */}
+      {!loading && membershipRequests.length > 0 && (
+        <div
+          data-testid="my-membership-requests-section"
+          className="mb-8 space-y-3"
+        >
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-teal-600" />
+            <h2 className="text-base font-bold text-slate-900">
+              My NGO Membership Applications ({membershipRequests.length})
+            </h2>
+          </div>
+
+          <div className="space-y-3">
+            {membershipRequests.map((req) => (
+              <div
+                key={req.id}
+                className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-base font-bold text-slate-900">
+                      {req.organization_name || `NGO ${req.organization_id.slice(0, 8)}`}
+                    </span>
+                    {getStatusBadge(req.status)}
+                  </div>
+                  <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>
+                      Applicant: <strong>{req.applicant_full_name}</strong> ({req.applicant_email})
+                    </span>
+                    <span className="capitalize">
+                      Requested Role: <strong>{req.requested_role.replace(/_/g, ' ')}</strong>
+                    </span>
+                    {req.assigned_role && (
+                      <span className="capitalize text-emerald-700">
+                        Assigned Role: <strong>{req.assigned_role.replace(/_/g, ' ')}</strong>
+                      </span>
+                    )}
+                    <span>
+                      Submitted: {new Date(req.created_at).toLocaleDateString()}
+                    </span>
+                  </div>
+                  {req.decision_reason && (
+                    <p className="text-xs text-slate-600 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+                      <strong>NGO Administrator Note:</strong> {req.decision_reason}
+                    </p>
+                  )}
+                </div>
+
+                {req.status === 'approved' && (
+                  <Link
+                    href="/overview"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                  >
+                    <span>Open NGO Workspace →</span>
+                  </Link>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Search & Filter Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm mb-6 flex flex-col sm:flex-row items-center gap-3">
@@ -348,7 +420,7 @@ export default function ApplicationsListPage() {
       )}
 
       {/* Empty State */}
-      {!loading && !error && filteredApplications.length === 0 && (
+      {!loading && !error && filteredApplications.length === 0 && membershipRequests.length === 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center shadow-sm max-w-lg mx-auto my-8">
           <div className="w-14 h-14 bg-teal-50 border border-teal-200 rounded-2xl flex items-center justify-center text-teal-700 mx-auto mb-4">
             <FileText className="w-7 h-7" />
@@ -360,7 +432,7 @@ export default function ApplicationsListPage() {
           </h2>
           <p className="text-xs text-slate-500 mt-1 mb-6 max-w-sm mx-auto">
             {applications.length === 0
-              ? 'You have not submitted or initiated any NGO onboarding applications yet. Start a new registration to join the UniteCare network.'
+              ? 'You have not submitted an application to join an existing NGO or registered a new NGO yet.'
               : 'Try clearing your search query or changing the status filter to see other applications.'}
           </p>
           {applications.length === 0 ? (
@@ -369,7 +441,7 @@ export default function ApplicationsListPage() {
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors"
             >
               <PlusCircle className="w-4 h-4" />
-              <span>Start NGO Registration</span>
+              <span>Join or Register an NGO</span>
             </Link>
           ) : (
             <button
@@ -448,16 +520,19 @@ export default function ApplicationsListPage() {
                           : 'Draft (Not submitted)'}
                       </span>
                     </div>
-                    <div>
-                      <span>
-                        Updated: {new Date(app.updated_at).toLocaleDateString()}
-                      </span>
-                    </div>
+                    {app.reviewed_at && (
+                      <div className="flex items-center gap-1">
+                        <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                        <span>
+                          Reviewed: {new Date(app.reviewed_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Actions */}
-                <div className="flex items-center gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 shrink-0">
+                {/* Action Button */}
+                <div className="flex items-center gap-2 shrink-0">
                   {getActionButton(app)}
                 </div>
               </div>

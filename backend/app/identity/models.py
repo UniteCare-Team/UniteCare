@@ -55,6 +55,10 @@ class UserAccount(Base):
         primary_key=True,
         default=uuid4,
     )
+    full_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
     status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,

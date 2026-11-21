@@ -36,6 +36,7 @@ import type {
   ApplicationDraftUpdateRequest,
   ApplicationRevision,
   AppointOwnerRequest,
+  ApproveMembershipRequestPayload,
   Branch,
   BranchCapabilities,
   BranchCreateInput,
@@ -46,13 +47,18 @@ import type {
   CorrectionRequestPayload,
   DocumentResponse,
   DocumentUploadRequest,
+  EligibleOrganizationListResponse,
+  FirstTimeNgoRegistrationRequest,
   GovernanceHistoryDTO,
   GovernancePolicyDTO,
   InitiateTransferRequest,
+  IntegratedMembershipRequestCreate,
   InvitationDTO,
   InvitationDetailsResponse,
   InviteAdministratorRequest,
   IssueInvitationResponse,
+  MembershipRequestDTO,
+  MembershipRequestListResponse,
   OnboardingApplicationSummary,
   Organization,
   OrganizationCapabilities,
@@ -65,6 +71,8 @@ import type {
   OwnershipTransferDTO,
   PaginatedApplications,
   PasswordLoginResponse,
+  RejectInvitationRequest,
+  RejectMembershipRequestPayload,
   RemoveOwnerRequest,
   ResendInvitationRequest,
   ResendInvitationResponse,
@@ -773,7 +781,9 @@ export class ApiClient {
         grantedByUserId: a.grantedByUserId ?? null,
         isOwner: Boolean(a.isOwner ?? a.is_owner),
         email: a.email,
-        name: a.name ?? a.email,
+        fullName: a.fullName ?? a.full_name ?? null,
+        full_name: a.full_name ?? a.fullName ?? null,
+        name: a.full_name ?? a.fullName ?? a.name ?? a.email,
       }));
     },
 
@@ -821,6 +831,8 @@ export class ApiClient {
         id: i.id,
         organizationId: i.organizationId ?? i.organization_id,
         branchId: i.branchId ?? i.branch_id ?? null,
+        recipientName: i.recipientName ?? i.recipient_name ?? null,
+        recipient_name: i.recipient_name ?? i.recipientName ?? null,
         recipientEmail: i.recipientEmail ?? i.recipient_email,
         intendedRole: i.intendedRole ?? i.intended_role,
         scopeType: i.scopeType ?? i.scope_type,
@@ -832,6 +844,8 @@ export class ApiClient {
         personalMessage: i.personalMessage ?? i.personal_message ?? null,
         acceptedAt: i.acceptedAt ?? i.accepted_at ?? null,
         acceptedByUserId: i.acceptedByUserId ?? i.accepted_by_user_id ?? null,
+        rejectedAt: i.rejectedAt ?? i.rejected_at ?? null,
+        rejected_at: i.rejected_at ?? i.rejectedAt ?? null,
         revokedAt: i.revokedAt ?? i.revoked_at ?? null,
         revokedByUserId: i.revokedByUserId ?? i.revoked_by_user_id ?? null,
       }));
@@ -1137,6 +1151,44 @@ export class ApiClient {
         `/organizations/${organizationId}/governance/history?limit=${limit}&offset=${offset}`
       );
     },
+
+    listMembershipRequests: async (
+      organizationId: string,
+      status?: string
+    ): Promise<MembershipRequestDTO[]> => {
+      const query = status ? `?status=${encodeURIComponent(status)}` : '';
+      const raw = await this.request<MembershipRequestListResponse | MembershipRequestDTO[]>(
+        `/organizations/${organizationId}/membership-requests${query}`
+      );
+      if (Array.isArray(raw)) {
+        return raw;
+      }
+      return Array.isArray(raw?.items) ? raw.items : [];
+    },
+
+    approveMembershipRequest: (
+      organizationId: string,
+      requestId: string,
+      payload?: ApproveMembershipRequestPayload
+    ): Promise<MembershipRequestDTO> => {
+      return this.request<MembershipRequestDTO>(
+        `/organizations/${organizationId}/membership-requests/${requestId}/approve`,
+        'POST',
+        payload || {}
+      );
+    },
+
+    rejectMembershipRequest: (
+      organizationId: string,
+      requestId: string,
+      payload: RejectMembershipRequestPayload
+    ): Promise<MembershipRequestDTO> => {
+      return this.request<MembershipRequestDTO>(
+        `/organizations/${organizationId}/membership-requests/${requestId}/reject`,
+        'POST',
+        payload
+      );
+    },
   };
 
   // ============================================================================
@@ -1157,6 +1209,15 @@ export class ApiClient {
       const body = typeof payloadOrToken === 'string' ? { token: payloadOrToken } : payloadOrToken;
       return this.request<AcceptInvitationResponse>(
         '/invitations/accept',
+        'POST',
+        body
+      );
+    },
+
+    reject: (payloadOrToken: RejectInvitationRequest | string): Promise<InvitationDTO> => {
+      const body = typeof payloadOrToken === 'string' ? { token: payloadOrToken } : payloadOrToken;
+      return this.request<InvitationDTO>(
+        '/invitations/reject',
         'POST',
         body
       );
@@ -1203,6 +1264,29 @@ export class ApiClient {
   // ============================================================================
 
   public readonly onboarding = {
+    listEligibleOrganizations: (params?: {
+      search?: string;
+      category?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<EligibleOrganizationListResponse> => {
+      return this.listEligibleOrganizations(params);
+    },
+
+    submitMembershipRequest: (
+      payload: IntegratedMembershipRequestCreate
+    ): Promise<MembershipRequestDTO> => {
+      return this.submitMembershipRequest(payload);
+    },
+
+    listMyMembershipRequests: (): Promise<MembershipRequestListResponse> => {
+      return this.listMyMembershipRequests();
+    },
+
+    registerNgo: (payload: FirstTimeNgoRegistrationRequest): Promise<ApplicationDetail> => {
+      return this.registerNgo(payload);
+    },
+
     registerApplicant: (payload: ApplicantRegistrationRequest): Promise<ApplicantRegistrationResponse> => {
       return this.registerApplicant(payload);
     },
@@ -1286,6 +1370,41 @@ export class ApiClient {
 
   async registerApplicant(payload: ApplicantRegistrationRequest): Promise<ApplicantRegistrationResponse> {
     return this.request<ApplicantRegistrationResponse>('/onboarding/register', 'POST', payload);
+  }
+
+  async listEligibleOrganizations(params?: {
+    search?: string;
+    category?: string;
+    skip?: number;
+    limit?: number;
+  }): Promise<EligibleOrganizationListResponse> {
+    return this.request<EligibleOrganizationListResponse>(
+      '/onboarding/organizations',
+      'GET',
+      undefined,
+      params
+    );
+  }
+
+  async submitMembershipRequest(
+    payload: IntegratedMembershipRequestCreate
+  ): Promise<MembershipRequestDTO> {
+    return this.request<MembershipRequestDTO>(
+      '/onboarding/membership-requests',
+      'POST',
+      payload
+    );
+  }
+
+  async listMyMembershipRequests(): Promise<MembershipRequestListResponse> {
+    return this.request<MembershipRequestListResponse>(
+      '/onboarding/membership-requests/mine',
+      'GET'
+    );
+  }
+
+  async registerNgo(payload: FirstTimeNgoRegistrationRequest): Promise<ApplicationDetail> {
+    return this.request<ApplicationDetail>('/onboarding/register-ngo', 'POST', payload);
   }
 
   async verifyApplicantEmail(payload: ApplicantEmailVerifyRequest): Promise<ApplicantEmailVerifyResponse> {
@@ -1510,6 +1629,33 @@ export class ApiClient {
 
   async acceptInvitation(payloadOrToken: AcceptInvitationRequest | string): Promise<AcceptInvitationResponse> {
     return this.invitations.accept(payloadOrToken);
+  }
+
+  async rejectInvitation(payloadOrToken: RejectInvitationRequest | string): Promise<InvitationDTO> {
+    return this.invitations.reject(payloadOrToken);
+  }
+
+  async listMembershipRequests(
+    organizationId: string,
+    status?: string
+  ): Promise<MembershipRequestDTO[]> {
+    return this.governance.listMembershipRequests(organizationId, status);
+  }
+
+  async approveMembershipRequest(
+    organizationId: string,
+    requestId: string,
+    payload?: ApproveMembershipRequestPayload
+  ): Promise<MembershipRequestDTO> {
+    return this.governance.approveMembershipRequest(organizationId, requestId, payload);
+  }
+
+  async rejectMembershipRequest(
+    organizationId: string,
+    requestId: string,
+    payload: RejectMembershipRequestPayload
+  ): Promise<MembershipRequestDTO> {
+    return this.governance.rejectMembershipRequest(organizationId, requestId, payload);
   }
 
   async setupInvitedPassword(payload: SetupInvitedPasswordRequest): Promise<SetupInvitedPasswordResponse> {

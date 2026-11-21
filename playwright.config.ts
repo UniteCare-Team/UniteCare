@@ -1,11 +1,19 @@
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
-const chromeDepsPath = '/home/dev4/.local/lib/chrome-deps/usr/lib/x86_64-linux-gnu';
+const candidateChromeDepsPaths = [
+  path.join(os.homedir(), '.local/lib/chrome-deps/usr/lib/x86_64-linux-gnu'),
+  '/home/dev4/.local/lib/chrome-deps/usr/lib/x86_64-linux-gnu',
+];
 const existingLd = process.env.LD_LIBRARY_PATH || '';
+const resolvedChromeDeps = candidateChromeDepsPaths.filter(
+  (p) => fs.existsSync(p) && !existingLd.includes(p)
+);
 const ldLibraryPath =
-  fs.existsSync(chromeDepsPath) && !existingLd.includes(chromeDepsPath)
-    ? `${chromeDepsPath}:${existingLd}`
+  resolvedChromeDeps.length > 0
+    ? [...resolvedChromeDeps, existingLd].filter(Boolean).join(':')
     : existingLd;
 
 export default defineConfig({

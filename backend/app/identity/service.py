@@ -67,6 +67,7 @@ class IdentityService:
         *,
         status: AccountStatus = AccountStatus.ACTIVE,
         status_reason: str | None = None,
+        full_name: str | None = None,
         is_verified: bool = False,
         is_primary: bool = True,
         verified_at: datetime | None = None,
@@ -81,6 +82,7 @@ class IdentityService:
         user = self._repo.create_user(
             status=status,
             status_reason=status_reason,
+            full_name=full_name,
         )
 
         effective_primary = is_primary and is_verified

@@ -94,11 +94,14 @@ class IdentityRepository:
         *,
         status: AccountStatus = AccountStatus.ACTIVE,
         status_reason: str | None = None,
+        full_name: str | None = None,
         now: datetime | None = None,
     ) -> UserAccount:
         """Create and flush a new canonical UserAccount row."""
         timestamp = now or _utcnow()
+        cleaned_name = full_name.strip() if full_name and full_name.strip() else None
         user = UserAccount(
+            full_name=cleaned_name,
             status=status.value,
             status_changed_at=timestamp,
             status_reason=status_reason,

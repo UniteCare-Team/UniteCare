@@ -158,7 +158,11 @@ startxref
 }
 
 export function createSyntheticDocFile(filename = 'compliance_test.pdf'): string {
-  const tmpDir = path.resolve(process.env.RUNNER_TEMP || os.tmpdir(), 'unitecare_test_docs');
+  const userSuffix = typeof process.getuid === 'function' ? `_${process.getuid()}` : `_${process.pid}`;
+  const tmpDir = path.resolve(
+    process.env.RUNNER_TEMP || os.tmpdir(),
+    `unitecare_test_docs${userSuffix}`
+  );
   fs.mkdirSync(tmpDir, { recursive: true });
   const filePath = path.join(tmpDir, filename);
   fs.writeFileSync(filePath, createSyntheticPdfBuffer());

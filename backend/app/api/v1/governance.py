@@ -21,11 +21,14 @@ from app.governance.enums import (
 from app.governance.exceptions import (
     BranchNotFoundError,
     DuplicateInvitationError,
+    DuplicateMembershipRequestError,
     GovernanceError,
     GovernancePolicyError,
+    InvalidMembershipRequestStateError,
     InvalidRoleScopeError,
     InvitationAlreadyConsumedError,
     InvitationNotFoundError,
+    MembershipRequestNotFoundError,
     OrganizationNotActiveError,
     OrganizationNotFoundError,
     OwnerAlreadyExistsError,
@@ -39,6 +42,7 @@ from app.governance.schemas import (
     AdministratorResponse,
     AppointOwnerRequest,
     ApprovalResponse,
+    ApproveMembershipRequestPayload,
     GovernancePolicyResponse,
     InitiateTransferRequest,
     InspectInvitationDetailsRequest,
@@ -47,10 +51,14 @@ from app.governance.schemas import (
     InvitationListResponse,
     InvitationResponse,
     InviteAdministratorRequest,
+    MembershipRequestListResponse,
+    MembershipRequestResponse,
     OrganizationOwnerResponse,
     OwnerListResponse,
     OwnershipTransferListResponse,
     OwnershipTransferResponse,
+    RejectInvitationRequest,
+    RejectMembershipRequestPayload,
     RemoveOwnerRequest,
     RevokeAdministratorRequest,
     RevokeInvitationRequest,
@@ -73,6 +81,7 @@ def _map_governance_exception(exc: Exception) -> HTTPException:
             OrganizationNotFoundError,
             BranchNotFoundError,
             InvitationNotFoundError,
+            MembershipRequestNotFoundError,
             OwnerNotFoundError,
         ),
     ):
@@ -90,8 +99,10 @@ def _map_governance_exception(exc: Exception) -> HTTPException:
         exc,
         (
             DuplicateInvitationError,
+            DuplicateMembershipRequestError,
             OwnerAlreadyExistsError,
             InvitationAlreadyConsumedError,
+            InvalidMembershipRequestStateError,
         ),
     ):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
@@ -106,6 +117,7 @@ def _admin_dto_to_response(a) -> AdministratorResponse:
     return AdministratorResponse(
         user_id=a.user_id,
         email=a.email,
+        full_name=getattr(a, "full_name", None),
         role_code=a.role_code,
         scope_type=a.scope_type,
         scope_id=a.scope_id,
@@ -220,6 +232,45 @@ def accept_invitation(
         raise _map_governance_exception(exc) from exc
 
 
+@router.post(
+    "/invitations/reject",
+    response_model=InvitationResponse,
+    summary="Reject / Decline Invitation Token",
+    status_code=status.HTTP_200_OK,
+)
+def reject_invitation_by_token(
+    payload: RejectInvitationRequest,
+    service: Annotated[GovernanceService, Depends(get_governance_service)],
+    db_session: Annotated[Session, Depends(get_db)],
+) -> InvitationResponse:
+    """Decline a pending invitation using its cryptographic token."""
+    try:
+        rejected = service.reject_invitation_by_token(raw_token=payload.token)
+        db_session.commit()
+        return InvitationResponse(
+            id=rejected.id,
+            organization_id=rejected.organization_id,
+            branch_id=rejected.branch_id,
+            recipient_name=rejected.recipient_name,
+            recipient_email=rejected.recipient_email,
+            intended_role=rejected.intended_role,
+            scope_type=rejected.scope_type,
+            scope_id=rejected.scope_id,
+            invited_by_user_id=rejected.invited_by_user_id,
+            status=rejected.status,
+            expires_at=rejected.expires_at,
+            accepted_at=rejected.accepted_at,
+            rejected_at=rejected.rejected_at,
+            revoked_at=rejected.revoked_at,
+            created_at=rejected.created_at,
+            resend_count=rejected.resend_count,
+            personal_message=rejected.personal_message,
+        )
+    except GovernanceError as exc:
+        db_session.rollback()
+        raise _map_governance_exception(exc) from exc
+
+
 # =============================================================================
 # Administrator Management Endpoints
 # =============================================================================
@@ -317,6 +368,7 @@ def issue_invitation(
         invitation, _raw_token, delivery_ok = service.issue_invitation(
             organization_id=organization_id,
             recipient_email=str(payload.email),
+            recipient_name=payload.recipient_name,
             intended_role=payload.role_code,
             scope_type=payload.scope_type,
             scope_id=organization_id
@@ -333,6 +385,7 @@ def issue_invitation(
             id=invitation.id,
             organization_id=invitation.organization_id,
             branch_id=invitation.branch_id,
+            recipient_name=invitation.recipient_name,
             recipient_email=invitation.recipient_email,
             intended_role=invitation.intended_role,
             scope_type=invitation.scope_type,
@@ -341,6 +394,7 @@ def issue_invitation(
             status=invitation.status,
             expires_at=invitation.expires_at,
             accepted_at=invitation.accepted_at,
+            rejected_at=invitation.rejected_at,
             revoked_at=invitation.revoked_at,
             created_at=invitation.created_at,
             resend_count=invitation.resend_count,
@@ -373,6 +427,7 @@ def list_invitations(
 ) -> InvitationListResponse:
     """List invitations issued by this organization."""
     try:
+        service._ensure_org_active(organization_id)
         invites = service.repository.list_invitations(
             organization_id=organization_id,
             status=status_filter,
@@ -383,6 +438,7 @@ def list_invitations(
                 id=i.id,
                 organization_id=i.organization_id,
                 branch_id=i.branch_id,
+                recipient_name=i.recipient_name,
                 recipient_email=i.recipient_email,
                 intended_role=i.intended_role,
                 scope_type=i.scope_type,
@@ -391,6 +447,7 @@ def list_invitations(
                 status=i.status,
                 expires_at=i.expires_at,
                 accepted_at=i.accepted_at,
+                rejected_at=i.rejected_at,
                 revoked_at=i.revoked_at,
                 created_at=i.created_at,
                 resend_count=i.resend_count,
@@ -402,6 +459,98 @@ def list_invitations(
             invitations=inv_responses, total=len(inv_responses)
         )
     except GovernanceError as exc:
+        raise _map_governance_exception(exc) from exc
+
+
+# =============================================================================
+# Organization Membership Request Review Endpoints (NGO Administrator)
+# =============================================================================
+
+
+@router.get(
+    "/organizations/{organization_id}/membership-requests",
+    response_model=MembershipRequestListResponse,
+    summary="List NGO Membership Requests",
+    status_code=status.HTTP_200_OK,
+)
+def list_organization_membership_requests(
+    organization_id: UUID,
+    _auth: Annotated[AuthenticatedPrincipal, Depends(require_org_admin_or_owner)],
+    service: Annotated[GovernanceService, Depends(get_governance_service)],
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+) -> MembershipRequestListResponse:
+    """List self-service membership requests submitted for this organization."""
+    try:
+        items = service.list_organization_membership_requests(
+            organization_id=organization_id,
+            status=status_filter,
+        )
+        return MembershipRequestListResponse(
+            items=[MembershipRequestResponse(**asdict(r)) for r in items],
+            total=len(items),
+        )
+    except GovernanceError as exc:
+        raise _map_governance_exception(exc) from exc
+
+
+@router.post(
+    "/organizations/{organization_id}/membership-requests/{request_id}/approve",
+    response_model=MembershipRequestResponse,
+    summary="Approve NGO Membership Request",
+    status_code=status.HTTP_200_OK,
+)
+def approve_membership_request(
+    organization_id: UUID,
+    request_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_org_admin_or_owner)],
+    service: Annotated[GovernanceService, Depends(get_governance_service)],
+    db_session: Annotated[Session, Depends(get_db)],
+    payload: ApproveMembershipRequestPayload | None = None,
+) -> MembershipRequestResponse:
+    """Approve a pending membership request and assign permitted role and scope."""
+    try:
+        dto = service.approve_membership_request(
+            organization_id=organization_id,
+            request_id=request_id,
+            reviewer_principal=principal,
+            assigned_role=payload.assigned_role if payload else None,
+            branch_id=payload.branch_id if payload else None,
+            scope_type=payload.scope_type if payload else None,
+            decision_reason=payload.decision_reason if payload else None,
+        )
+        db_session.commit()
+        return MembershipRequestResponse(**asdict(dto))
+    except GovernanceError as exc:
+        db_session.rollback()
+        raise _map_governance_exception(exc) from exc
+
+
+@router.post(
+    "/organizations/{organization_id}/membership-requests/{request_id}/reject",
+    response_model=MembershipRequestResponse,
+    summary="Reject NGO Membership Request",
+    status_code=status.HTTP_200_OK,
+)
+def reject_membership_request(
+    organization_id: UUID,
+    request_id: UUID,
+    payload: RejectMembershipRequestPayload,
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_org_admin_or_owner)],
+    service: Annotated[GovernanceService, Depends(get_governance_service)],
+    db_session: Annotated[Session, Depends(get_db)],
+) -> MembershipRequestResponse:
+    """Reject a pending membership request with a reason without deleting the user account."""
+    try:
+        dto = service.reject_membership_request(
+            organization_id=organization_id,
+            request_id=request_id,
+            reviewer_user_id=principal.user_id,
+            decision_reason=payload.decision_reason,
+        )
+        db_session.commit()
+        return MembershipRequestResponse(**asdict(dto))
+    except GovernanceError as exc:
+        db_session.rollback()
         raise _map_governance_exception(exc) from exc
 
 
@@ -428,6 +577,7 @@ def get_invitation(
         id=invitation.id,
         organization_id=invitation.organization_id,
         branch_id=invitation.branch_id,
+        recipient_name=invitation.recipient_name,
         recipient_email=invitation.recipient_email,
         intended_role=invitation.intended_role,
         scope_type=invitation.scope_type,
@@ -436,6 +586,7 @@ def get_invitation(
         status=invitation.status,
         expires_at=invitation.expires_at,
         accepted_at=invitation.accepted_at,
+        rejected_at=invitation.rejected_at,
         revoked_at=invitation.revoked_at,
         created_at=invitation.created_at,
         resend_count=invitation.resend_count,
@@ -468,6 +619,7 @@ def resend_invitation(
             id=invitation.id,
             organization_id=invitation.organization_id,
             branch_id=invitation.branch_id,
+            recipient_name=invitation.recipient_name,
             recipient_email=invitation.recipient_email,
             intended_role=invitation.intended_role,
             scope_type=invitation.scope_type,
@@ -476,6 +628,7 @@ def resend_invitation(
             status=invitation.status,
             expires_at=invitation.expires_at,
             accepted_at=invitation.accepted_at,
+            rejected_at=invitation.rejected_at,
             revoked_at=invitation.revoked_at,
             created_at=invitation.created_at,
             resend_count=invitation.resend_count,
@@ -519,6 +672,7 @@ def revoke_invitation(
             id=revoked.id,
             organization_id=revoked.organization_id,
             branch_id=revoked.branch_id,
+            recipient_name=revoked.recipient_name,
             recipient_email=revoked.recipient_email,
             intended_role=revoked.intended_role,
             scope_type=revoked.scope_type,
@@ -527,6 +681,7 @@ def revoke_invitation(
             status=revoked.status,
             expires_at=revoked.expires_at,
             accepted_at=revoked.accepted_at,
+            rejected_at=revoked.rejected_at,
             revoked_at=revoked.revoked_at,
             created_at=revoked.created_at,
             resend_count=revoked.resend_count,

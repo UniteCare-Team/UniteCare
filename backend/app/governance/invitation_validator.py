@@ -74,8 +74,11 @@ class WP6InvitationValidator(InvitationValidator):
                 )
             return None
 
-        # Check revocation
-        if invitation.status == InvitationStatus.REVOKED.value:
+        # Check revocation / rejection
+        if invitation.status in (
+            InvitationStatus.REVOKED.value,
+            InvitationStatus.REJECTED.value,
+        ):
             return None
 
         # Fail-closed organization and branch validation
@@ -229,6 +232,14 @@ class WP6InvitationValidator(InvitationValidator):
                 return False
 
         # Mark invitation as accepted
+        user_obj = self._identity.get_user(user_id)
+        if (
+            user_obj is not None
+            and not user_obj.full_name
+            and invitation.recipient_name
+        ):
+            user_obj.full_name = invitation.recipient_name
+
         self._repo.mark_invitation_accepted(
             invitation,
             accepted_by_user_id=user_id,

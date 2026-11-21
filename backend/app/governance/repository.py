@@ -18,6 +18,7 @@ from app.governance.enums import (
     ApprovalMode,
     ApprovalType,
     InvitationStatus,
+    MembershipRequestStatus,
     OwnerStatus,
     TransferStatus,
 )
@@ -26,6 +27,7 @@ from app.governance.models import (
     OrganizationAdminInvitation,
     OrganizationGovernanceHistory,
     OrganizationGovernancePolicy,
+    OrganizationMembershipRequest,
     OrganizationOutboxEvent,
     OrganizationOwner,
     OwnershipTransferRequest,
@@ -185,6 +187,7 @@ class GovernanceRepository:
         organization_id: UUID,
         branch_id: UUID | None,
         recipient_email: str,
+        recipient_name: str | None = None,
         intended_user_id: UUID | None,
         intended_role: str,
         scope_type: str,
@@ -198,6 +201,9 @@ class GovernanceRepository:
         invitation = OrganizationAdminInvitation(
             organization_id=organization_id,
             branch_id=branch_id,
+            recipient_name=recipient_name.strip()
+            if recipient_name and recipient_name.strip()
+            else None,
             recipient_email=recipient_email,
             intended_user_id=intended_user_id,
             intended_role=intended_role,
@@ -315,6 +321,111 @@ class GovernanceRepository:
         invitation.revocation_reason = reason
         self._session.flush()
         return invitation
+
+    def reject_invitation(
+        self,
+        invitation: OrganizationAdminInvitation,
+    ) -> OrganizationAdminInvitation:
+        """Mark an invitation as rejected/declined by the recipient."""
+        invitation.status = InvitationStatus.REJECTED.value
+        invitation.rejected_at = _utcnow()
+        self._session.flush()
+        return invitation
+
+    # =========================================================================
+    # Organization Membership Requests (Path A)
+    # =========================================================================
+
+    def create_membership_request(
+        self,
+        *,
+        organization_id: UUID,
+        applicant_user_id: UUID,
+        applicant_full_name: str,
+        applicant_email: str,
+        applicant_phone: str | None = None,
+        requested_role: str = "volunteer",
+        branch_id: UUID | None = None,
+        scope_type: str = "organization",
+        scope_id: UUID | None = None,
+        message: str | None = None,
+    ) -> OrganizationMembershipRequest:
+        """Persist a new pending membership request for an existing NGO."""
+        req = OrganizationMembershipRequest(
+            organization_id=organization_id,
+            applicant_user_id=applicant_user_id,
+            branch_id=branch_id,
+            applicant_full_name=applicant_full_name.strip(),
+            applicant_email=applicant_email.strip().lower(),
+            applicant_phone=applicant_phone.strip()
+            if applicant_phone and applicant_phone.strip()
+            else None,
+            requested_role=requested_role,
+            scope_type=scope_type,
+            scope_id=scope_id or organization_id,
+            message=message.strip() if message and message.strip() else None,
+            status=MembershipRequestStatus.PENDING.value,
+        )
+        self._session.add(req)
+        self._session.flush()
+        return req
+
+    def get_membership_request_by_id(
+        self,
+        request_id: UUID,
+        *,
+        for_update: bool = False,
+    ) -> OrganizationMembershipRequest | None:
+        """Look up a membership request by its UUID."""
+        stmt = select(OrganizationMembershipRequest).where(
+            OrganizationMembershipRequest.id == request_id
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        return self._session.execute(stmt).scalar_one_or_none()
+
+    def get_pending_membership_request(
+        self,
+        organization_id: UUID,
+        applicant_user_id: UUID,
+    ) -> OrganizationMembershipRequest | None:
+        """Look up an active pending membership request for (organization_id, applicant_user_id)."""
+        stmt = select(OrganizationMembershipRequest).where(
+            OrganizationMembershipRequest.organization_id == organization_id,
+            OrganizationMembershipRequest.applicant_user_id == applicant_user_id,
+            OrganizationMembershipRequest.status
+            == MembershipRequestStatus.PENDING.value,
+        )
+        return self._session.execute(stmt).scalar_one_or_none()
+
+    def list_membership_requests_by_organization(
+        self,
+        organization_id: UUID,
+        *,
+        status: str | None = None,
+    ) -> Sequence[OrganizationMembershipRequest]:
+        """List membership requests for an organization ordered newest first."""
+        stmt = select(OrganizationMembershipRequest).where(
+            OrganizationMembershipRequest.organization_id == organization_id
+        )
+        if status is not None and status.strip():
+            stmt = stmt.where(
+                OrganizationMembershipRequest.status == status.strip().lower()
+            )
+        stmt = stmt.order_by(OrganizationMembershipRequest.created_at.desc())
+        return self._session.execute(stmt).scalars().all()
+
+    def list_membership_requests_by_user(
+        self,
+        applicant_user_id: UUID,
+    ) -> Sequence[OrganizationMembershipRequest]:
+        """List all membership requests submitted by a user ordered newest first."""
+        stmt = (
+            select(OrganizationMembershipRequest)
+            .where(OrganizationMembershipRequest.applicant_user_id == applicant_user_id)
+            .order_by(OrganizationMembershipRequest.created_at.desc())
+        )
+        return self._session.execute(stmt).scalars().all()
 
     # =========================================================================
     # Ownership Transfers & Approvals

@@ -46,6 +46,12 @@ const roleOptions = [
     scope: 'organization',
     description: 'Financial allocations, donation oversight, and expense verification.',
   },
+  {
+    code: 'volunteer',
+    name: 'Volunteer / Member',
+    scope: 'organization',
+    description: 'Authorized NGO member participating in field programs and community relief.',
+  },
 ];
 
 export function InviteAdministratorDialog({
@@ -60,6 +66,7 @@ export function InviteAdministratorDialog({
   const orgId = propOrgId || organization?.id || '';
   const orgName = propOrgName || organization?.display_name || organization?.name || 'this organization';
 
+  const [recipientName, setRecipientName] = useState('');
   const [email, setEmail] = useState('');
   const [roleCode, setRoleCode] = useState('branch_admin');
   const [availableBranches, setAvailableBranches] = useState<Array<{ id: string; name: string }>>(
@@ -133,7 +140,9 @@ export function InviteAdministratorDialog({
       const response = await apiClient.governance.issueInvitation(
         orgId,
         {
+          recipient_name: recipientName.trim() || undefined,
           recipient_email: email.trim().toLowerCase(),
+          email: email.trim().toLowerCase(),
           role_code: roleCode,
           scope_type: selectedRole.scope,
           scope_id: isBranchScoped ? branchId : orgId,
@@ -144,7 +153,9 @@ export function InviteAdministratorDialog({
 
       setResult({
         invitationCreated: true,
-        deliverySuccessful: response.delivery_successful,
+        deliverySuccessful: Boolean(
+          (response as any).delivery_successful ?? (response as any).delivery_success ?? true
+        ),
         message: response.message,
       });
       setStep('result');
@@ -160,6 +171,7 @@ export function InviteAdministratorDialog({
   };
 
   const handleResetAndClose = () => {
+    setRecipientName('');
     setEmail('');
     setRoleCode('branch_admin');
     setBranchId(availableBranches[0]?.id || '');
@@ -198,6 +210,19 @@ export function InviteAdministratorDialog({
 
           {step === 'form' && (
             <form onSubmit={handleNext} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Prospective Member Full Name
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Rohit Sharma"
+                  value={recipientName}
+                  onChange={(e) => setRecipientName(e.target.value)}
+                  className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 text-slate-900"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Recipient Email Address *

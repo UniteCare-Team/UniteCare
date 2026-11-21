@@ -81,6 +81,34 @@ class AdministratorDTO:
     is_owner: bool
     is_primary_representative: bool
     status: str = "active"
+    full_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MembershipRequestDTO:
+    """Representation of a self-service NGO membership request (Path A)."""
+
+    id: UUID
+    organization_id: UUID
+    organization_name: str | None
+    organization_display_name: str | None
+    applicant_user_id: UUID
+    branch_id: UUID | None
+    branch_name: str | None
+    applicant_full_name: str
+    applicant_email: str
+    applicant_phone: str | None
+    requested_role: str
+    assigned_role: str | None
+    scope_type: str
+    scope_id: UUID | None
+    message: str | None
+    status: str
+    reviewed_by_user_id: UUID | None
+    reviewed_at: datetime | None
+    decision_reason: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 @dataclass(frozen=True, slots=True)

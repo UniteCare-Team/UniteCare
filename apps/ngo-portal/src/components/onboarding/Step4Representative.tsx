@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { UserCheck, ShieldAlert, Mail, Phone, User, Award } from 'lucide-react';
+import { UserCheck, ShieldAlert, Mail, Phone, User, Award, Lock, KeyRound } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 
 export interface Step4Data {
@@ -9,12 +9,15 @@ export interface Step4Data {
   representativeDesignation: string;
   representativeEmail: string;
   representativePhone: string;
+  password?: string;
+  confirmPassword?: string;
 }
 
 interface Step4RepresentativeProps {
   data: Step4Data;
   onChange: (field: keyof Step4Data, value: string) => void;
   errors: Partial<Record<keyof Step4Data, string>>;
+  requirePassword?: boolean;
 }
 
 const COMMON_DESIGNATIONS = [
@@ -31,6 +34,7 @@ export function Step4Representative({
   data,
   onChange,
   errors,
+  requirePassword = false,
 }: Step4RepresentativeProps) {
   const { t: rawT } = useLanguage();
   const t = rawT as any;
@@ -45,10 +49,10 @@ export function Step4Representative({
           </div>
           <div>
             <h2 className="text-lg font-bold text-slate-900">
-              {t.step4_title || 'Primary Authorized Representative'}
+              {t.step4_title || 'Initial Administrator & Primary Representative'}
             </h2>
             <p className="text-xs text-slate-500">
-              {t.step4_desc || 'Statutory authority holder legally accountable for the organization.'}
+              {t.step4_desc || 'Personal identity and login credentials for the initial NGO administrator.'}
             </p>
           </div>
         </div>
@@ -67,7 +71,7 @@ export function Step4Representative({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-semibold text-slate-800 mb-1">
-              {t.representative_name || 'Representative Full Name'} <span className="text-rose-500">*</span>
+              {t.representative_name || 'Initial Administrator Full Name'} <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <User className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
@@ -181,6 +185,69 @@ export function Step4Representative({
             )}
           </div>
         </div>
+
+        {requirePassword && (
+          <div className="pt-3 border-t border-slate-200">
+            <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-3">
+              Initial Administrator Login Credentials
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1">
+                  Create Password <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
+                  <input
+                    type="password"
+                    minLength={8}
+                    maxLength={128}
+                    value={data.password || ''}
+                    onChange={(e) => onChange('password', e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    className={`w-full pl-9 pr-3.5 py-2.5 text-sm bg-white border rounded-lg transition-colors focus:outline-none focus:ring-2 ${
+                      errors.password
+                        ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-200 text-rose-900'
+                        : 'border-slate-300 focus:border-teal-500 focus:ring-teal-500/20 text-slate-900'
+                    }`}
+                  />
+                </div>
+                {errors.password ? (
+                  <p className="mt-1 text-xs text-rose-600 font-medium">{errors.password}</p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Minimum 8 characters. Used to sign in immediately with the direct email above.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1">
+                  Confirm Password <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
+                  <input
+                    type="password"
+                    minLength={8}
+                    maxLength={128}
+                    value={data.confirmPassword || ''}
+                    onChange={(e) => onChange('confirmPassword', e.target.value)}
+                    placeholder="Re-enter password"
+                    className={`w-full pl-9 pr-3.5 py-2.5 text-sm bg-white border rounded-lg transition-colors focus:outline-none focus:ring-2 ${
+                      errors.confirmPassword
+                        ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-200 text-rose-900'
+                        : 'border-slate-300 focus:border-teal-500 focus:ring-teal-500/20 text-slate-900'
+                    }`}
+                  />
+                </div>
+                {errors.confirmPassword && (
+                  <p className="mt-1 text-xs text-rose-600 font-medium">{errors.confirmPassword}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
