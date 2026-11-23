@@ -15,7 +15,9 @@ import {
   RATE_LIMIT_MESSAGE,
   RateLimitError,
   SERVICE_UNAVAILABLE_MESSAGE,
+  STRUCTURED_STORAGE_ERROR_CODES,
   ServiceUnavailableError,
+  type StructuredStorageErrorCode,
   TimeoutError,
   UnauthorizedError,
   UpstreamChallengeError,
@@ -87,6 +89,7 @@ import type {
   SetPrimaryRepresentativeRequest,
   SetupInvitedPasswordRequest,
   SetupInvitedPasswordResponse,
+  StorageHealthResponse,
   UpdatePolicyRequest,
 } from './types';
 
@@ -217,9 +220,7 @@ function formatValidationDetail(detail: unknown): {
   return { message: 'Please check the entered information and try again.' };
 }
 
-const SAFE_STRUCTURED_503_CODES = new Set<'DOCUMENT_STORAGE_UNAVAILABLE'>([
-  'DOCUMENT_STORAGE_UNAVAILABLE',
-]);
+const SAFE_STRUCTURED_503_CODES = STRUCTURED_STORAGE_ERROR_CODES;
 
 function extractSafeJsonDetail(raw: unknown): {
   detail?: string;
@@ -527,9 +528,7 @@ export class ApiClient {
       if (response.status >= 500) {
         if (
           resolvedErrorCode &&
-          SAFE_STRUCTURED_503_CODES.has(
-            resolvedErrorCode as 'DOCUMENT_STORAGE_UNAVAILABLE'
-          ) &&
+          SAFE_STRUCTURED_503_CODES.has(resolvedErrorCode) &&
           extractedDetail
         ) {
           this.onDiagnostic({
@@ -550,7 +549,7 @@ export class ApiClient {
               status: response.status,
               cfRay,
             },
-            resolvedErrorCode as 'DOCUMENT_STORAGE_UNAVAILABLE'
+            resolvedErrorCode as StructuredStorageErrorCode
           );
         }
 
@@ -588,6 +587,8 @@ export class ApiClient {
           throw new ConflictError(msg, msg, raw);
         }
         case 422:
+        case 415:
+        case 413:
         case 400: {
           const msg =
             extractedDetail || 'Please check the entered information and try again.';
@@ -1766,6 +1767,10 @@ export class ApiClient {
 
   async listGovernanceHistory(organizationId: string, limit = 50, offset = 0): Promise<GovernanceHistoryDTO[]> {
     return this.governance.listHistory(organizationId, limit, offset);
+  }
+
+  async getAdminStorageHealth(): Promise<StorageHealthResponse> {
+    return this.request<StorageHealthResponse>('/onboarding/admin/storage/health');
   }
 }
 

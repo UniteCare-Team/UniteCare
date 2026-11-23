@@ -278,17 +278,36 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_document_storage_configuration(self) -> Settings:
         """Validate and normalize the selected private document-storage provider."""
+
+        def _strip_quotes(raw: str) -> str:
+            cleaned = raw.strip()
+            if (
+                len(cleaned) >= 2
+                and cleaned[0] == cleaned[-1]
+                and cleaned[0] in {'"', "'"}
+            ):
+                cleaned = cleaned[1:-1].strip()
+            return cleaned
+
         if isinstance(self.supabase_url, str):
-            cleaned_url = self.supabase_url.strip().rstrip("/")
-            if cleaned_url.endswith("/storage/v1"):
-                cleaned_url = cleaned_url[: -len("/storage/v1")].rstrip("/")
+            cleaned_url = _strip_quotes(self.supabase_url).rstrip("/")
+            for suffix in (
+                "/storage/v1/object",
+                "/storage/v1/bucket",
+                "/storage/v1/s3",
+                "/storage/v1",
+            ):
+                if cleaned_url.endswith(suffix):
+                    cleaned_url = cleaned_url[: -len(suffix)].rstrip("/")
+                    break
             self.supabase_url = cleaned_url or None
         if isinstance(self.supabase_service_role_key, str):
-            self.supabase_service_role_key = (
-                self.supabase_service_role_key.strip() or None
-            )
+            cleaned_key = _strip_quotes(self.supabase_service_role_key)
+            if cleaned_key.lower().startswith("bearer "):
+                cleaned_key = cleaned_key[7:].strip()
+            self.supabase_service_role_key = cleaned_key or None
         if isinstance(self.supabase_storage_bucket, str):
-            self.supabase_storage_bucket = self.supabase_storage_bucket.strip()
+            self.supabase_storage_bucket = _strip_quotes(self.supabase_storage_bucket)
 
         backend = self.document_storage_backend.strip().lower()
         legacy_backend = self.storage_backend.strip().lower()
@@ -298,6 +317,15 @@ class Settings(BaseSettings):
             if not self.supabase_url or not self.supabase_url.startswith("https://"):
                 raise ValueError(
                     "SUPABASE_URL must be configured with an HTTPS project URL."
+                )
+            lower_url = self.supabase_url.lower()
+            if (
+                "supabase.com/dashboard" in lower_url
+                or "app.supabase.com/" in lower_url
+            ):
+                raise ValueError(
+                    "SUPABASE_URL must be the Supabase Project API URL "
+                    "(https://<project-ref>.supabase.co), not the dashboard URL."
                 )
             if not self.supabase_service_role_key:
                 raise ValueError(

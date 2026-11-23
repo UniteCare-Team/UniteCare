@@ -723,6 +723,22 @@ export interface NgoDashboardResponse {
   notifications: DashboardNotificationItem[];
 }
 
+export interface StorageHealthResponse {
+  provider: string;
+  bucket?: string | null;
+  configured: boolean;
+  key_format?: string | null;
+  supabase_host?: string | null;
+  reachable: boolean;
+  bucket_exists?: boolean | null;
+  bucket_is_private?: boolean | null;
+  file_size_limit?: number | null;
+  allowed_mime_types?: string[] | null;
+  status: string;
+  diagnostic_code: string;
+  diagnostic_message: string;
+}
+
 // ==============================================================================
 // 4. Governance, Ownership & Invitations Types (WP6-C)
 // ==============================================================================

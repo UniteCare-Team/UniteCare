@@ -674,3 +674,21 @@ class NgoDashboardResponse(BaseModel):
     achievements_empty_message: str | None = None
     recent_activity: list[DashboardActivityItem] = Field(default_factory=list)
     notifications: list[DashboardNotificationItem] = Field(default_factory=list)
+
+
+class StorageHealthResponse(BaseModel):
+    """Sanitized, read-only private document storage diagnostic status (zero secrets)."""
+
+    provider: str
+    bucket: str | None = None
+    configured: bool
+    key_format: str | None = None
+    supabase_host: str | None = None
+    reachable: bool
+    bucket_exists: bool | None = None
+    bucket_is_private: bool | None = None
+    file_size_limit: int | None = None
+    allowed_mime_types: list[str] | None = None
+    status: str
+    diagnostic_code: str
+    diagnostic_message: str

@@ -79,7 +79,15 @@ from app.main import create_app
 from app.onboarding.dependencies import get_file_storage, require_platform_admin
 from app.onboarding.models import OrganizationApplication, OrganizationDocument
 from app.onboarding.storage import LocalDiskFileStorage, StorageValidationError
-from app.onboarding.supabase_storage import StorageProviderError, SupabaseFileStorage
+from app.onboarding.supabase_storage import (
+    StorageAuthenticationError,
+    StorageBucketNotFoundError,
+    StorageConfigurationError,
+    StorageObjectValidationError,
+    StoragePermissionError,
+    StorageProviderError,
+    SupabaseFileStorage,
+)
 from app.sessions.models import UserSession
 
 PDF_V1 = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
@@ -185,16 +193,35 @@ class _FakeHttpResponse:
 # ==============================================================================
 
 
-class TestSupabasePrivateStorageAdapter:
-    """Verify SupabaseFileStorage upload, HEAD verification, signed URLs, 404 mapping, and safe diagnostics."""
+def _make_fake_jwt(role: str) -> str:
+    """Create a synthetic 3-segment JWT string for unit-testing key classification."""
+    header = (
+        base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}')
+        .decode("ascii")
+        .rstrip("=")
+    )
+    payload = (
+        base64.urlsafe_b64encode(json.dumps({"role": role, "iss": "supabase"}).encode())
+        .decode("ascii")
+        .rstrip("=")
+    )
+    return f"{header}.{payload}.synthetic_sig_not_real"
 
-    def _make_settings(self) -> Settings:
+
+class TestSupabasePrivateStorageAdapter:
+    """Verify SupabaseFileStorage auth modes, object verification, signed URLs, error classification, and safe diagnostics."""
+
+    def _make_settings(self, *, key: str | None = None) -> Settings:
         return Settings(
             environment="staging",
             document_storage_backend="supabase",
-            supabase_url="https://demo-project.supabase.co/storage/v1/  ",
-            supabase_service_role_key="  service-role-secret-value-never-logged  ",
-            supabase_storage_bucket="  unitecare-documents  ",
+            supabase_url='  "https://demo-project.supabase.co/storage/v1/object/"  ',
+            supabase_service_role_key=(
+                key
+                if key is not None
+                else '  "Bearer service-role-secret-value-never-logged"  '
+            ),
+            supabase_storage_bucket='  "unitecare-documents"  ',
         )
 
     def test_supabase_config_normalization_and_dependency_resolution(self) -> None:
@@ -217,15 +244,148 @@ class TestSupabasePrivateStorageAdapter:
             document_storage_backend="local",
             storage_backend="supabase",
             supabase_url="https://demo-project.supabase.co/",
-            supabase_service_role_key="legacy-service-key",
+            supabase_service_role_key=_make_fake_jwt("service_role"),
             supabase_storage_bucket="unitecare-documents",
         )
-        assert isinstance(get_file_storage(legacy_settings), SupabaseFileStorage)
+        legacy_storage = get_file_storage(legacy_settings)
+        assert isinstance(legacy_storage, SupabaseFileStorage)
+        assert legacy_storage.key_format == "service_role_jwt"
 
-    def test_supabase_upload_head_verify_read_signed_url_and_delete(
+        # Dashboard URL must be rejected cleanly
+        with pytest.raises(ValueError, match="Project API URL"):
+            Settings(
+                environment="staging",
+                document_storage_backend="supabase",
+                supabase_url="https://supabase.com/dashboard/project/demo-project",
+                supabase_service_role_key="sb_secret_test_key_never_logged",
+                supabase_storage_bucket="unitecare-documents",
+            )
+
+        # Missing storage credentials raise StorageConfigurationError (never bare ValueError/500)
+        unconfigured = Settings(
+            environment="development",
+            document_storage_backend="local",
+            supabase_url=None,
+            supabase_service_role_key=None,
+        )
+        with pytest.raises(StorageConfigurationError) as exc_info:
+            SupabaseFileStorage(settings=unconfigured)
+        assert exc_info.value.error_code == "DOCUMENT_STORAGE_MISCONFIGURED"
+
+        # Publishable & anon keys must be rejected as StorageConfigurationError
+        pub_settings = self._make_settings(key="sb_publishable_client_key_12345")
+        with pytest.raises(StorageConfigurationError) as pub_exc:
+            get_file_storage(pub_settings)
+        assert pub_exc.value.error_code == "DOCUMENT_STORAGE_MISCONFIGURED"
+
+        anon_settings = self._make_settings(key=_make_fake_jwt("anon"))
+        with pytest.raises(StorageConfigurationError) as anon_exc:
+            get_file_storage(anon_settings)
+        assert anon_exc.value.error_code == "DOCUMENT_STORAGE_MISCONFIGURED"
+
+    def test_supabase_sb_secret_key_omits_bearer_authorization_and_uploads_cleanly(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        settings = self._make_settings()
+        """New Supabase sb_secret_ keys MUST be sent via apikey only (no Authorization: Bearer)."""
+        secret_key = "sb_secret_unit_test_key_never_logged_1234567890"
+        settings = self._make_settings(key=secret_key)
+        storage = SupabaseFileStorage(settings=settings)
+        assert storage.key_format == "sb_secret"
+
+        stored_objects: dict[str, bytes] = {}
+        seen_headers: list[dict[str, str]] = []
+
+        def fake_urlopen(req: Any, timeout: int = 20) -> _FakeHttpResponse:
+            method = req.get_method()
+            url = req.full_url
+            headers = {k.lower(): v for k, v in req.header_items()}
+            seen_headers.append(headers)
+
+            assert headers["apikey"] == secret_key
+            assert "authorization" not in headers, (
+                "sb_secret_ keys are not JWTs and must never be sent in Authorization: Bearer"
+            )
+
+            if "/storage/v1/bucket/unitecare-documents" in url and method == "GET":
+                return _FakeHttpResponse(
+                    json.dumps(
+                        {
+                            "id": "unitecare-documents",
+                            "name": "unitecare-documents",
+                            "public": False,
+                            "file_size_limit": 10485760,
+                            "allowed_mime_types": [
+                                "application/pdf",
+                                "image/png",
+                                "image/jpeg",
+                            ],
+                        }
+                    ).encode("utf-8")
+                )
+            if "/storage/v1/object/info/authenticated/unitecare-documents/" in url:
+                key = url.split(
+                    "/storage/v1/object/info/authenticated/unitecare-documents/", 1
+                )[1]
+                if key not in stored_objects:
+                    raise HTTPError(
+                        url,
+                        404,
+                        "Not Found",
+                        {},
+                        io.BytesIO(
+                            b'{"error":"NoSuchKey","message":"Object not found"}'
+                        ),
+                    )
+                return _FakeHttpResponse(
+                    json.dumps(
+                        {"id": "obj-1", "name": key, "size": len(stored_objects[key])}
+                    ).encode("utf-8")
+                )
+            if "/storage/v1/object/authenticated/unitecare-documents/" in url:
+                key = url.split(
+                    "/storage/v1/object/authenticated/unitecare-documents/", 1
+                )[1]
+                if key not in stored_objects:
+                    raise HTTPError(
+                        url,
+                        404,
+                        "Not Found",
+                        {},
+                        io.BytesIO(
+                            b'{"error":"NoSuchKey","message":"Object not found"}'
+                        ),
+                    )
+                return _FakeHttpResponse(stored_objects[key])
+            if method == "POST" and "/storage/v1/object/unitecare-documents/" in url:
+                key = url.split("/storage/v1/object/unitecare-documents/", 1)[1]
+                stored_objects[key] = req.data
+                return _FakeHttpResponse(
+                    b'{"Id":"obj-1","Key":"unitecare-documents/ok"}'
+                )
+            raise AssertionError(f"Unexpected request {method} {url}")
+
+        monkeypatch.setattr("app.onboarding.supabase_storage.urlopen", fake_urlopen)
+
+        health = storage.check_health()
+        assert health["status"] == "healthy"
+        assert health["bucket_exists"] is True
+        assert health["bucket_is_private"] is True
+        assert health["key_format"] == "sb_secret"
+        assert secret_key not in json.dumps(health)
+
+        path, checksum, size = storage.save_file(
+            PDF_V1, "reg.pdf", uuid4(), mime_type="application/pdf"
+        )
+        assert size == len(PDF_V1)
+        assert len(checksum) == 64
+        assert storage.read_file(path) == PDF_V1
+        assert len(seen_headers) >= 4
+
+    def test_supabase_upload_verify_read_signed_url_and_delete(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        jwt_key = _make_fake_jwt("service_role")
+        settings = self._make_settings(key=jwt_key)
         storage = SupabaseFileStorage(settings=settings)
         app_id = uuid4()
 
@@ -238,11 +398,8 @@ class TestSupabasePrivateStorageAdapter:
             headers = {k.lower(): v for k, v in req.header_items()}
             seen_requests.append((method, url, headers))
 
-            assert headers["apikey"] == "service-role-secret-value-never-logged"
-            assert (
-                headers["authorization"]
-                == "Bearer service-role-secret-value-never-logged"
-            )
+            assert headers["apikey"] == jwt_key
+            assert headers["authorization"] == f"Bearer {jwt_key}"
             assert headers["user-agent"] == "UniteCare-Backend/1.0"
 
             if "/storage/v1/object/sign/" in url and method == "POST":
@@ -258,27 +415,50 @@ class TestSupabasePrivateStorageAdapter:
                     ).encode("utf-8")
                 )
 
+            if "/storage/v1/object/info/authenticated/unitecare-documents/" in url:
+                key = url.split(
+                    "/storage/v1/object/info/authenticated/unitecare-documents/", 1
+                )[1]
+                if key not in stored_objects:
+                    raise HTTPError(
+                        url,
+                        404,
+                        "Not Found",
+                        {},
+                        io.BytesIO(
+                            b'{"error":"NoSuchKey","message":"Object not found"}'
+                        ),
+                    )
+                return _FakeHttpResponse(
+                    json.dumps({"id": "obj-jwt", "name": key}).encode("utf-8")
+                )
+
+            if "/storage/v1/object/authenticated/unitecare-documents/" in url:
+                key = url.split(
+                    "/storage/v1/object/authenticated/unitecare-documents/", 1
+                )[1]
+                if key not in stored_objects:
+                    raise HTTPError(
+                        url,
+                        404,
+                        "Not Found",
+                        {},
+                        io.BytesIO(
+                            b'{"error":"NoSuchKey","message":"Object not found"}'
+                        ),
+                    )
+                return _FakeHttpResponse(stored_objects[key])
+
             key = url.split("/storage/v1/object/unitecare-documents/", 1)[1]
             if method == "POST":
                 assert headers["x-upsert"] == "false"
+                assert headers["cache-control"] == "max-age=3600"
                 stored_objects[key] = req.data
                 return _FakeHttpResponse(b'{"Key":"ok"}')
-            if method == "HEAD":
-                if key not in stored_objects:
-                    raise HTTPError(
-                        url, 404, "Not Found", {}, io.BytesIO(b'{"error":"not_found"}')
-                    )
-                return _FakeHttpResponse(b"")
-            if method == "GET":
-                if key not in stored_objects:
-                    raise HTTPError(
-                        url, 404, "Not Found", {}, io.BytesIO(b'{"error":"not_found"}')
-                    )
-                return _FakeHttpResponse(stored_objects[key])
             if method == "DELETE":
                 stored_objects.pop(key, None)
                 return _FakeHttpResponse(b"")
-            raise AssertionError(f"Unexpected method {method}")
+            raise AssertionError(f"Unexpected method {method} {url}")
 
         monkeypatch.setattr("app.onboarding.supabase_storage.urlopen", fake_urlopen)
 
@@ -291,9 +471,10 @@ class TestSupabasePrivateStorageAdapter:
         assert path.startswith(f"applications/{app_id}/")
         assert size == len(PDF_V1)
         assert len(checksum) == 64
-        assert [m for m, _, _ in seen_requests[:2]] == ["POST", "HEAD"]
+        assert seen_requests[0][0] == "POST"
+        assert "/storage/v1/object/info/authenticated/" in seen_requests[1][1]
 
-        # Read back exact bytes
+        # Read back exact bytes via /object/authenticated/
         assert storage.read_file(path) == PDF_V1
         assert storage.object_exists(path) is True
 
@@ -313,6 +494,97 @@ class TestSupabasePrivateStorageAdapter:
         with pytest.raises(FileNotFoundError):
             storage.read_file(path)
 
+    def test_supabase_error_classification_credentials_bucket_permission_and_validation(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Verify distinct, sanitized exceptions for invalid credentials, missing bucket, RLS denial, and bucket size/MIME rejection."""
+        secret_key = "sb_secret_never_appear_in_logs_999999"
+        storage = SupabaseFileStorage(settings=self._make_settings(key=secret_key))
+        caplog.set_level("INFO", logger="unitecare.onboarding.storage")
+
+        cases: list[tuple[int, bytes, type[StorageProviderError], str, int]] = [
+            (
+                401,
+                b'{"statusCode":"401","error":"InvalidJWT","message":"Invalid Compact JWS"}',
+                StorageAuthenticationError,
+                "DOCUMENT_STORAGE_AUTH_ERROR",
+                503,
+            ),
+            (
+                400,
+                b'{"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}',
+                StorageBucketNotFoundError,
+                "DOCUMENT_STORAGE_BUCKET_NOT_FOUND",
+                503,
+            ),
+            (
+                403,
+                b'{"statusCode":"403","error":"Unauthorized","message":"new row violates row-level security policy"}',
+                StoragePermissionError,
+                "DOCUMENT_STORAGE_PERMISSION_DENIED",
+                503,
+            ),
+            (
+                413,
+                b'{"statusCode":"413","error":"Payload too large","message":"The object exceeded the maximum allowed size"}',
+                StorageObjectValidationError,
+                "DOCUMENT_STORAGE_VALIDATION_ERROR",
+                413,
+            ),
+            (
+                415,
+                b'{"statusCode":"415","error":"InvalidMimeType","message":"mime type application/pdf is not supported"}',
+                StorageObjectValidationError,
+                "DOCUMENT_STORAGE_VALIDATION_ERROR",
+                415,
+            ),
+        ]
+
+        for (
+            http_code,
+            body,
+            expected_cls,
+            expected_error_code,
+            expected_status,
+        ) in cases:
+
+            def _raise_http(
+                req: Any,
+                timeout: int = 20,
+                _code: int = http_code,
+                _body: bytes = body,
+            ) -> _FakeHttpResponse:
+                raise HTTPError(req.full_url, _code, "Error", {}, io.BytesIO(_body))
+
+            monkeypatch.setattr("app.onboarding.supabase_storage.urlopen", _raise_http)
+            with pytest.raises(expected_cls) as exc_info:
+                storage.save_file(
+                    PDF_V1, "cert.pdf", uuid4(), mime_type="application/pdf"
+                )
+            assert exc_info.value.error_code == expected_error_code
+            assert exc_info.value.http_status == expected_status
+
+        # Also verify bucket-not-found on object_exists raises StorageBucketNotFoundError (NOT False!)
+        def _raise_no_bucket(req: Any, timeout: int = 20) -> _FakeHttpResponse:
+            raise HTTPError(
+                req.full_url,
+                404,
+                "Not Found",
+                {},
+                io.BytesIO(b'{"error":"NoSuchBucket","message":"Bucket not found"}'),
+            )
+
+        monkeypatch.setattr("app.onboarding.supabase_storage.urlopen", _raise_no_bucket)
+        with pytest.raises(StorageBucketNotFoundError):
+            storage.object_exists("applications/1/doc.pdf")
+
+        health = storage.check_health()
+        assert health["status"] == "bucket_not_found"
+        assert health["bucket_exists"] is False
+
+        combined_logs = " ".join(r.getMessage() for r in caplog.records)
+        assert secret_key not in combined_logs
+
     def test_supabase_post_upload_verification_failure_cleans_up_and_logs_no_secrets(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -324,18 +596,18 @@ class TestSupabasePrivateStorageAdapter:
             method = req.get_method()
             if method == "POST":
                 return _FakeHttpResponse(b'{"Key":"ok"}')
-            if method == "HEAD":
+            if method == "GET" and "/object/info/authenticated/" in req.full_url:
                 raise HTTPError(
                     req.full_url,
                     404,
                     "Not Found",
                     {},
-                    io.BytesIO(b'{"error":"not_found"}'),
+                    io.BytesIO(b'{"error":"NoSuchKey","message":"Object not found"}'),
                 )
             if method == "DELETE":
                 deleted_urls.append(req.full_url)
                 return _FakeHttpResponse(b"")
-            raise AssertionError(method)
+            raise AssertionError(f"Unexpected {method} {req.full_url}")
 
         monkeypatch.setattr("app.onboarding.supabase_storage.urlopen", fake_urlopen)
         caplog.set_level("INFO", logger="unitecare.onboarding.storage")
@@ -351,6 +623,12 @@ class TestSupabasePrivateStorageAdapter:
         storage = SupabaseFileStorage(settings=self._make_settings())
         with pytest.raises(StorageValidationError):
             storage.validate_file("cert.pdf", PDF_V1, mime_type="image/png")
+        with pytest.raises(StorageValidationError):
+            storage.validate_file(
+                "oversized.pdf",
+                b"%PDF-1.4\n" + (b"0" * (10 * 1024 * 1024 + 1)),
+                mime_type="application/pdf",
+            )
         with pytest.raises(StorageValidationError):
             storage.read_file("../etc/passwd")
         with pytest.raises(StorageValidationError):
@@ -690,18 +968,38 @@ def test_complete_ngo_auth_storage_dashboard_isolation_and_achievements(
             ).status_code
             == 403
         )
+        # Cross-NGO upload isolation: NGO #2 CANNOT upload a document into NGO #1's application!
+        cross_upload = ngo2_client.post(
+            f"/api/v1/onboarding/applications/{app1_id}/documents",
+            json={
+                "document_type": "pan_card",
+                "file_name": "cross_tenant_intrusion.pdf",
+                "file_content_base64": _b64(PDF_V1),
+                "mime_type": "application/pdf",
+            },
+            headers=_csrf_headers(ngo2_client),
+        )
+        assert cross_upload.status_code == 403
+        # Non-admin cannot access storage diagnostics endpoint
+        assert (
+            ngo2_client.get("/api/v1/onboarding/admin/storage/health").status_code
+            == 403
+        )
 
         # ------------------------------------------------------------------
-        # Case 13, 14, 15, 16: Storage upload, failure, metadata failure rollback,
+        # Case 13, 14, 15, 16: Storage upload, typed failure classification, metadata failure rollback,
         # safe idempotent retry, and non-destructive replacement on NGO #2 draft
         # ------------------------------------------------------------------
-        # Case 14: Storage failure returns 503 and creates zero DB metadata rows
-        class FailingStorage:
+        # Case 14: Typed storage failures return distinct safe error codes and create zero DB rows
+        class ConfigurableFailingStorage:
             provider_name = "supabase"
             bucket_name = "unitecare-documents"
 
+            def __init__(self, exc: Exception) -> None:
+                self._exc = exc
+
             def save_file(self, **kwargs: Any) -> tuple[str, str, int]:
-                raise StorageProviderError("Simulated Supabase outage")
+                raise self._exc
 
             def object_exists(self, path: str) -> bool:
                 return False
@@ -709,25 +1007,69 @@ def test_complete_ngo_auth_storage_dashboard_isolation_and_achievements(
             def delete_file(self, path: str) -> bool:
                 return True
 
-        storage_holder["storage"] = FailingStorage()
-        fail_resp = ngo2_client.post(
-            f"/api/v1/onboarding/applications/{app2_id}/documents",
-            json={
-                "document_type": "registration_certificate",
-                "file_name": "beta_reg.pdf",
-                "file_content_base64": _b64(PDF_V1),
-                "mime_type": "application/pdf",
-            },
-            headers=_csrf_headers(ngo2_client),
-        )
-        assert fail_resp.status_code == 503
-        assert fail_resp.json()["error_code"] == "DOCUMENT_STORAGE_UNAVAILABLE"
+        typed_storage_failures: list[tuple[Exception, int, str]] = [
+            (
+                StorageProviderError("Simulated Supabase outage"),
+                503,
+                "DOCUMENT_STORAGE_UNAVAILABLE",
+            ),
+            (
+                StorageConfigurationError("Missing Supabase credentials"),
+                503,
+                "DOCUMENT_STORAGE_MISCONFIGURED",
+            ),
+            (
+                StorageAuthenticationError("Invalid Supabase secret key"),
+                503,
+                "DOCUMENT_STORAGE_AUTH_ERROR",
+            ),
+            (
+                StorageBucketNotFoundError("Bucket unitecare-documents missing"),
+                503,
+                "DOCUMENT_STORAGE_BUCKET_NOT_FOUND",
+            ),
+            (
+                StoragePermissionError("RLS policy denied upload"),
+                503,
+                "DOCUMENT_STORAGE_PERMISSION_DENIED",
+            ),
+            (
+                StorageObjectValidationError(
+                    "Bucket MIME policy rejected file",
+                    http_status=415,
+                    user_message="The document file type is not allowed by the private storage bucket.",
+                ),
+                415,
+                "DOCUMENT_STORAGE_VALIDATION_ERROR",
+            ),
+        ]
+        for exc_instance, expected_http, expected_code in typed_storage_failures:
+            storage_holder["storage"] = ConfigurableFailingStorage(exc_instance)
+            fail_resp = ngo2_client.post(
+                f"/api/v1/onboarding/applications/{app2_id}/documents",
+                json={
+                    "document_type": "registration_certificate",
+                    "file_name": "beta_reg.pdf",
+                    "file_content_base64": _b64(PDF_V1),
+                    "mime_type": "application/pdf",
+                },
+                headers=_csrf_headers(ngo2_client),
+            )
+            assert fail_resp.status_code == expected_http
+            assert fail_resp.json()["error_code"] == expected_code
+            assert fail_resp.headers.get("x-unitecare-error-code") == expected_code
+
         assert (
             ngo2_client.get(f"/api/v1/onboarding/applications/{app2_id}").json()[
                 "documents"
             ]
             == []
         )
+
+        # Keep legacy alias for non-destructive replacement outage test below
+        class FailingStorage(ConfigurableFailingStorage):
+            def __init__(self) -> None:
+                super().__init__(StorageProviderError("Simulated Supabase outage"))
 
         # Case 13 & 16: Restore storage -> safe retry succeeds & duplicate identical retry is idempotent
         storage_holder["storage"] = storage
@@ -853,6 +1195,12 @@ def test_complete_ngo_auth_storage_dashboard_isolation_and_achievements(
         # ------------------------------------------------------------------
         app.dependency_overrides[require_platform_admin] = lambda: admin_principal
         try:
+            # Admin can inspect sanitized storage diagnostics (AAL2)
+            health_resp = admin_client.get("/api/v1/onboarding/admin/storage/health")
+            assert health_resp.status_code == 200
+            assert health_resp.json()["status"] == "healthy"
+            assert health_resp.json()["configured"] is True
+
             # Admin downloads document via AAL2 admin route
             admin_dl = admin_client.get(
                 f"/api/v1/onboarding/admin/applications/{app1_id}/documents/{doc1_id}/download"

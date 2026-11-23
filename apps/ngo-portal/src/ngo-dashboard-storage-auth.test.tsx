@@ -7,6 +7,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import {
   ServiceUnavailableError,
   UniteCareApiClient,
+  getSafeUserErrorMessage,
   type NgoDashboardResponse,
   type Organization,
   type SessionMetadata,
@@ -590,5 +591,35 @@ describe('Master NGO Portal: Auth, Storage Recovery, Pending & Verified Individu
     await waitFor(() => {
       assert.equal(screen.queryByRole('dialog', { name: /NGO Navigation Menu/i }), null);
     });
+  });
+
+  test('6. Distinct structured storage errors preserve safe diagnostic messages without masking as generic outage', () => {
+    const cases: Array<[string, string]> = [
+      [
+        'DOCUMENT_STORAGE_BUCKET_NOT_FOUND',
+        'The configured private document storage bucket could not be found. Please contact a UniteCare administrator.',
+      ],
+      [
+        'DOCUMENT_STORAGE_AUTH_ERROR',
+        'Document storage credentials could not be authenticated by the server. Please contact a UniteCare administrator.',
+      ],
+      [
+        'DOCUMENT_STORAGE_PERMISSION_DENIED',
+        'Document storage rejected access permissions for the private bucket. Please contact a UniteCare administrator.',
+      ],
+      [
+        'DOCUMENT_STORAGE_MISCONFIGURED',
+        'Document storage is not properly configured on the server. Please contact a UniteCare administrator.',
+      ],
+      [
+        'DOCUMENT_METADATA_PERSISTENCE_FAILED',
+        'Document metadata could not be saved. Any uploaded file was rolled back safely; please try again.',
+      ],
+    ];
+
+    for (const [code, detail] of cases) {
+      const err = new ServiceUnavailableError(503, detail, { errorCode: code }, code as any);
+      assert.equal(getSafeUserErrorMessage(err), detail);
+    }
   });
 });
