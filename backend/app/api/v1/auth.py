@@ -266,7 +266,7 @@ def get_bootstrap_status(
         )
 
     configured_secret = settings.bootstrap_secret
-    if not configured_secret or len(configured_secret.strip()) < 16:
+    if not configured_secret or len(configured_secret.strip()) < 32:
         return BootstrapStatusResponse(
             bootstrap_available=False,
             reason="bootstrap_secret_not_configured",
@@ -322,7 +322,7 @@ def bootstrap_platform_admin(
         ) from exc
 
     configured_secret = settings.bootstrap_secret
-    if not configured_secret or len(configured_secret.strip()) < 16:
+    if not configured_secret or len(configured_secret.strip()) < 32:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Platform Administrator bootstrap is not configured on this server.",

@@ -114,6 +114,133 @@ def test_bootstrap_status_secret_not_configured(sqlite_engine: Engine):
     assert data["bootstrap_available"] is False
     assert data["reason"] == "bootstrap_secret_not_configured"
 
+    # Attempting bootstrap without configured secret returns 503
+    boot_res = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "bootstrap_secret": "some-secret-attempt",
+            "full_name": "Initial Admin",
+            "email": "admin@unitecare.gov.in",
+            "password": "Password123!Secure",
+        },
+    )
+    assert boot_res.status_code == 503
+    assert "not configured on this server" in boot_res.json()["detail"]
+
+
+def test_bootstrap_secret_shorter_than_32_chars_rejected(sqlite_engine: Engine):
+    """A secret shorter than 32 characters must be rejected as unconfigured."""
+    short_secret = "secret-only-24-chars-long"
+    assert len(short_secret) < 32
+
+    factory = sessionmaker(bind=sqlite_engine, autoflush=False, autocommit=False)
+    settings = Settings(
+        is_development=True,
+        bootstrap_secret=short_secret,
+        mfa_encryption_keys={"v1": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+        mfa_current_key_version="v1",
+        csrf_secret_key="auth-api-test-csrf-secret-key-at-least-32-chars",
+        csrf_trusted_origins=["https://testserver"],
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_db] = lambda: factory()
+    client = TestClient(app, base_url="https://testserver")
+
+    # Status must report unavailable due to insufficiently long secret
+    res = client.get("/api/v1/auth/bootstrap/status")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["bootstrap_available"] is False
+    assert data["reason"] == "bootstrap_secret_not_configured"
+
+    # Attempting to bootstrap with short configured secret must return 503
+    boot_res = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "bootstrap_secret": short_secret,
+            "full_name": "Initial Admin",
+            "email": "admin@unitecare.gov.in",
+            "password": "Password123!Secure",
+        },
+    )
+    assert boot_res.status_code == 503
+    assert "not configured on this server" in boot_res.json()["detail"]
+
+
+def test_bootstrap_secret_exactly_32_chars_accepted(sqlite_engine: Engine):
+    """A secret of exactly 32 characters must be accepted and permit bootstrap."""
+    exact_32_secret = "12345678901234567890123456789012"
+    assert len(exact_32_secret) == 32
+
+    factory = sessionmaker(bind=sqlite_engine, autoflush=False, autocommit=False)
+    settings = Settings(
+        is_development=True,
+        bootstrap_secret=exact_32_secret,
+        mfa_encryption_keys={"v1": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+        mfa_current_key_version="v1",
+        csrf_secret_key="auth-api-test-csrf-secret-key-at-least-32-chars",
+        csrf_trusted_origins=["https://testserver"],
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_db] = lambda: factory()
+    client = TestClient(app, base_url="https://testserver")
+
+    # Status must be available
+    res = client.get("/api/v1/auth/bootstrap/status")
+    assert res.status_code == 200
+    assert res.json()["bootstrap_available"] is True
+    assert res.json()["reason"] is None
+
+    # Bootstrap execution with exact 32-char secret succeeds
+    boot_res = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "bootstrap_secret": exact_32_secret,
+            "full_name": "Admin Exactly 32",
+            "email": "admin32@unitecare.gov.in",
+            "password": "Password123!Secure",
+        },
+    )
+    assert boot_res.status_code == 201
+    assert boot_res.json()["status"] == "bootstrap_completed"
+
+
+def test_bootstrap_secret_64_char_hex_accepted(sqlite_engine: Engine):
+    """A 64-character hexadecimal secret (e.g. from `openssl rand -hex 32`) must be accepted."""
+    hex_64_secret = "4a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef"
+    assert len(hex_64_secret) == 64
+
+    factory = sessionmaker(bind=sqlite_engine, autoflush=False, autocommit=False)
+    settings = Settings(
+        is_development=True,
+        bootstrap_secret=hex_64_secret,
+        mfa_encryption_keys={"v1": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+        mfa_current_key_version="v1",
+        csrf_secret_key="auth-api-test-csrf-secret-key-at-least-32-chars",
+        csrf_trusted_origins=["https://testserver"],
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_db] = lambda: factory()
+    client = TestClient(app, base_url="https://testserver")
+
+    # Status must be available
+    res = client.get("/api/v1/auth/bootstrap/status")
+    assert res.status_code == 200
+    assert res.json()["bootstrap_available"] is True
+
+    # Bootstrap execution with 64-character hex secret succeeds
+    boot_res = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "bootstrap_secret": hex_64_secret,
+            "full_name": "Admin Hex 64",
+            "email": "admin64@unitecare.gov.in",
+            "password": "Password123!Secure",
+        },
+    )
+    assert boot_res.status_code == 201
+    assert boot_res.json()["status"] == "bootstrap_completed"
+
 
 def test_bootstrap_admin_invalid_secret(test_setup):
     client, db_session, _, _ = test_setup

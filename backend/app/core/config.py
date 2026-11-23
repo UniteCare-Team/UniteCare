@@ -371,6 +371,12 @@ class Settings(BaseSettings):
                     "CSRF_TRUSTED_ORIGINS must be configured in production."
                 )
 
+            if self.bootstrap_secret and len(self.bootstrap_secret.strip()) < 32:
+                raise ValueError(
+                    "Insecure UNITECARE_BOOTSTRAP_SECRET in production. "
+                    "A secure secret of at least 32 characters is required."
+                )
+
         return self
 
     @model_validator(mode="after")
