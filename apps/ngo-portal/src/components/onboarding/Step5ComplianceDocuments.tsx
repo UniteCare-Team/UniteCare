@@ -116,11 +116,38 @@ export function Step5ComplianceDocuments({
   const t = rawT as any;
   const [activeUploadType, setActiveUploadType] = useState<string | null>(null);
   const [slotError, setSlotError] = useState<{ [type: string]: string }>({});
+  const [failedRetryPayload, setFailedRetryPayload] = useState<{
+    [type: string]: { file: File; base64: string };
+  }>({});
 
   const mandatorySlots = DOCUMENT_SLOTS.filter((s) => s.isMandatory);
   const uploadedMandatoryCount = mandatorySlots.filter((slot) =>
     documents.some((d) => d.type === slot.type)
   ).length;
+
+  const executeUpload = async (type: string, file: File, base64: string) => {
+    setSlotError((prev) => ({ ...prev, [type]: '' }));
+    setActiveUploadType(type);
+    try {
+      await onUpload(type, file, base64);
+      setFailedRetryPayload((prev) => {
+        const next = { ...prev };
+        delete next[type];
+        return next;
+      });
+    } catch (err: any) {
+      setFailedRetryPayload((prev) => ({ ...prev, [type]: { file, base64 } }));
+      setSlotError((prev) => ({
+        ...prev,
+        [type]: getSafeUserErrorMessage(
+          err,
+          'Document upload failed. Please retry or choose a valid file.'
+        ),
+      }));
+    } finally {
+      setActiveUploadType(null);
+    }
+  };
 
   const handleFileSelection = async (
     type: string,
@@ -137,6 +164,7 @@ export function Step5ComplianceDocuments({
         ...prev,
         [type]: 'File size exceeds maximum permitted limit of 10MB.',
       }));
+      e.target.value = '';
       return;
     }
 
@@ -149,10 +177,10 @@ export function Step5ComplianceDocuments({
         ...prev,
         [type]: 'Invalid format. Only PDF, PNG, and JPG files are accepted.',
       }));
+      e.target.value = '';
       return;
     }
 
-    setActiveUploadType(type);
     try {
       const reader = new FileReader();
       const base64Promise = new Promise<string>((resolve, reject) => {
@@ -165,17 +193,16 @@ export function Step5ComplianceDocuments({
       });
       reader.readAsDataURL(file);
       const base64 = await base64Promise;
-      await onUpload(type, file, base64);
+      await executeUpload(type, file, base64);
     } catch (err: any) {
       setSlotError((prev) => ({
         ...prev,
         [type]: getSafeUserErrorMessage(
           err,
-          'Failed to upload document. Please verify the file format and try again.'
+          'Failed to read document file. Please try again.'
         ),
       }));
     } finally {
-      setActiveUploadType(null);
       // Reset input value so re-selecting same file fires change
       e.target.value = '';
     }
@@ -358,11 +385,31 @@ export function Step5ComplianceDocuments({
                 </div>
               )}
 
-              {/* Error state */}
+              {/* Error state with safe Retry action */}
               {currentError && (
-                <div className="mt-2 text-xs text-rose-600 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{currentError}</span>
+                <div
+                  role="alert"
+                  className="mt-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+                    <span>{currentError}</span>
+                  </div>
+                  {failedRetryPayload[slot.type] && !isUploading && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const retry = failedRetryPayload[slot.type];
+                        if (retry) {
+                          executeUpload(slot.type, retry.file, retry.base64);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 transition-colors"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Retry Upload</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

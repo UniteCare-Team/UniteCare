@@ -71,6 +71,17 @@ class DocumentUploadRequest(BaseModel):
     file_name: str = Field(..., min_length=1, max_length=255)
     file_content_base64: str = Field(..., min_length=1)
     mime_type: str | None = None
+    replace_existing: bool = False
+
+
+class DocumentReplaceRequest(BaseModel):
+    """Payload to atomically replace an existing compliance document."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    file_name: str = Field(..., min_length=1, max_length=255)
+    file_content_base64: str = Field(..., min_length=1)
+    mime_type: str | None = None
 
 
 class DocumentResponseSchema(BaseModel):
@@ -85,10 +96,24 @@ class DocumentResponseSchema(BaseModel):
     file_size_bytes: int
     mime_type: str
     checksum_sha256: str
+    uploaded_by_user_id: UUID | None = None
     scan_status: str
     verification_status: str
     reviewer_notes: str | None = None
+    storage_provider: str | None = None
+    storage_bucket: str | None = None
     created_at: datetime
+    updated_at: datetime | None = None
+
+
+class DocumentSignedUrlResponse(BaseModel):
+    """Short-lived download access response for a private compliance document."""
+
+    document_id: UUID
+    file_name: str
+    download_url: str
+    expires_in_seconds: int
+    is_direct_signed_url: bool = False
 
 
 # ==============================================================================
@@ -474,3 +499,178 @@ class FirstTimeNgoRegistrationRequest(BaseModel):
         if isinstance(value, str):
             return value.strip()
         return value
+
+
+# ==============================================================================
+# Individual NGO Dashboard, Timeline & Factual Achievements Schemas
+# ==============================================================================
+
+
+class DashboardUserSummary(BaseModel):
+    """Safe authenticated user profile summary for the NGO dashboard."""
+
+    user_id: UUID
+    full_name: str
+    email: str | None = None
+    phone: str | None = None
+    account_status: str
+    roles: list[str] = Field(default_factory=list)
+
+
+class DashboardOrganizationSummary(BaseModel):
+    """Organization identity and verification profile for an individual NGO dashboard."""
+
+    id: UUID
+    name: str
+    display_name: str | None = None
+    slug: str
+    category: str
+    registration_number: str | None = None
+    registration_date: date | None = None
+    official_reference: str
+    status: str
+    verification_status: str
+    verified_at: datetime | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    website_url: str | None = None
+    address_line1: str | None = None
+    address_line2: str | None = None
+    city: str | None = None
+    state_province: str | None = None
+    postal_code: str | None = None
+    country_code: str | None = None
+    mission_statement: str | None = None
+    operating_areas: str | None = None
+    jurisdiction: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DashboardSectionProgress(BaseModel):
+    """Completion state of a single onboarding/profile section."""
+
+    key: str
+    label: str
+    status: str  # complete | in_progress | action_required | pending
+    detail: str
+
+
+class DashboardProgressSummary(BaseModel):
+    """Real calculated completion metrics for profile fields and required documents."""
+
+    profile_completed_fields: int
+    profile_total_fields: int
+    profile_completion_percent: int
+    required_documents_uploaded: int
+    required_documents_total: int
+    total_documents_uploaded: int
+    sections: list[DashboardSectionProgress] = Field(default_factory=list)
+
+
+class DashboardTimelineEvent(BaseModel):
+    """Chronological timeline entry strictly backed by persisted timestamps/events."""
+
+    id: str
+    event_type: str
+    title: str
+    description: str
+    status: str  # completed | current | action_required | rejected
+    occurred_at: datetime | None = None
+    actor_label: str | None = None
+
+
+class DashboardBranchSummary(BaseModel):
+    """Minimal branch summary scoped to the authenticated NGO user's permissions."""
+
+    id: UUID
+    name: str
+    branch_code: str
+    is_headquarters: bool
+    operational_status: str
+    city: str | None = None
+    state_province: str | None = None
+
+
+class DashboardModulePermission(BaseModel):
+    """Server-computed operational module availability for the NGO dashboard."""
+
+    key: str
+    label: str
+    description: str
+    route: str
+    enabled: bool
+    locked_reason: str | None = None
+
+
+class DashboardOperationalSummary(BaseModel):
+    """Real persisted operational counts and modules for an NGO."""
+
+    is_operational_active: bool
+    active_administrators_count: int = 0
+    active_owners_count: int = 0
+    active_members_count: int = 0
+    pending_invitations_count: int = 0
+    pending_membership_requests_count: int = 0
+    approved_membership_requests_count: int = 0
+    total_branches_count: int = 0
+    active_branches_count: int = 0
+    has_headquarters: bool = False
+    headquarters_city: str | None = None
+    branches: list[DashboardBranchSummary] = Field(default_factory=list)
+    permitted_modules: list[DashboardModulePermission] = Field(default_factory=list)
+
+
+class DashboardAchievementItem(BaseModel):
+    """Factual milestone strictly backed by a real persisted database record."""
+
+    key: str
+    title: str
+    description: str
+    category: str  # verification | compliance | infrastructure | team | activity
+    achieved_at: datetime
+    source_record_type: str
+    source_record_id: str
+    metric_value: str | None = None
+
+
+class DashboardActivityItem(BaseModel):
+    """Recent persisted audit/activity entry scoped to this NGO."""
+
+    id: str
+    event_type: str
+    title: str
+    description: str
+    occurred_at: datetime
+
+
+class DashboardNotificationItem(BaseModel):
+    """Actionable real status notification derived from persisted NGO records."""
+
+    id: str
+    severity: str  # info | warning | success | error
+    title: str
+    message: str
+    created_at: datetime | None = None
+    action_label: str | None = None
+    action_route: str | None = None
+
+
+class NgoDashboardResponse(BaseModel):
+    """Organization-scoped individual NGO dashboard response (pending or verified)."""
+
+    dashboard_mode: (
+        str  # pending_onboarding | verified_operational | suspended | applicant_only
+    )
+    display_status: str
+    status_explanation: str
+    user: DashboardUserSummary
+    organization: DashboardOrganizationSummary | None = None
+    application: ApplicationDetailResponse | None = None
+    progress: DashboardProgressSummary | None = None
+    timeline: list[DashboardTimelineEvent] = Field(default_factory=list)
+    operational_summary: DashboardOperationalSummary
+    achievements: list[DashboardAchievementItem] = Field(default_factory=list)
+    achievements_empty_message: str | None = None
+    recent_activity: list[DashboardActivityItem] = Field(default_factory=list)
+    notifications: list[DashboardNotificationItem] = Field(default_factory=list)

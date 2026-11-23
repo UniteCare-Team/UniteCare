@@ -25,7 +25,7 @@ export default function ApplicantLayout({
   const rawPathname = usePathname();
   const pathname = rawPathname || '/applications';
   const { language, setLanguage } = useLanguage();
-  const { session, isLoading, isAuthenticated, logout } = useAuth();
+  const { session, dashboard, isLoading, isAuthenticated, logout } = useAuth();
 
   // Application tracking requires authentication; /register is open to all
   const isProtectedApplicantRoute = pathname === '/applications' || pathname.startsWith('/applications/');
@@ -153,9 +153,15 @@ export default function ApplicantLayout({
               <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
                 <div className="hidden lg:flex flex-col text-right">
                   <span className="text-xs font-medium text-slate-200">
-                    {session.user_id ? `Applicant (${session.user_id.slice(0, 8)})` : 'Applicant Account'}
+                    {dashboard?.user?.full_name ||
+                      (session.user_id ? `Applicant (${session.user_id.slice(0, 8)})` : 'Applicant Account')}
                   </span>
-                  <span className="text-[10px] text-teal-400 capitalize">Verified Applicant</span>
+                  <span className="text-[10px] text-teal-400">
+                    {dashboard?.organization?.display_name ||
+                      dashboard?.organization?.name ||
+                      dashboard?.user?.email ||
+                      'NGO Onboarding Account'}
+                  </span>
                 </div>
                 <button
                   type="button"

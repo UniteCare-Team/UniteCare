@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { Sidebar } from '@/components/Sidebar';
@@ -25,6 +25,7 @@ export default function WorkspaceLayout({
   const router = useRouter();
   const rawPathname = usePathname();
   const pathname = rawPathname || '/overview';
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const {
     isLoading,
     isAuthenticated,
@@ -254,13 +255,39 @@ export default function WorkspaceLayout({
     );
   }
 
-  // 7. Approved and active NGO workspace
+  // 7. Approved and active NGO workspace (with responsive mobile navigation drawer)
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans antialiased">
-      <Sidebar />
+      {/* Desktop persistent sidebar */}
+      <div className="hidden lg:flex">
+        <Sidebar />
+      </div>
+
+      {/* Mobile slide-over navigation drawer */}
+      {mobileMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="NGO Navigation Menu"
+          className="fixed inset-0 z-50 lg:hidden flex"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative z-10 flex">
+            <Sidebar
+              showCloseButton
+              onClose={() => setMobileMenuOpen(false)}
+              onNavigate={() => setMobileMenuOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 flex flex-col min-w-0">
-        <Header />
-        <main className="flex-1 p-8 overflow-y-auto">{children}</main>
+        <Header onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>
   );

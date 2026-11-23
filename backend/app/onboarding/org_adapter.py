@@ -362,3 +362,94 @@ class AuthoritativeOrganizationCoreAdapter(OrganizationCoreAdapter):
         if org:
             org.verification_status = new_status
             self._session.flush()
+
+    def sync_draft_organization_fields(
+        self,
+        organization_id: UUID,
+        updates: dict[str, Any],
+    ) -> None:
+        """Sync safe draft application edits onto a linked pending Organization.
+
+        Never mutates lifecycle status, verification_status, or verified_at.
+        """
+        org = self._repo.get_by_id(organization_id)
+        if org is None or org.status != OrganizationStatus.PENDING.value:
+            return
+
+        field_map = {
+            "legal_name": "name",
+            "display_name": "display_name",
+            "registration_number": "registration_number",
+            "registration_date": "registration_date",
+            "official_email": "contact_email",
+            "official_phone": "contact_phone",
+            "website_url": "website_url",
+            "address_line1": "address_line1",
+            "address_line2": "address_line2",
+            "city": "city",
+            "state": "state_province",
+            "postal_code": "postal_code",
+            "mission_statement": "mission_statement",
+        }
+        changed = False
+        for app_key, org_attr in field_map.items():
+            if app_key in updates and updates[app_key] is not None:
+                val = updates[app_key]
+                if isinstance(val, str):
+                    val = val.strip()
+                    if app_key == "official_email":
+                        val = val.lower()
+                setattr(org, org_attr, val)
+                changed = True
+
+        if "areas_of_operation" in updates and isinstance(
+            updates["areas_of_operation"], list
+        ):
+            org.operating_areas = (
+                ", ".join(str(a).strip() for a in updates["areas_of_operation"] if a)
+                or None
+            )
+            changed = True
+
+        if "state" in updates or "district" in updates:
+            state_val = (updates.get("state") or org.state_province or "").strip()
+            district_val = (updates.get("district") or "").strip()
+            if state_val and district_val:
+                org.jurisdiction = f"{state_val} / {district_val}"
+                changed = True
+
+        if changed:
+            org.updated_at = datetime.now(UTC)
+            self._session.flush()
+
+    def mark_organization_rejected(
+        self,
+        organization_id: UUID,
+    ) -> None:
+        """Mark a pending organization's verification status as rejected."""
+        org = self._repo.get_by_id(organization_id)
+        if org is not None and org.status == OrganizationStatus.PENDING.value:
+            org.verification_status = VerificationStatus.REJECTED.value
+            org.updated_at = datetime.now(UTC)
+            self._session.flush()
+
+    def has_active_organization_with_registration_number(
+        self,
+        registration_number: str,
+    ) -> bool:
+        """Return True if an already verified/active NGO holds this registration number."""
+        normalized = registration_number.strip().lower()
+        if not normalized:
+            return False
+        from sqlalchemy import func, select
+
+        match = self._session.execute(
+            select(Organization.id)
+            .where(func.lower(Organization.registration_number) == normalized)
+            .where(Organization.status == OrganizationStatus.ACTIVE.value)
+            .where(
+                Organization.verification_status == VerificationStatus.VERIFIED.value
+            )
+            .limit(1)
+        ).scalar_one_or_none()
+        return match is not None

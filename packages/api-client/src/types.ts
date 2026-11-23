@@ -379,6 +379,13 @@ export interface DocumentUploadRequest {
   file_name: string;
   file_content_base64: string;
   mime_type?: string | null;
+  replace_existing?: boolean;
+}
+
+export interface DocumentReplaceRequest {
+  file_name: string;
+  file_content_base64: string;
+  mime_type?: string | null;
 }
 
 export interface DocumentResponse {
@@ -389,10 +396,22 @@ export interface DocumentResponse {
   file_size_bytes: number;
   mime_type: string;
   checksum_sha256: string;
+  uploaded_by_user_id?: string | null;
   scan_status: 'pending' | 'clean' | 'flagged';
   verification_status: 'pending' | 'verified' | 'rejected';
   reviewer_notes?: string | null;
+  storage_provider?: string | null;
+  storage_bucket?: string | null;
   created_at: string;
+  updated_at?: string | null;
+}
+
+export interface DocumentSignedUrlResponse {
+  document_id: string;
+  file_name: string;
+  download_url: string;
+  expires_in_seconds: number;
+  is_direct_signed_url: boolean;
 }
 
 export interface ApplicationRevision {
@@ -548,6 +567,160 @@ export interface FirstTimeNgoRegistrationRequest extends ApplicationDraftCreateR
   submit_immediately?: boolean;
   submission_notes?: string | null;
   previous_application_id?: string | null;
+}
+
+// ==============================================================================
+// 3B. Individual NGO Dashboard, Progress Timeline & Factual Achievements Types
+// ==============================================================================
+
+export type DashboardMode =
+  | 'pending_onboarding'
+  | 'verified_operational'
+  | 'suspended'
+  | 'applicant_only';
+
+export interface DashboardUserSummary {
+  user_id: string;
+  full_name: string;
+  email?: string | null;
+  phone?: string | null;
+  account_status: string;
+  roles: string[];
+}
+
+export interface DashboardOrganizationSummary {
+  id: string;
+  name: string;
+  display_name?: string | null;
+  slug: string;
+  category: string;
+  registration_number?: string | null;
+  registration_date?: string | null;
+  official_reference: string;
+  status: string;
+  verification_status: string;
+  verified_at?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  website_url?: string | null;
+  address_line1?: string | null;
+  address_line2?: string | null;
+  city?: string | null;
+  state_province?: string | null;
+  postal_code?: string | null;
+  country_code?: string | null;
+  mission_statement?: string | null;
+  operating_areas?: string | null;
+  jurisdiction?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardSectionProgress {
+  key: string;
+  label: string;
+  status: 'complete' | 'in_progress' | 'action_required' | 'pending' | string;
+  detail: string;
+}
+
+export interface DashboardProgressSummary {
+  profile_completed_fields: number;
+  profile_total_fields: number;
+  profile_completion_percent: number;
+  required_documents_uploaded: number;
+  required_documents_total: number;
+  total_documents_uploaded: number;
+  sections: DashboardSectionProgress[];
+}
+
+export interface DashboardTimelineEvent {
+  id: string;
+  event_type: string;
+  title: string;
+  description: string;
+  status: 'completed' | 'current' | 'action_required' | 'rejected' | string;
+  occurred_at?: string | null;
+  actor_label?: string | null;
+}
+
+export interface DashboardBranchSummary {
+  id: string;
+  name: string;
+  branch_code: string;
+  is_headquarters: boolean;
+  operational_status: string;
+  city?: string | null;
+  state_province?: string | null;
+}
+
+export interface DashboardModulePermission {
+  key: string;
+  label: string;
+  description: string;
+  route: string;
+  enabled: boolean;
+  locked_reason?: string | null;
+}
+
+export interface DashboardOperationalSummary {
+  is_operational_active: boolean;
+  active_administrators_count: number;
+  active_owners_count: number;
+  active_members_count: number;
+  pending_invitations_count: number;
+  pending_membership_requests_count: number;
+  approved_membership_requests_count: number;
+  total_branches_count: number;
+  active_branches_count: number;
+  has_headquarters: boolean;
+  headquarters_city?: string | null;
+  branches: DashboardBranchSummary[];
+  permitted_modules: DashboardModulePermission[];
+}
+
+export interface DashboardAchievementItem {
+  key: string;
+  title: string;
+  description: string;
+  category: string;
+  achieved_at: string;
+  source_record_type: string;
+  source_record_id: string;
+  metric_value?: string | null;
+}
+
+export interface DashboardActivityItem {
+  id: string;
+  event_type: string;
+  title: string;
+  description: string;
+  occurred_at: string;
+}
+
+export interface DashboardNotificationItem {
+  id: string;
+  severity: 'info' | 'warning' | 'success' | 'error' | string;
+  title: string;
+  message: string;
+  created_at?: string | null;
+  action_label?: string | null;
+  action_route?: string | null;
+}
+
+export interface NgoDashboardResponse {
+  dashboard_mode: DashboardMode;
+  display_status: string;
+  status_explanation: string;
+  user: DashboardUserSummary;
+  organization?: DashboardOrganizationSummary | null;
+  application?: ApplicationDetail | null;
+  progress?: DashboardProgressSummary | null;
+  timeline: DashboardTimelineEvent[];
+  operational_summary: DashboardOperationalSummary;
+  achievements: DashboardAchievementItem[];
+  achievements_empty_message?: string | null;
+  recent_activity: DashboardActivityItem[];
+  notifications: DashboardNotificationItem[];
 }
 
 // ==============================================================================

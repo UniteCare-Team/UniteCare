@@ -114,6 +114,12 @@ export default function ApplicationDetailPage({
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null);
   const [docUploadError, setDocUploadError] = useState<string | null>(null);
   const [docUploadSuccess, setDocUploadSuccess] = useState<string | null>(null);
+  const [failedDocRetry, setFailedDocRetry] = useState<{
+    docType: string;
+    fileName: string;
+    mimeType: string;
+    base64Data: string;
+  } | null>(null);
 
   // Resubmission State
   const [showResubmitModal, setShowResubmitModal] = useState(false);
@@ -238,7 +244,46 @@ export default function ApplicationDetailPage({
     }
   };
 
-  // Document Upload Handler (for correction replacement)
+  // Non-Destructive Atomic Document Replacement Handler
+  const executeDocumentUpload = async (
+    docType: string,
+    fileName: string,
+    mimeType: string,
+    base64Data: string
+  ) => {
+    if (!applicationId) return;
+    setDocUploadError(null);
+    setDocUploadSuccess(null);
+    setUploadingDocType(docType);
+
+    try {
+      const client = new UniteCareApiClient();
+      // Atomic upload-first-then-replace: existing document is NEVER deleted before the new upload succeeds.
+      await client.uploadDocument(applicationId, {
+        document_type: docType,
+        file_name: fileName,
+        file_content_base64: base64Data,
+        mime_type: mimeType || 'application/pdf',
+        replace_existing: true,
+      });
+
+      setFailedDocRetry(null);
+      setDocUploadSuccess(`Document "${fileName}" uploaded successfully as replacement.`);
+      await fetchDetail();
+      setTimeout(() => setDocUploadSuccess(null), 4000);
+    } catch (err: any) {
+      setFailedDocRetry({ docType, fileName, mimeType, base64Data });
+      setDocUploadError(
+        getSafeUserErrorMessage(
+          err,
+          'Failed to upload replacement document. Your previous document remains safely stored.'
+        )
+      );
+    } finally {
+      setUploadingDocType(null);
+    }
+  };
+
   const handleDocumentReplacement = async (
     docType: string,
     e: React.ChangeEvent<HTMLInputElement>
@@ -252,6 +297,7 @@ export default function ApplicationDetailPage({
     // Validate size
     if (file.size > MAX_FILE_SIZE_BYTES) {
       setDocUploadError('File size exceeds maximum permitted limit of 10MB.');
+      e.target.value = '';
       return;
     }
 
@@ -259,13 +305,11 @@ export default function ApplicationDetailPage({
     const ext = '.' + file.name.split('.').pop()?.toLowerCase();
     if (!ALLOWED_EXTENSIONS.includes(ext)) {
       setDocUploadError('Invalid format. Permitted file types: PDF, PNG, JPG, JPEG.');
+      e.target.value = '';
       return;
     }
 
-    setUploadingDocType(docType);
-
     try {
-      // Read as base64
       const base64Data = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => {
@@ -277,32 +321,11 @@ export default function ApplicationDetailPage({
         reader.readAsDataURL(file);
       });
 
-      const client = new UniteCareApiClient();
-
-      // Check if existing document of this type exists; if so delete it first
-      const existingDoc = application?.documents?.find((d) => d.document_type === docType);
-      if (existingDoc) {
-        try {
-          await client.deleteDocument(applicationId, existingDoc.id);
-        } catch {
-          // Continue with upload even if delete returns not found
-        }
-      }
-
-      await client.uploadDocument(applicationId, {
-        document_type: docType,
-        file_name: file.name,
-        file_content_base64: base64Data,
-        mime_type: file.type || 'application/pdf',
-      });
-
-      setDocUploadSuccess(`Document "${file.name}" uploaded successfully as replacement.`);
-      await fetchDetail();
-      setTimeout(() => setDocUploadSuccess(null), 4000);
+      await executeDocumentUpload(docType, file.name, file.type || 'application/pdf', base64Data);
     } catch (err: any) {
-      setDocUploadError(getSafeUserErrorMessage(err, 'Failed to upload replacement document.'));
+      setDocUploadError(getSafeUserErrorMessage(err, 'Failed to read replacement document.'));
     } finally {
-      setUploadingDocType(null);
+      e.target.value = '';
     }
   };
 
@@ -651,9 +674,31 @@ export default function ApplicationDetailPage({
           </div>
         )}
         {(error || docUploadError) && (
-          <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <div>{error || docUploadError}</div>
+          <div
+            role="alert"
+            className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div>{error || docUploadError}</div>
+            </div>
+            {failedDocRetry && !uploadingDocType && (
+              <button
+                type="button"
+                onClick={() =>
+                  executeDocumentUpload(
+                    failedDocRetry.docType,
+                    failedDocRetry.fileName,
+                    failedDocRetry.mimeType,
+                    failedDocRetry.base64Data
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Upload</span>
+              </button>
+            )}
           </div>
         )}
       </div>

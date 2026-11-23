@@ -31,9 +31,13 @@ function LoginFormContent() {
 
   const {
     refreshSession,
+    organization,
+    applications,
     isAuthenticated,
     isApprovedNgoUser,
+    isPendingActivation,
     isApplicant,
+    isSuspendedOrDeactivated,
     isLoading: isAuthLoading,
   } = useAuth();
 
@@ -43,24 +47,44 @@ function LoginFormContent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // If already authenticated, redirect to appropriate destination
+  // If already authenticated (and not mid-submit), redirect to authoritative destination
   useEffect(() => {
-    if (!isAuthLoading && isAuthenticated) {
-      if (isApprovedNgoUser) {
+    if (!isAuthLoading && !loading && isAuthenticated) {
+      if (
+        isApprovedNgoUser ||
+        isPendingActivation ||
+        isSuspendedOrDeactivated ||
+        isApplicant
+      ) {
         const dest = determinePostLoginRedirect({
-          organization: { status: 'active' } as any,
-          requestedRedirect: redirectParam,
-        });
-        router.replace(dest);
-      } else if (isApplicant) {
-        const dest = determinePostLoginRedirect({
-          organization: null,
+          organization:
+            organization ??
+            (isApprovedNgoUser
+              ? ({ status: 'active' } as any)
+              : isPendingActivation
+                ? ({ status: 'pending' } as any)
+                : isSuspendedOrDeactivated
+                  ? ({ status: 'suspended' } as any)
+                  : null),
+          applications: applications ?? [],
           requestedRedirect: redirectParam,
         });
         router.replace(dest);
       }
     }
-  }, [isAuthLoading, isAuthenticated, isApprovedNgoUser, isApplicant, redirectParam, router]);
+  }, [
+    isAuthLoading,
+    loading,
+    isAuthenticated,
+    isApprovedNgoUser,
+    isPendingActivation,
+    isSuspendedOrDeactivated,
+    isApplicant,
+    organization,
+    applications,
+    redirectParam,
+    router,
+  ]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

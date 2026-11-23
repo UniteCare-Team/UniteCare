@@ -63,16 +63,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.dependency_overrides[get_settings] = lambda: settings
 
     # Configure CORS middleware with strict allowed origins and credentialed request support
-    allowed_origins = list(settings.cors_allowed_origins)
-    if not allowed_origins and settings.csrf_trusted_origins:
-        allowed_origins = list(settings.csrf_trusted_origins)
-    if not allowed_origins and (settings.is_development or settings.is_test):
-        allowed_origins = [
+    raw_origins = list(settings.cors_allowed_origins)
+    if not raw_origins and settings.csrf_trusted_origins:
+        raw_origins = list(settings.csrf_trusted_origins)
+    if not raw_origins and (settings.is_development or settings.is_test):
+        raw_origins = [
             "http://localhost:3000",
             "http://localhost:3001",
             "http://127.0.0.1:3000",
             "http://127.0.0.1:3001",
         ]
+    allowed_origins = list(
+        dict.fromkeys(
+            origin.strip().rstrip("/")
+            for origin in raw_origins
+            if isinstance(origin, str) and origin.strip()
+        )
+    )
 
     if allowed_origins:
         app.add_middleware(

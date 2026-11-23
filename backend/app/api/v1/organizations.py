@@ -8,9 +8,16 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
+from app.onboarding.dashboard_service import (
+    DashboardAuthorizationError,
+    DashboardNotFoundError,
+    NgoDashboardService,
+)
+from app.onboarding.dependencies import get_dashboard_service
 from app.onboarding.schemas import (
     EligibleOrganizationItem,
     EligibleOrganizationListResponse,
+    NgoDashboardResponse,
 )
 from app.organizations.authorization import (
     OrganizationAccessPolicy,
@@ -307,6 +314,33 @@ def update_organization_profile(
         ) from exc
     except OrganizationNotFoundError as exc:
         db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/{organization_id}/dashboard",
+    response_model=NgoDashboardResponse,
+    summary="Get organization-scoped individual NGO dashboard",
+    description="Retrieve the strictly tenant-isolated dashboard for a specific NGO (pending application status dashboard or verified operational & achievement dashboard).",
+)
+def get_organization_dashboard(
+    organization_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    dashboard_service: Annotated[NgoDashboardService, Depends(get_dashboard_service)],
+) -> NgoDashboardResponse:
+    """Retrieve strictly organization-scoped dashboard enforcing cross-NGO isolation."""
+    try:
+        return dashboard_service.get_dashboard(
+            principal,
+            organization_id=organization_id,
+        )
+    except DashboardAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except DashboardNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc

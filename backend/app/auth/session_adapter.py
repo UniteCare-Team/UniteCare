@@ -21,11 +21,15 @@ class WP5DSessionIssuerAdapter:
         *,
         client_type: ClientType,
         transport_sink: TokenTransportSink,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
     ) -> SessionHandoffResult:
         result = self._service.issue_session(
             principal,
             client_type=client_type,
             transport_sink=transport_sink,
+            ip_address=ip_address,
+            user_agent=user_agent,
         )
 
         metadata = self._service.get_session_metadata(result.session_id)

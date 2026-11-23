@@ -42,15 +42,27 @@ from app.governance.schemas import (
     MembershipRequestResponse,
 )
 from app.governance.service import GovernanceService
-from app.identity import IdentifierType, IdentityService, ScopeContext, ScopeType
+from app.identity import (
+    AuthAssuranceLevel,
+    IdentifierType,
+    IdentityService,
+    ScopeContext,
+    ScopeType,
+)
 from app.identity.contracts import AuthenticatedPrincipal
 from app.onboarding.applicant_provisioner import (
     ExistingAccountSignInRequiredError,
     OnboardingApplicantProvisioner,
 )
 from app.onboarding.contracts import ApplicantAccountProvisioner
+from app.onboarding.dashboard_service import (
+    DashboardAuthorizationError,
+    DashboardNotFoundError,
+    NgoDashboardService,
+)
 from app.onboarding.dependencies import (
     get_applicant_provisioner,
+    get_dashboard_service,
     get_onboarding_service,
     get_review_service,
     require_authenticated_applicant,
@@ -75,12 +87,15 @@ from app.onboarding.schemas import (
     ApplicationSummaryResponse,
     ApplicationWithdrawRequest,
     CorrectionRequestPayload,
+    DocumentReplaceRequest,
     DocumentResponseSchema,
+    DocumentSignedUrlResponse,
     DocumentUploadRequest,
     EligibleOrganizationItem,
     EligibleOrganizationListResponse,
     FirstTimeNgoRegistrationRequest,
     IntegratedMembershipRequestCreate,
+    NgoDashboardResponse,
     PaginatedApplicationsResponse,
     ReviewApproveRequest,
     ReviewRejectRequest,
@@ -89,6 +104,7 @@ from app.onboarding.service import (
     ApplicationAlreadySubmittedError,
     ApplicationAuthorizationError,
     ApplicationValidationError,
+    DuplicateActiveOrganizationError,
     NgoOnboardingService,
 )
 from app.onboarding.supabase_storage import StorageProviderError
@@ -230,6 +246,8 @@ def submit_membership_request_to_join_ngo(
                 response,
                 session,
                 settings,
+                ip_address=client_ip,
+                user_agent=request.headers.get("user-agent"),
             )
         else:
             session.commit()
@@ -340,6 +358,18 @@ def register_first_time_ngo(
                 )
 
     try:
+        # Reject duplicate registration against an already verified, active NGO
+        dup_check = getattr(
+            service._org_core,
+            "has_active_organization_with_registration_number",
+            None,
+        )
+        if callable(dup_check) and dup_check(payload.registration_number):
+            raise DuplicateActiveOrganizationError(
+                "An active, verified NGO with this registration number already exists on UniteCare. "
+                "Please apply to join the existing organization instead."
+            )
+
         if principal is not None:
             user = identity_service.get_user(principal.user_id, raise_if_missing=True)
             assert user is not None
@@ -397,7 +427,7 @@ def register_first_time_ngo(
                     f"Invalid base64 encoding for document '{doc_payload.file_name}'."
                 ) from exc
 
-            doc = service.upload_document(
+            service.upload_document(
                 application_id=app.id,
                 applicant_user_id=founder_user_id,
                 document_type=doc_payload.document_type,
@@ -405,8 +435,8 @@ def register_first_time_ngo(
                 file_content=content,
                 mime_type=doc_payload.mime_type,
             )
-            if doc.storage_path:
-                uploaded_storage_paths.append(doc.storage_path)
+            if service.last_uploaded_new_storage_path:
+                uploaded_storage_paths.append(service.last_uploaded_new_storage_path)
 
         session.flush()
         session.expire(app)
@@ -425,6 +455,12 @@ def register_first_time_ngo(
             requesting_user_id=founder_user_id,
         )
         result_schema = ApplicationDetailResponse.model_validate(refreshed_app)
+        result_schema.duplicate_candidates = []
+        storage_provider = getattr(service._storage, "provider_name", None)
+        storage_bucket = getattr(service._storage, "bucket_name", None)
+        for d in result_schema.documents:
+            d.storage_provider = storage_provider
+            d.storage_bucket = storage_bucket
 
         if created_new_account:
             active_scope = (
@@ -448,11 +484,24 @@ def register_first_time_ngo(
                 response,
                 session,
                 settings,
+                ip_address=client_ip,
+                user_agent=request.headers.get("user-agent"),
             )
         else:
             session.commit()
 
         return result_schema
+    except DuplicateActiveOrganizationError as exc:
+        session.rollback()
+        _compensate_uploaded_files()
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": str(exc),
+                "error_code": "DUPLICATE_ORGANIZATION_REGISTRATION",
+            },
+            headers={"X-UniteCare-Error-Code": "DUPLICATE_ORGANIZATION_REGISTRATION"},
+        )
     except ExistingAccountSignInRequiredError as exc:
         session.rollback()
         _compensate_uploaded_files()
@@ -613,6 +662,39 @@ def verify_applicant_email(
 
 
 # ==============================================================================
+# Individual NGO Dashboard Endpoint (Authenticated NGO / Applicant)
+# ==============================================================================
+
+
+@router.get(
+    "/dashboard",
+    response_model=NgoDashboardResponse,
+    summary="Get Authenticated User's Individual NGO Dashboard",
+)
+def get_my_ngo_dashboard(
+    principal: Annotated[
+        AuthenticatedPrincipal, Depends(require_authenticated_applicant)
+    ],
+    dashboard_service: Annotated[NgoDashboardService, Depends(get_dashboard_service)],
+    organization_id: Annotated[UUID | None, Query()] = None,
+) -> NgoDashboardResponse:
+    """Return the strictly scoped individual NGO dashboard for the authenticated user."""
+    try:
+        return dashboard_service.get_dashboard(
+            principal,
+            organization_id=organization_id,
+        )
+    except DashboardAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except DashboardNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+# ==============================================================================
 # Applicant NGO Application Endpoints (Authenticated Applicant)
 # ==============================================================================
 
@@ -687,6 +769,24 @@ def create_draft_application(
         raise
 
 
+def _is_verified_platform_admin(principal: AuthenticatedPrincipal) -> bool:
+    """Return True only when principal holds PLATFORM_ADMIN with verified AAL2 MFA."""
+    return (
+        principal.has_role("platform_admin")
+        and principal.assurance_level == AuthAssuranceLevel.AAL2
+        and principal.mfa_verified
+    )
+
+
+def _enrich_document_schema(
+    doc_schema: DocumentResponseSchema,
+    service: NgoOnboardingService,
+) -> DocumentResponseSchema:
+    doc_schema.storage_provider = getattr(service._storage, "provider_name", None)
+    doc_schema.storage_bucket = getattr(service._storage, "bucket_name", None)
+    return doc_schema
+
+
 @router.get(
     "/applications/{application_id}",
     response_model=ApplicationDetailResponse,
@@ -699,15 +799,20 @@ def get_application_detail(
     ],
     service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
 ) -> ApplicationDetailResponse:
-    """Retrieve application details (applicant can access only own; admin can access all)."""
-    is_admin = principal.has_role("platform_admin")
+    """Retrieve application details (applicant can access only own; AAL2 admin can access all)."""
+    is_admin = _is_verified_platform_admin(principal)
     try:
         app = service.get_application(
             application_id=application_id,
             requesting_user_id=principal.user_id,
             is_platform_admin=is_admin,
         )
-        return ApplicationDetailResponse.model_validate(app)
+        result = ApplicationDetailResponse.model_validate(app)
+        if not is_admin:
+            result.duplicate_candidates = []
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ApplicationAuthorizationError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
@@ -770,8 +875,8 @@ def upload_document(
     ],
     service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
-) -> DocumentResponseSchema:
-    """Upload and validate compliance document metadata."""
+) -> DocumentResponseSchema | JSONResponse:
+    """Upload and validate compliance document atomically with rollback compensation."""
     try:
         content = base64.b64decode(payload.file_content_base64)
     except Exception as exc:
@@ -780,6 +885,7 @@ def upload_document(
             detail="Invalid base64 encoding for document content.",
         ) from exc
 
+    newly_uploaded_path: str | None = None
     try:
         doc = service.upload_document(
             application_id=application_id,
@@ -788,21 +894,31 @@ def upload_document(
             filename=payload.file_name,
             file_content=content,
             mime_type=payload.mime_type,
+            replace_existing=payload.replace_existing,
+            defer_old_file_cleanup=True,
+        )
+        newly_uploaded_path = service.last_uploaded_new_storage_path
+        result = _enrich_document_schema(
+            DocumentResponseSchema.model_validate(doc), service
         )
         session.commit()
-        return DocumentResponseSchema.model_validate(doc)
+        service.cleanup_deferred_files()
+        return result
     except ApplicationAuthorizationError as exc:
         session.rollback()
+        service.discard_deferred_files()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
     except (ApplicationValidationError, ValueError) as exc:
         session.rollback()
+        service.discard_deferred_files()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
     except StorageProviderError:
         session.rollback()
+        service.discard_deferred_files()
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
@@ -813,6 +929,95 @@ def upload_document(
         )
     except Exception:
         session.rollback()
+        service.discard_deferred_files()
+        if newly_uploaded_path:
+            try:
+                service._storage.delete_file(newly_uploaded_path)
+            except OSError, RuntimeError, StorageProviderError:
+                logging.getLogger("unitecare.onboarding").warning(
+                    "Failed compensating storage delete path=%s after commit failure",
+                    newly_uploaded_path,
+                )
+        raise
+
+
+@router.put(
+    "/applications/{application_id}/documents/{document_id}",
+    response_model=DocumentResponseSchema,
+    status_code=status.HTTP_200_OK,
+    summary="Atomically Replace Compliance Document",
+)
+def replace_document(
+    application_id: UUID,
+    document_id: UUID,
+    payload: DocumentReplaceRequest,
+    principal: Annotated[
+        AuthenticatedPrincipal, Depends(require_authenticated_applicant)
+    ],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
+    session: Annotated[Session, Depends(get_db)],
+) -> DocumentResponseSchema | JSONResponse:
+    """Upload replacement document first and swap metadata atomically without losing existing document on failure."""
+    try:
+        content = base64.b64decode(payload.file_content_base64)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid base64 encoding for document content.",
+        ) from exc
+
+    newly_uploaded_path: str | None = None
+    try:
+        doc = service.replace_document(
+            application_id=application_id,
+            document_id=document_id,
+            applicant_user_id=principal.user_id,
+            filename=payload.file_name,
+            file_content=content,
+            mime_type=payload.mime_type,
+            defer_old_file_cleanup=True,
+        )
+        newly_uploaded_path = service.last_uploaded_new_storage_path
+        result = _enrich_document_schema(
+            DocumentResponseSchema.model_validate(doc), service
+        )
+        session.commit()
+        service.cleanup_deferred_files()
+        return result
+    except ApplicationAuthorizationError as exc:
+        session.rollback()
+        service.discard_deferred_files()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except (ApplicationValidationError, ValueError) as exc:
+        session.rollback()
+        service.discard_deferred_files()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except StorageProviderError:
+        session.rollback()
+        service.discard_deferred_files()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Your existing document remains safely stored.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
+    except Exception:
+        session.rollback()
+        service.discard_deferred_files()
+        if newly_uploaded_path:
+            try:
+                service._storage.delete_file(newly_uploaded_path)
+            except OSError, RuntimeError, StorageProviderError:
+                logging.getLogger("unitecare.onboarding").warning(
+                    "Failed compensating storage delete path=%s after replace failure",
+                    newly_uploaded_path,
+                )
         raise
 
 
@@ -830,26 +1035,31 @@ def delete_document(
     service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> None:
-    """Delete an uploaded document while in draft."""
+    """Delete an uploaded document while in editable state."""
     try:
         service.delete_document(
             application_id=application_id,
             document_id=document_id,
             applicant_user_id=principal.user_id,
+            defer_file_cleanup=True,
         )
         session.commit()
+        service.cleanup_deferred_files()
     except ApplicationAuthorizationError as exc:
         session.rollback()
+        service.discard_deferred_files()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
     except ApplicationValidationError as exc:
         session.rollback()
+        service.discard_deferred_files()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
     except StorageProviderError:
         session.rollback()
+        service.discard_deferred_files()
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
@@ -860,11 +1070,71 @@ def delete_document(
         )
     except Exception:
         session.rollback()
+        service.discard_deferred_files()
         raise
 
 
 @router.get(
+    "/applications/{application_id}/documents/{document_id}/signed-url",
+    response_model=DocumentSignedUrlResponse,
+    summary="Generate Short-Lived Authorized Document Download URL",
+)
+def get_document_signed_url(
+    application_id: UUID,
+    document_id: UUID,
+    principal: Annotated[
+        AuthenticatedPrincipal, Depends(require_authenticated_applicant)
+    ],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
+    expires_in: Annotated[int, Query(ge=30, le=900)] = 300,
+) -> DocumentSignedUrlResponse | JSONResponse:
+    """Return a short-lived signed URL (for private cloud storage) or authenticated download endpoint."""
+    is_admin = _is_verified_platform_admin(principal)
+    try:
+        signed_url, file_name, ttl = service.generate_document_signed_url(
+            application_id=application_id,
+            document_id=document_id,
+            requesting_user_id=principal.user_id,
+            is_platform_admin=is_admin,
+            expires_in=expires_in,
+        )
+        if signed_url:
+            return DocumentSignedUrlResponse(
+                document_id=document_id,
+                file_name=file_name,
+                download_url=signed_url,
+                expires_in_seconds=ttl,
+                is_direct_signed_url=True,
+            )
+        return DocumentSignedUrlResponse(
+            document_id=document_id,
+            file_name=file_name,
+            download_url=f"/api/v1/onboarding/applications/{application_id}/documents/{document_id}/download",
+            expires_in_seconds=ttl,
+            is_direct_signed_url=False,
+        )
+    except ApplicationAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except (ApplicationValidationError, FileNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except StorageProviderError:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
+
+
+@router.get(
     "/applications/{application_id}/documents/{document_id}/download",
+    response_model=None,
     summary="Download Compliance Document",
 )
 def download_document(
@@ -874,9 +1144,9 @@ def download_document(
         AuthenticatedPrincipal, Depends(require_authenticated_applicant)
     ],
     service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
-) -> StreamingResponse:
+) -> StreamingResponse | JSONResponse:
     """Authorized download of document bytes."""
-    is_admin = principal.has_role("platform_admin")
+    is_admin = _is_verified_platform_admin(principal)
     try:
         content, filename, mime_type = service.download_document(
             application_id=application_id,
@@ -887,7 +1157,10 @@ def download_document(
         return StreamingResponse(
             io.BytesIO(content),
             media_type=mime_type,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "private, no-store",
+            },
         )
     except ApplicationAuthorizationError as exc:
         raise HTTPException(
@@ -1085,15 +1358,100 @@ def get_application_review_bundle(
     application_id: UUID,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
 ) -> ApplicationDetailResponse:
     """Retrieve full application bundle including revisions, documents, reviews, and duplicates."""
     try:
         app = review_service.get_application_review_bundle(application_id)
-        return ApplicationDetailResponse.model_validate(app)
+        result = ApplicationDetailResponse.model_validate(app)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+
+
+@router.post(
+    "/admin/applications/{application_id}/start-review",
+    response_model=ApplicationDetailResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Mark Submitted Application as Under Review",
+)
+def start_application_review(
+    application_id: UUID,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    session: Annotated[Session, Depends(get_db)],
+) -> ApplicationDetailResponse:
+    """Transition a submitted application to under_review."""
+    try:
+        app = review_service.start_review(
+            application_id=application_id,
+            reviewer_user_id=admin.user_id,
+        )
+        session.commit()
+        return ApplicationDetailResponse.model_validate(app)
+    except ReviewAuthorizationError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except ReviewValidationError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except Exception:
+        session.rollback()
+        raise
+
+
+@router.get(
+    "/admin/applications/{application_id}/documents/{document_id}/download",
+    response_model=None,
+    summary="Platform Admin Authorized Document Download (AAL2)",
+)
+def admin_download_document(
+    application_id: UUID,
+    document_id: UUID,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
+) -> StreamingResponse | JSONResponse:
+    """Authorized Platform Admin (AAL2) download of compliance document bytes."""
+    try:
+        content, filename, mime_type = service.download_document(
+            application_id=application_id,
+            document_id=document_id,
+            requesting_user_id=admin.user_id,
+            is_platform_admin=True,
+        )
+        return StreamingResponse(
+            io.BytesIO(content),
+            media_type=mime_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "private, no-store",
+            },
+        )
+    except ApplicationAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except (ApplicationValidationError, FileNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except StorageProviderError:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
+                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
+            },
+            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        )
 
 
 @router.post(

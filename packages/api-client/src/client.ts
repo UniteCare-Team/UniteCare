@@ -45,7 +45,9 @@ import type {
   BranchStatusUpdateInput,
   BranchUpdateInput,
   CorrectionRequestPayload,
+  DocumentReplaceRequest,
   DocumentResponse,
+  DocumentSignedUrlResponse,
   DocumentUploadRequest,
   EligibleOrganizationListResponse,
   FirstTimeNgoRegistrationRequest,
@@ -59,6 +61,7 @@ import type {
   IssueInvitationResponse,
   MembershipRequestDTO,
   MembershipRequestListResponse,
+  NgoDashboardResponse,
   OnboardingApplicationSummary,
   Organization,
   OrganizationCapabilities,
@@ -623,6 +626,10 @@ export class ApiClient {
 
     getSummary: async (organizationId: string): Promise<OrganizationSummary> => {
       return this.request<OrganizationSummary>(`/organizations/${organizationId}/summary`);
+    },
+
+    getDashboard: async (organizationId: string): Promise<NgoDashboardResponse> => {
+      return this.request<NgoDashboardResponse>(`/organizations/${organizationId}/dashboard`);
     },
 
     getCapabilities: async (organizationId: string): Promise<OrganizationCapabilities> => {
@@ -1415,6 +1422,19 @@ export class ApiClient {
     return this.request<OnboardingApplicationSummary[]>('/onboarding/applications/mine', 'GET');
   }
 
+  async getMyNgoDashboard(organizationId?: string): Promise<NgoDashboardResponse> {
+    return this.request<NgoDashboardResponse>(
+      '/onboarding/dashboard',
+      'GET',
+      undefined,
+      organizationId ? { organization_id: organizationId } : undefined
+    );
+  }
+
+  async getOrganizationDashboard(organizationId: string): Promise<NgoDashboardResponse> {
+    return this.organizations.getDashboard(organizationId);
+  }
+
   async createDraftApplication(payload: ApplicationDraftCreateRequest): Promise<ApplicationDetail> {
     return this.request<ApplicationDetail>('/onboarding/applications', 'POST', payload);
   }
@@ -1431,6 +1451,31 @@ export class ApiClient {
     return this.request<DocumentResponse>(`/onboarding/applications/${applicationId}/documents`, 'POST', payload);
   }
 
+  async replaceDocument(
+    applicationId: string,
+    documentId: string,
+    payload: DocumentReplaceRequest
+  ): Promise<DocumentResponse> {
+    return this.request<DocumentResponse>(
+      `/onboarding/applications/${applicationId}/documents/${documentId}`,
+      'PUT',
+      payload
+    );
+  }
+
+  async getDocumentSignedUrl(
+    applicationId: string,
+    documentId: string,
+    expiresIn?: number
+  ): Promise<DocumentSignedUrlResponse> {
+    return this.request<DocumentSignedUrlResponse>(
+      `/onboarding/applications/${applicationId}/documents/${documentId}/signed-url`,
+      'GET',
+      undefined,
+      expiresIn ? { expires_in: expiresIn } : undefined
+    );
+  }
+
   async deleteDocument(applicationId: string, documentId: string): Promise<void> {
     return this.request<void>(`/onboarding/applications/${applicationId}/documents/${documentId}`, 'DELETE');
   }
@@ -1439,6 +1484,12 @@ export class ApiClient {
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
     return `${cleanBase}${prefix}/onboarding/applications/${applicationId}/documents/${documentId}/download`;
+  }
+
+  getAdminDocumentDownloadUrl(applicationId: string, documentId: string): string {
+    const cleanBase = this.baseUrl.replace(/\/+$/, '');
+    const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
+    return `${cleanBase}${prefix}/onboarding/admin/applications/${applicationId}/documents/${documentId}/download`;
   }
 
   async submitApplication(applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> {
@@ -1482,6 +1533,13 @@ export class ApiClient {
 
   async getAdminApplicationReviewBundle(applicationId: string): Promise<ApplicationDetail> {
     return this.request<ApplicationDetail>(`/onboarding/admin/applications/${applicationId}`, 'GET');
+  }
+
+  async startApplicationReview(applicationId: string): Promise<ApplicationDetail> {
+    return this.request<ApplicationDetail>(
+      `/onboarding/admin/applications/${applicationId}/start-review`,
+      'POST'
+    );
   }
 
   async approveApplication(applicationId: string, payload: ReviewApproveRequest): Promise<ApplicationDetail> {

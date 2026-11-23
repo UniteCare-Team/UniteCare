@@ -20,6 +20,18 @@ ALLOWED_MIME_TYPES = {
     "image/png",
     "image/jpeg",
 }
+EXTENSION_TO_ALLOWED_MIMES: dict[str, set[str]] = {
+    ".pdf": {"application/pdf"},
+    ".png": {"image/png"},
+    ".jpg": {"image/jpeg"},
+    ".jpeg": {"image/jpeg"},
+}
+EXTENSION_TO_CANONICAL_MIME: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+}
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
@@ -29,6 +41,16 @@ class StorageValidationError(ValueError):
 
 class BaseFileStorage(ABC):
     """Abstract base class for private compliance document storage."""
+
+    @property
+    def provider_name(self) -> str:
+        """Logical storage provider identifier."""
+        return "local"
+
+    @property
+    def bucket_name(self) -> str | None:
+        """Private bucket name when using object storage, else None."""
+        return None
 
     def validate_file(
         self, filename: str, content: bytes, mime_type: str | None = None
@@ -49,10 +71,16 @@ class BaseFileStorage(ABC):
                 f"File extension '{ext}' is not permitted. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}."
             )
 
-        if mime_type and mime_type.lower() not in ALLOWED_MIME_TYPES:
-            raise StorageValidationError(
-                f"MIME type '{mime_type}' is not permitted. Allowed: {', '.join(sorted(ALLOWED_MIME_TYPES))}."
-            )
+        if mime_type:
+            normalized_mime = mime_type.split(";")[0].strip().lower()
+            if normalized_mime not in ALLOWED_MIME_TYPES:
+                raise StorageValidationError(
+                    f"MIME type '{mime_type}' is not permitted. Allowed: {', '.join(sorted(ALLOWED_MIME_TYPES))}."
+                )
+            if normalized_mime not in EXTENSION_TO_ALLOWED_MIMES[ext]:
+                raise StorageValidationError(
+                    f"MIME type '{normalized_mime}' does not match file extension '{ext}'."
+                )
 
         # Magic bytes validation
         if ext == ".pdf" and not content.startswith(b"%PDF-"):
@@ -78,6 +106,7 @@ class BaseFileStorage(ABC):
         file_content: bytes,
         filename: str,
         application_id: UUID,
+        mime_type: str | None = None,
     ) -> tuple[str, str, int]:
         """Save file bytes privately; returns (storage_path, checksum_sha256, file_size_bytes)."""
 
@@ -88,6 +117,10 @@ class BaseFileStorage(ABC):
     @abstractmethod
     def delete_file(self, storage_path: str) -> bool:
         """Delete private file."""
+
+    @abstractmethod
+    def object_exists(self, storage_path: str) -> bool:
+        """Return True if the private stored object exists."""
 
     @abstractmethod
     def generate_presigned_download_url(
@@ -128,14 +161,23 @@ class LocalDiskFileStorage(BaseFileStorage):
     def base_directory(self) -> Path:
         return self._base_dir
 
+    @property
+    def provider_name(self) -> str:
+        return "local"
+
+    @property
+    def bucket_name(self) -> str | None:
+        return None
+
     def save_file(
         self,
         file_content: bytes,
         filename: str,
         application_id: UUID,
+        mime_type: str | None = None,
     ) -> tuple[str, str, int]:
         """Save file bytes privately; returns (storage_path, checksum_sha256, file_size_bytes)."""
-        self.validate_file(filename, file_content)
+        self.validate_file(filename, file_content, mime_type=mime_type)
 
         # Compute SHA-256
         hasher = hashlib.sha256()
@@ -201,6 +243,14 @@ class LocalDiskFileStorage(BaseFileStorage):
             return True
         return False
 
+    def object_exists(self, storage_path: str) -> bool:
+        """Return True if stored private file exists on disk."""
+        try:
+            target = self._sanitize_local_path(storage_path)
+        except StorageValidationError:
+            return False
+        return target.is_file()
+
     def generate_presigned_download_url(
         self,
         storage_path: str,
@@ -264,6 +314,10 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
             )
 
     @property
+    def provider_name(self) -> str:
+        return "r2"
+
+    @property
     def bucket_name(self) -> str:
         return self._bucket_name
 
@@ -284,9 +338,10 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
         file_content: bytes,
         filename: str,
         application_id: UUID,
+        mime_type: str | None = None,
     ) -> tuple[str, str, int]:
         """Save file bytes privately in Cloudflare R2 bucket."""
-        self.validate_file(filename, file_content)
+        self.validate_file(filename, file_content, mime_type=mime_type)
 
         hasher = hashlib.sha256()
         hasher.update(file_content)
@@ -296,14 +351,7 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
         file_id = uuid4()
         key = f"applications/{application_id}/{file_id}{ext}"
 
-        # Detect MIME type
-        mime_map = {
-            ".pdf": "application/pdf",
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
-            ".jpeg": "image/jpeg",
-        }
-        content_type = mime_map.get(ext, "application/octet-stream")
+        content_type = EXTENSION_TO_CANONICAL_MIME.get(ext, "application/octet-stream")
 
         self._client.put_object(
             Bucket=self._bucket_name,
@@ -353,6 +401,20 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
                 Bucket=self._bucket_name,
                 Key=key,
             )
+            return True
+        except BotoCoreError, ClientError, OSError:
+            return False
+
+    def object_exists(self, storage_path: str) -> bool:
+        """Return True if object exists in private R2 bucket."""
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            key = self._sanitize_key(storage_path)
+        except StorageValidationError:
+            return False
+        try:
+            self._client.head_object(Bucket=self._bucket_name, Key=key)
             return True
         except BotoCoreError, ClientError, OSError:
             return False

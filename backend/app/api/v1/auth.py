@@ -106,6 +106,9 @@ def _issue_web_session(
     response: Response,
     session: Session,
     settings: Settings,
+    *,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
 ) -> SessionHandoffResult:
     """Issue a Web session and publish its cookies only after database commit."""
     secret_key = settings.csrf_secret_key
@@ -129,11 +132,20 @@ def _issue_web_session(
     sink = WebCookieTransportSink(response, max_age_seconds=1)
 
     try:
-        handoff = session_issuer.issue_session(
-            principal,
-            client_type=ClientType.WEB,
-            transport_sink=sink,
-        )
+        try:
+            handoff = session_issuer.issue_session(
+                principal,
+                client_type=ClientType.WEB,
+                transport_sink=sink,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
+        except TypeError:
+            handoff = session_issuer.issue_session(
+                principal,
+                client_type=ClientType.WEB,
+                transport_sink=sink,
+            )
 
         if handoff.absolute_expires_at is None:
             raise RuntimeError(
@@ -260,10 +272,23 @@ def login_with_password(
         )
     except InvalidCredentialsError as exc:
         logger.info("Password login rejected: reason=%s", exc.internal_reason)
+        # Persist the failed login rate-limit counter so brute-force attempts are enforced
+        try:
+            session.commit()
+        except SQLAlchemyError:
+            session.rollback()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         ) from exc
+
+    # Valid credentials verified: clear target/IP failure counter so legitimate users
+    # logging out and signing back in are not erroneously locked out.
+    rate_limiter.reset_target_limit(
+        action="password_login",
+        client_ip=client_ip,
+        target=payload.email,
+    )
 
     # Case 1: Non-Platform Admin single-factor authentication complete
     if isinstance(result, PasswordAuthCompleted):
@@ -274,6 +299,8 @@ def login_with_password(
             response,
             session,
             settings,
+            ip_address=client_ip,
+            user_agent=request.headers.get("User-Agent"),
         )
         return PasswordLoginResponse(
             status="authenticated",

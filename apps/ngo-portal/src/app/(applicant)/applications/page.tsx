@@ -19,23 +19,47 @@ import {
   Layers,
   ShieldAlert,
   Users,
+  Lock,
+  Bell,
+  Download,
+  ArrowRight,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import {
   UniteCareApiClient,
   OnboardingApplicationSummary as ApplicationSummary,
   MembershipRequestDTO,
+  NgoDashboardResponse,
   getSafeUserErrorMessage,
 } from '@unitecare/api-client';
+
+function formatTimestamp(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export default function ApplicationsListPage() {
   const { t } = useLanguage();
 
+  const [dashboard, setDashboard] = useState<NgoDashboardResponse | null>(null);
   const [applications, setApplications] = useState<ApplicationSummary[]>([]);
   const [membershipRequests, setMembershipRequests] = useState<MembershipRequestDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Pending NGO Individual Dashboard Tabs
+  const [dashboardTab, setDashboardTab] = useState<
+    'overview' | 'timeline' | 'documents' | 'notifications'
+  >('overview');
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,12 +74,16 @@ export default function ApplicationsListPage() {
     setError(null);
     try {
       const client = new UniteCareApiClient();
-      const [list, memRes] = await Promise.all([
+      const [list, memRes, dashRes] = await Promise.all([
         client.listMyApplications(),
         client.listMyMembershipRequests().catch(() => ({ items: [], total: 0 })),
+        typeof client.getMyNgoDashboard === 'function'
+          ? client.getMyNgoDashboard().catch(() => null)
+          : Promise.resolve(null),
       ]);
       setApplications(list || []);
       setMembershipRequests(memRes?.items || []);
+      setDashboard(dashRes);
     } catch (err: any) {
       if (err?.status === 401 && !err?.isUpstreamChallenge) {
         setError(t.unauthorized || 'Please sign in to view your applications.');
@@ -165,6 +193,24 @@ export default function ApplicationsListPage() {
     }
   };
 
+  const getDisplayStatusPill = (displayStatus: string) => {
+    switch (displayStatus) {
+      case 'Approved':
+        return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+      case 'Action Required':
+      case 'Rejected':
+      case 'Suspended':
+        return 'bg-rose-100 text-rose-800 border-rose-200';
+      case 'Under Review':
+        return 'bg-amber-100 text-amber-800 border-amber-200';
+      case 'Submitted':
+      case 'Resubmitted':
+        return 'bg-sky-100 text-sky-800 border-sky-200';
+      default:
+        return 'bg-slate-100 text-slate-700 border-slate-200';
+    }
+  };
+
   const getActionButton = (app: ApplicationSummary) => {
     switch (app.status) {
       case 'correction_requested':
@@ -216,6 +262,12 @@ export default function ApplicationsListPage() {
     }
   };
 
+  const primaryOrgName =
+    dashboard?.organization?.display_name ||
+    dashboard?.organization?.name ||
+    dashboard?.application?.legal_name ||
+    null;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
       {/* Header */}
@@ -257,6 +309,392 @@ export default function ApplicationsListPage() {
           </Link>
         </div>
       </div>
+
+      {/* Individual Organization-Scoped NGO Dashboard (Pending / Active Status Hub) */}
+      {!loading && dashboard && (dashboard.organization || dashboard.application) && (
+        <section
+          data-testid="individual-ngo-dashboard"
+          className="my-6 bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"
+        >
+          {/* Identity & Status Banner */}
+          <div className="bg-slate-900 text-white p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  data-testid="ngo-dashboard-display-status"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${getDisplayStatusPill(
+                    dashboard.display_status
+                  )}`}
+                >
+                  {dashboard.display_status}
+                </span>
+                {dashboard.organization?.official_reference && (
+                  <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[11px] text-teal-300">
+                    {dashboard.organization.official_reference}
+                  </span>
+                )}
+                {dashboard.application?.registration_number && (
+                  <span className="text-[11px] text-slate-300">
+                    Reg # {dashboard.application.registration_number}
+                  </span>
+                )}
+              </div>
+              <h2 className="text-xl font-bold text-white">{primaryOrgName}</h2>
+              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                {dashboard.status_explanation}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {dashboard.dashboard_mode === 'verified_operational' ? (
+                <Link
+                  href="/overview"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-sm transition-colors"
+                >
+                  <span>Open Verified NGO Dashboard</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              ) : dashboard.application ? (
+                <Link
+                  href={
+                    dashboard.application.status === 'draft'
+                      ? `/register?application_id=${dashboard.application.id}`
+                      : `/applications/${dashboard.application.id}`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition-colors ${
+                    dashboard.application.status === 'correction_requested'
+                      ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                      : 'bg-teal-600 hover:bg-teal-500 text-white'
+                  }`}
+                >
+                  <span>
+                    {dashboard.application.status === 'correction_requested'
+                      ? 'Resolve Requested Corrections'
+                      : dashboard.application.status === 'draft'
+                        ? 'Continue Application Draft'
+                        : 'Inspect Full Application'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Dashboard Sub-Navigation Tabs */}
+          <div className="flex items-center gap-1 px-4 sm:px-6 border-b border-slate-200 bg-slate-50/70 overflow-x-auto">
+            {(
+              [
+                { id: 'overview', label: 'Application Status & Progress' },
+                { id: 'timeline', label: `Timeline (${dashboard.timeline.length})` },
+                {
+                  id: 'documents',
+                  label: `Profile & Documents (${dashboard.application?.documents?.length ?? 0})`,
+                },
+                {
+                  id: 'notifications',
+                  label: `Notifications & Modules (${dashboard.notifications.length})`,
+                },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDashboardTab(tab.id)}
+                className={`px-3.5 py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap ${
+                  dashboardTab === tab.id
+                    ? 'border-teal-600 text-teal-700'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-5 sm:p-6">
+            {/* TAB 1: Overview & Real Progress */}
+            {dashboardTab === 'overview' && (
+              <div className="space-y-5">
+                {dashboard.progress && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800">Profile Completion</span>
+                        <span
+                          data-testid="progress-profile-pct"
+                          className="font-extrabold text-teal-700"
+                        >
+                          {dashboard.progress.profile_completion_percent}% ({dashboard.progress.profile_completed_fields} of{' '}
+                          {dashboard.progress.profile_total_fields})
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full bg-teal-600 rounded-full transition-all"
+                          style={{ width: `${dashboard.progress.profile_completion_percent}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800">Required Compliance Documents</span>
+                        <span
+                          data-testid="progress-docs-count"
+                          className="font-extrabold text-teal-700"
+                        >
+                          {dashboard.progress.required_documents_uploaded} of{' '}
+                          {dashboard.progress.required_documents_total} required documents uploaded
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 rounded-full transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(
+                                (dashboard.progress.required_documents_uploaded /
+                                  Math.max(1, dashboard.progress.required_documents_total)) *
+                                  100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {dashboard.progress && dashboard.progress.sections.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    {dashboard.progress.sections.map((sec) => (
+                      <div
+                        key={sec.key}
+                        className={`p-3 rounded-xl border text-xs ${
+                          sec.status === 'complete'
+                            ? 'border-emerald-200 bg-emerald-50/40'
+                            : sec.status === 'action_required'
+                              ? 'border-rose-300 bg-rose-50/50'
+                              : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="font-bold text-slate-900">{sec.label}</span>
+                          {sec.status === 'complete' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          ) : sec.status === 'action_required' ? (
+                            <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          ) : (
+                            <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-snug">{sec.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Pending Operational Restriction Notice */}
+                {!dashboard.operational_summary.is_operational_active && (
+                  <div
+                    data-testid="pending-operational-lock-notice"
+                    className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-950"
+                  >
+                    <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Operational Workspace Locked Pending Platform Admin Verification</p>
+                      <p className="mt-0.5 text-amber-900">
+                        You can manage your NGO profile draft, compliance documents, and correction requests here. Operational modules (Branches, Membership Approvals, Governance & Verified Achievements) unlock automatically once Platform Admin approves and activates your organization.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: Chronological Progress Timeline */}
+            {dashboardTab === 'timeline' && (
+              <div data-testid="application-timeline" className="space-y-3">
+                {dashboard.timeline.length === 0 ? (
+                  <p className="text-xs text-slate-500">No application milestones recorded yet.</p>
+                ) : (
+                  <ol className="relative border-l-2 border-slate-200 ml-2.5 space-y-4 pl-6">
+                    {dashboard.timeline.map((ev) => {
+                      const formattedTime = formatTimestamp(ev.occurred_at);
+                      const dotClass =
+                        ev.status === 'completed'
+                          ? 'bg-emerald-500 border-emerald-200'
+                          : ev.status === 'action_required' || ev.status === 'rejected'
+                            ? 'bg-rose-500 border-rose-200'
+                            : 'bg-amber-500 border-amber-200 animate-pulse';
+                      return (
+                        <li key={ev.id} className="relative">
+                          <span
+                            className={`absolute -left-[31px] top-1 w-3.5 h-3.5 rounded-full border-2 ${dotClass}`}
+                          />
+                          <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/60">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900">{ev.title}</span>
+                              {formattedTime ? (
+                                <span className="text-[11px] font-medium text-slate-500">
+                                  {formattedTime}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                                  Current Stage
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 mt-1">{ev.description}</p>
+                            {ev.actor_label && (
+                              <p className="text-[11px] text-slate-400 mt-1">Actor: {ev.actor_label}</p>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: Profile Summary & Private Documents */}
+            {dashboardTab === 'documents' && (
+              <div className="space-y-4">
+                {dashboard.application && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs p-4 rounded-xl bg-slate-50 border border-slate-200">
+                    <div>
+                      <span className="text-slate-400 block text-[11px]">Official Contact</span>
+                      <span className="font-semibold text-slate-900">
+                        {dashboard.application.official_email}
+                      </span>
+                      <span className="block text-slate-600">{dashboard.application.official_phone}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block text-[11px]">Registered Location</span>
+                      <span className="font-semibold text-slate-900">
+                        {dashboard.application.city}, {dashboard.application.state} ({dashboard.application.postal_code})
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block text-[11px]">Primary Representative</span>
+                      <span className="font-semibold text-slate-900">
+                        {dashboard.application.primary_representative_name}
+                      </span>
+                      <span className="block text-slate-600">
+                        {dashboard.application.primary_representative_designation}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Stored Compliance Documents ({dashboard.application?.documents?.length ?? 0})
+                  </h3>
+                  {(dashboard.application?.documents?.length ?? 0) === 0 ? (
+                    <p className="text-xs text-slate-500">No compliance documents uploaded yet.</p>
+                  ) : (
+                    dashboard.application!.documents.map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3 text-xs bg-white"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 truncate">{doc.file_name}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {doc.document_type.replace(/_/g, ' ')} • {(doc.file_size_bytes / 1024).toFixed(1)} KB •{' '}
+                            Uploaded {new Date(doc.created_at).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <a
+                          href={new UniteCareApiClient().getDocumentDownloadUrl(
+                            dashboard.application!.id,
+                            doc.id
+                          )}
+                          download
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download</span>
+                        </a>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: Notifications & Operational Modules */}
+            {dashboardTab === 'notifications' && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Status Notifications</span>
+                  </h3>
+                  {dashboard.notifications.length === 0 ? (
+                    <p className="text-xs text-slate-500">No notifications at this time.</p>
+                  ) : (
+                    dashboard.notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs space-y-1"
+                      >
+                        <p className="font-bold text-slate-900">{n.title}</p>
+                        <p className="text-slate-600">{n.message}</p>
+                        {n.action_route && n.action_label && (
+                          <Link
+                            href={n.action_route}
+                            className="inline-flex items-center gap-1 text-teal-700 font-bold hover:underline pt-1"
+                          >
+                            <span>{n.action_label}</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </Link>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Operational Modules</span>
+                  </h3>
+                  {dashboard.operational_summary.permitted_modules.map((mod) => (
+                    <div
+                      key={mod.key}
+                      className="p-3 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-slate-900">{mod.label}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {mod.enabled ? mod.description : mod.locked_reason}
+                        </p>
+                      </div>
+                      {mod.enabled ? (
+                        <Link
+                          href={mod.route}
+                          className="px-2.5 py-1 rounded bg-teal-600 text-white font-semibold shrink-0"
+                        >
+                          Open
+                        </Link>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold shrink-0">
+                          <Lock className="w-3 h-3" />
+                          Locked
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Metrics Banner */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 my-6">

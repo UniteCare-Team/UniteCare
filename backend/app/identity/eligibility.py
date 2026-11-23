@@ -88,11 +88,8 @@ def has_approved_membership_password_role(
     if not user_roles or not (user_roles <= _ELIGIBLE_MEMBERSHIP_ROLES):
         return False
 
-    bind = session.get_bind()
-    inspector = sa_inspect(bind) if bind is not None else None
-    if inspector is not None and not inspector.has_table(
-        "organization_membership_requests"
-    ):
+    inspector = sa_inspect(session.connection())
+    if not inspector.has_table("organization_membership_requests"):
         return False
 
     from app.governance.enums import MembershipRequestStatus
@@ -148,8 +145,7 @@ def is_unverified_email_login_eligible(
     if RoleCode.PLATFORM_ADMIN in user_roles:
         return False
 
-    bind = session.get_bind()
-    inspector = sa_inspect(bind) if bind is not None else None
+    inspector = sa_inspect(session.connection())
 
     if _has_pending_invitation(
         session, inspector, user.id, identifier.normalized_value
@@ -178,6 +174,30 @@ def is_unverified_email_login_eligible(
         )
         if has_onboarding_application:
             return True
+
+        if inspector is None or (
+            inspector.has_table("organization_owners")
+            and inspector.has_table("organizations")
+        ):
+            from app.governance.enums import OwnerStatus
+            from app.governance.models import OrganizationOwner
+
+            has_linked_application_owner = (
+                session.execute(
+                    select(OrganizationOwner.id)
+                    .join(
+                        OrganizationApplication,
+                        OrganizationApplication.organization_id
+                        == OrganizationOwner.organization_id,
+                    )
+                    .where(OrganizationOwner.user_id == user.id)
+                    .where(OrganizationOwner.status == OwnerStatus.ACTIVE.value)
+                    .limit(1)
+                ).scalar_one_or_none()
+                is not None
+            )
+            if has_linked_application_owner:
+                return True
 
     # Case 3: Approved Path A membership applicant
     return has_approved_membership_password_role(session, user.id, user_roles)
