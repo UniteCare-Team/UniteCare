@@ -39,7 +39,10 @@ from app.onboarding.storage import (
     LocalDiskFileStorage,
     S3CloudflareR2FileStorage,
 )
-from app.onboarding.supabase_storage import SupabaseFileStorage
+from app.onboarding.supabase_storage import (
+    StorageConfigurationError,
+    SupabaseFileStorage,
+)
 from app.sessions.dependencies import get_current_principal
 
 logger = logging.getLogger("unitecare.onboarding.notifications")
@@ -150,7 +153,13 @@ def get_file_storage(
     doc_backend = settings.document_storage_backend.strip().lower()
     legacy_backend = settings.storage_backend.strip().lower()
     if doc_backend == "supabase" or legacy_backend == "supabase":
-        return SupabaseFileStorage(settings=settings)
+        try:
+            return SupabaseFileStorage(settings=settings)
+        except ValueError as exc:
+            raise StorageConfigurationError(
+                str(exc),
+                diagnostic_reason="invalid_supabase_configuration",
+            ) from exc
     if legacy_backend in ("r2", "s3"):
         return S3CloudflareR2FileStorage(settings=settings)
     return LocalDiskFileStorage(settings=settings)

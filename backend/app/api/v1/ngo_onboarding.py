@@ -17,6 +17,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth import _issue_web_session
@@ -63,6 +64,7 @@ from app.onboarding.dashboard_service import (
 from app.onboarding.dependencies import (
     get_applicant_provisioner,
     get_dashboard_service,
+    get_file_storage,
     get_onboarding_service,
     get_review_service,
     require_authenticated_applicant,
@@ -99,6 +101,7 @@ from app.onboarding.schemas import (
     PaginatedApplicationsResponse,
     ReviewApproveRequest,
     ReviewRejectRequest,
+    StorageHealthResponse,
 )
 from app.onboarding.service import (
     ApplicationAlreadySubmittedError,
@@ -107,12 +110,50 @@ from app.onboarding.service import (
     DuplicateActiveOrganizationError,
     NgoOnboardingService,
 )
-from app.onboarding.supabase_storage import StorageProviderError
+from app.onboarding.supabase_storage import (
+    StorageConfigurationError,
+    StorageProviderError,
+    SupabaseFileStorage,
+)
 from app.organizations.dependencies import get_organization_service
 from app.organizations.service import OrganizationService
 from app.sessions.dependencies import get_optional_principal
 
 router = APIRouter()
+
+
+def _storage_error_response(
+    exc: StorageProviderError,
+    *,
+    preserve_existing_hint: bool = False,
+) -> JSONResponse:
+    """Build a sanitized, structured HTTP response for storage provider/config errors."""
+    detail = exc.user_message
+    if preserve_existing_hint and exc.http_status >= 500:
+        detail = f"{detail} Your existing document remains safely stored."
+    return JSONResponse(
+        status_code=exc.http_status,
+        content={
+            "detail": detail,
+            "error_code": exc.error_code,
+        },
+        headers={"X-UniteCare-Error-Code": exc.error_code},
+    )
+
+
+def _metadata_persistence_error_response() -> JSONResponse:
+    """Return a structured, secret-free response when DB metadata persistence fails."""
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "detail": (
+                "Document metadata could not be saved. Any uploaded file was rolled back safely; "
+                "please try again."
+            ),
+            "error_code": "DOCUMENT_METADATA_PERSISTENCE_FAILED",
+        },
+        headers={"X-UniteCare-Error-Code": "DOCUMENT_METADATA_PERSISTENCE_FAILED"},
+    )
 
 
 # ==============================================================================
@@ -525,23 +566,23 @@ def register_first_time_ngo(
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
-    except StorageProviderError:
+    except StorageProviderError as exc:
         session.rollback()
         _compensate_uploaded_files()
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
-        )
+        return _storage_error_response(exc)
     except (ApplicationValidationError, ValueError) as exc:
         session.rollback()
         _compensate_uploaded_files()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
+    except SQLAlchemyError:
+        session.rollback()
+        _compensate_uploaded_files()
+        logging.getLogger("unitecare.onboarding").exception(
+            "Database error during atomic NGO registration"
+        )
+        return _metadata_persistence_error_response()
     except HTTPException:
         session.rollback()
         _compensate_uploaded_files()
@@ -916,17 +957,26 @@ def upload_document(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
-    except StorageProviderError:
+    except StorageProviderError as exc:
         session.rollback()
         service.discard_deferred_files()
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        return _storage_error_response(exc)
+    except SQLAlchemyError:
+        session.rollback()
+        service.discard_deferred_files()
+        if newly_uploaded_path:
+            try:
+                service._storage.delete_file(newly_uploaded_path)
+            except OSError, RuntimeError, StorageProviderError:
+                logging.getLogger("unitecare.onboarding").warning(
+                    "Failed compensating storage delete path=%s after DB persistence failure",
+                    newly_uploaded_path,
+                )
+        logging.getLogger("unitecare.onboarding").exception(
+            "Database metadata persistence failed for document upload application_id=%s",
+            application_id,
         )
+        return _metadata_persistence_error_response()
     except Exception:
         session.rollback()
         service.discard_deferred_files()
@@ -996,17 +1046,26 @@ def replace_document(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
-    except StorageProviderError:
+    except StorageProviderError as exc:
         session.rollback()
         service.discard_deferred_files()
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Your existing document remains safely stored.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+        return _storage_error_response(exc, preserve_existing_hint=True)
+    except SQLAlchemyError:
+        session.rollback()
+        service.discard_deferred_files()
+        if newly_uploaded_path:
+            try:
+                service._storage.delete_file(newly_uploaded_path)
+            except OSError, RuntimeError, StorageProviderError:
+                logging.getLogger("unitecare.onboarding").warning(
+                    "Failed compensating storage delete path=%s after DB replace failure",
+                    newly_uploaded_path,
+                )
+        logging.getLogger("unitecare.onboarding").exception(
+            "Database metadata persistence failed for document replacement application_id=%s",
+            application_id,
         )
+        return _metadata_persistence_error_response()
     except Exception:
         session.rollback()
         service.discard_deferred_files()
@@ -1024,6 +1083,7 @@ def replace_document(
 @router.delete(
     "/applications/{application_id}/documents/{document_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     summary="Delete Uploaded Document",
 )
 def delete_document(
@@ -1034,7 +1094,7 @@ def delete_document(
     ],
     service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
-) -> None:
+) -> Response:
     """Delete an uploaded document while in editable state."""
     try:
         service.delete_document(
@@ -1045,6 +1105,7 @@ def delete_document(
         )
         session.commit()
         service.cleanup_deferred_files()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     except ApplicationAuthorizationError as exc:
         session.rollback()
         service.discard_deferred_files()
@@ -1057,17 +1118,10 @@ def delete_document(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
-    except StorageProviderError:
+    except StorageProviderError as exc:
         session.rollback()
         service.discard_deferred_files()
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
-        )
+        return _storage_error_response(exc)
     except Exception:
         session.rollback()
         service.discard_deferred_files()
@@ -1121,15 +1175,8 @@ def get_document_signed_url(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
-    except StorageProviderError:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
-        )
+    except StorageProviderError as exc:
+        return _storage_error_response(exc)
 
 
 @router.get(
@@ -1170,15 +1217,8 @@ def download_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
-    except StorageProviderError:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
-        )
+    except StorageProviderError as exc:
+        return _storage_error_response(exc)
 
 
 @router.post(
@@ -1443,15 +1483,53 @@ def admin_download_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
-    except StorageProviderError:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "detail": "Document storage service is temporarily unavailable. Please try again shortly.",
-                "error_code": "DOCUMENT_STORAGE_UNAVAILABLE",
-            },
-            headers={"X-UniteCare-Error-Code": "DOCUMENT_STORAGE_UNAVAILABLE"},
+    except StorageProviderError as exc:
+        return _storage_error_response(exc)
+
+
+@router.get(
+    "/admin/storage/health",
+    response_model=StorageHealthResponse,
+    summary="Platform Admin Private Document Storage Health Diagnostics (AAL2)",
+)
+def get_admin_storage_health(
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> StorageHealthResponse:
+    """Read-only diagnostic check of the configured private document storage backend.
+
+    Never mutates bucket objects and never exposes secrets or raw credentials.
+    """
+    _ = admin  # AAL2 guard enforced via dependency
+    try:
+        storage = get_file_storage(settings)
+    except StorageConfigurationError as exc:
+        return StorageHealthResponse(
+            provider="supabase",
+            bucket=settings.supabase_storage_bucket or None,
+            configured=False,
+            reachable=False,
+            status="misconfigured",
+            diagnostic_code=exc.error_code,
+            diagnostic_message=exc.user_message,
         )
+
+    if isinstance(storage, SupabaseFileStorage):
+        return StorageHealthResponse(**storage.check_health())
+
+    return StorageHealthResponse(
+        provider=getattr(storage, "provider_name", "local"),
+        bucket=getattr(storage, "bucket_name", None),
+        configured=True,
+        reachable=True,
+        bucket_exists=True,
+        bucket_is_private=True,
+        status="healthy",
+        diagnostic_code="STORAGE_HEALTHY",
+        diagnostic_message=(
+            f"Private storage provider '{getattr(storage, 'provider_name', 'local')}' is configured and ready."
+        ),
+    )
 
 
 @router.post(

@@ -15,8 +15,31 @@ export type ApiErrorCode =
   | 'INVALID_RESPONSE'
   | 'SERVICE_UNAVAILABLE'
   | 'DOCUMENT_STORAGE_UNAVAILABLE'
+  | 'DOCUMENT_STORAGE_MISCONFIGURED'
+  | 'DOCUMENT_STORAGE_AUTH_ERROR'
+  | 'DOCUMENT_STORAGE_PERMISSION_DENIED'
+  | 'DOCUMENT_STORAGE_BUCKET_NOT_FOUND'
+  | 'DOCUMENT_STORAGE_VALIDATION_ERROR'
+  | 'DOCUMENT_METADATA_PERSISTENCE_FAILED'
   | 'NETWORK_ERROR'
   | 'TIMEOUT';
+
+export type StructuredStorageErrorCode =
+  | 'DOCUMENT_STORAGE_UNAVAILABLE'
+  | 'DOCUMENT_STORAGE_MISCONFIGURED'
+  | 'DOCUMENT_STORAGE_AUTH_ERROR'
+  | 'DOCUMENT_STORAGE_PERMISSION_DENIED'
+  | 'DOCUMENT_STORAGE_BUCKET_NOT_FOUND'
+  | 'DOCUMENT_METADATA_PERSISTENCE_FAILED';
+
+export const STRUCTURED_STORAGE_ERROR_CODES = new Set<string>([
+  'DOCUMENT_STORAGE_UNAVAILABLE',
+  'DOCUMENT_STORAGE_MISCONFIGURED',
+  'DOCUMENT_STORAGE_AUTH_ERROR',
+  'DOCUMENT_STORAGE_PERMISSION_DENIED',
+  'DOCUMENT_STORAGE_BUCKET_NOT_FOUND',
+  'DOCUMENT_METADATA_PERSISTENCE_FAILED',
+]);
 
 export const SERVICE_UNAVAILABLE_MESSAGE =
   'The service is temporarily unavailable. Please try again shortly.';
@@ -152,12 +175,15 @@ export class ServiceUnavailableError extends ApiError {
       | 'SERVICE_UNAVAILABLE'
       | 'UPSTREAM_CHALLENGE'
       | 'INVALID_RESPONSE'
-      | 'DOCUMENT_STORAGE_UNAVAILABLE' = 'SERVICE_UNAVAILABLE'
+      | StructuredStorageErrorCode = 'SERVICE_UNAVAILABLE'
   ) {
     super(status, message, message, raw, {
       code,
       isUpstreamChallenge: code === 'UPSTREAM_CHALLENGE',
-      retryable: true,
+      retryable:
+        code === 'SERVICE_UNAVAILABLE' ||
+        code === 'DOCUMENT_STORAGE_UNAVAILABLE' ||
+        code === 'DOCUMENT_METADATA_PERSISTENCE_FAILED',
     });
     this.name = 'ServiceUnavailableError';
   }
@@ -226,7 +252,7 @@ export function getSafeUserErrorMessage(
   fallback = SERVICE_UNAVAILABLE_MESSAGE
 ): string {
   if (err instanceof ApiError) {
-    if (err.code === 'DOCUMENT_STORAGE_UNAVAILABLE') {
+    if (STRUCTURED_STORAGE_ERROR_CODES.has(err.code)) {
       const candidate = err.detail || err.message;
       if (candidate && !containsUnsafeUpstreamContent(candidate) && candidate.length <= 500) {
         return candidate;
@@ -260,7 +286,7 @@ export function getSafeUserErrorMessage(
       detail?: unknown;
       message?: unknown;
     };
-    if (obj.code === 'DOCUMENT_STORAGE_UNAVAILABLE') {
+    if (obj.code && STRUCTURED_STORAGE_ERROR_CODES.has(obj.code)) {
       const candidate =
         typeof obj.detail === 'string'
           ? obj.detail

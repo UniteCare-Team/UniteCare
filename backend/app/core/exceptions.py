@@ -17,6 +17,7 @@ from phonenumbers import NumberParseException
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import redact_sensitive_data
+from app.onboarding.supabase_storage import StorageProviderError
 
 logger = logging.getLogger("unitecare.exceptions")
 
@@ -304,16 +305,40 @@ async def unhandled_exception_handler(
     )
 
 
+async def storage_provider_exception_handler(
+    request: Request,
+    exc: StorageProviderError,
+) -> JSONResponse:
+    """Return a structured, secret-free response for storage provider/config errors."""
+    logger.error(
+        "Storage provider error on %s %s: code=%s diagnostic=%s",
+        request.method,
+        request.url.path,
+        exc.error_code,
+        exc.diagnostic_reason,
+    )
+    return JSONResponse(
+        status_code=exc.http_status,
+        content={
+            "detail": exc.user_message,
+            "error_code": exc.error_code,
+        },
+        headers={"X-UniteCare-Error-Code": exc.error_code},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register centralized exception handlers on the FastAPI application.
 
     Handlers:
     - StarletteHTTPException & FastAPI HTTPException: Preserves status, headers, and detail.
     - RequestValidationError: Preserves HTTP 422 structure while protecting sensitive input.
+    - StorageProviderError: Preserves structured storage error codes (including DI errors).
     - Exception: Catches all unexpected internal errors, logs them safely server-side,
       and returns a safe HTTP 500 response.
     """
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(StorageProviderError, storage_provider_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
