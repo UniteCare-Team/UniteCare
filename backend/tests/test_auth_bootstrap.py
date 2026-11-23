@@ -11,22 +11,18 @@ Tests:
 8. Bootstrapped admin login triggers MFA and establishes AAL2 session after MFA confirm.
 """
 
-from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth.security import TotpManager
 from app.core.config import Settings
 from app.database.base import Base
 from app.database.session import get_db
-from app.identity import IdentifierType, IdentityService, RoleCode, ScopeType
-from app.identity.models import UserRoleGrant
 from app.main import create_app
-
 
 BOOTSTRAP_SECRET = "test-bootstrap-secret-very-secure-32-chars-long"
 
@@ -86,7 +82,7 @@ def test_setup(sqlite_engine: Engine):
 
 
 def test_bootstrap_status_available(test_setup):
-    client, db_session, settings, _ = test_setup
+    client, *_ = test_setup
     res = client.get("/api/v1/auth/bootstrap/status")
     assert res.status_code == 200
     data = res.json()
@@ -243,7 +239,7 @@ def test_bootstrap_secret_64_char_hex_accepted(sqlite_engine: Engine):
 
 
 def test_bootstrap_admin_invalid_secret(test_setup):
-    client, db_session, _, _ = test_setup
+    client, *_ = test_setup
     payload = {
         "bootstrap_secret": "wrong-secret-123456",
         "full_name": "Initial Administrator",
@@ -256,7 +252,7 @@ def test_bootstrap_admin_invalid_secret(test_setup):
 
 
 def test_bootstrap_admin_weak_password(test_setup):
-    client, db_session, _, _ = test_setup
+    client, *_ = test_setup
     payload = {
         "bootstrap_secret": BOOTSTRAP_SECRET,
         "full_name": "Initial Administrator",
@@ -269,7 +265,7 @@ def test_bootstrap_admin_weak_password(test_setup):
 
 
 def test_bootstrap_admin_success_and_status_update(test_setup):
-    client, db_session, _, factory = test_setup
+    client, *_ = test_setup
     payload = {
         "bootstrap_secret": BOOTSTRAP_SECRET,
         "full_name": "Super Admin",
@@ -300,7 +296,7 @@ def test_bootstrap_admin_success_and_status_update(test_setup):
 
 
 def test_bootstrapped_admin_login_and_mfa_flow(test_setup):
-    client, db_session, _, _ = test_setup
+    client, *_ = test_setup
     bootstrap_payload = {
         "bootstrap_secret": BOOTSTRAP_SECRET,
         "full_name": "First Admin",
@@ -314,6 +310,7 @@ def test_bootstrapped_admin_login_and_mfa_flow(test_setup):
 
     # Extract TOTP secret from URI
     from urllib.parse import parse_qs, urlparse
+
     totp_secret = parse_qs(urlparse(totp_uri).query)["secret"][0]
     totp_code = TotpManager.generate_code(totp_secret)
 
@@ -332,7 +329,10 @@ def test_bootstrapped_admin_login_and_mfa_flow(test_setup):
     # Now login again with email/password -> triggers normal MFA login challenge
     login_res = client.post(
         "/api/v1/auth/login",
-        json={"email": "first.admin@unitecare.gov.in", "password": "SecurePassword123!"},
+        json={
+            "email": "first.admin@unitecare.gov.in",
+            "password": "SecurePassword123!",
+        },
     )
     assert login_res.status_code == 200
     login_data = login_res.json()
@@ -342,6 +342,7 @@ def test_bootstrapped_admin_login_and_mfa_flow(test_setup):
     # Verify MFA login challenge using next step (TOTP replay protection)
     challenge_token = login_data["challenge_token"]
     import time
+
     next_step = int(time.time() // 30) + 1
     login_totp = TotpManager.generate_code(totp_secret, step=next_step)
     verify_res = client.post(

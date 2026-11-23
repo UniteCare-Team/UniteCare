@@ -133,9 +133,7 @@ class Settings(BaseSettings):
     # First-Time Platform Admin Bootstrap Secret
     bootstrap_secret: str | None = Field(
         default=None,
-        validation_alias=AliasChoices(
-            "UNITECARE_BOOTSTRAP_SECRET", "BOOTSTRAP_SECRET"
-        ),
+        validation_alias=AliasChoices("UNITECARE_BOOTSTRAP_SECRET", "BOOTSTRAP_SECRET"),
         repr=False,
         exclude=True,
     )
