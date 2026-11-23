@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { AdminShell } from "@/components/layout/AdminShell";
 import { useLanguage } from "../../context/LanguageContext";
 import {
   UniteCareApiClient,
@@ -71,7 +72,13 @@ export default function AdminApplicationsDashboard() {
   const getStatusBadge = (status: string) => `badge badge-${status.toLowerCase()}`;
 
   return (
-    <div className="container" style={{ padding: "2.5rem 1rem" }}>
+    <AdminShell
+      breadcrumbs={[
+        { label: "NGO Onboarding" },
+        { label: "Verification Workspace" },
+      ]}
+    >
+      <div style={{ padding: "1rem 0" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem" }}>
         <div>
           <h1 style={{ fontSize: "2rem", color: "var(--primary-navy)", fontWeight: 800 }}>
@@ -255,6 +262,7 @@ export default function AdminApplicationsDashboard() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </AdminShell>
   );
 }

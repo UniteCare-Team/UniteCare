@@ -9,12 +9,14 @@ Exposes endpoints for:
 - NGO Administrator invitation password setup.
 """
 
+import hmac
 import logging
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -26,19 +28,24 @@ from app.auth.contracts import (
     MfaVerificationFailed,
     PasswordAuthCompleted,
     ReauthContext,
+    SecurityAuditLogger,
     SessionHandoffResult,
     SessionIssuer,
     SessionRevoker,
 )
 from app.auth.dependencies import (
+    get_audit_logger,
     get_client_ip,
     get_current_principal,
     get_current_session_context,
+    get_identity_service,
     get_invitation_password_service,
     get_mfa_repo,
     get_mfa_service,
     get_password_auth_service,
     get_password_change_service,
+    get_password_hasher,
+    get_password_repo,
     get_password_reset_service,
     get_rate_limiter,
     get_session_issuer,
@@ -61,8 +68,12 @@ from app.auth.invitation_service import InvitationPasswordService
 from app.auth.mfa_repository import MfaRepository
 from app.auth.mfa_service import MfaService
 from app.auth.rate_limit import RateLimiter
+from app.auth.repository import PasswordCredentialRepository
 from app.auth.reset_service import PasswordResetService
 from app.auth.schemas import (
+    BootstrapAdminRequest,
+    BootstrapAdminResponse,
+    BootstrapStatusResponse,
     InvitationSetupRequest,
     InvitationSetupResponse,
     MfaEnrollConfirmRequest,
@@ -81,14 +92,21 @@ from app.auth.schemas import (
     PasswordResetRequestSchema,
     SessionResponseSchema,
 )
+from app.auth.security import PasswordHasher
 from app.auth.service import PasswordAuthService
 from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity import (
     AuthenticatedPrincipal,
+    IdentifierType,
+    IdentityService,
+    InvalidIdentifierError,
+    RoleCode,
     ScopeContext,
     ScopeType,
+    normalize_email,
 )
+from app.identity.models import UserRoleGrant
 from app.sessions.contracts import CurrentSessionContext
 from app.sessions.enums import ClientType
 from app.sessions.exceptions import SessionError
@@ -213,6 +231,214 @@ def _issue_web_session(
         ) from exc
 
     return handoff
+
+
+# ==============================================================================
+# Platform Administrator Bootstrap Endpoints
+# ==============================================================================
+
+
+@router.get(
+    "/bootstrap/status",
+    response_model=BootstrapStatusResponse,
+    summary="Check First-Time Platform Administrator Bootstrap Availability",
+    status_code=status.HTTP_200_OK,
+)
+def get_bootstrap_status(
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> BootstrapStatusResponse:
+    """Check if the system requires first-time platform administrator setup.
+
+    Returns bootstrap_available=True only when no platform administrators exist
+    AND UNITECARE_BOOTSTRAP_SECRET is configured on the backend.
+    Never exposes secrets, tokens, or private administrator data.
+    """
+    admin_grant = (
+        session.query(UserRoleGrant)
+        .filter(UserRoleGrant.role_code == RoleCode.PLATFORM_ADMIN.value)
+        .first()
+    )
+    if admin_grant is not None:
+        return BootstrapStatusResponse(
+            bootstrap_available=False,
+            reason="administrator_already_exists",
+        )
+
+    configured_secret = settings.bootstrap_secret
+    if not configured_secret or len(configured_secret.strip()) < 16:
+        return BootstrapStatusResponse(
+            bootstrap_available=False,
+            reason="bootstrap_secret_not_configured",
+        )
+
+    return BootstrapStatusResponse(
+        bootstrap_available=True,
+        reason=None,
+    )
+
+
+@router.post(
+    "/bootstrap",
+    response_model=BootstrapAdminResponse,
+    summary="Bootstrap Initial Platform Administrator Account",
+    status_code=status.HTTP_201_CREATED,
+)
+def bootstrap_platform_admin(
+    payload: BootstrapAdminRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    identity_service: Annotated[IdentityService, Depends(get_identity_service)],
+    password_repo: Annotated[PasswordCredentialRepository, Depends(get_password_repo)],
+    password_hasher: Annotated[PasswordHasher, Depends(get_password_hasher)],
+    mfa_service: Annotated[MfaService, Depends(get_mfa_service)],
+    rate_limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    audit_logger: Annotated[SecurityAuditLogger | None, Depends(get_audit_logger)],
+) -> BootstrapAdminResponse:
+    """Bootstrap the very first Platform Administrator.
+
+    Requirements:
+    - Exactly one bootstrap execution permitted when no Platform Admin exists.
+    - Protected by strong server-side secret (UNITECARE_BOOTSTRAP_SECRET).
+    - Constant-time HMAC comparison.
+    - Concurrency-safe via transaction isolation / advisory lock.
+    - Requires strong password (at least 10 chars, uppercase, lowercase, numbers).
+    - Enrolls mandatory TOTP MFA.
+    - Records immutable security audit event.
+    - Does not establish an automatic permanent session; requires login.
+    """
+    client_ip = get_client_ip(request)
+    try:
+        rate_limiter.check_limits(
+            action="admin_bootstrap",
+            client_ip=client_ip,
+            target="bootstrap",
+        )
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+        ) from exc
+
+    configured_secret = settings.bootstrap_secret
+    if not configured_secret or len(configured_secret.strip()) < 16:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Platform Administrator bootstrap is not configured on this server.",
+        )
+
+    if not hmac.compare_digest(
+        payload.bootstrap_secret.strip().encode("utf-8"),
+        configured_secret.strip().encode("utf-8"),
+    ):
+        logger.warning(
+            "Platform admin bootstrap rejected: invalid secret from IP %s", client_ip
+        )
+        try:
+            session.commit()
+        except SQLAlchemyError:
+            session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid bootstrap secret.",
+        )
+
+    # Concurrency guard: serialize on PostgreSQL via advisory xact lock
+    if session.bind and session.bind.dialect.name == "postgresql":
+        session.execute(text("SELECT pg_advisory_xact_lock(849203847293847102)"))
+
+    # Check if ANY Platform Admin role grant already exists in database
+    existing_admin_grant = (
+        session.query(UserRoleGrant)
+        .filter(UserRoleGrant.role_code == RoleCode.PLATFORM_ADMIN.value)
+        .first()
+    )
+    if existing_admin_grant is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform Administrator already exists. Bootstrap is permanently disabled.",
+        )
+
+    password = payload.password
+    if (
+        len(password) < 10
+        or not any(c.isupper() for c in password)
+        or not any(c.islower() for c in password)
+        or not any(c.isdigit() for c in password)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 10 characters long and contain uppercase, lowercase, and numbers.",
+        )
+
+    try:
+        cleaned_email = normalize_email(payload.email)
+    except InvalidIdentifierError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid email format.",
+        ) from exc
+
+    existing_user_tuple = identity_service.find_user_by_identifier(
+        IdentifierType.EMAIL, cleaned_email, require_verified=False
+    )
+    if existing_user_tuple is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email address already exists.",
+        )
+
+    # 1. Create canonical user account with verified email identifier
+    user, ident = identity_service.create_user_with_identifier(
+        IdentifierType.EMAIL,
+        cleaned_email,
+        is_verified=True,
+    )
+    user.full_name = payload.full_name.strip()
+
+    # 2. Grant PLATFORM_ADMIN role in PLATFORM scope
+    identity_service.grant_role(
+        user_id=user.id,
+        role_code=RoleCode.PLATFORM_ADMIN,
+        scope_type=ScopeType.PLATFORM,
+    )
+
+    # 3. Create Argon2id password credential
+    password_repo.create_password_credential(
+        user_id=user.id,
+        password_hash=password_hasher.hash(password),
+    )
+
+    # 4. Initiate mandatory TOTP MFA enrollment
+    initiated = mfa_service.initiate_mfa_enrollment(
+        MfaRequired(user_id=user.id, verified_identifier_id=ident.id)
+    )
+
+    # 5. Record immutable security audit event
+    if audit_logger is not None:
+        audit_logger.log_auth_event(
+            "platform_admin_bootstrapped",
+            user_id=user.id,
+            details={"email": cleaned_email, "client_ip": client_ip},
+        )
+    logger.info(
+        "Initial Platform Administrator account bootstrapped: user_id=%s email=%s",
+        user.id,
+        cleaned_email,
+    )
+
+    session.commit()
+
+    return BootstrapAdminResponse(
+        status="bootstrap_completed",
+        message="Initial Platform Administrator established successfully. Proceed with MFA enrollment.",
+        user_id=user.id,
+        email=cleaned_email,
+        mfa_required=True,
+        enrollment_token=initiated.raw_token,
+        totp_uri=initiated.totp_uri,
+    )
 
 
 # ==============================================================================
