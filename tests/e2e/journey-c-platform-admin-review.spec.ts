@@ -127,11 +127,14 @@ test.describe('Browser Journey C — Platform Admin Application Review & Approva
     await page.locator('input[maxlength="6"]').fill(totpCode);
     await page.getByRole('button', { name: /Verify & Continue/i }).click();
 
-    // 3. Land on Applications Workspace
-    await page.waitForURL('**/applications', { timeout: 15000 });
+    // 3. Land on Authenticated Overview Workspace
+    await page.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
+
+    // 4. Open Applications Review Workspace
+    await page.goto(`${PLATFORM_ADMIN_URL}/applications`);
     await expect(page.locator(`text=${orgLegalName}`)).toBeVisible({ timeout: 15000 });
 
-    // 4. Open Application Review Workspace
+    // Open Application Details
     await page.goto(`${PLATFORM_ADMIN_URL}/applications/${applicationId}`);
     await expect(page.locator(`text=${orgLegalName}`).first()).toBeVisible({ timeout: 15000 });
 

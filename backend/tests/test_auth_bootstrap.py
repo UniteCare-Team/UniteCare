@@ -289,10 +289,139 @@ def test_bootstrap_admin_success_and_status_update(test_setup):
     assert status_data["bootstrap_available"] is False
     assert status_data["reason"] == "administrator_already_exists"
 
-    # Second bootstrap attempt must be blocked
+    # Second bootstrap attempt must be blocked with 409 Conflict
     res2 = client.post("/api/v1/auth/bootstrap", json=payload)
-    assert res2.status_code == 403
+    assert res2.status_code == 409
     assert "already exists" in res2.json()["detail"]
+    assert "Initial bootstrap is no longer available" in res2.json()["detail"]
+
+
+def _build_bootstrap_client(
+    sqlite_engine: Engine, bootstrap_secret: str | None
+) -> TestClient:
+    factory = sessionmaker(
+        bind=sqlite_engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    settings = Settings(
+        is_development=True,
+        bootstrap_secret=bootstrap_secret,
+        mfa_encryption_keys={"v1": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+        mfa_current_key_version="v1",
+        csrf_secret_key="auth-api-test-csrf-secret-key-at-least-32-chars",
+        csrf_trusted_origins=["https://testserver"],
+    )
+    app = create_app(settings)
+
+    def _get_test_db():
+        s = factory()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = _get_test_db
+    return TestClient(app, base_url="https://testserver")
+
+
+def test_bootstrap_precedence_when_admin_exists_and_secret_unconfigured(
+    sqlite_engine: Engine,
+):
+    """Once a Platform Admin exists, status and POST /bootstrap prioritize permanent
+    disablement (409) over missing/weak server secrets (503) and invalid client secrets (403).
+    """
+    initial_client = _build_bootstrap_client(sqlite_engine, BOOTSTRAP_SECRET)
+    res1 = initial_client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "bootstrap_secret": BOOTSTRAP_SECRET,
+            "full_name": "First Admin",
+            "email": "first.admin@unitecare.gov.in",
+            "password": "SecurePassword123!",
+        },
+    )
+    assert res1.status_code == 201
+
+    adversary_payload = {
+        "bootstrap_secret": "any_random_unconfigured_or_weak_secret",
+        "full_name": "Second Admin",
+        "email": "second.admin@unitecare.gov.in",
+        "password": "Password123!Secure",
+    }
+
+    # Case 1: Admin exists and server bootstrap secret is unconfigured (CI/post-setup state)
+    unconfigured_client = _build_bootstrap_client(sqlite_engine, None)
+    status_unconfigured = unconfigured_client.get("/api/v1/auth/bootstrap/status")
+    assert status_unconfigured.status_code == 200
+    assert status_unconfigured.json() == {
+        "bootstrap_available": False,
+        "reason": "administrator_already_exists",
+    }
+    res_unconfigured = unconfigured_client.post(
+        "/api/v1/auth/bootstrap", json=adversary_payload
+    )
+    assert res_unconfigured.status_code == 409
+    assert "already exists" in res_unconfigured.json()["detail"]
+    assert (
+        "Initial bootstrap is no longer available" in res_unconfigured.json()["detail"]
+    )
+
+    # Case 2: Admin exists and server bootstrap secret is shorter than 32 characters
+    weak_secret_client = _build_bootstrap_client(
+        sqlite_engine, "too-short-secret-value"
+    )
+    status_weak = weak_secret_client.get("/api/v1/auth/bootstrap/status")
+    assert status_weak.status_code == 200
+    assert status_weak.json() == {
+        "bootstrap_available": False,
+        "reason": "administrator_already_exists",
+    }
+    res_weak = weak_secret_client.post("/api/v1/auth/bootstrap", json=adversary_payload)
+    assert res_weak.status_code == 409
+    assert "Initial bootstrap is no longer available" in res_weak.json()["detail"]
+
+    # Case 3: Admin exists and valid >=32-char secret remains configured, wrong payload secret
+    res_wrong_secret = initial_client.post(
+        "/api/v1/auth/bootstrap", json=adversary_payload
+    )
+    assert res_wrong_secret.status_code == 409
+    assert (
+        "Initial bootstrap is no longer available" in res_wrong_secret.json()["detail"]
+    )
+
+
+def test_bootstrap_rate_limit_preserved_after_initialization(sqlite_engine: Engine):
+    """Rate limiting remains enforced on POST /bootstrap even after a Platform Admin exists."""
+    client = _build_bootstrap_client(sqlite_engine, BOOTSTRAP_SECRET)
+    res1 = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "bootstrap_secret": BOOTSTRAP_SECRET,
+            "full_name": "First Admin",
+            "email": "ratelimit.admin@unitecare.gov.in",
+            "password": "SecurePassword123!",
+        },
+    )
+    assert res1.status_code == 201
+
+    unconfigured_client = _build_bootstrap_client(sqlite_engine, None)
+    adversary_payload = {
+        "bootstrap_secret": "some_attempted_secret_value",
+        "full_name": "Adversary Admin",
+        "email": "adversary@unitecare.gov.in",
+        "password": "Password123!Secure",
+    }
+
+    # Remaining attempts in the default target/IP window (max 5 total, 1 already consumed above)
+    for _ in range(4):
+        res = unconfigured_client.post("/api/v1/auth/bootstrap", json=adversary_payload)
+        assert res.status_code == 409
+
+    # 6th attempt in the same window must hit 429 Too Many Requests
+    limited = unconfigured_client.post("/api/v1/auth/bootstrap", json=adversary_payload)
+    assert limited.status_code == 429
 
 
 def test_bootstrapped_admin_login_and_mfa_flow(test_setup):

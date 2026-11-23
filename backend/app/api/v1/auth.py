@@ -321,8 +321,29 @@ def bootstrap_platform_admin(
             detail=str(exc),
         ) from exc
 
+    # Permanent bootstrap disablement check: once a platform administrator exists,
+    # bootstrap is permanently closed with 409 Conflict regardless of server secret configuration.
+    existing_admin_grant = (
+        session.query(UserRoleGrant)
+        .filter(UserRoleGrant.role_code == RoleCode.PLATFORM_ADMIN.value)
+        .first()
+    )
+    if existing_admin_grant is not None:
+        try:
+            session.commit()
+        except SQLAlchemyError:
+            session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Platform Administrator already exists. Initial bootstrap is no longer available and is permanently disabled.",
+        )
+
     configured_secret = settings.bootstrap_secret
     if not configured_secret or len(configured_secret.strip()) < 32:
+        try:
+            session.commit()
+        except SQLAlchemyError:
+            session.rollback()
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Platform Administrator bootstrap is not configured on this server.",
@@ -348,16 +369,16 @@ def bootstrap_platform_admin(
     if session.bind and session.bind.dialect.name == "postgresql":
         session.execute(text("SELECT pg_advisory_xact_lock(849203847293847102)"))
 
-    # Check if ANY Platform Admin role grant already exists in database
-    existing_admin_grant = (
+    # Check if ANY Platform Admin role grant already exists in database (double-check under lock)
+    existing_admin_grant_locked = (
         session.query(UserRoleGrant)
         .filter(UserRoleGrant.role_code == RoleCode.PLATFORM_ADMIN.value)
         .first()
     )
-    if existing_admin_grant is not None:
+    if existing_admin_grant_locked is not None:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Platform Administrator already exists. Bootstrap is permanently disabled.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Platform Administrator already exists. Initial bootstrap is no longer available and is permanently disabled.",
         )
 
     password = payload.password

@@ -4,8 +4,10 @@ import {
   BACKEND_URL,
   ADMIN_EMAIL,
   ADMIN_PASSWORD,
+  clearTestRateLimits,
   getAdminTotpSecret,
   generateTotp,
+  resetTestAdminMfaState,
 } from './helpers';
 
 test.describe('Platform Admin — First-Admin Bootstrap, Route Protection & Authentication Journey', () => {
@@ -68,6 +70,8 @@ test.describe('Platform Admin — First-Admin Bootstrap, Route Protection & Auth
     request,
     page,
   }) => {
+    clearTestRateLimits();
+
     // 1. Check bootstrap status endpoint
     const statusRes = await request.get(`${BACKEND_URL}/api/v1/auth/bootstrap/status`);
     expect(statusRes.ok()).toBeTruthy();
@@ -79,6 +83,11 @@ test.describe('Platform Admin — First-Admin Bootstrap, Route Protection & Auth
     expect(statusJson).not.toHaveProperty('bootstrap_secret');
     expect(statusJson).not.toHaveProperty('secret');
     expect(statusJson).not.toHaveProperty('token');
+
+    if (ADMIN_PASSWORD && ADMIN_PASSWORD.length > 0) {
+      expect(statusJson.bootstrap_available).toBe(false);
+      expect(statusJson.reason).toBe('administrator_already_exists');
+    }
 
     if (statusJson.bootstrap_available === false) {
       // If an administrator already exists, verify POST /bootstrap is rejected with 409
@@ -110,6 +119,8 @@ test.describe('Platform Admin — First-Admin Bootstrap, Route Protection & Auth
 
     // If test admin credentials are configured, execute full login and MFA
     if (ADMIN_PASSWORD && ADMIN_PASSWORD.length > 0) {
+      clearTestRateLimits();
+      resetTestAdminMfaState(ADMIN_EMAIL);
       await page.goto(`${PLATFORM_ADMIN_URL}/login`);
 
       await page.locator('input[type="email"]').fill(ADMIN_EMAIL);
@@ -124,7 +135,7 @@ test.describe('Platform Admin — First-Admin Bootstrap, Route Protection & Auth
       await page.getByRole('button', { name: /Verify & Continue/i }).click();
 
       // Land on authenticated workspace
-      await page.waitForURL(/(\/admin|\/applications)/, { timeout: 15000 });
+      await page.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
 
       // Verify authenticated layout elements are now visible
       await expect(page.locator('text=CORE OVERSIGHT').first()).toBeVisible({ timeout: 15000 });
@@ -137,8 +148,10 @@ test.describe('Platform Admin — First-Admin Bootstrap, Route Protection & Auth
 
       // Verify access to roadmap module page
       await page.goto(`${PLATFORM_ADMIN_URL}/admin/modules/volunteers`);
-      await expect(page.locator('text=Volunteer Management')).toBeVisible({ timeout: 15000 });
-      await expect(page.locator('text=In Roadmap')).toBeVisible();
+      await expect(
+        page.getByRole('main').getByRole('heading', { name: 'Volunteer Management', level: 1 })
+      ).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole('main').getByText('In Roadmap', { exact: true })).toBeVisible();
     }
   });
 });
