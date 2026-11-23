@@ -169,48 +169,61 @@ test('First-time administrator password strength validator matches backend Argon
 
 test('Storage health response diagnostic parser correctly assesses connectivity states', () => {
   type StorageHealth = {
-    status: 'connected' | 'degraded' | 'offline';
+    status: string;
     provider: string;
-    bucket_checks: Record<string, boolean>;
-    timestamp: string;
-    details?: string;
+    bucket?: string | null;
+    reachable: boolean;
+    bucket_exists?: boolean | null;
+    bucket_is_private?: boolean | null;
+    diagnostic_code: string;
+    diagnostic_message: string;
   };
 
   const parseStorageStatus = (data: StorageHealth): { isOperational: boolean; badgeColor: string } => {
-    if (data.status === 'connected') {
+    if (data.status === 'healthy' && data.bucket_is_private === true) {
       return { isOperational: true, badgeColor: 'green' };
     }
-    if (data.status === 'degraded') {
+    if (data.status === 'degraded' || data.status === 'bucket_public_warning') {
       return { isOperational: false, badgeColor: 'yellow' };
     }
     return { isOperational: false, badgeColor: 'red' };
   };
 
   const healthy = parseStorageStatus({
-    status: 'connected',
-    provider: 'supabase_storage',
-    bucket_checks: { 'ngo-documents': true },
-    timestamp: '2026-11-23T12:00:00Z',
+    status: 'healthy',
+    provider: 'supabase',
+    bucket: 'unitecare-documents',
+    reachable: true,
+    bucket_exists: true,
+    bucket_is_private: true,
+    diagnostic_code: 'STORAGE_HEALTHY',
+    diagnostic_message: "Private bucket 'unitecare-documents' is reachable and ready.",
   });
   assert.equal(healthy.isOperational, true);
   assert.equal(healthy.badgeColor, 'green');
 
   const degraded = parseStorageStatus({
     status: 'degraded',
-    provider: 'supabase_storage',
-    bucket_checks: { 'ngo-documents': false },
-    timestamp: '2026-11-23T12:00:00Z',
-    details: 'Bucket verification failed',
+    provider: 'supabase',
+    bucket: 'unitecare-documents',
+    reachable: true,
+    bucket_exists: true,
+    bucket_is_private: false,
+    diagnostic_code: 'STORAGE_DEGRADED',
+    diagnostic_message: 'Storage degraded latency warning',
   });
   assert.equal(degraded.isOperational, false);
   assert.equal(degraded.badgeColor, 'yellow');
 
   const offline = parseStorageStatus({
-    status: 'offline',
-    provider: 'supabase_storage',
-    bucket_checks: {},
-    timestamp: '2026-11-23T12:00:00Z',
-    details: 'Storage service unreachable',
+    status: 'misconfigured',
+    provider: 'supabase',
+    bucket: 'unitecare-documents',
+    reachable: false,
+    bucket_exists: false,
+    bucket_is_private: null,
+    diagnostic_code: 'STORAGE_MISCONFIGURED',
+    diagnostic_message: 'Storage service unreachable',
   });
   assert.equal(offline.isOperational, false);
   assert.equal(offline.badgeColor, 'red');
