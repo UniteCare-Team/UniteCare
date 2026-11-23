@@ -129,6 +129,14 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
+
+    # First-Time Platform Admin Bootstrap Secret
+    bootstrap_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("UNITECARE_BOOTSTRAP_SECRET", "BOOTSTRAP_SECRET"),
+        repr=False,
+        exclude=True,
+    )
     trusted_proxies: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices("UNITECARE_TRUSTED_PROXIES", "TRUSTED_PROXIES"),
@@ -359,6 +367,12 @@ class Settings(BaseSettings):
             if not self.csrf_trusted_origins:
                 raise ValueError(
                     "CSRF_TRUSTED_ORIGINS must be configured in production."
+                )
+
+            if self.bootstrap_secret and len(self.bootstrap_secret.strip()) < 32:
+                raise ValueError(
+                    "Insecure UNITECARE_BOOTSTRAP_SECRET in production. "
+                    "A secure secret of at least 32 characters is required."
                 )
 
         return self

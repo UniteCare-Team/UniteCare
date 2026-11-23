@@ -72,6 +72,8 @@ export interface PasswordLoginResponse {
   status?: string;
   session?: any;
   challenge_token?: string | null;
+  enrollment_token?: string | null;
+  totp_uri?: string | null;
   message?: string;
 }
 
@@ -737,6 +739,35 @@ export interface StorageHealthResponse {
   status: string;
   diagnostic_code: string;
   diagnostic_message: string;
+}
+
+export interface BootstrapStatusResponse {
+  bootstrap_available: boolean;
+  reason?: string | null;
+}
+
+export interface BootstrapAdminRequest {
+  bootstrap_secret: string;
+  full_name: string;
+  email: string;
+  password: string;
+}
+
+export interface BootstrapAdminResponse {
+  status: string;
+  message: string;
+  user_id: string;
+  email: string;
+  mfa_required: boolean;
+  enrollment_token: string;
+  totp_uri: string;
+}
+
+export interface MfaEnrollConfirmResponse {
+  success: boolean;
+  session?: any | null;
+  recovery_codes?: string[];
+  message: string;
 }
 
 // ==============================================================================

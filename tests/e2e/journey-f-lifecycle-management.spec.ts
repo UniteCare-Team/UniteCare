@@ -41,7 +41,7 @@ test.describe('WP6 Journey F: Platform Admin Lifecycle Management & Governance',
     const totpCode = generateTotp(totpSecret);
     await page.locator('input[maxlength="6"]').fill(totpCode);
     await page.getByRole('button', { name: /Verify & Continue/i }).click();
-    await page.waitForURL('**/applications', { timeout: 15000 });
+    await page.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
 
     // 2. Navigate to Organization Lifecycle Management Page
     await page.goto(`${PLATFORM_ADMIN_URL}/admin/lifecycle/organizations/${fixture.orgId}`);

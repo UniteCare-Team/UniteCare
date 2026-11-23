@@ -12,6 +12,9 @@ interface AdminAuthContextType {
   isLoading: boolean;
   error: string | null;
   accessDenied: boolean;
+  bootstrapAvailable: boolean | null;
+  bootstrapReason: string | null;
+  refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -21,6 +24,9 @@ const AdminAuthContext = createContext<AdminAuthContextType>({
   isLoading: true,
   error: null,
   accessDenied: false,
+  bootstrapAvailable: null,
+  bootstrapReason: null,
+  refreshSession: async () => {},
   logout: async () => {},
 });
 
@@ -30,6 +36,9 @@ const AdminAuthContext = createContext<AdminAuthContextType>({
  * /api/v1/lifecycle/admin/overview endpoint: a 200 response confirms admin
  * access, a 403 means insufficient role.
  *
+ * It also probes first-time bootstrap availability when no session exists,
+ * allowing the UI to direct initial administrators to first-time setup safely.
+ *
  * Backend authorization is mandatory and enforced server-side. The frontend
  * check is an additional UX gate, not a security boundary.
  */
@@ -38,6 +47,8 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<SessionMetadata | null>(null);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
+  const [bootstrapAvailable, setBootstrapAvailable] = useState<boolean | null>(null);
+  const [bootstrapReason, setBootstrapReason] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +63,15 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!sessionData) {
         setIsPlatformAdmin(false);
+        // Check if platform requires first-time bootstrap
+        try {
+          const bootStatus = await adminApiClient.auth.getBootstrapStatus();
+          setBootstrapAvailable(Boolean(bootStatus.bootstrap_available));
+          setBootstrapReason(bootStatus.reason || null);
+        } catch {
+          setBootstrapAvailable(false);
+          setBootstrapReason(null);
+        }
         return;
       }
 
@@ -60,6 +80,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await adminApiClient.lifecycle.getAdminOverview();
         setIsPlatformAdmin(true);
+        setBootstrapAvailable(false);
       } catch (err: any) {
         if (
           err instanceof ForbiddenError ||
@@ -95,6 +116,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setSession(null);
       setIsPlatformAdmin(false);
+      setAccessDenied(false);
       window.location.href = '/login';
     }
   }, []);
@@ -107,6 +129,9 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         error,
         accessDenied,
+        bootstrapAvailable,
+        bootstrapReason,
+        refreshSession: fetchSessionAndVerifyAdmin,
         logout,
       }}
     >

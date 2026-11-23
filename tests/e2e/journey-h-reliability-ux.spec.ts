@@ -85,7 +85,7 @@ test.describe('WP6 Journey H: Multi-Viewport Responsive UX & System Reliability'
     const totpCode = generateTotp(getAdminTotpSecret());
     await adminPage.locator('input[maxlength="6"]').fill(totpCode);
     await adminPage.getByRole('button', { name: /Verify & Continue/i }).click({ force: true });
-    await adminPage.waitForURL('**/applications', { timeout: 15000 });
+    await adminPage.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
 
     // 4. Visit core Platform Admin routes
     const adminRoutes = [

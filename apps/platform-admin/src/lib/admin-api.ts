@@ -14,6 +14,7 @@ import type {
   ReactivationRequestRecord,
   LifecycleAuditEvent,
   StandbyDetails,
+  StorageHealthResponse,
 } from '@unitecare/api-client';
 
 /**
@@ -225,6 +226,10 @@ class AdminApiClient {
     this.auth = this._base.auth;
     this.organizations = this._base.organizations;
     this.branches = this._base.branches;
+  }
+
+  public getAdminStorageHealth(): Promise<StorageHealthResponse> {
+    return this._base.getAdminStorageHealth();
   }
 }
 
