@@ -37,6 +37,7 @@ export default function AdminApplicationReviewWorkspace() {
   const [showApproveModal, setShowApproveModal] = useState(false);
   const [approveReason, setApproveReason] = useState("");
   const [isApproving, setIsApproving] = useState(false);
+  const [isStartingReview, setIsStartingReview] = useState(false);
 
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
@@ -81,6 +82,21 @@ export default function AdminApplicationReviewWorkspace() {
 
   const handleChecklistToggle = (key: keyof typeof checklist) => {
     setChecklist((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleStartReview = async () => {
+    setIsStartingReview(true);
+    setError(null);
+    try {
+      const client = new UniteCareApiClient();
+      await client.startApplicationReview(applicationId);
+      setActionSuccess("Application marked as Under Review.");
+      await fetchApplication();
+    } catch (err: any) {
+      setError(getSafeUserErrorMessage(err, "Failed to start verification review."));
+    } finally {
+      setIsStartingReview(false);
+    }
   };
 
   const handleApprove = async () => {
@@ -433,7 +449,7 @@ export default function AdminApplicationReviewWorkspace() {
               ) : (
                 application.documents.map((doc) => {
                   const client = new UniteCareApiClient();
-                  const downloadUrl = client.getDocumentDownloadUrl(application.id, doc.id);
+                  const downloadUrl = client.getAdminDocumentDownloadUrl(application.id, doc.id);
                   return (
                     <div key={doc.id} style={{ border: "1px solid var(--border-color)", borderRadius: "6px", padding: "0.85rem", background: "#F8FAFC" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
@@ -580,7 +596,16 @@ export default function AdminApplicationReviewWorkspace() {
         </div>
 
         {canReview ? (
-          <div style={{ display: "flex", gap: "0.75rem" }}>
+          <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+            {application.status === "submitted" && (
+              <button
+                onClick={handleStartReview}
+                disabled={isStartingReview}
+                className="btn btn-secondary"
+              >
+                {isStartingReview ? "Updating..." : "▶ Start Review"}
+              </button>
+            )}
             <button
               onClick={() => setShowRejectModal(true)}
               className="btn btn-danger"

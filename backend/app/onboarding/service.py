@@ -1,8 +1,14 @@
 """Domain service for NGO Onboarding lifecycle, revisions, and document management (WP6-B)."""
 
+import hashlib
+import json
+import logging
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
+
+from sqlalchemy import inspect as sa_inspect
 
 from app.auth.contracts import SecurityAuditLogger
 from app.core.config import Settings, get_settings
@@ -26,6 +32,9 @@ from app.onboarding.models import (
     OrganizationDocument,
 )
 from app.onboarding.repository import OnboardingRepository
+from app.onboarding.storage import EXTENSION_TO_CANONICAL_MIME
+
+logger = logging.getLogger("unitecare.onboarding.service")
 
 
 def _utcnow() -> datetime:
@@ -39,6 +48,10 @@ class ApplicationValidationError(Exception):
 
 class ApplicationAlreadySubmittedError(ApplicationValidationError):
     """Raised when attempting to submit an application that is already submitted or under review."""
+
+
+class DuplicateActiveOrganizationError(ApplicationValidationError):
+    """Raised when registering a new NGO whose registration number already belongs to a verified active NGO."""
 
 
 class ApplicationAuthorizationError(Exception):
@@ -66,6 +79,145 @@ class NgoOnboardingService:
         self._notifications = notification_dispatcher
         self._audit_logger = audit_logger
         self._settings = settings or get_settings()
+        self._deferred_delete_paths: list[str] = []
+        self._last_uploaded_new_storage_path: str | None = None
+
+    @property
+    def last_uploaded_new_storage_path(self) -> str | None:
+        """Return the storage path newly written during the most recent upload, or None on idempotent reuse."""
+        return self._last_uploaded_new_storage_path
+
+    def cleanup_deferred_files(self) -> None:
+        """Delete superseded private storage objects after the database transaction commits."""
+        paths = list(self._deferred_delete_paths)
+        self._deferred_delete_paths.clear()
+        for path in paths:
+            try:
+                self._storage.delete_file(path)
+            except OSError, RuntimeError, ValueError:
+                logger.warning(
+                    "deferred_storage_cleanup_failed path=%s",
+                    path,
+                )
+
+    def discard_deferred_files(self) -> None:
+        """Clear pending post-commit storage deletions after a transaction rollback."""
+        self._deferred_delete_paths.clear()
+
+    def _record_durable_audit_event(
+        self,
+        *,
+        organization_id: UUID | None,
+        event_type: str,
+        actor_user_id: UUID | None,
+        details: dict[str, Any],
+    ) -> None:
+        """Persist a durable onboarding audit event to organization_governance_history when available."""
+        if organization_id is None:
+            return
+        session = getattr(self._repo, "_session", None)
+        if session is None:
+            return
+        inspector = sa_inspect(session.connection())
+        if not inspector.has_table("organization_governance_history"):
+            return
+        from app.governance.models import OrganizationGovernanceHistory
+
+        entry = OrganizationGovernanceHistory(
+            organization_id=organization_id,
+            event_type=event_type[:64],
+            actor_user_id=actor_user_id,
+            target_user_id=actor_user_id,
+            details=json.dumps(details, default=str),
+        )
+        session.add(entry)
+        session.flush()
+
+    def _user_can_read_application_documents(
+        self,
+        app: OrganizationApplication,
+        requesting_user_id: UUID,
+        is_platform_admin: bool,
+    ) -> bool:
+        """Return True if caller is Platform Admin, applicant, or authorized NGO owner/HQ admin."""
+        if is_platform_admin or app.applicant_user_id == requesting_user_id:
+            return True
+        if app.organization_id is None:
+            return False
+        session = getattr(self._repo, "_session", None)
+        if session is None:
+            return False
+        inspector = sa_inspect(session.connection())
+        if inspector.has_table("organization_owners"):
+            from sqlalchemy import select
+
+            from app.governance.enums import OwnerStatus
+            from app.governance.models import OrganizationOwner
+
+            is_owner = (
+                session.execute(
+                    select(OrganizationOwner.id)
+                    .where(OrganizationOwner.organization_id == app.organization_id)
+                    .where(OrganizationOwner.user_id == requesting_user_id)
+                    .where(OrganizationOwner.status == OwnerStatus.ACTIVE.value)
+                    .limit(1)
+                ).scalar_one_or_none()
+                is not None
+            )
+            if is_owner:
+                return True
+        if inspector.has_table("user_role_grants"):
+            from sqlalchemy import select
+
+            from app.identity.enums import RoleCode, ScopeType
+            from app.identity.models import UserRoleGrant
+
+            is_org_admin = (
+                session.execute(
+                    select(UserRoleGrant.id)
+                    .where(UserRoleGrant.user_id == requesting_user_id)
+                    .where(UserRoleGrant.revoked_at.is_(None))
+                    .where(UserRoleGrant.scope_type == ScopeType.ORGANIZATION.value)
+                    .where(UserRoleGrant.scope_id == app.organization_id)
+                    .where(
+                        UserRoleGrant.role_code.in_(
+                            [RoleCode.NGO_OWNER.value, RoleCode.NGO_HQ_ADMIN.value]
+                        )
+                    )
+                    .limit(1)
+                ).scalar_one_or_none()
+                is not None
+            )
+            if is_org_admin:
+                return True
+        return False
+
+    def _storage_object_exists(self, storage_path: str) -> bool:
+        exists_fn = getattr(self._storage, "object_exists", None)
+        if callable(exists_fn):
+            try:
+                return bool(exists_fn(storage_path))
+            except OSError, RuntimeError, ValueError:
+                return False
+        return True
+
+    def _is_document_referenced_in_revisions(
+        self,
+        application_id: UUID,
+        document: OrganizationDocument,
+    ) -> bool:
+        """Preserve storage objects referenced by immutable submitted revisions."""
+        revisions = self._repo.get_revisions(application_id)
+        doc_id_str = str(document.id)
+        for rev in revisions:
+            snapshot = rev.snapshot_data or {}
+            for snap_doc in snapshot.get("documents", []):
+                if snap_doc.get("document_id") == doc_id_str or (
+                    snap_doc.get("storage_path")
+                    and snap_doc.get("storage_path") == document.storage_path
+                ):
+                    return True
+        return False
 
     def create_draft_application(
         self,
@@ -172,6 +324,17 @@ class NgoOnboardingService:
 
         persisted = self._repo.create_application(app)
 
+        self._record_durable_audit_event(
+            organization_id=persisted.organization_id,
+            event_type="onboarding.application_created",
+            actor_user_id=applicant_user_id,
+            details={
+                "application_id": str(persisted.id),
+                "legal_name": persisted.legal_name,
+                "status": persisted.status,
+            },
+        )
+
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
                 "ngo_application_draft_created",
@@ -237,6 +400,12 @@ class NgoOnboardingService:
                 setattr(app, key, val)
 
         app.updated_at = _utcnow()
+
+        if app.organization_id is not None and self._org_core is not None:
+            sync_fn = getattr(self._org_core, "sync_draft_organization_fields", None)
+            if callable(sync_fn):
+                sync_fn(app.organization_id, updates)
+
         return app
 
     def upload_document(
@@ -248,8 +417,22 @@ class NgoOnboardingService:
         filename: str,
         file_content: bytes,
         mime_type: str | None = None,
+        replace_existing: bool = False,
+        defer_old_file_cleanup: bool = False,
     ) -> OrganizationDocument:
-        """Upload a compliance document for an application."""
+        """Upload a compliance document atomically with optional non-destructive replacement.
+
+        Guarantees:
+        - File validation (extension, MIME, size, magic bytes) runs before storage write.
+        - Idempotent retries with identical (document_type, filename, sha256) return the
+          existing verified document without creating duplicate rows or orphan objects.
+        - If database metadata persistence fails, the newly uploaded object is immediately
+          removed via compensating deletion.
+        - When replace_existing=True, the new file is uploaded and persisted FIRST; old
+          document metadata is removed ONLY after the new record succeeds, and storage
+          objects referenced by historical submitted revisions are preserved.
+        """
+        self._last_uploaded_new_storage_path = None
         app = self._repo.get_application_by_id(application_id)
         if app is None:
             raise ApplicationValidationError("Application not found.")
@@ -273,11 +456,40 @@ class NgoOnboardingService:
                 f"Invalid document type '{document_type}'. Allowed types: {[e.value for e in DocumentType]}."
             )
 
-        # Save through private storage
-        storage_path, checksum, file_size = self._storage.save_file(
-            file_content=file_content,
-            filename=filename,
-            application_id=application_id,
+        # Compute deterministic checksum before write to support safe idempotent retries
+        checksum_candidate = hashlib.sha256(file_content).hexdigest()
+        existing_docs = self._repo.get_documents_by_application(application_id)
+        same_type_docs = [
+            d for d in existing_docs if d.document_type == doc_type_enum.value
+        ]
+        for existing in same_type_docs:
+            if (
+                existing.checksum_sha256 == checksum_candidate
+                and existing.file_name == filename
+                and self._storage_object_exists(existing.storage_path)
+            ):
+                return existing
+
+        # Save through private storage (validates extension/MIME/size/magic-bytes + post-upload verification)
+        try:
+            storage_path, checksum, file_size = self._storage.save_file(
+                file_content=file_content,
+                filename=filename,
+                application_id=application_id,
+                mime_type=mime_type,
+            )
+        except TypeError:
+            storage_path, checksum, file_size = self._storage.save_file(
+                file_content=file_content,
+                filename=filename,
+                application_id=application_id,
+            )
+
+        ext = Path(filename).suffix.lower()
+        canonical_mime = (
+            mime_type.split(";")[0].strip().lower()
+            if mime_type
+            else EXTENSION_TO_CANONICAL_MIME.get(ext, "application/octet-stream")
         )
 
         doc = OrganizationDocument(
@@ -285,7 +497,7 @@ class NgoOnboardingService:
             document_type=doc_type_enum.value,
             file_name=filename,
             file_size_bytes=file_size,
-            mime_type=mime_type or "application/octet-stream",
+            mime_type=canonical_mime,
             storage_path=storage_path,
             checksum_sha256=checksum,
             uploaded_by_user_id=applicant_user_id,
@@ -293,7 +505,60 @@ class NgoOnboardingService:
             verification_status=DocumentVerificationStatus.PENDING.value,
         )
 
-        persisted = self._repo.create_document(doc)
+        try:
+            persisted = self._repo.create_document(doc)
+        except Exception:
+            try:
+                self._storage.delete_file(storage_path)
+            except OSError, RuntimeError, ValueError:
+                logger.warning(
+                    "compensating_storage_delete_failed path=%s",
+                    storage_path,
+                )
+            raise
+
+        self._last_uploaded_new_storage_path = storage_path
+
+        # Non-destructive replacement: only remove superseded records AFTER new record is persisted
+        if replace_existing and same_type_docs:
+            for old_doc in same_type_docs:
+                if old_doc.id == persisted.id:
+                    continue
+                old_path = old_doc.storage_path
+                keep_for_history = self._is_document_referenced_in_revisions(
+                    application_id, old_doc
+                )
+                self._repo.delete_document(old_doc)
+                if not keep_for_history and old_path and old_path != storage_path:
+                    if defer_old_file_cleanup:
+                        self._deferred_delete_paths.append(old_path)
+                    else:
+                        try:
+                            self._storage.delete_file(old_path)
+                        except OSError, RuntimeError, ValueError:
+                            logger.warning(
+                                "superseded_storage_delete_failed path=%s",
+                                old_path,
+                            )
+
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type=(
+                "onboarding.document_replaced"
+                if (replace_existing and same_type_docs)
+                else "onboarding.document_uploaded"
+            ),
+            actor_user_id=applicant_user_id,
+            details={
+                "application_id": str(application_id),
+                "document_id": str(persisted.id),
+                "document_type": persisted.document_type,
+                "file_name": persisted.file_name,
+                "file_size_bytes": persisted.file_size_bytes,
+                "checksum_sha256": checksum,
+                "replaced_count": len(same_type_docs) if replace_existing else 0,
+            },
+        )
 
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
@@ -304,18 +569,60 @@ class NgoOnboardingService:
                     "document_id": str(persisted.id),
                     "document_type": persisted.document_type,
                     "checksum": checksum,
+                    "replaced_existing": bool(replace_existing and same_type_docs),
                 },
             )
 
         return persisted
+
+    def replace_document(
+        self,
+        application_id: UUID,
+        document_id: UUID,
+        applicant_user_id: UUID,
+        *,
+        filename: str,
+        file_content: bytes,
+        mime_type: str | None = None,
+        defer_old_file_cleanup: bool = False,
+    ) -> OrganizationDocument:
+        """Atomically replace a specific uploaded compliance document without losing the old one on failure."""
+        app = self._repo.get_application_by_id(application_id)
+        if app is None:
+            raise ApplicationValidationError("Application not found.")
+        if app.applicant_user_id != applicant_user_id:
+            raise ApplicationAuthorizationError(
+                "You do not have permission to replace documents on this application."
+            )
+        status_enum = ApplicationStatus(app.status)
+        if not status_enum.allows_applicant_edit:
+            raise ApplicationValidationError(
+                f"Documents cannot be replaced while application is in status '{app.status}'."
+            )
+        existing_doc = self._repo.get_document_by_id(document_id)
+        if existing_doc is None or existing_doc.application_id != application_id:
+            raise ApplicationValidationError("Document not found.")
+
+        return self.upload_document(
+            application_id=application_id,
+            applicant_user_id=applicant_user_id,
+            document_type=existing_doc.document_type,
+            filename=filename,
+            file_content=file_content,
+            mime_type=mime_type,
+            replace_existing=True,
+            defer_old_file_cleanup=defer_old_file_cleanup,
+        )
 
     def delete_document(
         self,
         application_id: UUID,
         document_id: UUID,
         applicant_user_id: UUID,
+        *,
+        defer_file_cleanup: bool = False,
     ) -> None:
-        """Delete an uploaded document in draft state."""
+        """Delete an uploaded document while editable (preserving objects needed by historical revisions)."""
         app = self._repo.get_application_by_id(application_id)
         if app is None:
             raise ApplicationValidationError("Application not found.")
@@ -335,9 +642,17 @@ class NgoOnboardingService:
         if doc is None or doc.application_id != application_id:
             raise ApplicationValidationError("Document not found.")
 
-        # Delete from storage and db
-        self._storage.delete_file(doc.storage_path)
+        keep_for_history = self._is_document_referenced_in_revisions(
+            application_id, doc
+        )
+        old_path = doc.storage_path
         self._repo.delete_document(doc)
+
+        if not keep_for_history and old_path:
+            if defer_file_cleanup:
+                self._deferred_delete_paths.append(old_path)
+            else:
+                self._storage.delete_file(old_path)
 
     def download_document(
         self,
@@ -351,7 +666,9 @@ class NgoOnboardingService:
         if app is None:
             raise ApplicationValidationError("Application not found.")
 
-        if not is_platform_admin and app.applicant_user_id != requesting_user_id:
+        if not self._user_can_read_application_documents(
+            app, requesting_user_id, is_platform_admin
+        ):
             raise ApplicationAuthorizationError(
                 "Unauthorized access to application document."
             )
@@ -362,6 +679,40 @@ class NgoOnboardingService:
 
         content = self._storage.read_file(doc.storage_path)
         return content, doc.file_name, doc.mime_type
+
+    def generate_document_signed_url(
+        self,
+        application_id: UUID,
+        document_id: UUID,
+        requesting_user_id: UUID,
+        *,
+        is_platform_admin: bool = False,
+        expires_in: int = 300,
+    ) -> tuple[str | None, str, int]:
+        """Generate a short-lived signed download URL when backed by cloud object storage."""
+        app = self._repo.get_application_by_id(application_id)
+        if app is None:
+            raise ApplicationValidationError("Application not found.")
+
+        if not self._user_can_read_application_documents(
+            app, requesting_user_id, is_platform_admin
+        ):
+            raise ApplicationAuthorizationError(
+                "Unauthorized access to application document."
+            )
+
+        doc = self._repo.get_document_by_id(document_id)
+        if doc is None or doc.application_id != application_id:
+            raise ApplicationValidationError("Document not found.")
+
+        signer = getattr(self._storage, "generate_presigned_download_url", None)
+        ttl = max(30, min(int(expires_in), 900))
+        signed_url = (
+            signer(doc.storage_path, filename=doc.file_name, expires_in=ttl)
+            if callable(signer)
+            else None
+        )
+        return signed_url, doc.file_name, ttl
 
     def submit_application(
         self,
@@ -425,6 +776,18 @@ class NgoOnboardingService:
                 application_id=app.id,
                 legal_name=app.legal_name,
             )
+
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.application_submitted",
+            actor_user_id=applicant_user_id,
+            details={
+                "application_id": str(app.id),
+                "revision_number": revision.revision_number,
+                "legal_name": app.legal_name,
+                "duplicate_candidates_count": len(candidates),
+            },
+        )
 
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
@@ -505,6 +868,18 @@ class NgoOnboardingService:
                 legal_name=app.legal_name,
             )
 
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.application_resubmitted",
+            actor_user_id=applicant_user_id,
+            details={
+                "application_id": str(app.id),
+                "revision_number": revision.revision_number,
+                "legal_name": app.legal_name,
+                "submission_notes": submission_notes,
+            },
+        )
+
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
                 "ngo_application_resubmitted",
@@ -542,6 +917,13 @@ class NgoOnboardingService:
 
         app.status = ApplicationStatus.WITHDRAWN.value
         app.updated_at = _utcnow()
+
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.application_withdrawn",
+            actor_user_id=applicant_user_id,
+            details={"application_id": str(app.id), "reason": reason},
+        )
 
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
@@ -667,6 +1049,7 @@ class NgoOnboardingService:
                     "file_size_bytes": doc.file_size_bytes,
                     "checksum_sha256": doc.checksum_sha256,
                     "mime_type": doc.mime_type,
+                    "storage_path": doc.storage_path,
                 }
                 for doc in docs
             ],

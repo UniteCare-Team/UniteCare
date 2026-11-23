@@ -1,8 +1,11 @@
 """Domain service for Platform Admin NGO application review and verification decisions (WP6-B)."""
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
+
+from sqlalchemy import inspect as sa_inspect
 
 from app.auth.contracts import SecurityAuditLogger
 from app.core.config import Settings, get_settings
@@ -54,6 +57,88 @@ class ApplicationReviewService:
         self._notifications = notification_dispatcher
         self._audit_logger = audit_logger
         self._settings = settings or get_settings()
+
+    def _record_durable_audit_event(
+        self,
+        *,
+        organization_id: UUID | None,
+        event_type: str,
+        actor_user_id: UUID | None,
+        target_user_id: UUID | None = None,
+        details: dict[str, Any],
+    ) -> None:
+        """Persist a durable verification review audit event when governance history is available."""
+        if organization_id is None:
+            return
+        session = getattr(self._repo, "_session", None)
+        if session is None:
+            return
+        inspector = sa_inspect(session.connection())
+        if not inspector.has_table("organization_governance_history"):
+            return
+        from app.governance.models import OrganizationGovernanceHistory
+
+        entry = OrganizationGovernanceHistory(
+            organization_id=organization_id,
+            event_type=event_type[:64],
+            actor_user_id=actor_user_id,
+            target_user_id=target_user_id,
+            details=json.dumps(details, default=str),
+        )
+        session.add(entry)
+        session.flush()
+
+    def start_review(
+        self,
+        application_id: UUID,
+        reviewer_user_id: UUID,
+    ) -> OrganizationApplication:
+        """Mark a submitted application as actively under review by a Platform Administrator."""
+        app = self._repo.get_application_by_id(application_id, for_update=True)
+        if app is None:
+            raise ReviewValidationError("Application not found.")
+
+        if app.applicant_user_id == reviewer_user_id:
+            raise ReviewAuthorizationError(
+                "Conflict of interest: Applicants cannot review their own application."
+            )
+
+        if app.status == ApplicationStatus.UNDER_REVIEW.value:
+            return app
+
+        if app.status != ApplicationStatus.SUBMITTED.value:
+            raise ReviewValidationError(
+                f"Application in status '{app.status}' cannot enter 'under_review'. It must be 'submitted'."
+            )
+
+        app.status = ApplicationStatus.UNDER_REVIEW.value
+        app.updated_at = _utcnow()
+
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.review_started",
+            actor_user_id=reviewer_user_id,
+            target_user_id=app.applicant_user_id,
+            details={
+                "application_id": str(app.id),
+                "revision_number": app.current_revision_number,
+                "status": app.status,
+            },
+        )
+
+        if self._audit_logger is not None:
+            self._audit_logger.log_audit_event(
+                "ngo_application_review_started",
+                user_id=reviewer_user_id,
+                details={
+                    "application_id": str(app.id),
+                    "organization_id": str(app.organization_id)
+                    if app.organization_id
+                    else None,
+                },
+            )
+
+        return app
 
     def list_applications(
         self,
@@ -184,6 +269,20 @@ class ApplicationReviewService:
                 legal_name=app.legal_name,
             )
 
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.application_approved",
+            actor_user_id=reviewer_user_id,
+            target_user_id=app.applicant_user_id,
+            details={
+                "application_id": str(app.id),
+                "organization_id": str(app.organization_id)
+                if app.organization_id
+                else None,
+                "reason": decision_reason.strip(),
+            },
+        )
+
         # Log audit event
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
@@ -274,6 +373,18 @@ class ApplicationReviewService:
                 requested_changes=requested_changes,
             )
 
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.correction_requested",
+            actor_user_id=reviewer_user_id,
+            target_user_id=app.applicant_user_id,
+            details={
+                "application_id": str(app.id),
+                "general_comments": general_comments.strip(),
+                "correction_items_count": len(requested_changes),
+            },
+        )
+
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(
                 "ngo_application_correction_requested",
@@ -334,6 +445,11 @@ class ApplicationReviewService:
         )
         self._repo.create_review(review)
 
+        if app.organization_id is not None and self._org_core is not None:
+            reject_org_fn = getattr(self._org_core, "mark_organization_rejected", None)
+            if callable(reject_org_fn):
+                reject_org_fn(app.organization_id)
+
         # Notify applicant
         if self._notifications is not None:
             self._notifications.send_application_rejected_email(
@@ -342,6 +458,17 @@ class ApplicationReviewService:
                 legal_name=app.legal_name,
                 reason=rejection_reason.strip(),
             )
+
+        self._record_durable_audit_event(
+            organization_id=app.organization_id,
+            event_type="onboarding.application_rejected",
+            actor_user_id=reviewer_user_id,
+            target_user_id=app.applicant_user_id,
+            details={
+                "application_id": str(app.id),
+                "reason": rejection_reason.strip(),
+            },
+        )
 
         if self._audit_logger is not None:
             self._audit_logger.log_audit_event(

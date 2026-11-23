@@ -598,6 +598,10 @@ function RegisterWizardContent() {
         setGlobalError(
           'An account with this initial administrator email already exists. Please sign in with your existing account to continue.'
         );
+      } else if (status === 409 && rawCode === 'DUPLICATE_ORGANIZATION_REGISTRATION') {
+        setGlobalError(
+          'An active, verified NGO with this registration number already exists on UniteCare. Please switch to "Apply to Join an Existing NGO" instead.'
+        );
       } else if (isGenuineUnauthorized || err?.detail?.includes?.('Not authenticated')) {
         setIsAuthModalOpen(true);
         setPendingDraftSaveAfterAuth(true);
@@ -630,8 +634,12 @@ function RegisterWizardContent() {
 
     setGlobalError(null);
 
-    // Auto-save draft on step transition
-    await handleSaveDraft(true);
+    // Auto-save draft on step transition; Step 4 -> Step 5 requires persisted application/account
+    // so compliance documents upload directly to private backend storage with real verification.
+    const savedId = await handleSaveDraft(true);
+    if (currentStep === 4 && !savedId && !applicationId) {
+      return;
+    }
 
     if (currentStep < 6) {
       setCurrentStep(currentStep + 1);
@@ -660,48 +668,20 @@ function RegisterWizardContent() {
       activeId = await handleSaveDraft(true);
     }
 
-    // If not yet persisted to server, stage the document in memory for atomic registerNgo submission
     if (!activeId) {
-      const stagedId = `staged-${type}-${Date.now()}`;
-      setPendingDocPayloads((prev) => ({
-        ...prev,
-        [type]: {
-          document_type: type,
-          file_name: file.name,
-          file_content_base64: base64,
-          mime_type: file.type || 'application/pdf',
-        },
-      }));
-      setDocuments((prev) => [
-        ...prev.filter((d) => d.type !== type),
-        {
-          id: stagedId,
-          name: file.name,
-          type,
-          size: file.size,
-          uploadedAt: new Date().toISOString(),
-        },
-      ]);
-      setLastSavedAt(new Date());
-      setGlobalSuccess(`Document "${file.name}" attached.`);
-      setTimeout(() => setGlobalSuccess(null), 3000);
-      return;
+      throw new Error(
+        'Unable to initialize your NGO application draft before uploading documents. Please verify Step 4 details and try again.'
+      );
     }
 
-    const existingForSlot = documents.find((d) => d.type === type);
-    if (existingForSlot && !existingForSlot.id.startsWith('staged-')) {
-      try {
-        await apiClient.deleteDocument(activeId, existingForSlot.id);
-      } catch {
-        // Proceed with upload even if prior record was already deleted
-      }
-    }
-
+    // Atomic non-destructive upload/replacement: backend uploads and verifies the new object FIRST
+    // and only swaps metadata on success, keeping any existing document intact on failure.
     const doc = await apiClient.uploadDocument(activeId, {
       document_type: type,
       file_name: file.name,
       file_content_base64: base64,
       mime_type: file.type || 'application/pdf',
+      replace_existing: true,
     });
 
     setDocuments((prev) => {
@@ -719,7 +699,7 @@ function RegisterWizardContent() {
     });
 
     setLastSavedAt(new Date());
-    setGlobalSuccess(`Document "${file.name}" uploaded successfully.`);
+    setGlobalSuccess(`Document "${file.name}" uploaded and stored privately.`);
     setTimeout(() => setGlobalSuccess(null), 3000);
   };
 

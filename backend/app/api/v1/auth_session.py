@@ -60,9 +60,21 @@ def logout_current_session(
     )
     db.commit()
 
-    # Clear session and CSRF cookies on web clients
-    response.delete_cookie(key="uc_session", path="/")
-    response.delete_cookie(key="uc_csrf_token", path="/")
+    # Clear session and CSRF cookies on web clients with matching attributes
+    response.delete_cookie(
+        key="uc_session",
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    response.delete_cookie(
+        key="uc_csrf_token",
+        path="/",
+        secure=True,
+        httponly=False,
+        samesite="lax",
+    )
 
     return {"status": "ok", "message": "Session successfully terminated."}
 
@@ -87,9 +99,21 @@ def logout_all_sessions(
     )
     db.commit()
 
-    # Clear session and CSRF cookies on current client
-    response.delete_cookie(key="uc_session", path="/")
-    response.delete_cookie(key="uc_csrf_token", path="/")
+    # Clear session and CSRF cookies on current client with matching attributes
+    response.delete_cookie(
+        key="uc_session",
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    response.delete_cookie(
+        key="uc_csrf_token",
+        path="/",
+        secure=True,
+        httponly=False,
+        samesite="lax",
+    )
 
     return {
         "status": "ok",

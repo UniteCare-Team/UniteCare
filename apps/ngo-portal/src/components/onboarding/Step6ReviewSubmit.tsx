@@ -340,8 +340,8 @@ export function Step6ReviewSubmit({
                     <span className="font-medium text-slate-900 truncate">{doc.name}</span>
                     <span className="text-[11px] text-slate-400 uppercase">({doc.type.replace(/_/g, ' ')})</span>
                   </div>
-                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-100/60 px-2 py-0.5 rounded shrink-0">
-                    Verified
+                  <span className="text-[11px] font-semibold text-teal-700 bg-teal-100/70 px-2 py-0.5 rounded shrink-0">
+                    Uploaded
                   </span>
                 </div>
               ))

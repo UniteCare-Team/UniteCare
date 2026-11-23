@@ -277,11 +277,24 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_document_storage_configuration(self) -> Settings:
-        """Validate the selected private document-storage provider."""
+        """Validate and normalize the selected private document-storage provider."""
+        if isinstance(self.supabase_url, str):
+            cleaned_url = self.supabase_url.strip().rstrip("/")
+            if cleaned_url.endswith("/storage/v1"):
+                cleaned_url = cleaned_url[: -len("/storage/v1")].rstrip("/")
+            self.supabase_url = cleaned_url or None
+        if isinstance(self.supabase_service_role_key, str):
+            self.supabase_service_role_key = (
+                self.supabase_service_role_key.strip() or None
+            )
+        if isinstance(self.supabase_storage_bucket, str):
+            self.supabase_storage_bucket = self.supabase_storage_bucket.strip()
+
         backend = self.document_storage_backend.strip().lower()
+        legacy_backend = self.storage_backend.strip().lower()
         if backend not in {"local", "supabase"}:
             raise ValueError("DOCUMENT_STORAGE_BACKEND must be 'local' or 'supabase'.")
-        if backend == "supabase":
+        if backend == "supabase" or legacy_backend == "supabase":
             if not self.supabase_url or not self.supabase_url.startswith("https://"):
                 raise ValueError(
                     "SUPABASE_URL must be configured with an HTTPS project URL."
@@ -290,7 +303,7 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SUPABASE_SERVICE_ROLE_KEY is required for private server-side storage."
                 )
-            if not self.supabase_storage_bucket.strip():
+            if not self.supabase_storage_bucket:
                 raise ValueError("SUPABASE_STORAGE_BUCKET cannot be empty.")
         return self
 

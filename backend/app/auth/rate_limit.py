@@ -128,3 +128,25 @@ class RateLimiter:
                 raise RateLimitExceededError(
                     "Too many requests for this account. Please try again later."
                 )
+
+    def reset_target_limit(
+        self,
+        *,
+        action: str,
+        client_ip: str | None = None,
+        target: str | None = None,
+    ) -> None:
+        """Reset target/IP rate-limit counter after successful credential verification."""
+        if not target:
+            return
+        composite = f"{client_ip or 'unknown'}:{target}"
+        target_key = self._hash_bucket_key(f"rl:{action}:target", composite)
+        bucket = self._session.execute(
+            select(AuthRateLimitBucket).where(
+                AuthRateLimitBucket.bucket_key == target_key
+            )
+        ).scalar_one_or_none()
+        if bucket is not None:
+            bucket.attempt_count = 0
+            bucket.updated_at = _utcnow()
+            self._session.flush()

@@ -15,7 +15,11 @@ from app.organizations.authorization import (
     enforce_branch_update,
 )
 from app.organizations.dependencies import get_organization_service
-from app.organizations.enums import BranchOperationalStatus
+from app.organizations.enums import (
+    BranchOperationalStatus,
+    OrganizationStatus,
+    VerificationStatus,
+)
 from app.organizations.exceptions import (
     BranchAccessDeniedError,
     BranchNotFoundError,
@@ -35,6 +39,25 @@ from app.organizations.service import OrganizationService
 from app.sessions.dependencies import get_current_principal
 
 router = APIRouter()
+
+
+def _enforce_parent_org_operational(
+    principal: AuthenticatedPrincipal,
+    service: OrganizationService,
+    organization_id: UUID,
+) -> None:
+    """Block operational branch access for non-platform-admin users while parent NGO is pending/rejected."""
+    if OrganizationAccessPolicy.is_platform_admin(principal):
+        return
+    parent_org = service.org_repo.get_by_id(organization_id)
+    if parent_org is not None and (
+        parent_org.status == OrganizationStatus.PENDING.value
+        or parent_org.verification_status == VerificationStatus.REJECTED.value
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization is pending Platform Admin approval and operational access is not yet active.",
+        )
 
 
 @router.get(
@@ -95,8 +118,6 @@ def list_branches(
         )
 
     # NGO Admin or Branch Admin
-    from app.organizations.enums import OrganizationStatus, VerificationStatus
-
     org_ids = OrganizationAccessPolicy.get_authorized_organization_ids(principal)
     branch_ids = OrganizationAccessPolicy.get_authorized_branch_ids(principal)
 
@@ -128,6 +149,13 @@ def list_branches(
         if b_id not in existing_ids:
             b = service.branch_repo.get_by_id(b_id)
             if b:
+                parent_org = service.org_repo.get_by_id(b.organization_id)
+                if parent_org is not None and (
+                    parent_org.status == OrganizationStatus.PENDING.value
+                    or parent_org.verification_status
+                    == VerificationStatus.REJECTED.value
+                ):
+                    continue
                 if organization_id and b.organization_id != organization_id:
                     continue
                 if (
@@ -175,6 +203,7 @@ def get_branch_details(
     try:
         branch = service.get_branch(branch_id)
         enforce_branch_read(principal, branch)
+        _enforce_parent_org_operational(principal, service, branch.organization_id)
         resp = BranchResponse.model_validate(branch)
         resp.capabilities = service.compute_branch_capabilities(branch, principal)
         return resp
@@ -203,6 +232,7 @@ def get_branch_capabilities(
     try:
         branch = service.get_branch(branch_id)
         enforce_branch_read(principal, branch)
+        _enforce_parent_org_operational(principal, service, branch.organization_id)
         return service.compute_branch_capabilities(branch, principal)
     except BranchNotFoundError as exc:
         raise HTTPException(
@@ -231,6 +261,7 @@ def update_branch(
     try:
         branch = service.get_branch(branch_id)
         enforce_branch_update(principal, branch)
+        _enforce_parent_org_operational(principal, service, branch.organization_id)
 
         # Enforce field-level authorization: branch admins cannot alter branch_code or is_headquarters
         if (
@@ -299,6 +330,7 @@ def change_branch_status(
         enforce_branch_status_update(
             principal, branch, status_update.operational_status
         )
+        _enforce_parent_org_operational(principal, service, branch.organization_id)
         updated = service.update_branch_status(
             branch_id, status_update.operational_status
         )

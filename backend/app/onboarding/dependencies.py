@@ -28,6 +28,7 @@ from app.onboarding.contracts import (
     OnboardingNotificationDispatcher,
     OrganizationCoreAdapter,
 )
+from app.onboarding.dashboard_service import NgoDashboardService
 from app.onboarding.duplicate_detection import DuplicateDetectionEngine
 from app.onboarding.org_adapter import AuthoritativeOrganizationCoreAdapter
 from app.onboarding.repository import OnboardingRepository
@@ -145,10 +146,12 @@ def get_onboarding_repo(
 def get_file_storage(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> BaseFileStorage:
-    """Dependency injecting private FileStorageService (LocalDisk or Cloudflare R2)."""
-    if settings.document_storage_backend.strip().lower() == "supabase":
+    """Dependency injecting private FileStorageService (Supabase, Cloudflare R2, or LocalDisk)."""
+    doc_backend = settings.document_storage_backend.strip().lower()
+    legacy_backend = settings.storage_backend.strip().lower()
+    if doc_backend == "supabase" or legacy_backend == "supabase":
         return SupabaseFileStorage(settings=settings)
-    if settings.storage_backend.lower() in ("r2", "s3"):
+    if legacy_backend in ("r2", "s3"):
         return S3CloudflareR2FileStorage(settings=settings)
     return LocalDiskFileStorage(settings=settings)
 
@@ -217,6 +220,18 @@ def get_review_service(
         notification_dispatcher=_notification_dispatcher,
         audit_logger=_audit_logger,
         settings=settings,
+    )
+
+
+def get_dashboard_service(
+    session: Annotated[Session, Depends(get_db)],
+    storage: Annotated[BaseFileStorage, Depends(get_file_storage)],
+) -> NgoDashboardService:
+    """Dependency injecting organization-scoped NgoDashboardService."""
+    return NgoDashboardService(
+        session=session,
+        storage_provider_name=getattr(storage, "provider_name", None),
+        storage_bucket_name=getattr(storage, "bucket_name", None),
     )
 
 

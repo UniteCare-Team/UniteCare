@@ -107,6 +107,7 @@ class FileStorageService(Protocol):
         file_content: bytes,
         filename: str,
         application_id: UUID,
+        mime_type: str | None = None,
     ) -> tuple[str, str, int]:
         """Save file bytes privately; returns (storage_path, checksum_sha256, file_size_bytes)."""
         ...
@@ -123,6 +124,13 @@ class FileStorageService(Protocol):
         storage_path: str,
     ) -> bool:
         """Delete file from private storage."""
+        ...
+
+    def object_exists(
+        self,
+        storage_path: str,
+    ) -> bool:
+        """Return True if the private storage object exists."""
         ...
 
 

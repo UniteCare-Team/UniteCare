@@ -7,12 +7,14 @@ import type {
   SessionMetadata,
   OnboardingApplicationSummary,
   ApplicationStatus,
+  NgoDashboardResponse,
 } from '@unitecare/api-client';
 import { apiClient } from './api';
 
 export interface AuthContextType {
   session: SessionMetadata | null;
   organization: Organization | null;
+  dashboard?: NgoDashboardResponse | null;
   applications?: OnboardingApplicationSummary[];
   applicationStatus?: ApplicationStatus | null;
   isLoading: boolean;
@@ -23,9 +25,11 @@ export interface AuthContextType {
   isApplicant?: boolean;
   isSuspendedOrDeactivated?: boolean;
   refreshOrganization: () => Promise<void>;
+  refreshDashboard?: () => Promise<NgoDashboardResponse | null>;
   refreshSession: () => Promise<{
     session: SessionMetadata | null;
     organization: Organization | null;
+    dashboard?: NgoDashboardResponse | null;
     applications: OnboardingApplicationSummary[];
     applicationStatus: ApplicationStatus | null;
   } | void>;
@@ -35,6 +39,7 @@ export interface AuthContextType {
 export const AuthContext = createContext<AuthContextType>({
   session: null,
   organization: null,
+  dashboard: null,
   applications: [],
   applicationStatus: null,
   isLoading: true,
@@ -45,9 +50,11 @@ export const AuthContext = createContext<AuthContextType>({
   isApplicant: false,
   isSuspendedOrDeactivated: false,
   refreshOrganization: async () => {},
+  refreshDashboard: async () => null,
   refreshSession: async () => ({
     session: null,
     organization: null,
+    dashboard: null,
     applications: [],
     applicationStatus: null,
   }),
@@ -58,6 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [session, setSession] = useState<SessionMetadata | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
+  const [dashboard, setDashboard] = useState<NgoDashboardResponse | null>(null);
   const [applications, setApplications] = useState<OnboardingApplicationSummary[]>([]);
   const [applicationStatus, setApplicationStatus] = useState<ApplicationStatus | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -68,6 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     let resolvedSession: SessionMetadata | null = null;
     let resolvedOrg: Organization | null = null;
+    let resolvedDashboard: NgoDashboardResponse | null = null;
     let resolvedApps: OnboardingApplicationSummary[] = [];
     let resolvedStatus: ApplicationStatus | null = null;
 
@@ -86,19 +95,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(resolvedSession);
 
       if (resolvedSession) {
-        // 2. Fetch Organization Profile & Capabilities
+        // 2. Fetch Organization Profile & Capabilities (active verified operational orgs)
         try {
           const orgData = await apiClient.organizations.getMe();
           if (orgData && orgData.id) {
             resolvedOrg = orgData;
           }
         } catch (orgErr: any) {
-          // 403 Forbidden indicates user has no active organization role grant (e.g. applicant)
+          // 403 Forbidden indicates user has no active verified organization yet (e.g. pending NGO or applicant)
           resolvedOrg = null;
         }
         setOrganization(resolvedOrg);
 
-        // 3. If no organization was returned or organization is pending, check applicant onboarding status
+        // 3. Fetch Individual Organization-Scoped Dashboard (works for both pending & verified NGOs)
+        try {
+          if (typeof apiClient.getMyNgoDashboard === 'function') {
+            resolvedDashboard = await apiClient.getMyNgoDashboard();
+          }
+        } catch {
+          resolvedDashboard = null;
+        }
+        setDashboard(resolvedDashboard);
+
+        // 4. If no active organization was returned or organization is pending, check applicant onboarding status
         if (!resolvedOrg || resolvedOrg.status === 'pending' || resolvedOrg.status === 'pending_activation') {
           try {
             const myApps = await apiClient.listMyApplications();
@@ -119,8 +138,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setApplicationStatus(null);
         }
       } else {
-        // Unauthenticated -> clear all organization and application state
+        // Unauthenticated -> clear all organization, dashboard, and application state
         setOrganization(null);
+        setDashboard(null);
         setApplications([]);
         setApplicationStatus(null);
       }
@@ -130,10 +150,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Fail closed on error
       resolvedSession = null;
       resolvedOrg = null;
+      resolvedDashboard = null;
       resolvedApps = [];
       resolvedStatus = null;
       setSession(null);
       setOrganization(null);
+      setDashboard(null);
       setApplications([]);
       setApplicationStatus(null);
     } finally {
@@ -143,6 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return {
       session: resolvedSession,
       organization: resolvedOrg,
+      dashboard: resolvedDashboard,
       applications: resolvedApps,
       applicationStatus: resolvedStatus,
     };
@@ -162,6 +185,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshDashboard = useCallback(async (): Promise<NgoDashboardResponse | null> => {
+    try {
+      if (typeof apiClient.getMyNgoDashboard === 'function') {
+        const dashData = await apiClient.getMyNgoDashboard();
+        setDashboard(dashData);
+        return dashData;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     setIsLoading(true);
     try {
@@ -171,6 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setSession(null);
       setOrganization(null);
+      setDashboard(null);
       setApplications([]);
       setApplicationStatus(null);
       setIsLoading(false);
@@ -212,6 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       session,
       organization,
+      dashboard,
       applications,
       applicationStatus,
       isLoading,
@@ -222,12 +260,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isApplicant,
       isSuspendedOrDeactivated,
       refreshOrganization,
+      refreshDashboard,
       refreshSession: fetchSessionAndOrg,
       logout,
     }),
     [
       session,
       organization,
+      dashboard,
       applications,
       applicationStatus,
       isLoading,
@@ -238,6 +278,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isApplicant,
       isSuspendedOrDeactivated,
       refreshOrganization,
+      refreshDashboard,
       fetchSessionAndOrg,
       logout,
     ]
