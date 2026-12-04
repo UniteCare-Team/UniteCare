@@ -374,7 +374,7 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
       .locator('input[maxlength="6"]')
       .fill(generateTotp(getAdminTotpSecret()));
     await adminPage.getByRole('button', { name: /Verify & Continue/i }).click();
-    await adminPage.waitForURL('**/applications', { timeout: 15000 });
+    await adminPage.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
 
     await adminPage.goto(`${PLATFORM_ADMIN_URL}/applications/${newAppId}`);
     await expect(adminPage.locator(`text=${newNgoLegalName}`).first()).toBeVisible({

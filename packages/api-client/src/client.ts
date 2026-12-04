@@ -89,6 +89,10 @@ import type {
   SetPrimaryRepresentativeRequest,
   SetupInvitedPasswordRequest,
   SetupInvitedPasswordResponse,
+  BootstrapAdminRequest,
+  BootstrapAdminResponse,
+  BootstrapStatusResponse,
+  MfaEnrollConfirmResponse,
   StorageHealthResponse,
   UpdatePolicyRequest,
 } from './types';
@@ -753,6 +757,21 @@ export class ApiClient {
 
     confirmPasswordReset: async (payload: { token: string; new_password: string }): Promise<{ success: boolean; message: string }> => {
       return this.request<{ success: boolean; message: string }>('/auth/password-reset/confirm', 'POST', payload);
+    },
+
+    getBootstrapStatus: async (): Promise<BootstrapStatusResponse> => {
+      return this.request<BootstrapStatusResponse>('/auth/bootstrap/status');
+    },
+
+    bootstrapPlatformAdmin: async (payload: BootstrapAdminRequest): Promise<BootstrapAdminResponse> => {
+      return this.request<BootstrapAdminResponse>('/auth/bootstrap', 'POST', payload);
+    },
+
+    confirmMfaEnrollment: async (payload: {
+      enrollment_token: string;
+      totp_code: string;
+    }): Promise<MfaEnrollConfirmResponse> => {
+      return this.request<MfaEnrollConfirmResponse>('/auth/mfa/enroll/confirm', 'POST', payload);
     },
   };
 
@@ -1604,6 +1623,21 @@ export class ApiClient {
 
   async confirmPasswordReset(payload: { token: string; new_password: string }): Promise<{ success: boolean; message: string }> {
     return this.auth.confirmPasswordReset(payload);
+  }
+
+  async getBootstrapStatus(): Promise<BootstrapStatusResponse> {
+    return this.auth.getBootstrapStatus();
+  }
+
+  async bootstrapPlatformAdmin(payload: BootstrapAdminRequest): Promise<BootstrapAdminResponse> {
+    return this.auth.bootstrapPlatformAdmin(payload);
+  }
+
+  async confirmMfaEnrollment(payload: {
+    enrollment_token: string;
+    totp_code: string;
+  }): Promise<MfaEnrollConfirmResponse> {
+    return this.auth.confirmMfaEnrollment(payload);
   }
 
   // ============================================================================

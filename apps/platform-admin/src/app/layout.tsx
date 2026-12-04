@@ -3,7 +3,6 @@ import React from 'react';
 import './globals.css';
 import { AdminAuthProvider } from '@/lib/admin-auth-context';
 import { LanguageProvider } from '../context/LanguageContext';
-import { AdminHeader } from '../components/AdminHeader';
 
 export const metadata: Metadata = {
   title: 'UniteCare — Platform Admin',
@@ -17,11 +16,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="bg-slate-50 text-slate-900 font-sans antialiased">
+      <body className="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen">
         <LanguageProvider>
           <AdminAuthProvider>
-            <AdminHeader />
-            <main>{children}</main>
+            {children}
           </AdminAuthProvider>
         </LanguageProvider>
       </body>

@@ -378,7 +378,7 @@ test.describe('Browser Journey K — Master NGO Auth, Private Storage, Individua
       .locator('input[maxlength="6"]')
       .fill(generateTotp(getAdminTotpSecret()));
     await adminPage.getByRole('button', { name: /Verify & Continue/i }).click();
-    await adminPage.waitForURL('**/applications**', { timeout: 20000 });
+    await adminPage.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 20000 });
 
     await adminPage.goto(`${PLATFORM_ADMIN_URL}/applications/${ngo1AppId}`);
     await expect(adminPage.locator(`text=${ngo1Name}`).first()).toBeVisible({ timeout: 15000 });

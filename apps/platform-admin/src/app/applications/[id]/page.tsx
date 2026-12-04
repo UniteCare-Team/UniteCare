@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { AdminShell } from "@/components/layout/AdminShell";
 import { useLanguage } from "../../../context/LanguageContext";
 import {
   UniteCareApiClient,
@@ -442,20 +443,24 @@ export default function AdminApplicationReviewWorkspace() {
 
   if (loading) {
     return (
-      <div className="container" style={{ padding: "4rem 1rem", textAlign: "center" }}>
-        <p style={{ color: "var(--text-muted)" }}>{t.loading}</p>
-      </div>
+      <AdminShell breadcrumbs={[{ label: "NGO Onboarding", href: "/applications" }, { label: "Application Review" }]}>
+        <div style={{ padding: "4rem 1rem", textAlign: "center" }}>
+          <p style={{ color: "var(--text-muted)" }}>{t.loading}</p>
+        </div>
+      </AdminShell>
     );
   }
 
   if (error && !application) {
     return (
-      <div className="container" style={{ padding: "4rem 1rem" }}>
-        <div className="alert alert-error">{error}</div>
-        <Link href="/applications" className="btn btn-secondary">
-          {t.admin_back_to_queue}
-        </Link>
-      </div>
+      <AdminShell breadcrumbs={[{ label: "NGO Onboarding", href: "/applications" }, { label: "Application Review" }]}>
+        <div style={{ padding: "2rem 1rem" }}>
+          <div className="alert alert-error">{error}</div>
+          <Link href="/applications" className="btn btn-secondary">
+            {t.admin_back_to_queue}
+          </Link>
+        </div>
+      </AdminShell>
     );
   }
 
@@ -464,7 +469,13 @@ export default function AdminApplicationReviewWorkspace() {
   const canReview = application.status === "submitted" || application.status === "under_review";
 
   return (
-    <div className="container" style={{ padding: "2rem 1rem 5rem 1rem" }}>
+    <AdminShell
+      breadcrumbs={[
+        { label: "NGO Onboarding", href: "/applications" },
+        { label: application.legal_name || "Application Review" },
+      ]}
+    >
+      <div style={{ padding: "1rem 0 5rem 0" }}>
       {/* Top Header / Breadcrumb */}
       <div style={{ marginBottom: "1.5rem" }}>
         <Link href="/applications" style={{ fontSize: "0.875rem", color: "var(--primary-teal)", fontWeight: 600 }}>
@@ -1381,6 +1392,7 @@ export default function AdminApplicationReviewWorkspace() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </AdminShell>
   );
 }

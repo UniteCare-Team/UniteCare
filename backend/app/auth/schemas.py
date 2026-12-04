@@ -228,3 +228,42 @@ class InvitationSetupResponse(BaseModel):
     success: bool = True
     user_id: UUID
     message: str = "Account password successfully initialized and email verified."
+
+
+# ==============================================================================
+# Platform Administrator Bootstrap Schemas
+# ==============================================================================
+
+
+class BootstrapStatusResponse(BaseModel):
+    """Response indicating whether initial platform administrator bootstrap is available."""
+
+    model_config = ConfigDict(frozen=True)
+
+    bootstrap_available: bool
+    reason: str | None = None
+
+
+class BootstrapAdminRequest(BaseModel):
+    """Request payload for first-time platform administrator setup."""
+
+    model_config = ConfigDict(frozen=True)
+
+    bootstrap_secret: str = Field(..., min_length=1, max_length=256)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: str = Field(..., max_length=255)
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class BootstrapAdminResponse(BaseModel):
+    """Response returned after successful first-time platform admin bootstrap."""
+
+    model_config = ConfigDict(frozen=True)
+
+    status: str = "bootstrap_completed"
+    message: str = "Initial Platform Administrator established successfully."
+    user_id: UUID
+    email: str
+    mfa_required: bool = True
+    enrollment_token: str
+    totp_uri: str
