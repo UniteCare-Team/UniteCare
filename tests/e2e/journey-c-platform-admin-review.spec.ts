@@ -139,10 +139,10 @@ test.describe('Browser Journey C — Platform Admin Application Review & Approva
     await expect(page.locator(`text=${orgLegalName}`).first()).toBeVisible({ timeout: 15000 });
 
     // Verify 4 documents are visible in the reviewer panel
-    await expect(page.getByText('REGISTRATION CERTIFICATE', { exact: true })).toBeVisible();
-    await expect(page.getByText('PAN CARD', { exact: true })).toBeVisible();
-    await expect(page.getByText('BYLAWS TRUST DEED', { exact: true })).toBeVisible();
-    await expect(page.getByText('ADDRESS PROOF', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Society \/ Trust Registration Certificate/i)).toBeVisible();
+    await expect(page.getByText(/NGO Entity PAN Card/i)).toBeVisible();
+    await expect(page.getByText(/Memorandum of Association \/ Trust Deed \/ Bylaws/i)).toBeVisible();
+    await expect(page.getByText(/Registered Office Address Proof/i)).toBeVisible();
 
     // 5. Test Correction Request Flow
     await page.getByRole('button', { name: /Request Corrections/i }).click();
