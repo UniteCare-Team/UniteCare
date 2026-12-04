@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/lib/auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
 import type { OrganizationCategory, OrganizationUpdateInput } from '@unitecare/api-client';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
@@ -27,6 +28,7 @@ import { Alert, Skeleton } from '@/components/ui/Alert';
 
 export default function OrganizationProfilePage() {
   const { organization, isLoading: authLoading, refreshOrganization } = useAuth();
+  const { locale, t } = useLanguage();
 
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -100,10 +102,10 @@ export default function OrganizationProfilePage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Organization Profile
+              {t.profile_title || 'Organization Profile'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Verified organizational standing, headquarters details, and operational areas.
+              {t.profile_subtitle || 'Verified organizational standing, headquarters details, and operational areas.'}
             </p>
           </div>
 
@@ -116,7 +118,7 @@ export default function OrganizationProfilePage() {
                   onClick={() => setIsEditing(true)}
                   disabled={authLoading || !organization}
                 >
-                  Edit Permitted Fields
+                  {locale === 'en' ? 'Edit Permitted Fields' : t.profile_edit_btn || 'Edit Permitted Fields'}
                 </Button>
               ) : (
                 <Button

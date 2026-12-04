@@ -792,6 +792,7 @@ export class ApiClient {
         fullName: a.fullName ?? a.full_name ?? null,
         full_name: a.full_name ?? a.fullName ?? null,
         name: a.full_name ?? a.fullName ?? a.name ?? a.email,
+        status: a.status ?? 'active',
       }));
     },
 
@@ -1331,6 +1332,14 @@ export class ApiClient {
       return this.getDocumentDownloadUrl(applicationId, documentId);
     },
 
+    getAdminDocumentDownloadUrl: (applicationId: string, documentId: string): string => {
+      return this.getAdminDocumentDownloadUrl(applicationId, documentId);
+    },
+
+    getAdminDocumentPreviewUrl: (applicationId: string, documentId: string): string => {
+      return this.getAdminDocumentPreviewUrl(applicationId, documentId);
+    },
+
     submitApplication: (applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> => {
       return this.submitApplication(applicationId, submissionNotes);
     },
@@ -1491,6 +1500,12 @@ export class ApiClient {
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
     return `${cleanBase}${prefix}/onboarding/admin/applications/${applicationId}/documents/${documentId}/download`;
+  }
+
+  getAdminDocumentPreviewUrl(applicationId: string, documentId: string): string {
+    const cleanBase = this.baseUrl.replace(/\/+$/, '');
+    const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
+    return `${cleanBase}${prefix}/onboarding/admin/applications/${applicationId}/documents/${documentId}/preview`;
   }
 
   async submitApplication(applicationId: string, submissionNotes?: string): Promise<ApplicationRevision> {

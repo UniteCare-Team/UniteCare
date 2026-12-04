@@ -1005,8 +1005,16 @@ class NgoDashboardService:
             DashboardModulePermission(
                 key="overview",
                 label="Verified NGO Dashboard",
-                description="Verified status, real team counts, compliance progress, and factual achievements.",
+                description="Verified status, real team counts, compliance progress, and recent activity.",
                 route="/overview",
+                enabled=is_operational_active,
+                locked_reason=None if is_operational_active else locked_msg,
+            ),
+            DashboardModulePermission(
+                key="achievements",
+                label="Achievements & Milestones",
+                description="Strictly data-backed verification, branch, and organizational milestones.",
+                route="/achievements",
                 enabled=is_operational_active,
                 locked_reason=None if is_operational_active else locked_msg,
             ),
@@ -1033,7 +1041,27 @@ class NgoDashboardService:
             DashboardModulePermission(
                 key="membership_requests",
                 label="Membership Requests",
-                description="Review and assign roles to people applying to join your NGO.",
+                description="Review incoming volunteer, operations, and administrator join applications.",
+                route="/membership-requests",
+                enabled=is_operational_active
+                and (is_org_level_admin or is_branch_admin),
+                locked_reason=(
+                    None
+                    if (
+                        is_operational_active
+                        and (is_org_level_admin or is_branch_admin)
+                    )
+                    else (
+                        locked_msg
+                        if not is_operational_active
+                        else "Restricted to NGO administrators."
+                    )
+                ),
+            ),
+            DashboardModulePermission(
+                key="administrators",
+                label="Active Administrators",
+                description="Manage active, approved organization and branch administrators.",
                 route="/administrators",
                 enabled=is_operational_active
                 and (is_org_level_admin or is_branch_admin),
@@ -1453,7 +1481,7 @@ class NgoDashboardService:
                         ),
                         created_at=_ensure_utc(org.updated_at),
                         action_label="Review Requests",
-                        action_route="/administrators",
+                        action_route="/membership-requests",
                     )
                 )
             if org.verified_at is not None:

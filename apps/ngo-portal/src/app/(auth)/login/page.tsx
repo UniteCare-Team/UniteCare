@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 
 function LoginFormContent() {
-  const { t } = useLanguage();
+  const { locale, t } = useLanguage();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get('redirect');
@@ -257,7 +257,7 @@ function LoginFormContent() {
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Signing In...</span>
+                <span>{t.login_signing_in || 'Signing In...'}</span>
               </>
             ) : (
               <>
@@ -271,13 +271,19 @@ function LoginFormContent() {
         {/* New Organization CTA */}
         <div className="mt-6 pt-5 border-t border-slate-200 text-center">
           <p className="text-xs text-slate-500">
-            Applying as a new humanitarian organization?
+            {locale === 'en'
+              ? 'Applying as a new humanitarian organization?'
+              : t.login_no_account || 'Applying as a new humanitarian organization?'}
           </p>
           <Link
             href="/register"
             className="inline-flex items-center gap-1.5 mt-2 font-semibold text-xs text-teal-700 hover:text-teal-800 hover:underline"
           >
-            <span>Start NGO Registration Application</span>
+            <span>
+              {locale === 'en'
+                ? 'Start NGO Registration Application'
+                : t.login_register_cta || 'Start NGO Registration Application'}
+            </span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>

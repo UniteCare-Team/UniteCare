@@ -15,6 +15,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useAdminAuth } from '@/lib/admin-auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface AdminSidebarProps {
   isOpen: boolean;
@@ -24,28 +25,29 @@ interface AdminSidebarProps {
 export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
   const pathname = usePathname();
   const { session, logout } = useAdminAuth();
+  const { t } = useLanguage();
 
   const navItems = [
     {
-      name: 'Overview',
+      name: t.nav_overview,
       href: '/admin/lifecycle/overview',
       icon: LayoutDashboard,
       active: pathname === '/admin/lifecycle/overview',
     },
     {
-      name: 'Organizations',
+      name: t.admin_col_organization,
       href: '/admin/lifecycle/organizations',
       icon: Building2,
       active: pathname.startsWith('/admin/lifecycle/organizations'),
     },
     {
-      name: 'Branches',
+      name: t.nav_branches,
       href: '/admin/lifecycle/branches',
       icon: GitFork,
       active: pathname.startsWith('/admin/lifecycle/branches'),
     },
     {
-      name: 'Audit Log',
+      name: t.admin_section_reviews_history,
       href: '/admin/lifecycle/audit',
       icon: ClipboardList,
       active: pathname.startsWith('/admin/lifecycle/audit'),
@@ -126,11 +128,11 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
                 pathname.startsWith('/applications') ? 'text-white' : 'text-slate-400'
               )}
             />
-            <span>Verification Workspace</span>
+            <span>{t.admin_nav_applications}</span>
           </Link>
 
           <p className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
-            Lifecycle Governance
+            {t.admin_nav_lifecycle}
           </p>
           {navItems.map((item) => {
             const Icon = item.icon;

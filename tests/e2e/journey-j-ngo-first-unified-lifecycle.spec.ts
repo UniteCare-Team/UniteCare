@@ -146,7 +146,13 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
     await ownerPage.getByRole('button', { name: /Sign In/i }).click();
     await ownerPage.waitForURL('**/overview', { timeout: 15000 });
 
+    // Before approval: pending applicant must NOT appear in active /administrators directory
     await ownerPage.goto(`${NGO_PORTAL_URL}/administrators`);
+    await expect(ownerPage.getByTestId('active-administrators-table')).toBeVisible({ timeout: 15000 });
+    await expect(ownerPage.getByTestId('active-administrators-table').locator(`text=${memberFullName}`)).toHaveCount(0);
+
+    // Navigate to dedicated /membership-requests page to review incoming requests
+    await ownerPage.goto(`${NGO_PORTAL_URL}/membership-requests`);
     const requestsSection = ownerPage.getByTestId('membership-requests-section');
     await expect(requestsSection).toBeVisible({ timeout: 15000 });
     await expect(requestsSection.locator(`text=${memberFullName}`)).toBeVisible({
@@ -155,14 +161,15 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
 
     // Confirm role and approve Rohit Sharma's membership request
     await requestsSection
-      .getByRole('button', { name: /^Approve$/i })
+      .getByRole('button', { name: /Approve Request/i })
       .first()
       .click();
     await expect(
-      ownerPage.locator(`text=/Approved membership request for ${memberFullName}/i`)
+      ownerPage.locator(`text=/${memberFullName}/i`).first()
     ).toBeVisible({ timeout: 15000 });
 
-    // Verify Rohit Sharma's full name appears in the Administrators table separate from NGO name
+    // After approval: verify Rohit Sharma appears in active /administrators directory
+    await ownerPage.goto(`${NGO_PORTAL_URL}/administrators`);
     await expect(ownerPage.locator('table').locator(`text=${memberFullName}`)).toBeVisible({
       timeout: 15000,
     });
@@ -174,7 +181,7 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
     await memberPage.getByRole('button', { name: /Sign In/i }).click();
     await memberPage.waitForURL('**/overview', { timeout: 15000 });
     await expect(
-      memberPage.locator('text=Organization Overview & Governance')
+      memberPage.getByTestId('ngo-overview-page')
     ).toBeVisible({ timeout: 15000 });
     await memberContext.close();
 
@@ -197,19 +204,20 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
     );
     expect(rejectRes.status()).toBe(201);
 
-    await ownerPage.reload();
+    await ownerPage.goto(`${NGO_PORTAL_URL}/membership-requests`);
     await expect(
       requestsSection.locator(`text=${rejectedMemberName}`)
     ).toBeVisible({ timeout: 15000 });
-    ownerPage.once('dialog', (dialog) =>
-      dialog.accept('No open volunteer positions in this cycle.')
-    );
     await requestsSection
       .getByRole('button', { name: /^Reject$/i })
       .first()
       .click();
+    const rejectModal = ownerPage.getByTestId('reject-membership-modal');
+    await expect(rejectModal).toBeVisible({ timeout: 10000 });
+    await rejectModal.locator('#reject-membership-reason').fill('No open volunteer positions in this cycle.');
+    await rejectModal.getByTestId('confirm-reject-membership-btn').click();
     await expect(
-      ownerPage.locator(`text=/Rejected membership request for ${rejectedMemberName}/i`)
+      ownerPage.locator(`text=/Membership application rejected/i`)
     ).toBeVisible({ timeout: 15000 });
 
     // =========================================================================

@@ -465,18 +465,27 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
     assert.ok(invitationsLink, 'Workspace sidebar must link to /invitations');
   });
 
-  test('6. Overview Page renders operational dashboard with clean fallback', () => {
+  test('6. Overview Page renders uncluttered executive summary with links to dedicated pages', () => {
     render(
       <Wrapper pathname="/overview">
         <OverviewPage />
       </Wrapper>
     );
 
-    assert.ok(screen.getByText('Organization Overview & Governance'));
+    assert.ok(screen.getByTestId('ngo-overview-page'));
+    assert.ok(screen.getByText('Relief International'));
     assert.ok(screen.getByText('Active Administrators'));
     assert.ok(screen.getByText('Pending Invitations'));
-    assert.ok(screen.getByText('Branch Directory'));
+    assert.ok(screen.getByText('Active Branches'));
     assert.ok(screen.getAllByText(/Organization Profile/i).length > 0);
-    assert.ok(screen.getByText('UniteCare Architecture & Security Highlights'));
+    assert.ok(screen.getByTestId('overview-achievements-summary'));
+    assert.equal(
+      screen.getByTestId('overview-view-achievements-link').getAttribute('href'),
+      '/achievements'
+    );
+    assert.equal(
+      screen.getByTestId('overview-membership-requests-cta').getAttribute('href'),
+      '/membership-requests'
+    );
   });
 });

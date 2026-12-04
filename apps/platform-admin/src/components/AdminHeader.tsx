@@ -14,15 +14,15 @@ export function AdminHeader() {
       <div className="container header-inner">
         <Link href="/applications" className="logo-badge">
           <div className="logo-icon">PA</div>
-          <span>UniteCare Platform Administration</span>
+          <span>{t.platform_name} — {t.admin_portal_title}</span>
         </Link>
 
         <nav style={{ display: "flex", alignItems: "center", gap: "1.5rem" }}>
           <Link href="/applications" style={{ color: "#FFFFFF", fontWeight: 600, fontSize: "0.9rem" }}>
-            Verification Workspace
+            {t.admin_nav_applications}
           </Link>
           <Link href="/admin/lifecycle/overview" style={{ color: "#FFFFFF", fontWeight: 600, fontSize: "0.9rem" }}>
-            Lifecycle Governance
+            {t.admin_nav_lifecycle}
           </Link>
           {session ? (
             <button
@@ -39,11 +39,11 @@ export function AdminHeader() {
                 cursor: "pointer",
               }}
             >
-              Sign Out
+              {t.admin_nav_sign_out}
             </button>
           ) : (
             <Link href="/login" style={{ color: "var(--accent-amber)", fontWeight: 600, fontSize: "0.9rem" }}>
-              Admin Login
+              {t.admin_login}
             </Link>
           )}
 

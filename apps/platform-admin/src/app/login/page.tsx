@@ -25,7 +25,9 @@ export default function PlatformAdminLoginPage() {
 
     setLoading(true);
     try {
-      const client = new UniteCareApiClient();
+      const client = new UniteCareApiClient({
+        baseUrl: typeof window !== "undefined" ? "" : undefined,
+      });
       const res = await client.login({
         email,
         password,
@@ -94,7 +96,7 @@ export default function PlatformAdminLoginPage() {
             style={{ width: "100%", marginTop: "0.5rem", fontWeight: 700 }}
             disabled={loading}
           >
-            {loading ? t.loading : "Authenticate with Credentials"}
+            {loading ? t.loading : t.sign_in}
           </button>
         </form>
       </div>

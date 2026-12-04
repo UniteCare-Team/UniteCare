@@ -35,7 +35,9 @@ export default function PlatformAdminMfaPage() {
 
     setLoading(true);
     try {
-      const client = new UniteCareApiClient();
+      const client = new UniteCareApiClient({
+        baseUrl: typeof window !== "undefined" ? "" : undefined,
+      });
       if (!useRecovery) {
         if (totpCode.trim().length !== 6) {
           setError("Please enter a valid 6-digit TOTP code.");
