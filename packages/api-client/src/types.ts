@@ -674,6 +674,10 @@ export interface DashboardOperationalSummary {
   approved_membership_requests_count: number;
   total_branches_count: number;
   active_branches_count: number;
+  standby_branches_count?: number;
+  need_pool_count?: number;
+  active_needs_count?: number;
+  pending_collaboration_requests_count?: number;
   has_headquarters: boolean;
   headquarters_city?: string | null;
   branches: DashboardBranchSummary[];
@@ -1023,4 +1027,176 @@ export interface SetupInvitedPasswordResponse {
   success: boolean;
   message: string;
   user_id: string;
+}
+
+// ==============================================================================
+// 5. Community Needs, Need Pool & Multi-NGO Collaboration Types
+// ==============================================================================
+
+export type NeedCategory =
+  | 'disaster_relief'
+  | 'healthcare'
+  | 'education'
+  | 'child_welfare'
+  | 'community_development'
+  | 'food_and_nutrition'
+  | 'housing_and_shelter'
+  | 'environment'
+  | 'other';
+
+export type NeedUrgency = 'low' | 'medium' | 'high' | 'critical';
+
+export type NeedStatus =
+  | 'open'
+  | 'partially_committed'
+  | 'in_progress'
+  | 'fulfilled'
+  | 'closed'
+  | 'cancelled';
+
+export type NeedSourceType =
+  | 'ngo'
+  | 'volunteer'
+  | 'independent_social_worker'
+  | 'field_reporter'
+  | 'platform_admin';
+
+export type CollaborationStatus =
+  | 'requested'
+  | 'accepted'
+  | 'in_progress'
+  | 'completed'
+  | 'declined'
+  | 'withdrawn';
+
+export interface NeedResourceRequirement {
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface NeedCollaboratorSummary {
+  organization_id: string;
+  organization_name: string;
+  status: CollaborationStatus;
+  committed_at?: string | null;
+}
+
+export interface NeedCollaborationDTO {
+  id: string;
+  need_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  status: CollaborationStatus;
+  proposed_contribution: string;
+  contributed_resources: NeedResourceRequirement[];
+  progress_percent?: number | null;
+  progress_notes?: string | null;
+  decision_reason?: string | null;
+  reviewed_at?: string | null;
+  committed_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NeedsCapabilities {
+  can_view_needs: boolean;
+  can_create_need: boolean;
+  can_request_collaboration: boolean;
+  can_update_collaboration: boolean;
+  organization_id?: string | null;
+  organization_name?: string | null;
+}
+
+export interface NeedPoolItem {
+  id: string;
+  title: string;
+  description: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code: string;
+  required_resources: NeedResourceRequirement[];
+  status: NeedStatus;
+  source_disclosed: boolean;
+  source_type?: NeedSourceType | null;
+  source_label?: string | null;
+  submitting_organization_name?: string | null;
+  target_date?: string | null;
+  timeframe_label?: string | null;
+  active_collaborators_count: number;
+  active_collaborators: NeedCollaboratorSummary[];
+  my_collaboration?: NeedCollaborationDTO | null;
+  can_request_collaboration: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NeedDetailResponse extends NeedPoolItem {
+  can_review_collaborations: boolean;
+  incoming_collaboration_requests: NeedCollaborationDTO[];
+}
+
+export interface NeedPoolListResponse {
+  items: NeedPoolItem[];
+  total: number;
+  skip: number;
+  limit: number;
+  capabilities: NeedsCapabilities;
+}
+
+export interface ActiveNeedItem {
+  need: NeedPoolItem;
+  collaboration: NeedCollaborationDTO;
+  is_shared_need: boolean;
+  can_update_collaboration: boolean;
+  allowed_next_statuses: CollaborationStatus[];
+}
+
+export interface ActiveNeedsListResponse {
+  items: ActiveNeedItem[];
+  total: number;
+  skip: number;
+  limit: number;
+  counts_by_status: Record<string, number>;
+  capabilities: NeedsCapabilities;
+}
+
+export interface NeedCreateInput {
+  title: string;
+  description: string;
+  category?: NeedCategory;
+  urgency?: NeedUrgency;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code?: string;
+  required_resources?: NeedResourceRequirement[];
+  disclose_source?: boolean;
+  target_date?: string | null;
+  timeframe_label?: string | null;
+}
+
+export interface CollaborationRequestInput {
+  proposed_contribution: string;
+  contributed_resources?: NeedResourceRequirement[];
+  branch_id?: string | null;
+}
+
+export interface CollaborationUpdateInput {
+  status?: CollaborationStatus | null;
+  progress_percent?: number | null;
+  progress_notes?: string | null;
+}
+
+export interface CollaborationReviewInput {
+  decision: 'approve' | 'decline';
+  decision_reason?: string | null;
 }

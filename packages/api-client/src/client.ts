@@ -28,6 +28,7 @@ import {
 import type {
   AcceptInvitationRequest,
   AcceptInvitationResponse,
+  ActiveNeedsListResponse,
   AdministratorDTO,
   ApplicantEmailVerifyRequest,
   ApplicantEmailVerifyResponse,
@@ -46,6 +47,10 @@ import type {
   BranchOperationalStatus,
   BranchStatusUpdateInput,
   BranchUpdateInput,
+  CollaborationRequestInput,
+  CollaborationReviewInput,
+  CollaborationStatus,
+  CollaborationUpdateInput,
   CorrectionRequestPayload,
   DocumentReplaceRequest,
   DocumentResponse,
@@ -63,6 +68,13 @@ import type {
   IssueInvitationResponse,
   MembershipRequestDTO,
   MembershipRequestListResponse,
+  NeedCategory,
+  NeedCollaborationDTO,
+  NeedCreateInput,
+  NeedDetailResponse,
+  NeedPoolListResponse,
+  NeedStatus,
+  NeedUrgency,
   NgoDashboardResponse,
   OnboardingApplicationSummary,
   Organization,
@@ -611,6 +623,76 @@ export class ApiClient {
 
     return (raw !== null ? raw : undefined) as T;
   }
+
+  // ============================================================================
+  // Community Needs & Multi-NGO Collaboration API
+  // ============================================================================
+
+  public readonly needs = {
+    listPool: async (query?: {
+      search?: string;
+      category?: NeedCategory | string;
+      urgency?: NeedUrgency | string;
+      status?: NeedStatus | string;
+      city?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<NeedPoolListResponse> => {
+      return this.request<NeedPoolListResponse>('/needs/pool', 'GET', undefined, query);
+    },
+
+    listActive: async (query?: {
+      status?: CollaborationStatus | string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<ActiveNeedsListResponse> => {
+      return this.request<ActiveNeedsListResponse>('/needs/active', 'GET', undefined, query);
+    },
+
+    get: async (needId: string): Promise<NeedDetailResponse> => {
+      return this.request<NeedDetailResponse>(`/needs/${needId}`);
+    },
+
+    create: async (payload: NeedCreateInput): Promise<NeedDetailResponse> => {
+      return this.request<NeedDetailResponse>('/needs', 'POST', payload);
+    },
+
+    requestCollaboration: async (
+      needId: string,
+      payload: CollaborationRequestInput
+    ): Promise<NeedCollaborationDTO> => {
+      return this.request<NeedCollaborationDTO>(
+        `/needs/${needId}/collaborations`,
+        'POST',
+        payload
+      );
+    },
+
+    reviewCollaboration: async (
+      needId: string,
+      collaborationId: string,
+      payload: CollaborationReviewInput
+    ): Promise<NeedCollaborationDTO> => {
+      return this.request<NeedCollaborationDTO>(
+        `/needs/${needId}/collaborations/${collaborationId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    updateCollaboration: async (
+      needId: string,
+      collaborationId: string,
+      payload: CollaborationUpdateInput
+    ): Promise<NeedCollaborationDTO> => {
+      return this.request<NeedCollaborationDTO>(
+        `/needs/${needId}/collaborations/${collaborationId}`,
+        'PATCH',
+        payload
+      );
+    },
+  };
 
   // ============================================================================
   // Organizations API (WP6-A)

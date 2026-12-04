@@ -276,9 +276,12 @@ export const translations = {
 
     // NGO Workspace Navigation & Shell
     nav_group_workspace: "Organization",
+    nav_group_needs: "Needs",
     nav_group_operations: "Operations & Membership",
     nav_group_governance: "Governance",
     nav_overview: "Overview",
+    nav_need_pool: "Need Pool",
+    nav_active_needs: "My Active Needs",
     nav_profile: "Organization Profile",
     nav_achievements: "Achievements",
     nav_membership_requests: "Membership Requests",
@@ -368,15 +371,21 @@ export const translations = {
     app_detail_enter_workspace: "Enter NGO Workspace →",
 
     // NGO Overview Dashboard
-    overview_title: "Overview",
-    overview_subtitle: "Executive summary of your organization standing, pending actions, team activity, and permitted modules.",
+    overview_title: "NGO Dashboard",
+    overview_subtitle: "Operational overview of your organization standing, active branches, pending requests, and community needs.",
     overview_verified_badge: "Verified & Active NGO",
     overview_kpi_branches: "Active Branches",
     overview_kpi_profile: "Profile Completion",
     overview_kpi_admins: "Active Administrators",
-    overview_kpi_pending_requests: "Pending Join Requests",
+    overview_kpi_pending_requests: "Pending Requests",
     overview_kpi_invitations: "Pending Invitations",
     overview_kpi_active_members: "Active Team Members",
+    overview_kpi_need_pool: "Need Pool",
+    overview_kpi_active_needs: "My Active Needs",
+    overview_kpi_pending_collaborations: "Pending Collaborations",
+    overview_org_summary_title: "Organization Summary",
+    overview_needs_summary_title: "Needs Summary",
+    overview_quick_actions_title: "Quick Actions",
     overview_pending_actions_title: "Pending Actions & Alerts",
     overview_pending_actions_empty: "No urgent pending actions right now.",
     overview_achievements_summary_title: "Verified Achievements",
@@ -387,7 +396,7 @@ export const translations = {
     overview_recent_activity_title: "Recent Activity",
     overview_recent_activity_empty: "No recorded organization activity yet.",
     overview_collaboration_title: "Needs & Community Collaboration",
-    overview_collaboration_empty: "Needs publishing and inter-NGO resource collaboration modules are not yet enabled for this workspace. Track your active team, branches, and incoming membership requests from the sidebar.",
+    overview_collaboration_empty: "Browse eligible community needs in the Need Pool or manage your NGO's accepted commitments under My Active Needs.",
 
     // NGO Achievements Page
     achievements_title: "Verified Achievements & Milestones",
@@ -812,9 +821,12 @@ export const translations = {
 
     // NGO Workspace Navigation & Shell
     nav_group_workspace: "संगठन",
+    nav_group_needs: "आवश्यकताएं",
     nav_group_operations: "संचालन और सदस्यता",
     nav_group_governance: "शासन व्यवस्था",
     nav_overview: "अवलोकन",
+    nav_need_pool: "आवश्यकता पूल",
+    nav_active_needs: "मेरी सक्रिय आवश्यकताएं",
     nav_profile: "संगठन प्रोफ़ाइल",
     nav_achievements: "उपलब्धियां",
     nav_membership_requests: "सदस्यता आवेदन",
@@ -923,7 +935,13 @@ export const translations = {
     overview_recent_activity_title: "हाल की गतिविधि",
     overview_recent_activity_empty: "अभी तक कोई संगठन गतिविधि दर्ज नहीं हुई है।",
     overview_collaboration_title: "आवश्यकताएं और सामुदायिक सहयोग",
-    overview_collaboration_empty: "आवश्यकता प्रकाशन और अंतर-एनजीओ संसाधन सहयोग मॉड्यूल इस कार्यक्षेत्र में अभी सक्रिय नहीं हैं। साइडबार से अपनी टीम, शाखाएं और सदस्यता आवेदन प्रबंधित करें।",
+    overview_kpi_need_pool: "आवश्यकता पूल",
+    overview_kpi_active_needs: "मेरी सक्रिय आवश्यकताएं",
+    overview_kpi_pending_collaborations: "लंबित सहयोग अनुरोध",
+    overview_org_summary_title: "संगठन सारांश",
+    overview_needs_summary_title: "आवश्यकता सारांश",
+    overview_quick_actions_title: "त्वरित कार्य",
+    overview_collaboration_empty: "आवश्यकता पूल में योग्य सामुदायिक आवश्यकताएं देखें या मेरी सक्रिय आवश्यकताएं में अपनी प्रतिबद्धताएं प्रबंधित करें।",
 
     // NGO Achievements Page
     achievements_title: "सत्यापित उपलब्धियां और मील के पत्थर",
@@ -1348,9 +1366,12 @@ export const translations = {
 
     // NGO Workspace Navigation & Shell
     nav_group_workspace: "সংস্থা",
+    nav_group_needs: "প্রয়োজনীয়তা",
     nav_group_operations: "পরিচালনা ও সদস্যপদ",
     nav_group_governance: "প্রশাসন ও নীতি",
     nav_overview: "সারসংক্ষেপ",
+    nav_need_pool: "প্রয়োজনীয়তা পুল",
+    nav_active_needs: "আমার সক্রিয় প্রয়োজনীয়তা",
     nav_profile: "সংস্থার প্রোফাইল",
     nav_achievements: "অর্জনসমূহ",
     nav_membership_requests: "সদস্যপদ আবেদন",
@@ -1459,7 +1480,13 @@ export const translations = {
     overview_recent_activity_title: "সাম্প্রতিক কার্যক্রম",
     overview_recent_activity_empty: "এখনও কোন সাংগঠনিক কার্যক্রম নথিভুক্ত হয়নি।",
     overview_collaboration_title: "প্রয়োজনীয়তা ও সামাজিক সহযোগিতা",
-    overview_collaboration_empty: "প্রয়োজনীয়তা প্রকাশ ও আন্তঃ-এনজিও সম্পদ সহযোগিতা মডিউল এই ওয়ার্কস্পেসে এখনও সক্রিয় করা হয়নি। সাইডবার থেকে আপনার দল, শাখা এবং সদস্যপদ আবেদন পরিচালনা করুন।",
+    overview_kpi_need_pool: "প্রয়োজনীয়তা পুল",
+    overview_kpi_active_needs: "আমার সক্রিয় প্রয়োজনীয়তা",
+    overview_kpi_pending_collaborations: "বিচারাধীন সহযোগিতা অনুরোধ",
+    overview_org_summary_title: "সংস্থার সারসংক্ষেপ",
+    overview_needs_summary_title: "প্রয়োজনীয়তা সারসংক্ষেপ",
+    overview_quick_actions_title: "দ্রুত পদক্ষেপ",
+    overview_collaboration_empty: "প্রয়োজনীয়তা পুলে উপযুক্ত সামাজিক চাহিদা দেখুন অথবা আমার সক্রিয় প্রয়োজনীয়তায় আপনার সংস্থার কাজ পরিচালনা করুন।",
 
     // NGO Achievements Page
     achievements_title: "যাচাইকৃত অর্জন ও মাইলফলক",

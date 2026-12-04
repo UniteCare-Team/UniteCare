@@ -22,6 +22,9 @@ export const APPLICANT_ROUTES = [
 
 export const WORKSPACE_ROUTES = [
   '/overview',
+  '/needs',
+  '/needs/pool',
+  '/needs/active',
   '/achievements',
   '/membership-requests',
   '/administrators',

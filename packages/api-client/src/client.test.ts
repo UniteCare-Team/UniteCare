@@ -732,3 +732,74 @@ test('i18n getTranslation provides complete en, hi, bn dictionaries and safe Eng
   const fallback = getTranslation('fr' as unknown as 'en');
   assert.equal(fallback.nav_overview, en.nav_overview);
 });
+
+test('ApiClient needs namespace formats pool/active queries and sends collaboration mutations', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        items: [],
+        total: 0,
+        skip: 0,
+        limit: 20,
+        counts_by_status: { accepted: 0, in_progress: 0, completed: 0 },
+        capabilities: {
+          can_view_needs: true,
+          can_create_need: true,
+          can_request_collaboration: true,
+          can_update_collaboration: true,
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-needs',
+  });
+
+  await client.needs.listPool({ search: 'water', category: 'disaster_relief', urgency: 'critical', limit: 20 });
+  await client.needs.listActive({ status: 'in_progress', limit: 20 });
+  await client.needs.get('need-123');
+  await client.needs.requestCollaboration('need-123', {
+    proposed_contribution: 'Delivering 200L drinking water',
+  });
+  await client.needs.updateCollaboration('need-123', 'collab-456', {
+    status: 'in_progress',
+    progress_percent: 45,
+  });
+  await client.needs.reviewCollaboration('need-123', 'collab-456', {
+    decision: 'approve',
+    decision_reason: 'Verified capacity',
+  });
+
+  assert.equal(
+    calls[0].url,
+    'https://api.unitecare.test/api/v1/needs/pool?search=water&category=disaster_relief&urgency=critical&limit=20'
+  );
+  assert.equal(
+    calls[1].url,
+    'https://api.unitecare.test/api/v1/needs/active?status=in_progress&limit=20'
+  );
+  assert.equal(calls[2].url, 'https://api.unitecare.test/api/v1/needs/need-123');
+  assert.equal(calls[3].method, 'POST');
+  assert.equal(calls[3].url, 'https://api.unitecare.test/api/v1/needs/need-123/collaborations');
+  assert.equal(calls[4].method, 'PATCH');
+  assert.equal(
+    calls[4].url,
+    'https://api.unitecare.test/api/v1/needs/need-123/collaborations/collab-456'
+  );
+  assert.equal(calls[5].method, 'POST');
+  assert.equal(
+    calls[5].url,
+    'https://api.unitecare.test/api/v1/needs/need-123/collaborations/collab-456/review'
+  );
+});
