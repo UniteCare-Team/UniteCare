@@ -317,6 +317,26 @@ class ApplicationReviewService:
                 "At least one itemized correction requirement must be specified."
             )
 
+        normalized_changes: list[dict[str, str]] = []
+        for item in requested_changes:
+            field_or_doc = (
+                str(item.get("field_or_doc", "")).strip()
+                if isinstance(item, dict)
+                else ""
+            )
+            instructions = (
+                str(item.get("instructions", "")).strip()
+                if isinstance(item, dict)
+                else ""
+            )
+            if not field_or_doc or not instructions:
+                raise ReviewValidationError(
+                    "Each itemized correction requirement must specify both a field or document and clear instructions."
+                )
+            normalized_changes.append(
+                {"field_or_doc": field_or_doc, "instructions": instructions}
+            )
+
         app = self._repo.get_application_by_id(application_id, for_update=True)
         if app is None:
             raise ReviewValidationError("Application not found.")
@@ -346,7 +366,7 @@ class ApplicationReviewService:
             application_id=app.id,
             revision_id=latest_rev.id if latest_rev else None,
             reviewer_user_id=reviewer_user_id,
-            requested_changes=requested_changes,
+            requested_changes=normalized_changes,
             general_comments=general_comments.strip(),
             status=CorrectionStatus.PENDING.value,
         )
@@ -359,7 +379,7 @@ class ApplicationReviewService:
             reviewer_user_id=reviewer_user_id,
             decision=ReviewDecision.REQUEST_CORRECTION.value,
             decision_reason=general_comments.strip(),
-            review_checklist={"requested_changes": requested_changes},
+            review_checklist={"requested_changes": normalized_changes},
         )
         self._repo.create_review(review)
 
@@ -370,7 +390,7 @@ class ApplicationReviewService:
                 application_id=app.id,
                 legal_name=app.legal_name,
                 comments=general_comments.strip(),
-                requested_changes=requested_changes,
+                requested_changes=normalized_changes,
             )
 
         self._record_durable_audit_event(
@@ -381,7 +401,7 @@ class ApplicationReviewService:
             details={
                 "application_id": str(app.id),
                 "general_comments": general_comments.strip(),
-                "correction_items_count": len(requested_changes),
+                "correction_items_count": len(normalized_changes),
             },
         )
 
@@ -391,7 +411,7 @@ class ApplicationReviewService:
                 user_id=reviewer_user_id,
                 details={
                     "application_id": str(app.id),
-                    "correction_items_count": len(requested_changes),
+                    "correction_items_count": len(normalized_changes),
                 },
             )
 

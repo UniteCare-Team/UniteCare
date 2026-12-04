@@ -35,7 +35,9 @@ export default function AdminApplicationsDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const client = new UniteCareApiClient();
+      const client = new UniteCareApiClient({
+        baseUrl: typeof window !== "undefined" ? "" : undefined,
+      });
       const res = await client.listApplicationsForReview({
         status: statusFilter || undefined,
         category: categoryFilter || undefined,
@@ -85,7 +87,7 @@ export default function AdminApplicationsDashboard() {
             {t.admin_workspace_title}
           </h1>
           <p style={{ color: "var(--text-muted)", fontSize: "0.95rem" }}>
-            Review, verify, and make determinations on non-profit onboarding applications.
+            {t.admin_queue_subtitle}
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.5rem" }}>
@@ -94,9 +96,9 @@ export default function AdminApplicationsDashboard() {
               fetchApplications();
             }}
             className="btn btn-secondary"
-            title="Refresh application queue"
+            title={t.refresh}
           >
-            ↻ Refresh
+            ↻ {t.refresh}
           </button>
         </div>
       </div>
@@ -105,13 +107,13 @@ export default function AdminApplicationsDashboard() {
       <div className="card" style={{ padding: "1.25rem", marginBottom: "1.5rem" }}>
         <form onSubmit={handleSearchSubmit} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr auto", gap: "1rem", alignItems: "flex-end" }}>
           <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label">Search</label>
+            <label className="form-label">{t.search}</label>
             <input
               type="text"
               className="form-input"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Legal name, reg #, email..."
+              placeholder={t.admin_search_placeholder}
             />
           </div>
 
@@ -125,13 +127,13 @@ export default function AdminApplicationsDashboard() {
                 setPage(1);
               }}
             >
-              <option value="">All Statuses</option>
-              <option value="submitted">Submitted (Pending Review)</option>
-              <option value="under_review">Under Review</option>
-              <option value="correction_requested">Correction Requested</option>
-              <option value="approved">Approved & Verified</option>
-              <option value="rejected">Rejected</option>
-              <option value="withdrawn">Withdrawn</option>
+              <option value="">{t.admin_all_statuses}</option>
+              <option value="submitted">{t.status_submitted}</option>
+              <option value="under_review">{t.status_under_review}</option>
+              <option value="correction_requested">{t.status_correction_requested}</option>
+              <option value="approved">{t.status_approved}</option>
+              <option value="rejected">{t.status_rejected}</option>
+              <option value="withdrawn">{t.status_withdrawn}</option>
             </select>
           </div>
 
@@ -145,7 +147,7 @@ export default function AdminApplicationsDashboard() {
                 setPage(1);
               }}
             >
-              <option value="">All Categories</option>
+              <option value="">{t.admin_all_categories}</option>
               <option value="society">Society</option>
               <option value="trust">Trust</option>
               <option value="section_8">Section 8 Company</option>
@@ -154,7 +156,7 @@ export default function AdminApplicationsDashboard() {
           </div>
 
           <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label">District (WB)</label>
+            <label className="form-label">{t.admin_district_label}</label>
             <select
               className="form-select"
               value={districtFilter}
@@ -163,7 +165,7 @@ export default function AdminApplicationsDashboard() {
                 setPage(1);
               }}
             >
-              <option value="">All Districts</option>
+              <option value="">{t.admin_all_districts}</option>
               <option value="Kolkata">Kolkata</option>
               <option value="Howrah">Howrah</option>
               <option value="North 24 Parganas">North 24 Parganas</option>
@@ -174,7 +176,7 @@ export default function AdminApplicationsDashboard() {
 
           <div>
             <button type="submit" className="btn btn-primary" style={{ width: "100%" }}>
-              Search
+              {t.search}
             </button>
           </div>
         </form>
@@ -187,7 +189,7 @@ export default function AdminApplicationsDashboard() {
       {!loading && !error && applications.length === 0 && (
         <div className="card" style={{ textAlign: "center", padding: "3rem" }}>
           <p style={{ color: "var(--text-muted)", fontSize: "1.1rem" }}>
-            {t.empty_state} No applications match the selected criteria.
+            {t.empty_state}
           </p>
         </div>
       )}
@@ -198,13 +200,13 @@ export default function AdminApplicationsDashboard() {
             <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "0.9rem" }}>
               <thead style={{ background: "#F8FAFC", borderBottom: "1px solid var(--border-color)" }}>
                 <tr>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Organization</th>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Category</th>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Registration #</th>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Location</th>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Revision</th>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Status</th>
-                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>Actions</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_organization}</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_category}</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_reg_number}</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_location}</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_revision}</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_status}</th>
+                  <th style={{ padding: "0.85rem 1rem", fontWeight: 700, color: "var(--primary-navy)" }}>{t.admin_col_actions}</th>
                 </tr>
               </thead>
               <tbody>
@@ -227,7 +229,7 @@ export default function AdminApplicationsDashboard() {
                     </td>
                     <td style={{ padding: "0.85rem 1rem" }}>
                       <Link href={`/applications/${app.id}`} className="btn btn-secondary" style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}>
-                        Review Workspace →
+                        {t.admin_review_workspace_btn || "Review Workspace →"}
                       </Link>
                     </td>
                   </tr>
@@ -248,7 +250,7 @@ export default function AdminApplicationsDashboard() {
                 onClick={() => setPage(page - 1)}
                 style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}
               >
-                Previous
+                {t.previous}
               </button>
               <button
                 className="btn btn-secondary"
@@ -256,7 +258,7 @@ export default function AdminApplicationsDashboard() {
                 onClick={() => setPage(page + 1)}
                 style={{ padding: "0.35rem 0.75rem", fontSize: "0.8rem" }}
               >
-                Next
+                {t.next_page}
               </button>
             </div>
           </div>

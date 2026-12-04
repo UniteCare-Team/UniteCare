@@ -3,7 +3,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
-import { ShieldCheck, LogOut, LogIn, Building2, Menu } from 'lucide-react';
+import { useLanguage, type Locale } from '@/context/LanguageContext';
+import { ShieldCheck, LogOut, LogIn, Building2, Menu, Globe } from 'lucide-react';
 
 export interface HeaderProps {
   onOpenMobileMenu?: () => void;
@@ -11,8 +12,9 @@ export interface HeaderProps {
 
 export function Header({ onOpenMobileMenu }: HeaderProps = {}) {
   const { session, organization, dashboard, logout } = useAuth();
+  const { locale, setLocale, t } = useLanguage();
 
-  const orgTitle = organization?.display_name || organization?.name || 'NGO Workspace';
+  const orgTitle = organization?.display_name || organization?.name || t.nav_workspace || 'NGO Workspace';
   const userLabel =
     dashboard?.user?.full_name ||
     (session?.user_id ? `User ${session.user_id.slice(0, 8)}` : 'Guest');
@@ -37,15 +39,45 @@ export function Header({ onOpenMobileMenu }: HeaderProps = {}) {
         </div>
         {organization?.verification_status && (
           <span className="hidden sm:inline-flex text-xs px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-medium capitalize shrink-0">
-            {organization.verification_status}
+            {organization.verification_status === 'verified'
+              ? t.verified || 'verified'
+              : organization.verification_status}
           </span>
         )}
       </div>
 
-      <div className="flex items-center space-x-3 sm:space-x-4 shrink-0">
+      <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
+        {/* Consistent Multilingual Selector (EN / HI / BN) */}
+        <div
+          role="group"
+          aria-label={t.language || 'Language'}
+          data-testid="workspace-language-switcher"
+          className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5 text-[11px] sm:text-xs"
+        >
+          <span className="px-1.5 text-slate-400 hidden md:inline-flex">
+            <Globe className="w-3.5 h-3.5" />
+          </span>
+          {(['en', 'hi', 'bn'] as Locale[]).map((lang) => (
+            <button
+              key={lang}
+              type="button"
+              data-testid={`lang-btn-${lang}`}
+              aria-pressed={locale === lang}
+              onClick={() => setLocale(lang)}
+              className={`px-2 py-1 rounded font-semibold uppercase transition-all ${
+                locale === lang
+                  ? 'bg-teal-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {lang}
+            </button>
+          ))}
+        </div>
+
         {session ? (
           <>
-            <div className="text-right hidden sm:block">
+            <div className="text-right hidden sm:block pl-1">
               <p className="text-sm font-semibold text-slate-800 leading-tight">{userLabel}</p>
               <div className="flex items-center justify-end space-x-1 mt-0.5">
                 <ShieldCheck className="w-3 h-3 text-teal-600" />
@@ -58,7 +90,7 @@ export function Header({ onOpenMobileMenu }: HeaderProps = {}) {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sign out</span>
+              <span>{t.sign_out || 'Sign out'}</span>
             </button>
           </>
         ) : (
@@ -67,7 +99,7 @@ export function Header({ onOpenMobileMenu }: HeaderProps = {}) {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors"
           >
             <LogIn className="w-3.5 h-3.5" />
-            <span>Sign in</span>
+            <span>{t.sign_in || 'Sign in'}</span>
           </Link>
         )}
       </div>

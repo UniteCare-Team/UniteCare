@@ -4,7 +4,6 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ShieldCheck,
   ShieldAlert,
   KeyRound,
   ArrowRight,
@@ -12,13 +11,17 @@ import {
   Copy,
   Download,
   Key,
+  Globe,
 } from "lucide-react";
+import { getSafeUserErrorMessage, type Locale } from "@unitecare/api-client";
 import { adminApiClient } from "@/lib/admin-api";
 import { useAdminAuth } from "@/lib/admin-auth-context";
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function PlatformAdminMfaPage() {
   const router = useRouter();
   const { refreshSession } = useAdminAuth();
+  const { locale, setLocale, t } = useLanguage();
 
   // Query parameters
   const [challengeToken, setChallengeToken] = useState("");
@@ -91,7 +94,7 @@ export default function PlatformAdminMfaPage() {
           router.push(returnUrl);
         }
       } catch (err: any) {
-        setError(err?.detail || err?.message || "MFA enrollment verification failed. Please try again.");
+        setError(getSafeUserErrorMessage(err, "MFA enrollment verification failed. Please try again."));
       } finally {
         setLoading(false);
       }
@@ -140,7 +143,7 @@ export default function PlatformAdminMfaPage() {
       await refreshSession();
       router.push(returnUrl);
     } catch (err: any) {
-      setError(err?.detail || err?.message || "MFA verification failed. Please check your credentials.");
+      setError(getSafeUserErrorMessage(err, "MFA verification failed. Please check your credentials."));
     } finally {
       setLoading(false);
     }
@@ -158,9 +161,9 @@ export default function PlatformAdminMfaPage() {
     const blob = new Blob(
       [
         `UNITECARE PLATFORM ADMINISTRATOR EMERGENCY RECOVERY CODES\n` +
-        `Generated: ${new Date().toISOString()}\n\n` +
-        `Each recovery code can only be used once for emergency AAL2 authentication.\n\n` +
-        recoveryCodes.map((code, idx) => `[${idx + 1}] ${code}`).join("\n")
+          `Generated: ${new Date().toISOString()}\n\n` +
+          `Each recovery code can only be used once for emergency AAL2 authentication.\n\n` +
+          recoveryCodes.map((code, idx) => `[${idx + 1}] ${code}`).join("\n"),
       ],
       { type: "text/plain;charset=utf-8" }
     );
@@ -175,12 +178,42 @@ export default function PlatformAdminMfaPage() {
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center p-4 sm:p-6 text-slate-100">
       <div className="max-w-md w-full">
+        {/* Top-right compact language switcher */}
+        <div className="flex justify-end mb-4">
+          <div
+            role="group"
+            aria-label={t.language}
+            className="inline-flex items-center gap-0.5 p-0.5 bg-slate-900 rounded-lg border border-slate-800 text-[11px]"
+          >
+            <span className="px-1.5 text-slate-400" aria-hidden="true">
+              <Globe className="w-3 h-3" />
+            </span>
+            {(["en", "hi", "bn"] as Locale[]).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                aria-pressed={locale === lang}
+                onClick={() => setLocale(lang)}
+                className={
+                  locale === lang
+                    ? "px-2 py-0.5 rounded font-semibold uppercase bg-violet-600 text-white shadow-sm"
+                    : "px-2 py-0.5 rounded font-semibold uppercase text-slate-400 hover:text-white transition-colors"
+                }
+              >
+                {lang}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Brand Header */}
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-violet-600/20 border border-violet-500/30 shadow-inner mb-4">
             <KeyRound className="w-8 h-8 text-violet-400" />
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Two-Factor Authentication</h1>
+          <h1 className="text-2xl font-bold text-white tracking-tight">
+            {locale === "en" ? "Two-Factor Authentication" : t.mfa_verification}
+          </h1>
           <p className="text-xs font-semibold text-violet-400 uppercase tracking-widest mt-1">
             Assurance Level 2 (AAL2) Verification
           </p>
@@ -232,6 +265,7 @@ export default function PlatformAdminMfaPage() {
 
               <div className="pt-4 border-t border-slate-800">
                 <button
+                  type="button"
                   onClick={async () => {
                     await refreshSession();
                     router.push(returnUrl);
@@ -260,19 +294,31 @@ export default function PlatformAdminMfaPage() {
                       </p>
                     </div>
                   )}
+                  {totpUri && !totpSecretKey && (
+                    <div className="p-3 bg-slate-950 rounded-xl border border-slate-800">
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider mb-1">
+                        TOTP Provisioning URI
+                      </p>
+                      <p className="font-mono text-[11px] text-violet-300 select-all break-all">
+                        {totpUri}
+                      </p>
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {useRecovery
                     ? "Enter an emergency backup recovery code to complete sign-in."
-                    : "Enter the 6-digit TOTP verification code from your authenticator app."}
+                    : locale === "en"
+                      ? "Enter the 6-digit TOTP verification code from your authenticator app."
+                      : t.mfa_instructions}
                 </p>
               )}
 
               {!useRecovery ? (
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    6-Digit Security Code
+                    {locale === "en" ? "6-Digit Security Code" : t.totp_code}
                   </label>
                   <input
                     type="text"
@@ -288,7 +334,7 @@ export default function PlatformAdminMfaPage() {
               ) : (
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Emergency Recovery Code
+                    {t.recovery_code}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
@@ -316,11 +362,11 @@ export default function PlatformAdminMfaPage() {
                   {loading ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Verifying Code...</span>
+                      <span>{locale === "en" ? "Verifying Code..." : t.loading}</span>
                     </>
                   ) : (
                     <>
-                      <span>Verify & Continue</span>
+                      <span>{t.verify_and_continue}</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -337,7 +383,11 @@ export default function PlatformAdminMfaPage() {
                     }}
                     className="text-xs text-violet-400 hover:text-violet-300 transition-colors"
                   >
-                    {useRecovery ? "← Use authenticator app code" : "Use emergency recovery code instead"}
+                    {useRecovery
+                      ? "← Use authenticator app code"
+                      : locale === "en"
+                        ? "Use emergency recovery code instead"
+                        : t.use_recovery_code}
                   </button>
                 </div>
               )}

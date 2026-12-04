@@ -5,6 +5,7 @@ import io
 import logging
 from dataclasses import asdict
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import (
@@ -1179,6 +1180,18 @@ def get_document_signed_url(
         return _storage_error_response(exc)
 
 
+def _build_content_disposition(disposition: str, filename: str) -> str:
+    """Build a safe Content-Disposition header preserving the original filename."""
+    cleaned = filename.replace("\r", "").replace("\n", "").replace('"', "'").strip()
+    if not cleaned:
+        cleaned = "document"
+    ascii_fallback = (
+        cleaned.encode("ascii", "ignore").decode("ascii").strip() or "document"
+    )
+    encoded = quote(cleaned, safe="")
+    return f"{disposition}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
+
+
 @router.get(
     "/applications/{application_id}/documents/{document_id}/download",
     response_model=None,
@@ -1205,7 +1218,10 @@ def download_document(
             io.BytesIO(content),
             media_type=mime_type,
             headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Disposition": _build_content_disposition(
+                    "attachment", filename
+                ),
+                "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "private, no-store",
             },
         )
@@ -1423,16 +1439,21 @@ def start_application_review(
     application_id: UUID,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Transition a submitted application to under_review."""
     try:
-        app = review_service.start_review(
+        review_service.start_review(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(
@@ -1446,6 +1467,46 @@ def start_application_review(
     except Exception:
         session.rollback()
         raise
+
+
+@router.get(
+    "/admin/applications/{application_id}/documents/{document_id}/preview",
+    response_model=None,
+    summary="Platform Admin Authorized Document Inline Preview (AAL2)",
+)
+def admin_preview_document(
+    application_id: UUID,
+    document_id: UUID,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
+) -> StreamingResponse | JSONResponse:
+    """Authorized Platform Admin (AAL2) inline preview of compliance document bytes."""
+    try:
+        content, filename, mime_type = service.download_document(
+            application_id=application_id,
+            document_id=document_id,
+            requesting_user_id=admin.user_id,
+            is_platform_admin=True,
+        )
+        return StreamingResponse(
+            io.BytesIO(content),
+            media_type=mime_type,
+            headers={
+                "Content-Disposition": _build_content_disposition("inline", filename),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+    except ApplicationAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except (ApplicationValidationError, FileNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except StorageProviderError as exc:
+        return _storage_error_response(exc)
 
 
 @router.get(
@@ -1471,7 +1532,10 @@ def admin_download_document(
             io.BytesIO(content),
             media_type=mime_type,
             headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Disposition": _build_content_disposition(
+                    "attachment", filename
+                ),
+                "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "private, no-store",
             },
         )
@@ -1543,18 +1607,23 @@ def approve_application(
     payload: ReviewApproveRequest,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Approve application, setting status to approved and organization to verified."""
     try:
-        app = review_service.approve_application(
+        review_service.approve_application(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
             decision_reason=payload.decision_reason,
             review_checklist=payload.review_checklist,
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(
@@ -1581,18 +1650,23 @@ def request_application_correction(
     payload: CorrectionRequestPayload,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Request itemized corrections from applicant."""
     try:
-        app = review_service.request_correction(
+        review_service.request_correction(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
             general_comments=payload.general_comments,
             requested_changes=[item.model_dump() for item in payload.requested_changes],
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(
@@ -1619,17 +1693,22 @@ def reject_application(
     payload: ReviewRejectRequest,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Formally reject NGO application with recorded reasoning."""
     try:
-        app = review_service.reject_application(
+        review_service.reject_application(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
             rejection_reason=payload.rejection_reason,
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(

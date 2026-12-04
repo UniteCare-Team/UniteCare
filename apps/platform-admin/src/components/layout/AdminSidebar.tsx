@@ -25,6 +25,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useAdminAuth } from '@/lib/admin-auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface AdminSidebarProps {
   isOpen: boolean;
@@ -34,19 +35,20 @@ interface AdminSidebarProps {
 export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
   const pathname = usePathname();
   const { session, logout } = useAdminAuth();
+  const { locale, t } = useLanguage();
 
   const coreSections = [
     {
       title: 'CORE OVERSIGHT',
       items: [
         {
-          name: 'Dashboard Overview',
+          name: locale === 'en' ? 'Dashboard Overview' : t.nav_overview,
           href: '/admin/lifecycle/overview',
           icon: LayoutDashboard,
           active: pathname === '/admin/lifecycle/overview',
         },
         {
-          name: 'NGO Verification',
+          name: locale === 'en' ? 'NGO Verification' : t.admin_nav_applications,
           href: '/applications',
           icon: ShieldCheck,
           active: pathname.startsWith('/applications'),
@@ -57,13 +59,13 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
       title: 'ORGANIZATION GOVERNANCE',
       items: [
         {
-          name: 'Registered NGOs',
+          name: locale === 'en' ? 'Registered NGOs' : t.admin_col_organization,
           href: '/admin/lifecycle/organizations',
           icon: Building2,
           active: pathname.startsWith('/admin/lifecycle/organizations'),
         },
         {
-          name: 'Branch Network',
+          name: locale === 'en' ? 'Branch Network' : t.nav_branches,
           href: '/admin/lifecycle/branches',
           icon: GitFork,
           active: pathname.startsWith('/admin/lifecycle/branches'),
@@ -80,7 +82,7 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
       title: 'SECURITY & DIAGNOSTICS',
       items: [
         {
-          name: 'Audit Logs',
+          name: locale === 'en' ? 'Audit Logs' : t.admin_section_reviews_history,
           href: '/admin/lifecycle/audit',
           icon: ClipboardList,
           active: pathname.startsWith('/admin/lifecycle/audit'),
@@ -184,13 +186,14 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
               <ShieldCheck className="w-5 h-5 text-violet-400" />
             </div>
             <div>
-              <span className="font-bold text-white text-sm tracking-tight">UniteCare</span>
+              <span className="font-bold text-white text-sm tracking-tight">{t.platform_name}</span>
               <span className="block text-[9px] text-violet-400 font-semibold tracking-wider uppercase">
-                Platform Admin
+                {t.admin_portal_title}
               </span>
             </div>
           </Link>
           <button
+            type="button"
             onClick={onClose}
             className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 lg:hidden"
             aria-label="Close navigation"
@@ -214,7 +217,7 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
         </div>
 
         {/* Navigation list */}
-        <nav className="flex-1 px-3 py-1 space-y-4 overflow-y-auto custom-scrollbar">
+        <nav aria-label="Sidebar" className="flex-1 px-3 py-1 space-y-4 overflow-y-auto custom-scrollbar">
           {coreSections.map((section) => (
             <div key={section.title} className="space-y-1">
               <p className="px-3 text-[9px] font-bold text-slate-400 uppercase tracking-widest">
@@ -224,7 +227,7 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
                 const Icon = item.icon;
                 return (
                   <Link
-                    key={item.name}
+                    key={item.href}
                     href={item.href}
                     onClick={onClose}
                     className={clsx(
@@ -249,12 +252,13 @@ export function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
         <div className="p-3 border-t border-slate-800 flex items-center justify-between bg-slate-900/90 flex-shrink-0">
           <span className="text-[10px] text-slate-400">UniteCare Platform v0.1.0</span>
           <button
+            type="button"
             onClick={logout}
             title="Sign out of Platform Admin"
             className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span className="text-[11px]">Sign Out</span>
+            <span className="text-[11px]">{t.admin_nav_sign_out}</span>
           </button>
         </div>
       </aside>

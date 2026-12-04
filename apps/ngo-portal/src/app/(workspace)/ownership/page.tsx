@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 import type {
   OrganizationOwnerDTO,
   OwnershipTransferDTO,
@@ -19,6 +20,7 @@ import {
 
 export default function OwnershipPage() {
   const { organization, session, isLoading: authLoading } = useAuth();
+  const { t } = useLanguage();
   const orgId = organization?.id;
   const currentUserId = session?.user_id;
 
@@ -224,10 +226,11 @@ export default function OwnershipPage() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Organization Ownership Workspace</h1>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {t.ownership_title || 'Organization Ownership Workspace'}
+          </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Manage multi-owner appointments, primary representatives, and controlled ownership
-            transfers.
+            {t.ownership_subtitle || 'Manage multi-owner appointments, primary representatives, and controlled ownership transfers.'}
           </p>
         </div>
         <div className="flex items-center space-x-3">

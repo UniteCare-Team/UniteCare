@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 import type { GovernancePolicyDTO, ApprovalMode } from '@unitecare/api-client';
 import { CheckCircle2, ShieldCheck, AlertCircle, Save } from 'lucide-react';
 
@@ -31,6 +32,7 @@ const approvalModes: { mode: ApprovalMode; title: string; description: string }[
 
 export default function GovernancePolicyPage() {
   const { organization, isLoading: authLoading } = useAuth();
+  const { t } = useLanguage();
   const orgId = organization?.id;
 
   const [policy, setPolicy] = useState<GovernancePolicyDTO | null>(null);
@@ -96,10 +98,12 @@ export default function GovernancePolicyPage() {
     <div className="space-y-6 max-w-4xl mx-auto">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Governance Policy Configuration</h1>
+        <h1 className="text-2xl font-bold text-slate-900">
+          {t.governance_policy_title || 'Governance Policy Configuration'}
+        </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Define approval requirements, quorum rules, and voting modes for high-privilege
-          organizational operations.
+          {t.governance_policy_subtitle ||
+            'Define approval requirements, quorum rules, and voting modes for high-privilege organizational operations.'}
         </p>
       </div>
 

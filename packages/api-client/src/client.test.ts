@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiClient, UniteCareApiClient } from './client';
+import { getTranslation, translations } from './i18n';
 import {
   ApiError,
   ForbiddenError,
@@ -690,4 +691,44 @@ test('ApiClient maps network failures to NetworkError and request timeouts to Ti
       return true;
     }
   );
+});
+
+test('ApiClient exposes separate admin document preview and download URLs', () => {
+  const client = new UniteCareApiClient({ baseUrl: '' });
+  const previewUrl = client.getAdminDocumentPreviewUrl('app-123', 'doc-456');
+  const downloadUrl = client.getAdminDocumentDownloadUrl('app-123', 'doc-456');
+
+  assert.equal(
+    previewUrl,
+    '/api/v1/onboarding/admin/applications/app-123/documents/doc-456/preview'
+  );
+  assert.equal(
+    downloadUrl,
+    '/api/v1/onboarding/admin/applications/app-123/documents/doc-456/download'
+  );
+  assert.notEqual(previewUrl, downloadUrl);
+  assert.equal(client.onboarding.getAdminDocumentPreviewUrl('app-123', 'doc-456'), previewUrl);
+});
+
+test('i18n getTranslation provides complete en, hi, bn dictionaries and safe English fallback', () => {
+  const en = getTranslation('en');
+  const hi = getTranslation('hi');
+  const bn = getTranslation('bn');
+
+  const enKeys = Object.keys(translations.en) as Array<keyof typeof translations.en>;
+  for (const key of enKeys) {
+    assert.ok(en[key] && en[key].length > 0, `Missing English key: ${String(key)}`);
+    assert.ok(hi[key] && hi[key].length > 0, `Missing Hindi key: ${String(key)}`);
+    assert.ok(bn[key] && bn[key].length > 0, `Missing Bengali key: ${String(key)}`);
+  }
+
+  // Spot check distinct translations across NGO workspace & Platform Admin
+  assert.notEqual(hi.nav_membership_requests, en.nav_membership_requests);
+  assert.notEqual(bn.nav_membership_requests, en.nav_membership_requests);
+  assert.notEqual(hi.admin_doc_inspect_btn, en.admin_doc_inspect_btn);
+  assert.notEqual(bn.admin_doc_inspect_btn, en.admin_doc_inspect_btn);
+
+  // Unknown locale safely falls back to English
+  const fallback = getTranslation('fr' as unknown as 'en');
+  assert.equal(fallback.nav_overview, en.nav_overview);
 });

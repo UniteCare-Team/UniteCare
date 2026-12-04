@@ -24,7 +24,7 @@ import {
 import { useLanguage } from '@/context/LanguageContext';
 
 export default function PublicWelcomePage() {
-  const { t } = useLanguage();
+  const { locale, t } = useLanguage();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   const toggleFaq = (index: number) => {
@@ -129,20 +129,32 @@ export default function PublicWelcomePage() {
             {/* Pill Tag */}
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-950/80 border border-teal-700/60 text-teal-300 text-xs font-semibold shadow-inner">
               <Sparkles className="w-4 h-4 text-teal-400" />
-              <span>National Humanitarian Disaster Coordination Grid</span>
+              <span>
+                {locale === 'en'
+                  ? 'National Humanitarian Disaster Coordination Grid'
+                  : t.public_home_badge || 'National Humanitarian Disaster Coordination Grid'}
+              </span>
             </div>
 
             {/* Headline */}
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-tight">
-              Coordinating Disaster Relief with{' '}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-emerald-300">
-                Speed, Integrity & Trust
-              </span>
+              {locale === 'en' ? (
+                <>
+                  Coordinating Disaster Relief with{' '}
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-emerald-300">
+                    Speed, Integrity & Trust
+                  </span>
+                </>
+              ) : (
+                t.public_home_title
+              )}
             </h1>
 
             {/* Subtitle / Mission */}
             <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl mx-auto">
-              UniteCare is India's dedicated humanitarian coordination platform connecting verified non-governmental organizations, regional branch offices, and emergency relief resources into an authoritative, rapid-response disaster grid.
+              {locale === 'en'
+                ? "UniteCare is India's dedicated humanitarian coordination platform connecting verified non-governmental organizations, regional branch offices, and emergency relief resources into an authoritative, rapid-response disaster grid."
+                : t.public_home_subtitle}
             </p>
 
             {/* Action Buttons */}
@@ -151,14 +163,14 @@ export default function PublicWelcomePage() {
                 href="/register"
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm sm:text-base shadow-xl shadow-teal-950/50 hover:shadow-teal-900/40 transition-all duration-200 group"
               >
-                <span>Apply as a New NGO</span>
+                <span>{locale === 'en' ? 'Apply as a New NGO' : t.public_register_cta}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
               </Link>
               <Link
                 href="/login"
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-sm sm:text-base transition-colors"
               >
-                <span>Sign In to NGO Workspace</span>
+                <span>{locale === 'en' ? 'Sign In to NGO Workspace' : t.public_login_cta}</span>
               </Link>
             </div>
 

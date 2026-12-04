@@ -782,6 +782,7 @@ export interface MembershipRequestDTO {
   id: string;
   organization_id: string;
   organization_name?: string | null;
+  organization_display_name?: string | null;
   applicant_user_id: string;
   applicant_full_name: string;
   applicant_email: string;
@@ -789,6 +790,7 @@ export interface MembershipRequestDTO {
   requested_role: string;
   assigned_role?: string | null;
   branch_id?: string | null;
+  branch_name?: string | null;
   scope_type: string;
   status: MembershipRequestStatus | string;
   message?: string | null;
@@ -861,6 +863,7 @@ export interface AdministratorDTO {
   name?: string;
   fullName?: string | null;
   full_name?: string | null;
+  status?: string;
 }
 
 export interface InvitationDTO {
