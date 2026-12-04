@@ -624,6 +624,10 @@ class DashboardOperationalSummary(BaseModel):
     approved_membership_requests_count: int = 0
     total_branches_count: int = 0
     active_branches_count: int = 0
+    standby_branches_count: int = 0
+    need_pool_count: int = 0
+    active_needs_count: int = 0
+    pending_collaboration_requests_count: int = 0
     has_headquarters: bool = False
     headquarters_city: str | None = None
     branches: list[DashboardBranchSummary] = Field(default_factory=list)

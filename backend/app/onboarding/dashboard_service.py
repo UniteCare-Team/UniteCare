@@ -30,6 +30,7 @@ from app.identity.enums import IdentifierType, RoleCode, ScopeType
 from app.identity.models import UserRoleGrant
 from app.identity.service import IdentityService
 from app.lifecycle.models import LifecycleActivityEvent, LifecycleAuditEvent
+from app.needs.repository import NeedsRepository
 from app.onboarding.enums import ApplicationStatus, DocumentType, ReviewDecision
 from app.onboarding.models import OrganizationApplication
 from app.onboarding.repository import OnboardingRepository
@@ -872,6 +873,11 @@ class NgoDashboardService:
             for b in scoped_branches
             if b.operational_status == BranchOperationalStatus.ACTIVE.value
         )
+        standby_branches_count = sum(
+            1
+            for b in scoped_branches
+            if b.operational_status == BranchOperationalStatus.STANDBY.value
+        )
         hq_branch = next((b for b in all_branches if b.is_headquarters), None)
 
         # Real persisted owners, administrators, and members
@@ -950,6 +956,33 @@ class NgoDashboardService:
                 ).scalar_one()
             )
 
+        need_pool_count = 0
+        active_needs_count = 0
+        pending_collaboration_requests_count = 0
+        if (
+            is_operational_active
+            and (is_org_level_admin or is_branch_admin or is_ops_or_finance)
+            and self._has_table("community_needs")
+        ):
+            needs_repo = NeedsRepository(self._session)
+            need_pool_count = needs_repo.count_pool_eligible_needs()
+            if self._has_table("need_collaborations"):
+                scoped_branch_set = (
+                    frozenset(allowed_branch_ids)
+                    if allowed_branch_ids is not None
+                    else None
+                )
+                active_needs_count = needs_repo.count_active_needs_for_org(
+                    org.id,
+                    allowed_branch_ids=scoped_branch_set,
+                )
+                pending_collaboration_requests_count = (
+                    needs_repo.count_pending_collaboration_requests_for_org(
+                        org.id,
+                        allowed_branch_ids=scoped_branch_set,
+                    )
+                )
+
         visible_branches = (
             [
                 DashboardBranchSummary(
@@ -977,6 +1010,12 @@ class NgoDashboardService:
             approved_membership_requests_count=approved_membership_requests_count,
             total_branches_count=len(scoped_branches) if is_operational_active else 0,
             active_branches_count=active_branches_count if is_operational_active else 0,
+            standby_branches_count=standby_branches_count
+            if is_operational_active
+            else 0,
+            need_pool_count=need_pool_count,
+            active_needs_count=active_needs_count,
+            pending_collaboration_requests_count=pending_collaboration_requests_count,
             has_headquarters=hq_branch is not None if is_operational_active else False,
             headquarters_city=hq_branch.city
             if (is_operational_active and hq_branch)
@@ -1009,6 +1048,46 @@ class NgoDashboardService:
                 route="/overview",
                 enabled=is_operational_active,
                 locked_reason=None if is_operational_active else locked_msg,
+            ),
+            DashboardModulePermission(
+                key="need_pool",
+                label="Need Pool",
+                description="Discover eligible community needs and request multi-NGO collaboration.",
+                route="/needs/pool",
+                enabled=is_operational_active
+                and (is_org_level_admin or is_branch_admin or is_ops_or_finance),
+                locked_reason=(
+                    None
+                    if (
+                        is_operational_active
+                        and (is_org_level_admin or is_branch_admin or is_ops_or_finance)
+                    )
+                    else (
+                        locked_msg
+                        if not is_operational_active
+                        else "Restricted to authorized NGO operational roles."
+                    )
+                ),
+            ),
+            DashboardModulePermission(
+                key="active_needs",
+                label="My Active Needs",
+                description="Track accepted community need commitments and update delivery progress.",
+                route="/needs/active",
+                enabled=is_operational_active
+                and (is_org_level_admin or is_branch_admin or is_ops_or_finance),
+                locked_reason=(
+                    None
+                    if (
+                        is_operational_active
+                        and (is_org_level_admin or is_branch_admin or is_ops_or_finance)
+                    )
+                    else (
+                        locked_msg
+                        if not is_operational_active
+                        else "Restricted to authorized NGO operational roles."
+                    )
+                ),
             ),
             DashboardModulePermission(
                 key="achievements",

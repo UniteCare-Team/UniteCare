@@ -13,6 +13,8 @@ import {
   GitFork,
   UserPlus,
   Award,
+  HeartHandshake,
+  ClipboardCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
@@ -26,7 +28,7 @@ interface NavItemConfig {
   icon: React.ComponentType<{ className?: string }>;
   requiredCapability?: 'can_view_branches';
   moduleKey?: string;
-  showPendingMembershipBadge?: boolean;
+  badgeType?: 'pending_membership' | 'active_needs';
 }
 
 interface NavGroupConfig {
@@ -67,6 +69,30 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
     ],
   },
   {
+    id: 'needs',
+    titleKey: 'nav_group_needs',
+    fallbackTitle: 'Needs',
+    items: [
+      {
+        id: 'need-pool',
+        labelKey: 'nav_need_pool',
+        fallbackLabel: 'Need Pool',
+        href: '/needs/pool',
+        icon: HeartHandshake,
+        moduleKey: 'need_pool',
+      },
+      {
+        id: 'active-needs',
+        labelKey: 'nav_active_needs',
+        fallbackLabel: 'My Active Needs',
+        href: '/needs/active',
+        icon: ClipboardCheck,
+        moduleKey: 'active_needs',
+        badgeType: 'active_needs',
+      },
+    ],
+  },
+  {
     id: 'operations',
     titleKey: 'nav_group_operations',
     fallbackTitle: 'Operations & Membership',
@@ -78,7 +104,7 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
         href: '/membership-requests',
         icon: UserPlus,
         moduleKey: 'membership_requests',
-        showPendingMembershipBadge: true,
+        badgeType: 'pending_membership',
       },
       {
         id: 'branches',
@@ -163,6 +189,7 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
 
   const pendingMembershipCount =
     dashboard?.operational_summary?.pending_membership_requests_count ?? 0;
+  const activeNeedsCount = dashboard?.operational_summary?.active_needs_count ?? 0;
 
   return (
     <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col min-h-screen border-r border-slate-800 shrink-0 font-sans">
@@ -215,6 +242,7 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
                     key={item.id}
                     href={item.href}
                     onClick={onNavigate}
+                    aria-current={isActive ? 'page' : undefined}
                     data-testid={`sidebar-link-${item.id}`}
                     className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                       isActive
@@ -226,12 +254,20 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
                       <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
                       <span className="truncate">{label}</span>
                     </span>
-                    {item.showPendingMembershipBadge && pendingMembershipCount > 0 && (
+                    {item.badgeType === 'pending_membership' && pendingMembershipCount > 0 && (
                       <span
                         data-testid="sidebar-pending-membership-badge"
                         className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-slate-950 shrink-0"
                       >
                         {pendingMembershipCount}
+                      </span>
+                    )}
+                    {item.badgeType === 'active_needs' && activeNeedsCount > 0 && (
+                      <span
+                        data-testid="sidebar-active-needs-badge"
+                        className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-teal-400/20 text-teal-200 border border-teal-400/40 shrink-0"
+                      >
+                        {activeNeedsCount}
                       </span>
                     )}
                   </Link>

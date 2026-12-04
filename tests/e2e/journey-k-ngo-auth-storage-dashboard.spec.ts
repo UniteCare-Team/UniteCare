@@ -490,9 +490,10 @@ test.describe('Browser Journey K — Master NGO Auth, Private Storage, Individua
     await expect(ngo1Page.getByTestId('metric-active-admins')).toHaveText('1');
     await expect(ngo1Page.getByTestId('metric-pending-invitations')).toHaveText('0');
 
-    // Journey 6: Strictly factual DB-backed achievements on dedicated /achievements page!
-    await expect(ngo1Page.getByTestId('overview-achievements-summary')).toBeVisible();
-    await ngo1Page.getByTestId('overview-view-achievements-link').click();
+    // Journey 6: Verified Achievements section removed from /overview; dedicated /achievements page accessible via sidebar!
+    await expect(ngo1Page.getByTestId('overview-achievements-summary')).toHaveCount(0);
+    await expect(ngo1Page.getByTestId('metric-profile-completion')).toHaveCount(0);
+    await ngo1Page.getByTestId('sidebar-link-achievements').click();
     await ngo1Page.waitForURL('**/achievements**', { timeout: 15000 });
     await expect(ngo1Page.getByTestId('achievement-card-ngo_verified')).toBeVisible({ timeout: 15000 });
     await expect(

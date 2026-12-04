@@ -465,27 +465,82 @@ describe('NGO Portal Layout Architecture & Public Welcome Verification', () => {
     assert.ok(invitationsLink, 'Workspace sidebar must link to /invitations');
   });
 
-  test('6. Overview Page renders uncluttered executive summary with links to dedicated pages', () => {
-    render(
-      <Wrapper pathname="/overview">
-        <OverviewPage />
-      </Wrapper>
-    );
+  test('6. Overview Page renders compact operational dashboard without removed overview sections', async () => {
+    const origGetDash = apiClient.getOrganizationDashboard;
+    apiClient.getOrganizationDashboard = async () => ({
+      dashboard_mode: 'verified_operational',
+      display_status: 'Approved',
+      status_explanation: 'Verified',
+      user: {
+        user_id: 'test-user-id',
+        full_name: 'Director',
+        account_status: 'active',
+        roles: ['ngo_owner'],
+      },
+      organization: {
+        id: 'test-org-id',
+        name: 'Relief International',
+        display_name: 'Relief International',
+        slug: 'relief-international',
+        category: 'disaster_relief',
+        official_reference: 'UC-NGO-TESTORG1',
+        status: 'active',
+        verification_status: 'verified',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+      application: null,
+      progress: null,
+      timeline: [],
+      operational_summary: {
+        is_operational_active: true,
+        active_administrators_count: 1,
+        active_owners_count: 1,
+        active_members_count: 1,
+        pending_invitations_count: 0,
+        pending_membership_requests_count: 0,
+        approved_membership_requests_count: 0,
+        total_branches_count: 1,
+        active_branches_count: 1,
+        need_pool_count: 0,
+        active_needs_count: 0,
+        pending_collaboration_requests_count: 0,
+        has_headquarters: true,
+        headquarters_city: 'Kolkata',
+        branches: [],
+        permitted_modules: [],
+      },
+      achievements: [],
+      recent_activity: [],
+      notifications: [],
+    });
+    try {
+      render(
+        <Wrapper pathname="/overview">
+          <OverviewPage />
+        </Wrapper>
+      );
 
-    assert.ok(screen.getByTestId('ngo-overview-page'));
-    assert.ok(screen.getByText('Relief International'));
-    assert.ok(screen.getByText('Active Administrators'));
-    assert.ok(screen.getByText('Pending Invitations'));
-    assert.ok(screen.getByText('Active Branches'));
-    assert.ok(screen.getAllByText(/Organization Profile/i).length > 0);
-    assert.ok(screen.getByTestId('overview-achievements-summary'));
-    assert.equal(
-      screen.getByTestId('overview-view-achievements-link').getAttribute('href'),
-      '/achievements'
-    );
-    assert.equal(
-      screen.getByTestId('overview-membership-requests-cta').getAttribute('href'),
-      '/membership-requests'
-    );
+      await waitFor(() => {
+        assert.ok(screen.getByTestId('ngo-overview-page'));
+      });
+      assert.ok(screen.getByText('Relief International'));
+      assert.ok(screen.getByTestId('dashboard-org-summary'));
+      assert.ok(screen.getByTestId('dashboard-needs-summary'));
+      assert.ok(screen.getByTestId('dashboard-quick-actions'));
+      assert.ok(screen.getByText('Active Administrators'));
+      assert.ok(screen.getByText('Pending Requests'));
+      assert.ok(screen.getByText('Active Branches'));
+      // Removed overview sections MUST NOT appear on /overview
+      assert.equal(screen.queryByTestId('metric-profile-completion'), null);
+      assert.equal(screen.queryByTestId('overview-achievements-summary'), null);
+      assert.equal(screen.queryByText(/Permitted Operational Modules/i), null);
+      assert.equal(
+        screen.getByTestId('overview-membership-requests-cta').getAttribute('href'),
+        '/membership-requests'
+      );
+    } finally {
+      apiClient.getOrganizationDashboard = origGetDash;
+    }
   });
 });

@@ -485,14 +485,13 @@ describe('Master NGO Portal: Auth, Storage Recovery, Pending & Verified Individu
     await waitFor(() => {
       assert.ok(screen.getByTestId('verified-org-badge'));
       assert.ok(screen.getByTestId('verified-date-badge'));
-      // Real DB counts (1 admin, 0 pending invitations — NOT the old fake 4 and 2!)
+      // Real DB counts (1 admin, 3 pending requests = 3 join + 0 invitations)
       assert.equal(screen.getByTestId('metric-active-admins').textContent, '1');
-      assert.equal(screen.getByTestId('metric-pending-invitations').textContent, '0');
-      assert.ok(screen.getByTestId('overview-achievements-summary'));
-      assert.equal(
-        screen.getByTestId('overview-view-achievements-link').getAttribute('href'),
-        '/achievements'
-      );
+      assert.equal(screen.getByTestId('metric-pending-invitations').textContent, '3');
+      // Removed overview sections are no longer rendered on /overview
+      assert.equal(screen.queryByTestId('overview-achievements-summary'), null);
+      assert.equal(screen.queryByTestId('metric-profile-completion'), null);
+      assert.equal(screen.queryByText(/Permitted Operational Modules/i), null);
     });
 
     cleanup();
