@@ -18,6 +18,9 @@ ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
 DEPENDENT_WP6_TABLES = [
+    # WP7 Needs tables (drop dependent collaboration rows before their parent needs)
+    "need_collaborations",
+    "community_needs",
     # WP6-D lifecycle tables
     "lifecycle_outbox_messages",
     "lifecycle_audit_events",
@@ -54,7 +57,7 @@ DEPENDENT_WP6_TABLES = [
 
 
 def _cleanup_dependent_wp6_tables(engine: Engine) -> None:
-    """Drop unmanaged WP6 tables in reverse dependency order before migration tests."""
+    """Drop post-baseline tables in reverse dependency order before migration tests."""
     with engine.begin() as conn:
         for table in DEPENDENT_WP6_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
@@ -235,7 +238,7 @@ def test_postgresql_live_migration_if_configured(
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
 
-    # Clean up unmanaged WP6-dependent tables before testing WP5 rollback.
+    # Clean up post-baseline tables before testing the full migration rollback.
     engine = create_engine(test_url)
     try:
         _cleanup_dependent_wp6_tables(engine)
