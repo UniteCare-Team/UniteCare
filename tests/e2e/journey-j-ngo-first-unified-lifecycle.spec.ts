@@ -401,7 +401,7 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
     await founderPage.goto(`${NGO_PORTAL_URL}/overview`);
     await founderPage.waitForURL('**/overview', { timeout: 15000 });
     await expect(
-      founderPage.locator('text=Organization Overview & Governance')
+      founderPage.getByTestId('ngo-overview-page')
     ).toBeVisible({ timeout: 15000 });
 
     // =========================================================================
