@@ -410,7 +410,11 @@ test.describe('Browser Journey J — Unified NGO-First Registration, Path A Memb
     const declineEmail = `sohini.decline.${timestamp}@unitecare.test`;
     const declineName = 'Sohini Mukherjee';
 
-    await ownerPage.getByRole('button', { name: /Invite Administrator/i }).click();
+    // The invitation action is available in the Administrators workspace.
+    await ownerPage.goto(`${NGO_PORTAL_URL}/administrators`);
+    const administratorsPage = ownerPage.getByTestId('administrators-page');
+    await expect(administratorsPage).toBeVisible({ timeout: 15000 });
+    await administratorsPage.getByRole('button', { name: /Invite Administrator/i }).click();
     await ownerPage
       .locator('input[placeholder="e.g. Rohit Sharma"]')
       .fill(declineName);
