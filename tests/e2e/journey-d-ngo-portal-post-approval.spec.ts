@@ -40,7 +40,7 @@ test.describe('WP6 Journey D: Approved NGO Portal Post-Approval Operations', () 
     await expect(page.getByTestId('metric-pending-invitations')).toBeVisible();
 
     // 3. Navigate to Branch Directory
-    await page.getByRole('link', { name: /^Branches$/i }).click();
+    await page.getByTestId('sidebar-link-branches').click();
     await page.waitForURL(`${NGO_PORTAL_URL}/branches`, { timeout: 15000 });
     await expect(page.getByRole('heading', { name: /Branch Directory/i })).toBeVisible();
 
