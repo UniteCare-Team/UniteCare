@@ -91,7 +91,7 @@ test.describe('Browser Journey I — Direct Applicant Registration, Immediate Lo
     // Pre-approval guard check on the applicant before NGO submission/approval
     await applicantPage.goto(`${NGO_PORTAL_URL}/overview`);
     await applicantPage.waitForURL('**/applications', { timeout: 15000 });
-    await expect(applicantPage.locator('text=Organization Overview & Governance')).toHaveCount(0);
+    await expect(applicantPage.getByTestId('ngo-overview-page')).toHaveCount(0);
 
     // =========================================================================
     // Steps 5 & 6: Draft application, upload 4 mandatory compliance docs, submit
