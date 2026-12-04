@@ -29,18 +29,18 @@ test.describe('WP6 Journey D: Approved NGO Portal Post-Approval Operations', () 
     await page.waitForURL(`${NGO_PORTAL_URL}/overview`, { timeout: 15000 });
 
     // 3. Verify Dashboard Overview
-    await expect(page.getByRole('heading', { name: /Organization Overview & Governance/i })).toBeVisible({
+    await expect(page.getByTestId('ngo-overview-page')).toBeVisible({
       timeout: 15000,
     });
     await expect(page.locator(`text=${fixture.orgName}`).first()).toBeVisible();
 
     // Verify key metric cards in dashboard
-    await expect(page.locator('main').locator('text=Branch Directory')).toBeVisible();
-    await expect(page.locator('main').locator('text=Organization Profile')).toBeVisible();
-    await expect(page.locator('main').locator('text=Active Administrators')).toBeVisible();
+    await expect(page.getByTestId('metric-branches')).toBeVisible();
+    await expect(page.getByTestId('metric-active-admins')).toBeVisible();
+    await expect(page.getByTestId('metric-pending-invitations')).toBeVisible();
 
     // 3. Navigate to Branch Directory
-    await page.getByRole('link', { name: /Manage Branches/i }).click();
+    await page.getByRole('link', { name: /^Branches$/i }).click();
     await page.waitForURL(`${NGO_PORTAL_URL}/branches`, { timeout: 15000 });
     await expect(page.getByRole('heading', { name: /Branch Directory/i })).toBeVisible();
 
