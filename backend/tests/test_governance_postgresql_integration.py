@@ -128,6 +128,9 @@ CREATE TABLE IF NOT EXISTS organization_branches (
 """
 
 GOVERNANCE_AND_SCAFFOLDING_TABLES = [
+    # WP7 Needs tables (dependent collaboration rows before parent needs)
+    "need_collaborations",
+    "community_needs",
     # WP6-D lifecycle tables
     "lifecycle_outbox_messages",
     "lifecycle_audit_events",
@@ -164,7 +167,7 @@ GOVERNANCE_AND_SCAFFOLDING_TABLES = [
 
 
 def _cleanup_governance_and_scaffolding_tables(engine: Engine) -> None:
-    """Drop WP6-C governance, WP6-B onboarding, and WP6-A scaffolding tables in strict reverse dependency order."""
+    """Drop post-baseline tables in reverse dependency order before rebuilding the PostgreSQL test schema."""
     with engine.begin() as conn:
         for t in GOVERNANCE_AND_SCAFFOLDING_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
