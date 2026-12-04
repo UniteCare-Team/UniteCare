@@ -1189,7 +1189,7 @@ def _build_content_disposition(disposition: str, filename: str) -> str:
         cleaned.encode("ascii", "ignore").decode("ascii").strip() or "document"
     )
     encoded = quote(cleaned, safe="")
-    return f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded}'
+    return f"{disposition}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
 @router.get(

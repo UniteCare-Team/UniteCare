@@ -381,7 +381,9 @@ def test_issue1_admin_document_preview_and_download_are_separate_and_secured(
 
     app_id, docs = _submit_sample_ngo_application(client, applicant_token)
     pdf_doc = next(
-        d for d in docs if d["document_type"] == DocumentType.REGISTRATION_CERTIFICATE.value
+        d
+        for d in docs
+        if d["document_type"] == DocumentType.REGISTRATION_CERTIFICATE.value
     )
     png_doc = next(d for d in docs if d["document_type"] == DocumentType.PAN_CARD.value)
 
@@ -702,9 +704,7 @@ def test_issues4_5_6_dashboard_routes_membership_isolation_and_admin_applicant_s
     assert modules["membership_requests"]["route"] == "/membership-requests"
     assert modules["achievements"]["route"] == "/achievements"
     assert modules["administrators"]["route"] == "/administrators"
-    pending_notif = next(
-        n for n in dash["notifications"] if "membership" in n["id"]
-    )
+    pending_notif = next(n for n in dash["notifications"] if "membership" in n["id"])
     assert pending_notif["action_route"] == "/membership-requests"
 
     # ISSUE 6 GOVERNANCE: HQ Admin cannot approve ngo_hq_admin escalation (403 Forbidden)
