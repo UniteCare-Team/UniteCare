@@ -1,70 +1,368 @@
 /**
- * UniteCare Mobile Navigation Shell
+ * UniteCare Mobile Native Navigation Shell
+ *
+ * Uses @react-navigation/native and @react-navigation/bottom-tabs to route strictly
+ * based on backend-resolved session & capability state:
+ * - Unauthenticated: OTP Login -> OTP Verify (login or independent registration)
+ * - Session Expired: SessionExpiredScreen (preserving local offline drafts)
+ * - Pending Approval / No Mobile Capability: PendingApprovalGateScreen
+ * - Active Volunteer / NGO Field Worker: Home | Assignments | Reports | Activity | Profile
+ * - Active Independent Social Worker / Field Reporter: Home | Report a Need | My Reports | Opportunities | Profile
  */
 
 import React, { useState } from 'react';
-import { OtpLoginScreen } from '../screens/OtpLoginScreen';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { NavigationContainer } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../context/AuthContext';
+import { useLocale } from '../context/LocaleContext';
+import { OtpLoginScreen, type OtpFlowMode } from '../screens/OtpLoginScreen';
 import { OtpVerifyScreen } from '../screens/OtpVerifyScreen';
 import { SessionExpiredScreen } from '../screens/SessionExpiredScreen';
-import type { VerifyOtpResponse } from '../services/auth';
+import { PendingApprovalGateScreen } from '../screens/PendingApprovalGateScreen';
+import { VolunteerHomeScreen } from '../screens/volunteer/VolunteerHomeScreen';
+import { VolunteerAssignmentsScreen } from '../screens/volunteer/VolunteerAssignmentsScreen';
+import { VolunteerReportsScreen } from '../screens/volunteer/VolunteerReportsScreen';
+import { VolunteerActivityScreen } from '../screens/volunteer/VolunteerActivityScreen';
+import { IndependentHomeScreen } from '../screens/independent/IndependentHomeScreen';
+import { ReportNeedScreen } from '../screens/independent/ReportNeedScreen';
+import { IndependentMyReportsScreen } from '../screens/independent/IndependentMyReportsScreen';
+import { IndependentOpportunitiesScreen } from '../screens/independent/IndependentOpportunitiesScreen';
+import { ProfileScreen } from '../screens/ProfileScreen';
+import type { IndependentRegistrationRole } from '../services/auth';
+import type { LocalFieldReportRecord } from '../services/offlineReports';
+import { colors, spacing, typography } from '../theme/tokens';
 
-export type ScreenState =
+type VolunteerTabParamList = {
+  VolunteerHome: undefined;
+  VolunteerAssignments: undefined;
+  VolunteerReports: undefined;
+  VolunteerActivity: undefined;
+  VolunteerProfile: undefined;
+};
+
+type IndependentTabParamList = {
+  IndependentHome: undefined;
+  ReportNeed: undefined;
+  MyReports: undefined;
+  Opportunities: undefined;
+  IndependentProfile: undefined;
+};
+
+const VolunteerTabs = createBottomTabNavigator<VolunteerTabParamList>();
+const IndependentTabs = createBottomTabNavigator<IndependentTabParamList>();
+
+type AuthStep =
   | { name: 'login' }
-  | { name: 'verify'; challengeId: string; phone: string }
-  | { name: 'dashboard'; user: VerifyOtpResponse }
-  | { name: 'session_expired' };
+  | {
+      name: 'verify';
+      challengeId: string;
+      phone: string;
+      mode: OtpFlowMode;
+      registrationRole?: IndependentRegistrationRole;
+      resendCooldownSeconds: number;
+    };
 
-export function NavigationShell() {
-  const [screen, setScreen] = useState<ScreenState>({ name: 'login' });
+function VolunteerNavigator() {
+  const { t } = useLocale();
+  const [newReportTrigger, setNewReportTrigger] = useState(0);
 
-  switch (screen.name) {
-    case 'login':
-      return (
-        <OtpLoginScreen
-          onOtpSent={(challengeId, phone) => {
-            setScreen({ name: 'verify', challengeId, phone });
-          }}
-        />
-      );
+  return (
+    <VolunteerTabs.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textMuted,
+        tabBarStyle: {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+          height: 64,
+          paddingBottom: 8,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+        },
+      }}
+    >
+      <VolunteerTabs.Screen
+        name="VolunteerHome"
+        options={{
+          title: t('tabHome'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="home-outline" size={size} color={color} />
+          ),
+        }}
+      >
+        {({ navigation }) => (
+          <VolunteerHomeScreen
+            onOpenNewReport={() => {
+              setNewReportTrigger((n) => n + 1);
+              navigation.navigate('VolunteerReports');
+            }}
+            onOpenReports={() => navigation.navigate('VolunteerReports')}
+            onOpenActivity={() => navigation.navigate('VolunteerActivity')}
+            onOpenAssignments={() => navigation.navigate('VolunteerAssignments')}
+          />
+        )}
+      </VolunteerTabs.Screen>
 
-    case 'verify':
-      return (
-        <OtpVerifyScreen
-          challengeId={screen.challengeId}
-          phone={screen.phone}
-          onBack={() => setScreen({ name: 'login' })}
-          onSuccess={(user) => {
-            setScreen({ name: 'dashboard', user });
-          }}
-        />
-      );
+      <VolunteerTabs.Screen
+        name="VolunteerAssignments"
+        component={VolunteerAssignmentsScreen}
+        options={{
+          title: t('tabAssignments'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="clipboard-outline" size={size} color={color} />
+          ),
+        }}
+      />
 
-    case 'session_expired':
-      return (
-        <SessionExpiredScreen
-          onReAuthenticate={() => setScreen({ name: 'login' })}
-        />
-      );
+      <VolunteerTabs.Screen
+        name="VolunteerReports"
+        options={{
+          title: t('tabReports'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="document-text-outline" size={size} color={color} />
+          ),
+        }}
+      >
+        {() => <VolunteerReportsScreen openNewTrigger={newReportTrigger} />}
+      </VolunteerTabs.Screen>
 
-    case 'dashboard':
-      return (
-        <div className="min-h-screen bg-[#0f172a] text-white p-6 max-w-md mx-auto flex flex-col justify-between">
-          <div className="space-y-4">
-            <h1 className="text-xl font-bold">Field Volunteer Portal</h1>
-            <div className="p-4 bg-slate-800 rounded-xl border border-slate-700 text-xs space-y-2">
-              <p>User ID: {screen.user.user_id}</p>
-              <p>Assurance Level: {screen.user.assurance_level}</p>
-              <p>Roles: {screen.user.roles.join(', ')}</p>
-            </div>
-          </div>
-          <button
-            onClick={() => setScreen({ name: 'session_expired' })}
-            className="text-xs text-amber-400 underline py-2"
-          >
-            Simulate Session Expiry
-          </button>
-        </div>
-      );
-  }
+      <VolunteerTabs.Screen
+        name="VolunteerActivity"
+        component={VolunteerActivityScreen}
+        options={{
+          title: t('tabActivity'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="pulse-outline" size={size} color={color} />
+          ),
+        }}
+      />
+
+      <VolunteerTabs.Screen
+        name="VolunteerProfile"
+        component={ProfileScreen}
+        options={{
+          title: t('tabProfile'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person-outline" size={size} color={color} />
+          ),
+        }}
+      />
+    </VolunteerTabs.Navigator>
+  );
 }
 
+function IndependentNavigator() {
+  const { t } = useLocale();
+  const [editingDraft, setEditingDraft] = useState<LocalFieldReportRecord | null>(null);
+
+  return (
+    <IndependentTabs.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textMuted,
+        tabBarStyle: {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+          height: 64,
+          paddingBottom: 8,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+        },
+      }}
+    >
+      <IndependentTabs.Screen
+        name="IndependentHome"
+        options={{
+          title: t('tabHome'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="home-outline" size={size} color={color} />
+          ),
+        }}
+      >
+        {({ navigation }) => (
+          <IndependentHomeScreen
+            onOpenReportNeed={() => {
+              setEditingDraft(null);
+              navigation.navigate('ReportNeed');
+            }}
+            onOpenMyReports={() => navigation.navigate('MyReports')}
+            onOpenOpportunities={() => navigation.navigate('Opportunities')}
+          />
+        )}
+      </IndependentTabs.Screen>
+
+      <IndependentTabs.Screen
+        name="ReportNeed"
+        options={{
+          title: t('tabReportNeed'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="add-circle-outline" size={size} color={color} />
+          ),
+        }}
+      >
+        {({ navigation }) => (
+          <ReportNeedScreen
+            editingDraft={editingDraft}
+            onClearEditingDraft={() => setEditingDraft(null)}
+            onSubmitted={() => navigation.navigate('MyReports')}
+          />
+        )}
+      </IndependentTabs.Screen>
+
+      <IndependentTabs.Screen
+        name="MyReports"
+        options={{
+          title: t('tabMyReports'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="folder-open-outline" size={size} color={color} />
+          ),
+        }}
+      >
+        {({ navigation }) => (
+          <IndependentMyReportsScreen
+            onEditDraft={(draft) => {
+              setEditingDraft(draft);
+              navigation.navigate('ReportNeed');
+            }}
+            onCreateNew={() => {
+              setEditingDraft(null);
+              navigation.navigate('ReportNeed');
+            }}
+          />
+        )}
+      </IndependentTabs.Screen>
+
+      <IndependentTabs.Screen
+        name="Opportunities"
+        component={IndependentOpportunitiesScreen}
+        options={{
+          title: t('tabOpportunities'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="compass-outline" size={size} color={color} />
+          ),
+        }}
+      />
+
+      <IndependentTabs.Screen
+        name="IndependentProfile"
+        component={ProfileScreen}
+        options={{
+          title: t('tabProfile'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person-outline" size={size} color={color} />
+          ),
+        }}
+      />
+    </IndependentTabs.Navigator>
+  );
+}
+
+export function NavigationShell() {
+  const {
+    phase,
+    authService,
+    user,
+    activeCapability,
+    lastError,
+    completeAuthentication,
+  } = useAuth();
+  const { t } = useLocale();
+
+  const [authStep, setAuthStep] = useState<AuthStep>({ name: 'login' });
+
+  if (phase === 'bootstrapping') {
+    return (
+      <View style={styles.splash}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={styles.splashText}>{t('loading')}</Text>
+      </View>
+    );
+  }
+
+  if (phase === 'session_expired') {
+    return (
+      <SessionExpiredScreen
+        onReAuthenticate={() => {
+          setAuthStep({ name: 'login' });
+          void completeAuthentication();
+        }}
+      />
+    );
+  }
+
+  if (phase === 'unauthenticated' || !user) {
+    if (authStep.name === 'verify') {
+      return (
+        <OtpVerifyScreen
+          challengeId={authStep.challengeId}
+          phone={authStep.phone}
+          mode={authStep.mode}
+          registrationRole={authStep.registrationRole}
+          resendCooldownSeconds={authStep.resendCooldownSeconds}
+          authService={authService}
+          onBack={() => setAuthStep({ name: 'login' })}
+          onAuthenticated={(hints) => {
+            setAuthStep({ name: 'login' });
+            void completeAuthentication(hints);
+          }}
+        />
+      );
+    }
+
+    return (
+      <OtpLoginScreen
+        authService={authService}
+        initialError={lastError}
+        onOtpSent={(params) => {
+          setAuthStep({
+            name: 'verify',
+            challengeId: params.challengeId,
+            phone: params.phone,
+            mode: params.mode,
+            registrationRole: params.registrationRole,
+            resendCooldownSeconds: params.resendCooldownSeconds,
+          });
+        }}
+      />
+    );
+  }
+
+  if (!activeCapability) {
+    return <PendingApprovalGateScreen />;
+  }
+
+  return (
+    <NavigationContainer>
+      {activeCapability === 'volunteer' ? (
+        <VolunteerNavigator />
+      ) : (
+        <IndependentNavigator />
+      )}
+    </NavigationContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  splash: {
+    flex: 1,
+    backgroundColor: colors.surfaceDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
+  splashText: {
+    color: colors.textInverse,
+    fontSize: typography.body,
+    fontWeight: '600',
+  },
+});
