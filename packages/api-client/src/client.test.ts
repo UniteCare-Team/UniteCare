@@ -917,3 +917,92 @@ test('ApiClient auth OTP methods serialize mobile OTP request and web OTP login 
     client_type: 'web',
   });
 });
+
+test('ApiClient supports OTP registration, phone change, and logout-all endpoints for mobile', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method || 'GET', body: typeof init?.body === 'string' ? init.body : undefined });
+    if (url.endsWith('/api/v1/auth/otp/register')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          user_id: 'u-ind-1',
+          identifier_id: 'id-1',
+          phone: '+919876543210',
+          role_code: 'independent_social_worker',
+          scope_type: 'platform',
+          session: { session_id: 's-1' },
+          access_token: 'tok-android-1',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/api/v1/auth/otp/phone-change/request')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          message: 'OTP sent.',
+          challenge_id: 'ch-pc-1',
+          resend_cooldown_seconds: 30,
+          expires_in_seconds: 300,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/api/v1/auth/otp/phone-change/verify')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          identifier_id: 'id-2',
+          phone: '+919876543211',
+          is_primary: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/api/v1/auth/logout-all')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          message: 'All active sessions have been terminated.',
+          revoked_count: 2,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    bearerToken: 'tok-android-1',
+    fetchFn: mockFetch,
+  });
+
+  const reg = await client.auth.registerWithOtp({
+    challenge_id: 'ch-reg-1',
+    otp_code: '123456',
+    role_code: 'independent_social_worker',
+  });
+  assert.equal(reg.access_token, 'tok-android-1');
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    challenge_id: 'ch-reg-1',
+    otp_code: '123456',
+    role_code: 'independent_social_worker',
+    scope_type: 'platform',
+  });
+
+  const pcReq = await client.auth.requestPhoneChange({ new_phone: '+919876543211' });
+  assert.equal(pcReq.challenge_id, 'ch-pc-1');
+
+  const pcVer = await client.auth.verifyPhoneChange({
+    challenge_id: 'ch-pc-1',
+    otp_code: '654321',
+  });
+  assert.equal(pcVer.phone, '+919876543211');
+  assert.equal(pcVer.is_primary, true);
+
+  const loAll = await client.auth.logoutAll();
+  assert.equal(loAll.revoked_count, 2);
+});

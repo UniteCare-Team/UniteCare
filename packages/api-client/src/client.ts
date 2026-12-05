@@ -117,6 +117,12 @@ import type {
   OTPRequestResponse,
   OTPLoginRequest,
   OTPLoginResponse,
+  OTPRegisterRequest,
+  OTPRegisterResponse,
+  PhoneChangeRequestPayload,
+  PhoneChangeVerifyPayload,
+  PhoneChangeResponse,
+  LogoutAllResponse,
   RejectInvitationRequest,
   RejectMembershipRequestPayload,
   RemoveOwnerRequest,
@@ -1301,8 +1307,40 @@ export class ApiClient {
       });
     },
 
+    registerWithOtp: async (payload: OTPRegisterRequest): Promise<OTPRegisterResponse> => {
+      return this.request<OTPRegisterResponse>('/auth/otp/register', 'POST', {
+        challenge_id: payload.challenge_id,
+        otp_code: payload.otp_code,
+        role_code: payload.role_code,
+        scope_type: payload.scope_type ?? 'platform',
+        ...(payload.scope_id ? { scope_id: payload.scope_id } : {}),
+        ...(payload.jurisdiction_code ? { jurisdiction_code: payload.jurisdiction_code } : {}),
+      });
+    },
+
+    requestPhoneChange: async (
+      payload: PhoneChangeRequestPayload
+    ): Promise<OTPRequestResponse> => {
+      return this.request<OTPRequestResponse>('/auth/otp/phone-change/request', 'POST', {
+        new_phone: payload.new_phone,
+      });
+    },
+
+    verifyPhoneChange: async (
+      payload: PhoneChangeVerifyPayload
+    ): Promise<PhoneChangeResponse> => {
+      return this.request<PhoneChangeResponse>('/auth/otp/phone-change/verify', 'POST', {
+        challenge_id: payload.challenge_id,
+        otp_code: payload.otp_code,
+      });
+    },
+
     logout: async (): Promise<{ status?: string; success?: boolean; message: string }> => {
       return this.request<{ status?: string; success?: boolean; message: string }>('/auth/logout', 'POST');
+    },
+
+    logoutAll: async (): Promise<LogoutAllResponse> => {
+      return this.request<LogoutAllResponse>('/auth/logout-all', 'POST');
     },
 
     verifyMfa: async (payload: { challenge_token: string; code?: string; totp_code?: string }): Promise<any> => {
