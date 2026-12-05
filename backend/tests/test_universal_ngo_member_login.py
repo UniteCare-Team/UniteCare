@@ -754,7 +754,10 @@ def test_rejected_revoked_and_suspended_needs_officer_denied(
         _new_client(app_instance)
         .post(
             "/api/v1/auth/login",
-            json={"email": "revoked.officer@example.org", "password": "RevokePass!2026"},
+            json={
+                "email": "revoked.officer@example.org",
+                "password": "RevokePass!2026",
+            },
         )
         .status_code
         == 401
