@@ -1,23 +1,43 @@
 {
   "expo": {
-    "name": "UniteCare Mobile",
+    "name": "UniteCare Field",
     "slug": "unitecare-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
+    "scheme": "unitecare",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
       "backgroundColor": "#0f172a"
     },
     "android": {
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0f172a"
       },
-      "package": "org.unitecare.mobile"
+      "package": "org.unitecare.mobile",
+      "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "UniteCare needs access to your photos only when you explicitly attach private evidence to a field report.",
+          "cameraPermission": "UniteCare needs access to your camera only when you explicitly capture private evidence for a field report."
+        }
+      ]
+    ],
+    "extra": {
+      "apiBaseUrl": "https://unitecare-backend.onrender.com"
     }
   }
 }
-

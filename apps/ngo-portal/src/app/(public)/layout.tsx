@@ -64,6 +64,9 @@ export default function PublicLayout({
             <a href="#faq" className="hover:text-teal-400 transition-colors">
               FAQ
             </a>
+            <Link href="/download" className="text-teal-300 hover:text-teal-200 font-semibold transition-colors">
+              Android App
+            </Link>
           </nav>
 
           {/* Right Action Buttons */}

@@ -118,6 +118,54 @@ export interface OTPLoginResponse {
   access_token?: string | null;
 }
 
+export type OTPSelfRegistrationRole =
+  | 'volunteer'
+  | 'field_reporter'
+  | 'independent_social_worker'
+  | 'donor';
+
+export interface OTPRegisterRequest {
+  challenge_id: string;
+  otp_code: string;
+  role_code: OTPSelfRegistrationRole;
+  scope_type?: ScopeType;
+  scope_id?: string | null;
+  jurisdiction_code?: string | null;
+}
+
+export interface OTPRegisterResponse {
+  status: string;
+  user_id: string;
+  identifier_id: string;
+  phone: string;
+  role_code: string;
+  scope_type: string;
+  session: Record<string, any> | null;
+  access_token: string;
+}
+
+export interface PhoneChangeRequestPayload {
+  new_phone: string;
+}
+
+export interface PhoneChangeVerifyPayload {
+  challenge_id: string;
+  otp_code: string;
+}
+
+export interface PhoneChangeResponse {
+  status: string;
+  identifier_id: string;
+  phone: string;
+  is_primary: boolean;
+}
+
+export interface LogoutAllResponse {
+  status: string;
+  message: string;
+  revoked_count: number;
+}
+
 // ==============================================================================
 // 2. Organization Core & Branch Types (WP6-A)
 // ==============================================================================
