@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   UserPlus,
   LogIn,
+  LogOut,
   Sparkles,
   SendHorizontal,
   Building2,
@@ -61,8 +62,10 @@ const JOIN_ROLE_OPTIONS = [
 
 function RegisterWizardContent() {
   const { t } = useLanguage();
-  const { isAuthenticated, session, refreshSession } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, session, dashboard, refreshSession } = useAuth();
   const searchParams = useSearchParams();
+  const signedInEmail = dashboard?.user?.email?.trim() || '';
+  const signedInName = dashboard?.user?.full_name?.trim() || '';
 
   // Entry Mode: 'join' (Option A: Apply to Join an Existing NGO) or 'register-ngo' (Option B: Register a New NGO)
   const initialModeParam = searchParams.get('mode');
@@ -87,7 +90,9 @@ function RegisterWizardContent() {
   const [joinRequestedRole, setJoinRequestedRole] = useState('volunteer');
   const [joinMessage, setJoinMessage] = useState('');
   const [isSubmittingJoin, setIsSubmittingJoin] = useState(false);
+  const [isSigningOutJoin, setIsSigningOutJoin] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinErrorCode, setJoinErrorCode] = useState<string | null>(null);
   const [existingAccountConflict, setExistingAccountConflict] = useState(false);
   const [submittedMembershipRequest, setSubmittedMembershipRequest] =
     useState<MembershipRequestDTO | null>(null);
@@ -189,6 +194,36 @@ function RegisterWizardContent() {
     return () => clearTimeout(timer);
   }, [orgSearchQuery, fetchEligibleOrganizations]);
 
+  useEffect(() => {
+    if (isAuthenticated) {
+      if (signedInEmail) {
+        setJoinEmail(signedInEmail);
+      }
+      if (signedInName) {
+        setJoinFullName((prev) => prev || signedInName);
+      }
+    }
+  }, [isAuthenticated, signedInEmail, signedInName]);
+
+  const handleSignOutForNewApplicant = async () => {
+    setIsSigningOutJoin(true);
+    setJoinError(null);
+    setJoinErrorCode(null);
+    setExistingAccountConflict(false);
+    try {
+      await apiClient.auth.logout();
+    } catch {
+      // Proceed to refresh client auth context even if backend session already expired
+    } finally {
+      await refreshSession().catch(() => {});
+      setJoinEmail('');
+      setJoinFullName('');
+      setJoinPassword('');
+      setJoinConfirmPassword('');
+      setIsSigningOutJoin(false);
+    }
+  };
+
   // Switch from Option A to Option B while preserving entered personal & NGO fields (Refinement #10)
   const handleSwitchToRegisterNewNgo = () => {
     setStep4((prev) => ({
@@ -228,7 +263,9 @@ function RegisterWizardContent() {
   // Submit Option A — Apply to Join an Existing NGO
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authLoading || isSubmittingJoin) return;
     setJoinError(null);
+    setJoinErrorCode(null);
     setExistingAccountConflict(false);
 
     if (!selectedOrgId) {
@@ -260,10 +297,13 @@ function RegisterWizardContent() {
     try {
       const cleanedPhone =
         joinPhone && joinPhone.replace(/\D/g, '').length >= 10 ? joinPhone.trim() : undefined;
+      const effectiveEmail = isAuthenticated
+        ? signedInEmail || joinEmail.trim() || undefined
+        : joinEmail.trim();
       const created = await apiClient.submitMembershipRequest({
         organization_id: selectedOrgId,
         applicant_full_name: joinFullName.trim(),
-        applicant_email: isAuthenticated ? joinEmail.trim() || undefined : joinEmail.trim(),
+        applicant_email: effectiveEmail,
         applicant_phone: cleanedPhone,
         password: isAuthenticated ? undefined : joinPassword,
         requested_role: joinRequestedRole,
@@ -273,13 +313,23 @@ function RegisterWizardContent() {
       setSubmittedMembershipRequest(created);
     } catch (err: any) {
       const status = err?.status ?? err?.statusCode;
-      const rawCode = err?.rawBody?.error_code || err?.code;
-      if (status === 409 && (rawCode === 'EXISTING_ACCOUNT_SIGN_IN_REQUIRED' || /already exists/i.test(err?.message || ''))) {
+      const rawCode =
+        err?.raw?.error_code ||
+        err?.rawBody?.error_code ||
+        err?.rawError?.error_code ||
+        (err?.code && err.code !== 'CONFLICT' ? err.code : null);
+      if (
+        status === 409 &&
+        (rawCode === 'EXISTING_ACCOUNT_SIGN_IN_REQUIRED' ||
+          (!rawCode && /already exists/i.test(err?.message || '')))
+      ) {
         setExistingAccountConflict(true);
+        setJoinErrorCode('EXISTING_ACCOUNT_SIGN_IN_REQUIRED');
         setJoinError(
           'An account with this email address already exists. Please sign in with your existing account or use password recovery to submit this membership application.'
         );
       } else {
+        setJoinErrorCode(typeof rawCode === 'string' ? rawCode : null);
         setJoinError(
           getSafeUserErrorMessage(
             err,
@@ -1116,14 +1166,33 @@ function RegisterWizardContent() {
                 <span>Already have an account? Sign in</span>
               </Link>
             ) : (
-              <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                Signed in ({session?.user_id ? `User ${session.user_id.slice(0, 8)}` : 'Authenticated'})
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  data-testid="join-signed-in-indicator"
+                  className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full"
+                >
+                  Signed in ({signedInEmail || (session?.user_id ? `User ${session.user_id.slice(0, 8)}` : 'Authenticated')})
+                </span>
+                <button
+                  type="button"
+                  data-testid="join-signout-switch-account-btn"
+                  disabled={isSigningOutJoin}
+                  onClick={handleSignOutForNewApplicant}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-rose-700 bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 px-2.5 py-1 rounded-full transition-colors disabled:opacity-50"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isSigningOutJoin ? 'Signing out...' : 'Sign out to use another account'}</span>
+                </button>
+              </div>
             )}
           </div>
 
           {joinError && (
-            <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
+            <div
+              role="alert"
+              data-testid="join-error-banner"
+              className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2"
+            >
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <div className="flex-1">{joinError}</div>
@@ -1142,6 +1211,58 @@ function RegisterWizardContent() {
                     className="text-xs font-semibold text-rose-800 underline hover:text-rose-950"
                   >
                     Forgot Password?
+                  </Link>
+                </div>
+              )}
+              {joinErrorCode === 'SIGNED_IN_ACCOUNT_MISMATCH' && (
+                <div className="flex flex-wrap items-center gap-3 pl-6 pt-1">
+                  <button
+                    type="button"
+                    data-testid="join-mismatch-signout-btn"
+                    disabled={isSigningOutJoin}
+                    onClick={handleSignOutForNewApplicant}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign Out &amp; Apply with Another Account</span>
+                  </button>
+                </div>
+              )}
+              {(joinErrorCode === 'ALREADY_ACTIVE_NGO_MEMBER' ||
+                joinErrorCode === 'ALREADY_ACTIVE_BRANCH_MEMBER') && (
+                <div className="flex flex-wrap items-center gap-3 pl-6 pt-1">
+                  <Link
+                    href="/overview"
+                    data-testid="join-existing-member-workspace-link"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition-colors"
+                  >
+                    <span>Open NGO Workspace →</span>
+                  </Link>
+                </div>
+              )}
+              {joinErrorCode === 'ALREADY_HAS_REQUESTED_ROLE' && (
+                <div className="flex flex-wrap items-center gap-3 pl-6 pt-1">
+                  <Link
+                    href={joinRequestedRole === 'needs_officer' ? '/officer/overview' : '/overview'}
+                    data-testid="join-existing-role-workspace-link"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition-colors"
+                  >
+                    <span>
+                      {joinRequestedRole === 'needs_officer'
+                        ? 'Open Needs Officer Workspace →'
+                        : 'Open NGO Workspace →'}
+                    </span>
+                  </Link>
+                </div>
+              )}
+              {joinErrorCode === 'PENDING_MEMBERSHIP_REQUEST_EXISTS' && (
+                <div className="flex flex-wrap items-center gap-3 pl-6 pt-1">
+                  <Link
+                    href="/applications"
+                    data-testid="join-pending-request-tracker-link"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold transition-colors"
+                  >
+                    <span>Track Membership Status →</span>
                   </Link>
                 </div>
               )}
@@ -1306,12 +1427,22 @@ function RegisterWizardContent() {
                   <input
                     type="email"
                     required={!isAuthenticated}
+                    readOnly={Boolean(isAuthenticated && signedInEmail)}
                     value={joinEmail}
                     onChange={(e) => setJoinEmail(e.target.value)}
                     placeholder="rohit.sharma@example.org"
-                    className="w-full pl-9 pr-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900"
+                    className={`w-full pl-9 pr-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      isAuthenticated && signedInEmail
+                        ? 'bg-slate-50 text-slate-600 cursor-not-allowed'
+                        : 'bg-white text-slate-900'
+                    }`}
                   />
                 </div>
+                {isAuthenticated && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Submitting under your currently signed-in account. Sign out above to apply with a different email.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1397,7 +1528,7 @@ function RegisterWizardContent() {
 
               <button
                 type="submit"
-                disabled={isSubmittingJoin}
+                disabled={isSubmittingJoin || authLoading}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
               >
                 {isSubmittingJoin ? (
