@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractVersionFromTag,
+  formatApkSize,
+  parseAndroidReleasePayload,
+} from './android-release';
+import { isPublicRoute } from './route-policy';
+
+test('Android Release Resolver: parses valid GitHub Release APK and checksum metadata', () => {
+  const result = parseAndroidReleasePayload({
+    tag_name: 'android-v1.0.0',
+    name: 'UniteCare Field Android v1.0.0',
+    published_at: '2026-12-05T19:00:00Z',
+    html_url: 'https://github.com/UniteCare-Team/UniteCare/releases/tag/android-v1.0.0',
+    assets: [
+      {
+        name: 'unitecare-android.apk',
+        size: 38 * 1024 * 1024,
+        browser_download_url:
+          'https://github.com/UniteCare-Team/UniteCare/releases/download/android-v1.0.0/unitecare-android.apk',
+      },
+      {
+        name: 'unitecare-android.apk.sha256',
+        size: 86,
+        browser_download_url:
+          'https://github.com/UniteCare-Team/UniteCare/releases/download/android-v1.0.0/unitecare-android.apk.sha256',
+      },
+    ],
+  });
+
+  assert.equal(result.status, 'available');
+  if (result.status === 'available') {
+    assert.equal(result.version, '1.0.0');
+    assert.equal(result.fileSizeFormatted, '38.0 MB');
+    assert.equal(result.fileName, 'unitecare-android.apk');
+    assert.ok(result.downloadUrl.startsWith('https://'));
+    assert.ok(result.checksumUrl?.endsWith('.sha256'));
+  }
+});
+
+test('Android Release Resolver: fails closed to pending_release when no APK asset exists', () => {
+  const empty = parseAndroidReleasePayload({
+    tag_name: 'v0.1.0',
+    assets: [],
+  });
+  assert.equal(empty.status, 'pending_release');
+
+  const draft = parseAndroidReleasePayload({
+    tag_name: 'android-v1.0.0',
+    draft: true,
+    assets: [
+      {
+        name: 'unitecare-android.apk',
+        size: 20_000_000,
+        browser_download_url: 'https://example.com/unitecare-android.apk',
+      },
+    ],
+  });
+  assert.equal(draft.status, 'pending_release');
+  assert.equal(formatApkSize(512 * 1024), '512 KB');
+  assert.equal(extractVersionFromTag('android-v1.2.3'), '1.2.3');
+});
+
+test('Route Policy: /download is publicly accessible without authentication', () => {
+  assert.equal(isPublicRoute('/download'), true);
+  assert.equal(isPublicRoute('/'), true);
+  assert.equal(isPublicRoute('/overview'), false);
+});
