@@ -50,7 +50,7 @@ class AuthoritativeOrganizationValidator(OrganizationValidator):
             return False
 
     def is_organization_active(self, organization_id: UUID) -> bool:
-        """Return True if organization is active and verified."""
+        """Return True if organization is active, verified, and not in a non-active lifecycle state."""
         stmt = select(Organization.status, Organization.verification_status).where(
             Organization.id == organization_id
         )
@@ -60,7 +60,31 @@ class AuthoritativeOrganizationValidator(OrganizationValidator):
                 return False
             status_val = getattr(row, "status", None) or row[0]
             verif_val = getattr(row, "verification_status", None) or row[1]
-            return status_val == "active" and verif_val == "verified"
+            if status_val != "active" or verif_val != "verified":
+                return False
+
+            from sqlalchemy import inspect as sa_inspect
+
+            inspector = sa_inspect(self._session.connection())
+            if inspector.has_table("lifecycle_entity_states"):
+                from app.lifecycle.models import LifecycleEntityState
+
+                lc_state = self._session.execute(
+                    select(LifecycleEntityState.current_state).where(
+                        LifecycleEntityState.organization_id == organization_id,
+                        LifecycleEntityState.branch_id.is_(None),
+                    )
+                ).scalar_one_or_none()
+                if lc_state in (
+                    "pending_activation",
+                    "suspended",
+                    "inactive",
+                    "closure_pending",
+                    "closed",
+                ):
+                    return False
+
+            return True
         except Exception as exc:
             if self._settings.is_production:
                 raise OrganizationServiceUnavailableError(

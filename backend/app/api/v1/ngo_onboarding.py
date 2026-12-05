@@ -38,7 +38,10 @@ from app.auth.exceptions import (
 from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.governance.dependencies import get_governance_service
-from app.governance.exceptions import GovernanceError
+from app.governance.exceptions import (
+    DuplicateMembershipRequestError,
+    GovernanceError,
+)
 from app.governance.schemas import (
     MembershipRequestListResponse,
     MembershipRequestResponse,
@@ -48,8 +51,10 @@ from app.identity import (
     AuthAssuranceLevel,
     IdentifierType,
     IdentityService,
+    InvalidIdentifierError,
     ScopeContext,
     ScopeType,
+    normalize_email,
 )
 from app.identity.contracts import AuthenticatedPrincipal
 from app.onboarding.applicant_provisioner import (
@@ -229,23 +234,80 @@ def submit_membership_request_to_join_ngo(
         if principal is not None:
             user = identity_service.get_user(principal.user_id, raise_if_missing=True)
             assert user is not None
-            if not user.full_name and payload.applicant_full_name:
-                user.full_name = payload.applicant_full_name.strip()
 
             email_identifiers = identity_service.repository.list_user_identifiers(
                 user.id,
                 identifier_type=IdentifierType.EMAIL,
             )
+            user_emails = {i.normalized_value for i in email_identifiers}
             primary_email = next(
                 (i.normalized_value for i in email_identifiers if i.is_primary),
                 email_identifiers[0].normalized_value if email_identifiers else None,
             )
-            applicant_email = primary_email or (payload.applicant_email or "").strip()
+
+            submitted_raw_email = (payload.applicant_email or "").strip()
+            if submitted_raw_email:
+                try:
+                    submitted_email = normalize_email(submitted_raw_email)
+                except InvalidIdentifierError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid email address: {exc}",
+                    ) from exc
+
+                if user_emails and submitted_email not in user_emails:
+                    session.rollback()
+                    return JSONResponse(
+                        status_code=status.HTTP_409_CONFLICT,
+                        content={
+                            "detail": (
+                                f"You are currently signed in as {primary_email}, which does not "
+                                f"match '{submitted_email}'. Please sign out first to submit an "
+                                "application for a different email address, or submit using your "
+                                "signed-in account."
+                            ),
+                            "error_code": "SIGNED_IN_ACCOUNT_MISMATCH",
+                        },
+                        headers={
+                            "X-UniteCare-Error-Code": "SIGNED_IN_ACCOUNT_MISMATCH"
+                        },
+                    )
+
+                if not user_emails:
+                    existing_owner = identity_service.find_user_by_identifier(
+                        IdentifierType.EMAIL,
+                        submitted_email,
+                        require_verified=False,
+                    )
+                    if existing_owner is not None and existing_owner[0].id != user.id:
+                        session.rollback()
+                        return JSONResponse(
+                            status_code=status.HTTP_409_CONFLICT,
+                            content={
+                                "detail": (
+                                    f"You are currently signed in to a different account that does "
+                                    f"not own '{submitted_email}'. Please sign out first and sign in "
+                                    "with the matching account to submit this application."
+                                ),
+                                "error_code": "SIGNED_IN_ACCOUNT_MISMATCH",
+                            },
+                            headers={
+                                "X-UniteCare-Error-Code": "SIGNED_IN_ACCOUNT_MISMATCH"
+                            },
+                        )
+
+                applicant_email = submitted_email
+            else:
+                applicant_email = primary_email or ""
+
             if not applicant_email:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="An email address is required to submit a membership request.",
                 )
+
+            if not user.full_name and payload.applicant_full_name:
+                user.full_name = payload.applicant_full_name.strip()
             applicant_user_id = user.id
         else:
             if not payload.applicant_email or not payload.password:
@@ -315,6 +377,18 @@ def submit_membership_request_to_join_ngo(
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
+    except DuplicateMembershipRequestError as exc:
+        session.rollback()
+        if exc.error_code:
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={
+                    "detail": str(exc),
+                    "error_code": exc.error_code,
+                },
+                headers={"X-UniteCare-Error-Code": exc.error_code},
+            )
+        raise _map_governance_exception(exc) from exc
     except GovernanceError as exc:
         session.rollback()
         raise _map_governance_exception(exc) from exc
