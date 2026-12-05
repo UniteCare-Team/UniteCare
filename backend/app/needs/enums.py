@@ -55,6 +55,24 @@ class NeedSourceType(StrEnum):
     PLATFORM_ADMIN = "platform_admin"
 
 
+class NeedVisibilityScope(StrEnum):
+    """Distinguishes NGO-internal verified Needs from cross-NGO Need Pool items."""
+
+    PUBLIC_POOL = "public_pool"
+    NGO_INTERNAL = "ngo_internal"
+
+
+class NeedWorkflowStatus(StrEnum):
+    """Formal approval workflow lifecycle for NGO Needs Officer prepared Needs."""
+
+    DRAFT = "draft"
+    PENDING_APPROVAL = "pending_approval"
+    AWAITING_ADDITIONAL_APPROVAL = "awaiting_additional_approval"
+    RETURNED_FOR_CORRECTION = "returned_for_correction"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class CollaborationStatus(StrEnum):
     """Lifecycle status of an individual NGO's collaboration/contribution on a need.
 

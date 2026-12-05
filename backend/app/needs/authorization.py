@@ -41,6 +41,7 @@ _ORG_READ_ROLES: frozenset[RoleCode] = frozenset(
         RoleCode.NGO_HQ_ADMIN,
         RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
         RoleCode.FINANCE_MANAGER,
+        RoleCode.NEEDS_OFFICER,
     }
 )
 
@@ -49,6 +50,7 @@ _ORG_WRITE_ROLES: frozenset[RoleCode] = frozenset(
         RoleCode.NGO_OWNER,
         RoleCode.NGO_HQ_ADMIN,
         RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+        RoleCode.NEEDS_OFFICER,
     }
 )
 
@@ -57,6 +59,7 @@ _BRANCH_READ_ROLES: frozenset[RoleCode] = frozenset(
         RoleCode.BRANCH_ADMIN,
         RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
         RoleCode.FINANCE_MANAGER,
+        RoleCode.NEEDS_OFFICER,
     }
 )
 
@@ -64,6 +67,7 @@ _BRANCH_WRITE_ROLES: frozenset[RoleCode] = frozenset(
     {
         RoleCode.BRANCH_ADMIN,
         RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+        RoleCode.NEEDS_OFFICER,
     }
 )
 
@@ -135,7 +139,11 @@ class NeedsAuthorizationResolver:
                     org_read_ids.add(oid)
                 if grant.role_code in _ORG_WRITE_ROLES:
                     org_write_ids.add(oid)
-                if grant.role_code in (RoleCode.NGO_OWNER, RoleCode.NGO_HQ_ADMIN):
+                if grant.role_code in (
+                    RoleCode.NGO_OWNER,
+                    RoleCode.NGO_HQ_ADMIN,
+                    RoleCode.NEEDS_OFFICER,
+                ):
                     org_admin_ids.add(oid)
             elif grant.scope.scope_type == ScopeType.BRANCH and grant.scope.scope_id:
                 branch = self._branch_repo.get_by_id(grant.scope.scope_id)

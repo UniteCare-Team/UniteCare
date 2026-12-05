@@ -15,6 +15,8 @@ from app.needs.enums import (
     POOL_ELIGIBLE_NEED_STATUSES,
     CollaborationStatus,
     NeedUrgency,
+    NeedVisibilityScope,
+    NeedWorkflowStatus,
 )
 from app.needs.models import CommunityNeed, NeedCollaboration
 
@@ -58,7 +60,11 @@ class NeedsRepository:
     ) -> tuple[Sequence[CommunityNeed], int]:
         """List eligible needs in the Need Pool with filtering and pagination."""
         eligible_values = [s.value for s in POOL_ELIGIBLE_NEED_STATUSES]
-        filters = [CommunityNeed.status.in_(eligible_values)]
+        filters = [
+            CommunityNeed.status.in_(eligible_values),
+            CommunityNeed.visibility_scope == NeedVisibilityScope.PUBLIC_POOL.value,
+            CommunityNeed.workflow_status == NeedWorkflowStatus.APPROVED.value,
+        ]
 
         if status:
             filters.append(CommunityNeed.status == status)
@@ -106,7 +112,9 @@ class NeedsRepository:
     def count_pool_eligible_needs(self) -> int:
         eligible_values = [s.value for s in POOL_ELIGIBLE_NEED_STATUSES]
         stmt = select(func.count(CommunityNeed.id)).where(
-            CommunityNeed.status.in_(eligible_values)
+            CommunityNeed.status.in_(eligible_values),
+            CommunityNeed.visibility_scope == NeedVisibilityScope.PUBLIC_POOL.value,
+            CommunityNeed.workflow_status == NeedWorkflowStatus.APPROVED.value,
         )
         return int(self._session.execute(stmt).scalar_one())
 

@@ -803,3 +803,52 @@ test('ApiClient needs namespace formats pool/active queries and sends collaborat
     'https://api.unitecare.test/api/v1/needs/need-123/collaborations/collab-456/review'
   );
 });
+
+test('ApiClient needsOfficer namespace serializes filters, approvals, and attachment URLs cleanly', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(JSON.stringify({ items: [], total: 0, skip: 0, limit: 25 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  await client.needsOfficer.getOverview({ branch_id: 'branch-1' });
+  await client.needsOfficer.listSubmissions({ status: 'submitted', urgency: 'high', search: 'ward' });
+  await client.needsOfficer.decideApproval('need-99', { decision: 'approved' });
+  await client.needsOfficer.publishCollaborationRequest('cr-77');
+  const dlUrl = client.needsOfficer.getAttachmentDownloadUrl('sub-1', 'att-2', true);
+
+  assert.equal(
+    calls[0].url,
+    'https://api.unitecare.test/api/v1/needs-officer/overview?branch_id=branch-1'
+  );
+  assert.equal(
+    calls[1].url,
+    'https://api.unitecare.test/api/v1/needs-officer/submissions?status=submitted&urgency=high&search=ward'
+  );
+  assert.equal(calls[2].method, 'POST');
+  assert.equal(
+    calls[2].url,
+    'https://api.unitecare.test/api/v1/needs-officer/approvals/need-99/decision'
+  );
+  assert.equal(
+    calls[3].url,
+    'https://api.unitecare.test/api/v1/needs-officer/collaborations/cr-77/publish'
+  );
+  assert.equal(
+    dlUrl,
+    'https://api.unitecare.test/api/v1/needs-officer/submissions/sub-1/attachments/att-2/download?inline=true'
+  );
+});

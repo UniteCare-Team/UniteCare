@@ -27,6 +27,8 @@ from app.needs.enums import (
     NeedSourceType,
     NeedStatus,
     NeedUrgency,
+    NeedVisibilityScope,
+    NeedWorkflowStatus,
 )
 from app.needs.exceptions import (
     CollaborationNotFoundError,
@@ -260,8 +262,13 @@ class NeedsService:
             my_collab_model is not None and my_collab_model.status in blocking_vals
         )
         need_status = NeedStatus(need.status)
+        is_public_pool_approved = (
+            need.visibility_scope == NeedVisibilityScope.PUBLIC_POOL.value
+            and need.workflow_status == NeedWorkflowStatus.APPROVED.value
+        )
         can_request_this_need = bool(
             ctx.can_request_collaboration
+            and is_public_pool_approved
             and need_status.is_pool_eligible
             and not has_blocking_collab
         )
@@ -486,6 +493,27 @@ class NeedsService:
         if need is None:
             raise NeedNotFoundError(f"Community need '{need_id}' was not found.")
 
+        # Enforce strict isolation for NGO-internal or unapproved needs
+        if (
+            need.visibility_scope != NeedVisibilityScope.PUBLIC_POOL.value
+            or need.workflow_status != NeedWorkflowStatus.APPROVED.value
+        ) and not ctx.is_platform_admin:
+            if (
+                ctx.organization_id is None
+                or need.submitting_organization_id != ctx.organization_id
+            ):
+                raise NeedsAuthorizationError(
+                    "You do not have permission to view this internal organization need."
+                )
+            if (
+                ctx.allowed_branch_ids is not None
+                and need.branch_id is not None
+                and need.branch_id not in ctx.allowed_branch_ids
+            ):
+                raise NeedsAuthorizationError(
+                    "You do not have permission to view a need assigned to another branch."
+                )
+
         org_ids: set[UUID] = set()
         branch_ids: set[UUID] = set()
         if need.submitting_organization_id:
@@ -522,6 +550,14 @@ class NeedsService:
         need = self._repo.get_need_by_id(need_id, load_collaborations=True)
         if need is None:
             raise NeedNotFoundError(f"Community need '{need_id}' was not found.")
+
+        if (
+            need.visibility_scope != NeedVisibilityScope.PUBLIC_POOL.value
+            or need.workflow_status != NeedWorkflowStatus.APPROVED.value
+        ):
+            raise NeedNotEligibleError(
+                "Collaboration requests may only be submitted for approved public Need Pool items."
+            )
 
         if not NeedStatus(need.status).is_pool_eligible:
             raise NeedNotEligibleError(

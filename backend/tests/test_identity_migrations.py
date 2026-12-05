@@ -18,6 +18,16 @@ ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
 DEPENDENT_WP6_TABLES = [
+    # WP7 Needs Officer Workspace tables (drop dependent rows first)
+    "needs_officer_audit_logs",
+    "need_collaboration_requests",
+    "need_approval_records",
+    "need_source_submissions",
+    "assessment_group_submissions",
+    "assessment_groups",
+    "field_submission_attachments",
+    "field_submissions",
+    "ngo_need_approval_policies",
     # WP7 Needs tables (drop dependent collaboration rows before their parent needs)
     "need_collaborations",
     "community_needs",
@@ -97,7 +107,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0011_needs_and_collaboration"]
+    assert heads == ["0012_wp7_needs_officer_workspace"]
+
+    rev_0012 = script.get_revision("0012_wp7_needs_officer_workspace")
+    assert rev_0012 is not None
+    assert rev_0012.down_revision == "0011_needs_and_collaboration"
 
     rev_0011 = script.get_revision("0011_needs_and_collaboration")
     assert rev_0011 is not None

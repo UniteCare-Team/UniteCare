@@ -39,7 +39,13 @@ import type {
   ApplicationDraftUpdateRequest,
   ApplicationRevision,
   AppointOwnerRequest,
+  ApprovalDetailResponse,
+  ApprovalQueueListResponse,
   ApproveMembershipRequestPayload,
+  ApprovedNeedsListResponse,
+  AssessmentGroupDetail,
+  AssessmentGroupListResponse,
+  AssessmentGroupStatus,
   Branch,
   BranchCapabilities,
   BranchCreateInput,
@@ -47,6 +53,7 @@ import type {
   BranchOperationalStatus,
   BranchStatusUpdateInput,
   BranchUpdateInput,
+  CategorySkillsCatalogResponse,
   CollaborationRequestInput,
   CollaborationReviewInput,
   CollaborationStatus,
@@ -57,9 +64,14 @@ import type {
   DocumentSignedUrlResponse,
   DocumentUploadRequest,
   EligibleOrganizationListResponse,
+  FieldSubmissionCreateInput,
+  FieldSubmissionDetail,
+  FieldSubmissionListResponse,
+  FieldSubmissionStatus,
   FirstTimeNgoRegistrationRequest,
   GovernanceHistoryDTO,
   GovernancePolicyDTO,
+  GroupSubmissionRelation,
   InitiateTransferRequest,
   IntegratedMembershipRequestCreate,
   InvitationDTO,
@@ -68,14 +80,27 @@ import type {
   IssueInvitationResponse,
   MembershipRequestDTO,
   MembershipRequestListResponse,
+  NeedApprovalDecision,
   NeedCategory,
   NeedCollaborationDTO,
   NeedCreateInput,
   NeedDetailResponse,
+  NeedDraftCreateInput,
+  NeedDraftDetail,
+  NeedDraftListResponse,
+  NeedDraftUpdateInput,
   NeedPoolListResponse,
   NeedStatus,
   NeedUrgency,
   NgoDashboardResponse,
+  NgoNeedApprovalPolicyDTO,
+  NgoNeedApprovalPolicyUpdateInput,
+  OfficerCollaborationRequestCreateInput,
+  OfficerCollaborationRequestDetail,
+  OfficerCollaborationRequestListResponse,
+  OfficerCollaborationRequestStatus,
+  OfficerContextResponse,
+  OfficerOverviewResponse,
   OnboardingApplicationSummary,
   Organization,
   OrganizationCapabilities,
@@ -93,6 +118,8 @@ import type {
   RemoveOwnerRequest,
   ResendInvitationRequest,
   ResendInvitationResponse,
+  SubmissionAttachmentMetadata,
+  SubmissionAttachmentUploadInput,
   RevokeInvitationRequest,
   ReviewApproveRequest,
   ReviewRejectRequest,
@@ -689,6 +716,438 @@ export class ApiClient {
       return this.request<NeedCollaborationDTO>(
         `/needs/${needId}/collaborations/${collaborationId}`,
         'PATCH',
+        payload
+      );
+    },
+  };
+
+  // ============================================================================
+  // WP7 Needs Officer Workspace API
+  // ============================================================================
+
+  public readonly needsOfficer = {
+    getContext: async (): Promise<OfficerContextResponse> => {
+      return this.request<OfficerContextResponse>('/needs-officer/context');
+    },
+
+    getCategoriesSkillsCatalog: async (): Promise<CategorySkillsCatalogResponse> => {
+      return this.request<CategorySkillsCatalogResponse>(
+        '/needs-officer/reference/categories-skills'
+      );
+    },
+
+    getOverview: async (query?: { branch_id?: string }): Promise<OfficerOverviewResponse> => {
+      return this.request<OfficerOverviewResponse>(
+        '/needs-officer/overview',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    // Field Submissions
+    listSubmissions: async (query?: {
+      status?: FieldSubmissionStatus | string;
+      urgency?: NeedUrgency | string;
+      branch_id?: string;
+      date_from?: string;
+      date_to?: string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<FieldSubmissionListResponse> => {
+      return this.request<FieldSubmissionListResponse>(
+        '/needs-officer/submissions',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    createSubmission: async (
+      payload: FieldSubmissionCreateInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        '/needs-officer/submissions',
+        'POST',
+        payload
+      );
+    },
+
+    getSubmission: async (submissionId: string): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(`/needs-officer/submissions/${submissionId}`);
+    },
+
+    uploadAttachment: async (
+      submissionId: string,
+      payload: SubmissionAttachmentUploadInput
+    ): Promise<SubmissionAttachmentMetadata> => {
+      return this.request<SubmissionAttachmentMetadata>(
+        `/needs-officer/submissions/${submissionId}/attachments`,
+        'POST',
+        payload
+      );
+    },
+
+    getAttachmentDownloadUrl: (
+      submissionId: string,
+      attachmentId: string,
+      inline = false
+    ): string => {
+      const qs = inline ? '?inline=true' : '';
+      return `${this.baseUrl}/api/v1/needs-officer/submissions/${submissionId}/attachments/${attachmentId}/download${qs}`;
+    },
+
+    startSubmissionReview: async (
+      submissionId: string,
+      payload?: { review_notes?: string | null }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/start-review`,
+        'POST',
+        payload ?? {}
+      );
+    },
+
+    requestClarification: async (
+      submissionId: string,
+      payload: { reason: string }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/request-clarification`,
+        'POST',
+        payload
+      );
+    },
+
+    respondClarification: async (
+      submissionId: string,
+      payload: {
+        response_notes: string;
+        additional_notes?: string | null;
+        affected_people_count?: number | null;
+        affected_families_count?: number | null;
+      }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/respond-clarification`,
+        'POST',
+        payload
+      );
+    },
+
+    markDuplicate: async (
+      submissionId: string,
+      payload: { original_submission_id: string; reason: string }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/mark-duplicate`,
+        'POST',
+        payload
+      );
+    },
+
+    rejectSubmission: async (
+      submissionId: string,
+      payload: { reason: string }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/reject`,
+        'POST',
+        payload
+      );
+    },
+
+    linkSubmissionToNeed: async (
+      submissionId: string,
+      payload: { need_id: string; is_follow_up?: boolean; notes?: string | null }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/link-need`,
+        'POST',
+        payload
+      );
+    },
+
+    updateSubmissionNotes: async (
+      submissionId: string,
+      payload: { review_notes: string }
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/notes`,
+        'PATCH',
+        payload
+      );
+    },
+
+    // Assessment Groups
+    listGroups: async (query?: {
+      status?: AssessmentGroupStatus | string;
+      branch_id?: string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<AssessmentGroupListResponse> => {
+      return this.request<AssessmentGroupListResponse>(
+        '/needs-officer/groups',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    createGroup: async (payload: {
+      title: string;
+      locality?: string | null;
+      branch_id?: string | null;
+      notes?: string | null;
+      submission_ids?: string[];
+    }): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>('/needs-officer/groups', 'POST', payload);
+    },
+
+    getGroup: async (groupId: string): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(`/needs-officer/groups/${groupId}`);
+    },
+
+    updateGroup: async (
+      groupId: string,
+      payload: {
+        title?: string | null;
+        locality?: string | null;
+        notes?: string | null;
+        status?: AssessmentGroupStatus | null;
+      }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}`,
+        'PATCH',
+        payload
+      );
+    },
+
+    addSubmissionToGroup: async (
+      groupId: string,
+      payload: {
+        submission_id: string;
+        relation_type?: GroupSubmissionRelation;
+        notes?: string | null;
+      }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/submissions`,
+        'POST',
+        payload
+      );
+    },
+
+    updateGroupSubmissionRelation: async (
+      groupId: string,
+      submissionId: string,
+      payload: { relation_type: GroupSubmissionRelation; notes?: string | null }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/submissions/${submissionId}`,
+        'PATCH',
+        payload
+      );
+    },
+
+    removeSubmissionFromGroup: async (
+      groupId: string,
+      submissionId: string
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/submissions/${submissionId}`,
+        'DELETE'
+      );
+    },
+
+    // Need Drafts
+    listDrafts: async (query?: {
+      branch_id?: string;
+      urgency?: NeedUrgency | string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<NeedDraftListResponse> => {
+      return this.request<NeedDraftListResponse>(
+        '/needs-officer/drafts',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    createDraft: async (payload: NeedDraftCreateInput): Promise<NeedDraftDetail> => {
+      return this.request<NeedDraftDetail>('/needs-officer/drafts', 'POST', payload);
+    },
+
+    getDraft: async (needId: string): Promise<NeedDraftDetail> => {
+      return this.request<NeedDraftDetail>(`/needs-officer/drafts/${needId}`);
+    },
+
+    updateDraft: async (
+      needId: string,
+      payload: NeedDraftUpdateInput
+    ): Promise<NeedDraftDetail> => {
+      return this.request<NeedDraftDetail>(
+        `/needs-officer/drafts/${needId}`,
+        'PATCH',
+        payload
+      );
+    },
+
+    submitDraft: async (needId: string): Promise<NeedDraftDetail> => {
+      return this.request<NeedDraftDetail>(`/needs-officer/drafts/${needId}/submit`, 'POST');
+    },
+
+    // Approval Queue & Policy
+    listApprovals: async (query?: {
+      branch_id?: string;
+      urgency?: NeedUrgency | string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<ApprovalQueueListResponse> => {
+      return this.request<ApprovalQueueListResponse>(
+        '/needs-officer/approvals',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    getApproval: async (needId: string): Promise<ApprovalDetailResponse> => {
+      return this.request<ApprovalDetailResponse>(`/needs-officer/approvals/${needId}`);
+    },
+
+    decideApproval: async (
+      needId: string,
+      payload: { decision: NeedApprovalDecision; reason?: string | null }
+    ): Promise<ApprovalDetailResponse> => {
+      return this.request<ApprovalDetailResponse>(
+        `/needs-officer/approvals/${needId}/decision`,
+        'POST',
+        payload
+      );
+    },
+
+    getApprovalPolicy: async (): Promise<NgoNeedApprovalPolicyDTO> => {
+      return this.request<NgoNeedApprovalPolicyDTO>('/needs-officer/policy');
+    },
+
+    updateApprovalPolicy: async (
+      payload: NgoNeedApprovalPolicyUpdateInput
+    ): Promise<NgoNeedApprovalPolicyDTO> => {
+      return this.request<NgoNeedApprovalPolicyDTO>('/needs-officer/policy', 'PUT', payload);
+    },
+
+    // Approved Needs
+    listApproved: async (query?: {
+      branch_id?: string;
+      urgency?: NeedUrgency | string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<ApprovedNeedsListResponse> => {
+      return this.request<ApprovedNeedsListResponse>(
+        '/needs-officer/approved',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    applyFollowUpUpdate: async (
+      needId: string,
+      payload: {
+        follow_up_submission_id: string;
+        update_summary: string;
+        updated_urgency?: NeedUrgency | null;
+        updated_min_manpower?: number | null;
+      }
+    ): Promise<NeedDraftDetail> => {
+      return this.request<NeedDraftDetail>(
+        `/needs-officer/approved/${needId}/follow-up-update`,
+        'POST',
+        payload
+      );
+    },
+
+    // Collaboration Requests
+    listCollaborationRequests: async (query?: {
+      status?: OfficerCollaborationRequestStatus | string;
+      branch_id?: string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<OfficerCollaborationRequestListResponse> => {
+      return this.request<OfficerCollaborationRequestListResponse>(
+        '/needs-officer/collaborations',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    createCollaborationRequest: async (
+      payload: OfficerCollaborationRequestCreateInput
+    ): Promise<OfficerCollaborationRequestDetail> => {
+      return this.request<OfficerCollaborationRequestDetail>(
+        '/needs-officer/collaborations',
+        'POST',
+        payload
+      );
+    },
+
+    getCollaborationRequest: async (
+      requestId: string
+    ): Promise<OfficerCollaborationRequestDetail> => {
+      return this.request<OfficerCollaborationRequestDetail>(
+        `/needs-officer/collaborations/${requestId}`
+      );
+    },
+
+    publishCollaborationRequest: async (
+      requestId: string
+    ): Promise<OfficerCollaborationRequestDetail> => {
+      return this.request<OfficerCollaborationRequestDetail>(
+        `/needs-officer/collaborations/${requestId}/publish`,
+        'POST'
+      );
+    },
+
+    reviewCollaborationResponse: async (
+      requestId: string,
+      collaborationId: string,
+      payload: CollaborationReviewInput
+    ): Promise<OfficerCollaborationRequestDetail> => {
+      return this.request<OfficerCollaborationRequestDetail>(
+        `/needs-officer/collaborations/${requestId}/responses/${collaborationId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    completeCollaborationRequest: async (
+      requestId: string,
+      payload?: { completion_notes?: string | null }
+    ): Promise<OfficerCollaborationRequestDetail> => {
+      return this.request<OfficerCollaborationRequestDetail>(
+        `/needs-officer/collaborations/${requestId}/complete`,
+        'POST',
+        payload ?? {}
+      );
+    },
+
+    raiseCollaborationIssue: async (
+      requestId: string,
+      payload: { reason: string }
+    ): Promise<OfficerCollaborationRequestDetail> => {
+      return this.request<OfficerCollaborationRequestDetail>(
+        `/needs-officer/collaborations/${requestId}/raise-issue`,
+        'POST',
         payload
       );
     },

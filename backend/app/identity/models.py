@@ -271,7 +271,7 @@ class UserRoleGrant(Base):
             "(role_code IN ('platform_admin', 'independent_social_worker', 'field_reporter', 'donor') AND scope_type = 'platform') OR "
             "(role_code IN ('ngo_owner', 'ngo_hq_admin') AND scope_type = 'organization') OR "
             "(role_code = 'branch_admin' AND scope_type = 'branch') OR "
-            "(role_code IN ('department_operations_manager', 'finance_manager') AND scope_type IN ('organization', 'branch')) OR "
+            "(role_code IN ('department_operations_manager', 'finance_manager', 'needs_officer', 'field_coordinator') AND scope_type IN ('organization', 'branch')) OR "
             "(role_code = 'volunteer' AND scope_type IN ('platform', 'organization', 'branch')) OR "
             "(role_code IN ('government_district', 'government_state', 'government_central') AND scope_type = 'government_jurisdiction')"
             ")",

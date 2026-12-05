@@ -15,10 +15,21 @@ import {
   Award,
   HeartHandshake,
   ClipboardCheck,
+  Inbox,
+  Layers,
+  FileEdit,
+  CheckSquare,
+  CheckCircle2,
+  Handshake,
+  UserCircle,
+  LogOut,
+  ArrowLeft,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/context/LanguageContext';
+import { useOptionalOfficerWorkspace } from '@/lib/officer-context';
 
 interface NavItemConfig {
   id: string;
@@ -28,6 +39,7 @@ interface NavItemConfig {
   icon: React.ComponentType<{ className?: string }>;
   requiredCapability?: 'can_view_branches';
   moduleKey?: string;
+  requireExplicitModuleEnabled?: boolean;
   badgeType?: 'pending_membership' | 'active_needs';
 }
 
@@ -89,6 +101,15 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
         icon: ClipboardCheck,
         moduleKey: 'active_needs',
         badgeType: 'active_needs',
+      },
+      {
+        id: 'needs-officer-workspace',
+        labelKey: 'nav_needs_officer_workspace',
+        fallbackLabel: 'Needs Officer Workspace',
+        href: '/officer/overview',
+        icon: ShieldCheck,
+        moduleKey: 'needs_officer_workspace',
+        requireExplicitModuleEnabled: true,
       },
     ],
   },
@@ -167,17 +188,28 @@ export interface SidebarProps {
 export function Sidebar({ onNavigate, showCloseButton = false, onClose }: SidebarProps = {}) {
   const rawPathname = usePathname();
   const pathname = rawPathname || '/';
-  const { organization, dashboard } = useAuth();
+  const { organization, dashboard, logout } = useAuth();
   const { t } = useLanguage();
+  const officerCtx = useOptionalOfficerWorkspace();
 
   const permittedModules = dashboard?.operational_summary?.permitted_modules ?? [];
   const moduleEnabledMap = new Map(permittedModules.map((m) => [m.key, m.enabled]));
+  const userRoles = dashboard?.user?.roles ?? [];
+  const isAdminRole = userRoles.some((r) =>
+    ['ngo_owner', 'ngo_hq_admin', 'branch_admin', 'platform_admin'].includes(r)
+  );
+  const isDedicatedNeedsOfficer =
+    userRoles.includes('needs_officer') && !isAdminRole;
+  const isOfficerMode = pathname.startsWith('/officer') || isDedicatedNeedsOfficer;
 
   const isItemVisible = (item: NavItemConfig): boolean => {
     if (item.requiredCapability && organization?.capabilities) {
       if (!organization.capabilities[item.requiredCapability]) {
         return false;
       }
+    }
+    if (item.requireExplicitModuleEnabled && item.moduleKey) {
+      return moduleEnabledMap.get(item.moduleKey) === true;
     }
     if (item.moduleKey && moduleEnabledMap.has(item.moduleKey)) {
       if (!moduleEnabledMap.get(item.moduleKey)) {
@@ -190,6 +222,204 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
   const pendingMembershipCount =
     dashboard?.operational_summary?.pending_membership_requests_count ?? 0;
   const activeNeedsCount = dashboard?.operational_summary?.active_needs_count ?? 0;
+
+  if (isOfficerMode) {
+    const canFullWorkspace =
+      officerCtx?.context?.can_access_workspace ??
+      (moduleEnabledMap.get('needs_officer_workspace') === true ||
+        userRoles.includes('needs_officer'));
+    const canApprovalQueue =
+      officerCtx?.context?.can_access_approval_queue ??
+      (canFullWorkspace || moduleEnabledMap.get('needs_officer_approvals') === true);
+    const counts = officerCtx?.counts;
+
+    const officerNavItems = [
+      {
+        id: 'officer-overview',
+        label: t.nav_officer_overview || 'Overview',
+        href: '/officer/overview',
+        icon: LayoutDashboard,
+        visible: canFullWorkspace,
+        badge: 0,
+      },
+      {
+        id: 'officer-submissions',
+        label: t.nav_officer_submissions || 'Field Submissions',
+        href: '/officer/submissions',
+        icon: Inbox,
+        visible: canFullWorkspace,
+        badge: counts?.new_submissions_awaiting_review ?? 0,
+      },
+      {
+        id: 'officer-groups',
+        label: t.nav_officer_groups || 'Assessment Groups',
+        href: '/officer/groups',
+        icon: Layers,
+        visible: canFullWorkspace,
+        badge: 0,
+      },
+      {
+        id: 'officer-drafts',
+        label: t.nav_officer_drafts || 'Need Drafts',
+        href: '/officer/drafts',
+        icon: FileEdit,
+        visible: canFullWorkspace,
+        badge: counts?.drafts_in_progress ?? 0,
+      },
+      {
+        id: 'officer-approvals',
+        label: t.nav_officer_approvals || 'Approval Queue',
+        href: '/officer/approvals',
+        icon: CheckSquare,
+        visible: canApprovalQueue,
+        badge: counts?.needs_awaiting_approval ?? 0,
+      },
+      {
+        id: 'officer-approved',
+        label: t.nav_officer_approved || 'Approved Needs',
+        href: '/officer/approved',
+        icon: CheckCircle2,
+        visible: canFullWorkspace,
+        badge: 0,
+      },
+      {
+        id: 'officer-collaborations',
+        label: t.nav_officer_collaborations || 'Collaboration Requests',
+        href: '/officer/collaborations',
+        icon: Handshake,
+        visible: canFullWorkspace,
+        badge: 0,
+      },
+    ].filter((item) => item.visible);
+
+    const profileActive = pathname === '/officer/profile';
+
+    return (
+      <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col min-h-screen border-r border-slate-800 shrink-0 font-sans">
+        <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-3">
+            <div className="w-9 h-9 rounded-lg bg-teal-600 flex items-center justify-center text-white font-bold">
+              <ShieldCheck className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h1 className="text-base font-bold text-white tracking-wide">
+                {t.platform_name || 'UniteCare'}
+              </h1>
+              <p className="text-[11px] text-teal-300 font-medium">
+                {t.nav_needs_officer_workspace || 'Needs Officer Workspace'}
+              </p>
+            </div>
+          </div>
+          {showCloseButton && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close navigation menu"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+
+        <nav
+          className="flex-1 p-3.5 space-y-1 overflow-y-auto"
+          aria-label="Needs Officer Workspace Navigation"
+        >
+          <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+            Needs Operations
+          </div>
+          {officerNavItems.map((item) => {
+            const isActive =
+              item.href === '/officer/overview'
+                ? pathname === '/officer' || pathname === '/officer/overview'
+                : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                onClick={onNavigate}
+                aria-current={isActive ? 'page' : undefined}
+                data-testid={`sidebar-link-${item.id}`}
+                className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center space-x-3 min-w-0">
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge > 0 && (
+                  <span
+                    data-testid={`sidebar-badge-${item.id}`}
+                    className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-slate-950 shrink-0"
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+
+          <div className="pt-4 mt-4 border-t border-slate-800 space-y-1">
+            <Link
+              href="/officer/profile"
+              onClick={onNavigate}
+              aria-current={profileActive ? 'page' : undefined}
+              data-testid="sidebar-link-officer-profile"
+              className={`flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                profileActive
+                  ? 'bg-teal-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <UserCircle
+                className={`w-4 h-4 shrink-0 ${profileActive ? 'text-white' : 'text-slate-400'}`}
+              />
+              <span>{t.nav_officer_profile || 'My Profile'}</span>
+            </Link>
+
+            {isAdminRole && (
+              <Link
+                href="/overview"
+                onClick={onNavigate}
+                data-testid="sidebar-link-back-ngo-portal"
+                className="flex items-center space-x-3 px-3 py-2 rounded-lg text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>NGO Admin Portal</span>
+              </Link>
+            )}
+
+            <button
+              type="button"
+              onClick={() => logout()}
+              data-testid="sidebar-officer-logout"
+              className="w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-rose-950/60 hover:text-rose-200 transition-colors"
+            >
+              <LogOut className="w-4 h-4 shrink-0 text-slate-400" />
+              <span>Logout</span>
+            </button>
+          </div>
+        </nav>
+
+        <div className="p-4 border-t border-slate-800">
+          <div className="p-3 rounded-lg bg-slate-800/60 border border-slate-700/50">
+            <div className="flex items-center space-x-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span className="text-xs font-medium text-slate-300">Restricted Workspace</span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1 truncate">
+              {organization?.display_name || organization?.name || 'Verified NGO'}
+            </p>
+          </div>
+        </div>
+      </aside>
+    );
+  }
 
   return (
     <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col min-h-screen border-r border-slate-800 shrink-0 font-sans">

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { Sidebar } from '@/components/Sidebar';
 import { Header } from '@/components/Header';
+import { OfficerWorkspaceProvider } from '@/lib/officer-context';
 import { useAuth } from '@/lib/auth-context';
 import {
   ShieldAlert,
@@ -34,6 +35,7 @@ export default function WorkspaceLayout({
     isApplicant,
     isSuspendedOrDeactivated,
     organization,
+    dashboard,
     logout,
   } = useAuth();
 
@@ -45,9 +47,17 @@ export default function WorkspaceLayout({
       } else if (isApplicant) {
         // Applicants have no operational workspace access; redirect to application tracking
         router.replace('/applications');
+      } else if (pathname === '/overview' && dashboard?.user?.roles) {
+        const roles = dashboard.user.roles;
+        const isAdminRole = roles.some((r) =>
+          ['ngo_owner', 'ngo_hq_admin', 'branch_admin', 'platform_admin'].includes(r)
+        );
+        if (roles.includes('needs_officer') && !isAdminRole) {
+          router.replace('/officer/overview');
+        }
       }
     }
-  }, [isLoading, isAuthenticated, isApplicant, pathname, router]);
+  }, [isLoading, isAuthenticated, isApplicant, pathname, dashboard, router]);
 
   // 1. Prevent protected content flashing during session resolution
   if (isLoading) {
@@ -256,7 +266,8 @@ export default function WorkspaceLayout({
   }
 
   // 7. Approved and active NGO workspace (with responsive mobile navigation drawer)
-  return (
+  const isOfficerRoute = Boolean(pathname && pathname.startsWith('/officer'));
+  const workspaceContent = (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans antialiased">
       {/* Desktop persistent sidebar */}
       <div className="hidden lg:flex">
@@ -290,5 +301,11 @@ export default function WorkspaceLayout({
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>
+  );
+
+  return isOfficerRoute ? (
+    <OfficerWorkspaceProvider>{workspaceContent}</OfficerWorkspaceProvider>
+  ) : (
+    workspaceContent
   );
 }

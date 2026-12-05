@@ -71,6 +71,8 @@ class RoleCode(StrEnum):
     BRANCH_ADMIN = "branch_admin"
     DEPARTMENT_OPERATIONS_MANAGER = "department_operations_manager"
     FINANCE_MANAGER = "finance_manager"
+    NEEDS_OFFICER = "needs_officer"
+    FIELD_COORDINATOR = "field_coordinator"
     VOLUNTEER = "volunteer"
     INDEPENDENT_SOCIAL_WORKER = "independent_social_worker"
     FIELD_REPORTER = "field_reporter"
@@ -104,6 +106,8 @@ ROLE_ALLOWED_SCOPES: Final[dict[RoleCode, frozenset[ScopeType]]] = {
         {ScopeType.ORGANIZATION, ScopeType.BRANCH}
     ),
     RoleCode.FINANCE_MANAGER: frozenset({ScopeType.ORGANIZATION, ScopeType.BRANCH}),
+    RoleCode.NEEDS_OFFICER: frozenset({ScopeType.ORGANIZATION, ScopeType.BRANCH}),
+    RoleCode.FIELD_COORDINATOR: frozenset({ScopeType.ORGANIZATION, ScopeType.BRANCH}),
     RoleCode.VOLUNTEER: frozenset(
         {ScopeType.PLATFORM, ScopeType.ORGANIZATION, ScopeType.BRANCH}
     ),

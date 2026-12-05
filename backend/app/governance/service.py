@@ -399,6 +399,8 @@ class GovernanceService:
             RoleCode.BRANCH_ADMIN,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
             RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
         )
 
         admin_dtos: list[AdministratorDTO] = []
@@ -537,6 +539,8 @@ class GovernanceService:
             RoleCode.NGO_HQ_ADMIN,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
             RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
         ):
             self._identity.revoke_role(
                 user_id=user_id,
@@ -576,6 +580,8 @@ class GovernanceService:
                 RoleCode.BRANCH_ADMIN,
                 RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
                 RoleCode.FINANCE_MANAGER,
+                RoleCode.NEEDS_OFFICER,
+                RoleCode.FIELD_COORDINATOR,
             ):
                 self._identity.revoke_role(
                     user_id=user_id,
@@ -1126,6 +1132,8 @@ class GovernanceService:
             RoleCode.BRANCH_ADMIN,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
             RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
             RoleCode.NGO_HQ_ADMIN,
         }
     )
