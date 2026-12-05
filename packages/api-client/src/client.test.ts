@@ -852,3 +852,68 @@ test('ApiClient needsOfficer namespace serializes filters, approvals, and attach
     'https://api.unitecare.test/api/v1/needs-officer/submissions/sub-1/attachments/att-2/download?inline=true'
   );
 });
+
+test('ApiClient auth OTP methods serialize mobile OTP request and web OTP login cleanly', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    if (String(input).endsWith('/auth/otp/request')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          message: 'If the phone number is eligible, an OTP has been sent.',
+          challenge_id: 'ch-otp-1',
+          resend_cooldown_seconds: 30,
+          expires_in_seconds: 300,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        user_id: 'user-vol-1',
+        auth_method: 'otp',
+        assurance_level: 'aal1',
+        mfa_verified: false,
+        is_restricted: false,
+        roles: ['volunteer'],
+        session: { session_id: 'sess-otp-1' },
+        access_token: null,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+  });
+
+  const reqRes = await client.auth.requestOtp({ phone: '+919876543210' });
+  assert.equal(reqRes.challenge_id, 'ch-otp-1');
+  assert.equal(calls[0].url, 'https://api.unitecare.test/api/v1/auth/otp/request');
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    phone: '+919876543210',
+    purpose: 'login',
+  });
+
+  const loginRes = await client.auth.loginWithOtp({
+    challenge_id: 'ch-otp-1',
+    otp_code: '481920',
+  });
+  assert.equal(loginRes.auth_method, 'otp');
+  assert.deepEqual(loginRes.roles, ['volunteer']);
+  assert.equal(calls[1].url, 'https://api.unitecare.test/api/v1/auth/otp/login');
+  assert.equal(calls[1].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[1].body || '{}'), {
+    challenge_id: 'ch-otp-1',
+    otp_code: '481920',
+    client_type: 'web',
+  });
+});

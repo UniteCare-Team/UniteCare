@@ -14,6 +14,15 @@ from sqlalchemy.orm import Session
 from app.identity.enums import IdentifierType, RoleCode
 from app.identity.models import UserAccount, UserIdentifier
 
+_STRICTLY_VERIFIED_ROLES: frozenset[RoleCode] = frozenset(
+    {
+        RoleCode.PLATFORM_ADMIN,
+        RoleCode.GOVERNMENT_DISTRICT,
+        RoleCode.GOVERNMENT_STATE,
+        RoleCode.GOVERNMENT_CENTRAL,
+    }
+)
+
 _ELIGIBLE_APPROVED_APPLICANT_ROLES: frozenset[RoleCode] = frozenset(
     {
         RoleCode.NGO_OWNER,
@@ -21,6 +30,8 @@ _ELIGIBLE_APPROVED_APPLICANT_ROLES: frozenset[RoleCode] = frozenset(
         RoleCode.BRANCH_ADMIN,
         RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
         RoleCode.FINANCE_MANAGER,
+        RoleCode.NEEDS_OFFICER,
+        RoleCode.FIELD_COORDINATOR,
     }
 )
 
@@ -83,9 +94,14 @@ def has_approved_membership_password_role(
     user_id: UUID,
     user_roles: frozenset[RoleCode],
 ) -> bool:
-    """Return True when a user holding non-admin membership roles (e.g. VOLUNTEER)
-    was approved via an NGO membership request (Path A) and is eligible for password login."""
-    if not user_roles or not (user_roles <= _ELIGIBLE_MEMBERSHIP_ROLES):
+    """Return True when a user holding NGO membership roles (e.g. NEEDS_OFFICER,
+    FIELD_COORDINATOR, VOLUNTEER, or NGO staff roles) was approved via an NGO
+    membership request (Path A) and is eligible for password login."""
+    if (
+        not user_roles
+        or bool(user_roles & _STRICTLY_VERIFIED_ROLES)
+        or not (user_roles & _ELIGIBLE_MEMBERSHIP_ROLES)
+    ):
         return False
 
     inspector = sa_inspect(session.connection())
@@ -142,7 +158,7 @@ def is_unverified_email_login_eligible(
     if not user.account_status.allows_authentication:
         return False
 
-    if RoleCode.PLATFORM_ADMIN in user_roles:
+    if user_roles & _STRICTLY_VERIFIED_ROLES:
         return False
 
     inspector = sa_inspect(session.connection())
@@ -155,11 +171,11 @@ def is_unverified_email_login_eligible(
     if not user_roles:
         return True
 
-    if not (user_roles <= _ELIGIBLE_MEMBERSHIP_ROLES):
+    if not (user_roles & _ELIGIBLE_MEMBERSHIP_ROLES):
         return False
 
     # Case 2: Initial administrator / applicant of an NGO onboarding application (Path B)
-    if user_roles <= _ELIGIBLE_APPROVED_APPLICANT_ROLES and (
+    if bool(user_roles & _ELIGIBLE_APPROVED_APPLICANT_ROLES) and (
         inspector is None or inspector.has_table("organization_applications")
     ):
         from app.onboarding.models import OrganizationApplication

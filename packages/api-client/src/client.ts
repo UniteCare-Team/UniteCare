@@ -113,6 +113,10 @@ import type {
   OwnershipTransferDTO,
   PaginatedApplications,
   PasswordLoginResponse,
+  OTPRequestPayload,
+  OTPRequestResponse,
+  OTPLoginRequest,
+  OTPLoginResponse,
   RejectInvitationRequest,
   RejectMembershipRequestPayload,
   RemoveOwnerRequest,
@@ -1272,6 +1276,29 @@ export class ApiClient {
       scope?: any;
     }): Promise<PasswordLoginResponse> => {
       return this.request<PasswordLoginResponse>('/auth/login', 'POST', payload);
+    },
+
+    requestOtp: async (payload: OTPRequestPayload): Promise<OTPRequestResponse> => {
+      return this.request<OTPRequestResponse>('/auth/otp/request', 'POST', {
+        phone: payload.phone,
+        purpose: payload.purpose ?? 'login',
+        ...(payload.request_source_fingerprint
+          ? { request_source_fingerprint: payload.request_source_fingerprint }
+          : {}),
+      });
+    },
+
+    loginWithOtp: async (payload: OTPLoginRequest): Promise<OTPLoginResponse> => {
+      return this.request<OTPLoginResponse>('/auth/otp/login', 'POST', {
+        challenge_id: payload.challenge_id,
+        otp_code: payload.otp_code,
+        ...(payload.active_scope_type ? { active_scope_type: payload.active_scope_type } : {}),
+        ...(payload.active_scope_id ? { active_scope_id: payload.active_scope_id } : {}),
+        ...(payload.active_jurisdiction_code
+          ? { active_jurisdiction_code: payload.active_jurisdiction_code }
+          : {}),
+        client_type: payload.client_type ?? 'web',
+      });
     },
 
     logout: async (): Promise<{ status?: string; success?: boolean; message: string }> => {

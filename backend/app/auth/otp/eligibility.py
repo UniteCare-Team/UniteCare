@@ -8,6 +8,10 @@ Fails closed when the external provider is unavailable.
 from typing import Any, Protocol
 from uuid import UUID
 
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
 from app.auth.otp.exceptions import (
     InactiveNGOMembershipError,
     NGOMembershipUnavailableError,
@@ -15,6 +19,16 @@ from app.auth.otp.exceptions import (
 from app.identity.contracts import RoleGrantDTO, ScopeContext
 from app.identity.enums import RoleCode, ScopeType
 from app.identity.models import UserRoleGrant
+
+_NON_ACTIVE_LIFECYCLE_STATES: frozenset[str] = frozenset(
+    {
+        "pending_activation",
+        "suspended",
+        "inactive",
+        "closure_pending",
+        "closed",
+    }
+)
 
 
 class VolunteerEligibilityProvider(Protocol):
@@ -53,6 +67,261 @@ class FailClosedVolunteerEligibilityProvider:
 
 
 FailClosedNGOMembershipProvider = FailClosedVolunteerEligibilityProvider
+
+
+class DatabaseVolunteerEligibilityProvider:
+    """Authoritative database-backed volunteer NGO membership validator.
+
+    Verifies that a VOLUNTEER role grant corresponds to:
+    1. An active, Platform-Admin-verified Organization (and operational branch if branch-scoped).
+    2. Active (non-suspended / non-closed) lifecycle standing where lifecycle tables exist.
+    3. An active, unrevoked VOLUNTEER UserRoleGrant matching the exact scope.
+    4. Verified NGO approval provenance (an approved OrganizationMembershipRequest or
+       accepted OrganizationAdminInvitation for the organization/branch).
+
+    Fails closed with NGOMembershipUnavailableError if core organization tables are missing.
+    """
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def _is_lifecycle_non_active(
+        self,
+        inspector: Any,
+        *,
+        organization_id: UUID,
+        branch_id: UUID | None = None,
+    ) -> bool:
+        if not inspector.has_table("lifecycle_entity_states"):
+            return False
+        from app.lifecycle.models import LifecycleEntityState
+
+        org_state = self._session.execute(
+            select(LifecycleEntityState.current_state).where(
+                LifecycleEntityState.organization_id == organization_id,
+                LifecycleEntityState.branch_id.is_(None),
+            )
+        ).scalar_one_or_none()
+        if org_state in _NON_ACTIVE_LIFECYCLE_STATES:
+            return True
+
+        if branch_id is not None:
+            branch_state = self._session.execute(
+                select(LifecycleEntityState.current_state).where(
+                    LifecycleEntityState.branch_id == branch_id
+                )
+            ).scalar_one_or_none()
+            if branch_state in _NON_ACTIVE_LIFECYCLE_STATES:
+                return True
+
+        return False
+
+    def _has_verified_approval_provenance(
+        self,
+        inspector: Any,
+        *,
+        user_id: UUID,
+        organization_id: UUID,
+        branch_id: UUID | None = None,
+    ) -> bool:
+        if inspector.has_table("organization_membership_requests"):
+            from app.governance.enums import MembershipRequestStatus
+            from app.governance.models import OrganizationMembershipRequest
+
+            req_stmt = (
+                select(OrganizationMembershipRequest.id)
+                .where(OrganizationMembershipRequest.organization_id == organization_id)
+                .where(OrganizationMembershipRequest.applicant_user_id == user_id)
+                .where(
+                    OrganizationMembershipRequest.status
+                    == MembershipRequestStatus.APPROVED.value
+                )
+                .where(
+                    or_(
+                        OrganizationMembershipRequest.assigned_role
+                        == RoleCode.VOLUNTEER.value,
+                        (
+                            OrganizationMembershipRequest.assigned_role.is_(None)
+                            & (
+                                OrganizationMembershipRequest.requested_role
+                                == RoleCode.VOLUNTEER.value
+                            )
+                        ),
+                    )
+                )
+            )
+            if branch_id is not None:
+                req_stmt = req_stmt.where(
+                    or_(
+                        OrganizationMembershipRequest.branch_id.is_(None),
+                        OrganizationMembershipRequest.branch_id == branch_id,
+                    )
+                )
+            if (
+                self._session.execute(req_stmt.limit(1)).scalar_one_or_none()
+                is not None
+            ):
+                return True
+
+        if inspector.has_table("organization_admin_invitations"):
+            from app.governance.enums import InvitationStatus
+            from app.governance.models import OrganizationAdminInvitation
+
+            inv_stmt = (
+                select(OrganizationAdminInvitation.id)
+                .where(OrganizationAdminInvitation.organization_id == organization_id)
+                .where(OrganizationAdminInvitation.intended_user_id == user_id)
+                .where(
+                    OrganizationAdminInvitation.intended_role
+                    == RoleCode.VOLUNTEER.value
+                )
+                .where(
+                    OrganizationAdminInvitation.status
+                    == InvitationStatus.ACCEPTED.value
+                )
+            )
+            if branch_id is not None:
+                inv_stmt = inv_stmt.where(
+                    or_(
+                        OrganizationAdminInvitation.branch_id.is_(None),
+                        OrganizationAdminInvitation.branch_id == branch_id,
+                    )
+                )
+            if (
+                self._session.execute(inv_stmt.limit(1)).scalar_one_or_none()
+                is not None
+            ):
+                return True
+
+        return False
+
+    def verify_active_membership(
+        self,
+        user_id: UUID,
+        scope: ScopeContext,
+    ) -> bool:
+        """Verify active, approved NGO or branch membership for a volunteer."""
+        inspector = sa_inspect(self._session.connection())
+        if not (
+            inspector.has_table("organizations")
+            and inspector.has_table("organization_branches")
+            and inspector.has_table("user_role_grants")
+        ):
+            raise NGOMembershipUnavailableError(
+                "NGO membership verification storage is unavailable. Failing closed."
+            )
+
+        if scope.scope_id is None:
+            raise InactiveNGOMembershipError(
+                "Volunteer membership requires a valid organization or branch scope."
+            )
+
+        from app.organizations.enums import (
+            BranchOperationalStatus,
+            OrganizationStatus,
+            VerificationStatus,
+        )
+        from app.organizations.models import Organization, OrganizationBranch
+
+        if scope.scope_type == ScopeType.ORGANIZATION:
+            org = self._session.get(Organization, scope.scope_id)
+            if (
+                org is None
+                or org.status != OrganizationStatus.ACTIVE.value
+                or org.verification_status != VerificationStatus.VERIFIED.value
+            ):
+                raise InactiveNGOMembershipError(
+                    "Volunteer NGO membership is inactive or the organization is not verified."
+                )
+
+            if self._is_lifecycle_non_active(inspector, organization_id=org.id):
+                raise InactiveNGOMembershipError(
+                    "Organization lifecycle state is not active for volunteer access."
+                )
+
+            active_grant = self._session.execute(
+                select(UserRoleGrant.id)
+                .where(UserRoleGrant.user_id == user_id)
+                .where(UserRoleGrant.role_code == RoleCode.VOLUNTEER.value)
+                .where(UserRoleGrant.scope_type == ScopeType.ORGANIZATION.value)
+                .where(UserRoleGrant.scope_id == org.id)
+                .where(UserRoleGrant.revoked_at.is_(None))
+                .limit(1)
+            ).scalar_one_or_none()
+            if active_grant is None:
+                raise InactiveNGOMembershipError(
+                    "Volunteer role grant for this organization is inactive or revoked."
+                )
+
+            if not self._has_verified_approval_provenance(
+                inspector,
+                user_id=user_id,
+                organization_id=org.id,
+            ):
+                raise InactiveNGOMembershipError(
+                    "Volunteer membership has not been approved by an NGO administrator."
+                )
+
+            return True
+
+        if scope.scope_type == ScopeType.BRANCH:
+            branch = self._session.get(OrganizationBranch, scope.scope_id)
+            if branch is None or branch.operational_status not in (
+                BranchOperationalStatus.ACTIVE.value,
+                BranchOperationalStatus.STANDBY.value,
+            ):
+                raise InactiveNGOMembershipError(
+                    "Volunteer branch membership is inactive or the branch is unavailable."
+                )
+
+            org = self._session.get(Organization, branch.organization_id)
+            if (
+                org is None
+                or org.status != OrganizationStatus.ACTIVE.value
+                or org.verification_status != VerificationStatus.VERIFIED.value
+            ):
+                raise InactiveNGOMembershipError(
+                    "Parent NGO organization is inactive or not verified."
+                )
+
+            if self._is_lifecycle_non_active(
+                inspector,
+                organization_id=org.id,
+                branch_id=branch.id,
+            ):
+                raise InactiveNGOMembershipError(
+                    "Organization or branch lifecycle state is not active for volunteer access."
+                )
+
+            active_grant = self._session.execute(
+                select(UserRoleGrant.id)
+                .where(UserRoleGrant.user_id == user_id)
+                .where(UserRoleGrant.role_code == RoleCode.VOLUNTEER.value)
+                .where(UserRoleGrant.scope_type == ScopeType.BRANCH.value)
+                .where(UserRoleGrant.scope_id == branch.id)
+                .where(UserRoleGrant.revoked_at.is_(None))
+                .limit(1)
+            ).scalar_one_or_none()
+            if active_grant is None:
+                raise InactiveNGOMembershipError(
+                    "Volunteer role grant for this branch is inactive or revoked."
+                )
+
+            if not self._has_verified_approval_provenance(
+                inspector,
+                user_id=user_id,
+                organization_id=org.id,
+                branch_id=branch.id,
+            ):
+                raise InactiveNGOMembershipError(
+                    "Volunteer branch membership has not been approved by an NGO administrator."
+                )
+
+            return True
+
+        raise InactiveNGOMembershipError(
+            "Volunteer role requires active membership in an organization or branch."
+        )
 
 
 class MockVolunteerEligibilityProvider:

@@ -8,6 +8,10 @@ import { Header } from '@/components/Header';
 import { OfficerWorkspaceProvider } from '@/lib/officer-context';
 import { useAuth } from '@/lib/auth-context';
 import {
+  isRouteAuthorizedForRoles,
+  resolveAuthorizedWorkspaceHome,
+} from '@/lib/route-policy';
+import {
   ShieldAlert,
   ShieldCheck,
   Clock,
@@ -39,6 +43,19 @@ export default function WorkspaceLayout({
     logout,
   } = useAuth();
 
+  const resolvedRoles = dashboard?.user?.roles ?? [];
+  const hasResolvedRoles = resolvedRoles.length > 0;
+  const authorizedHome = hasResolvedRoles
+    ? resolveAuthorizedWorkspaceHome(resolvedRoles)
+    : '/overview';
+  const isRouteUnauthorized =
+    hasResolvedRoles &&
+    isAuthenticated &&
+    !isApplicant &&
+    isApprovedNgoUser &&
+    (!isRouteAuthorizedForRoles(pathname, resolvedRoles) ||
+      (pathname === '/overview' && authorizedHome === '/officer/overview'));
+
   useEffect(() => {
     if (!isLoading) {
       if (!isAuthenticated) {
@@ -47,17 +64,19 @@ export default function WorkspaceLayout({
       } else if (isApplicant) {
         // Applicants have no operational workspace access; redirect to application tracking
         router.replace('/applications');
-      } else if (pathname === '/overview' && dashboard?.user?.roles) {
-        const roles = dashboard.user.roles;
-        const isAdminRole = roles.some((r) =>
-          ['ngo_owner', 'ngo_hq_admin', 'branch_admin', 'platform_admin'].includes(r)
-        );
-        if (roles.includes('needs_officer') && !isAdminRole) {
-          router.replace('/officer/overview');
-        }
+      } else if (isRouteUnauthorized) {
+        router.replace(authorizedHome);
       }
     }
-  }, [isLoading, isAuthenticated, isApplicant, pathname, dashboard, router]);
+  }, [
+    isLoading,
+    isAuthenticated,
+    isApplicant,
+    isRouteUnauthorized,
+    authorizedHome,
+    pathname,
+    router,
+  ]);
 
   // 1. Prevent protected content flashing during session resolution
   if (isLoading) {
@@ -261,6 +280,23 @@ export default function WorkspaceLayout({
             </div>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // 6b. Role-based route guard (prevent direct URL access to unauthorized workspace modules)
+  if (isRouteUnauthorized) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="workspace-route-redirecting"
+        className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center font-sans"
+      >
+        <Loader2 className="w-8 h-8 text-teal-600 animate-spin mb-3" />
+        <p className="text-sm font-semibold text-slate-700">
+          Redirecting to your authorized workspace...
+        </p>
       </div>
     );
   }
