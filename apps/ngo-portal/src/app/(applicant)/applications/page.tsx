@@ -25,6 +25,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
+import { resolveAuthorizedWorkspaceHome } from '@/lib/route-policy';
 import {
   UniteCareApiClient,
   OnboardingApplicationSummary as ApplicationSummary,
@@ -352,15 +353,34 @@ export default function ApplicationsListPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {dashboard.dashboard_mode === 'verified_operational' ? (
-                <Link
-                  href="/overview"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-sm transition-colors"
-                >
-                  <span>{t.apps_open_verified_dashboard || 'Open Verified NGO Dashboard'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              ) : dashboard.application ? (
+              {dashboard.dashboard_mode === 'verified_operational' ? (() => {
+                const resolvedRoles = dashboard.user?.roles ?? [];
+                const targetHome = resolveAuthorizedWorkspaceHome(resolvedRoles);
+                if (targetHome === '/applications') {
+                  return (
+                    <span
+                      data-testid="active-volunteer-membership-badge"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 text-xs font-bold"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Active NGO Volunteer Membership</span>
+                    </span>
+                  );
+                }
+                return (
+                  <Link
+                    href={targetHome}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-sm transition-colors"
+                  >
+                    <span>
+                      {targetHome === '/officer/overview'
+                        ? 'Open Needs Officer Workspace'
+                        : t.apps_open_verified_dashboard || 'Open Verified NGO Dashboard'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                );
+              })() : dashboard.application ? (
                 <Link
                   href={
                     dashboard.application.status === 'draft'
@@ -853,14 +873,31 @@ export default function ApplicationsListPage() {
                   )}
                 </div>
 
-                {req.status === 'approved' && (
-                  <Link
-                    href="/overview"
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
-                  >
-                    <span>Open NGO Workspace →</span>
-                  </Link>
-                )}
+                {req.status === 'approved' && (() => {
+                  const effectiveRole = (req.assigned_role || req.requested_role || '').toLowerCase();
+                  if (effectiveRole === 'volunteer') {
+                    return (
+                      <span className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Active NGO Volunteer</span>
+                      </span>
+                    );
+                  }
+                  const workspaceHref =
+                    effectiveRole === 'needs_officer' ? '/officer/overview' : '/overview';
+                  return (
+                    <Link
+                      href={workspaceHref}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                    >
+                      <span>
+                        {effectiveRole === 'needs_officer'
+                          ? 'Open Needs Officer Workspace →'
+                          : 'Open NGO Workspace →'}
+                      </span>
+                    </Link>
+                  );
+                })()}
               </div>
             ))}
           </div>

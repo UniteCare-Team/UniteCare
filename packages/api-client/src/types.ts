@@ -14,9 +14,13 @@ export type RoleCode =
   | 'branch_admin'
   | 'department_operations_manager'
   | 'finance_manager'
+  | 'needs_officer'
+  | 'field_coordinator'
   | 'platform_admin'
   | 'volunteer'
-  | 'field_reporter';
+  | 'field_reporter'
+  | 'independent_social_worker'
+  | 'donor';
 
 export type ScopeType = 'platform' | 'organization' | 'branch';
 export type AccountStatus = 'active' | 'suspended' | 'deactivated';
@@ -75,6 +79,43 @@ export interface PasswordLoginResponse {
   enrollment_token?: string | null;
   totp_uri?: string | null;
   message?: string;
+}
+
+export type OTPPurpose = 'login' | 'registration' | 'phone_change' | 'recovery';
+
+export interface OTPRequestPayload {
+  phone: string;
+  purpose?: OTPPurpose;
+  request_source_fingerprint?: string | null;
+}
+
+export interface OTPRequestResponse {
+  status: string;
+  message: string;
+  challenge_id: string | null;
+  resend_cooldown_seconds: number;
+  expires_in_seconds: number;
+}
+
+export interface OTPLoginRequest {
+  challenge_id: string;
+  otp_code: string;
+  active_scope_type?: ScopeType | null;
+  active_scope_id?: string | null;
+  active_jurisdiction_code?: string | null;
+  client_type?: 'android' | 'web';
+}
+
+export interface OTPLoginResponse {
+  status: string;
+  user_id: string;
+  auth_method: string;
+  assurance_level: string;
+  mfa_verified: boolean;
+  is_restricted: boolean;
+  roles: string[];
+  session: Record<string, any> | null;
+  access_token?: string | null;
 }
 
 // ==============================================================================

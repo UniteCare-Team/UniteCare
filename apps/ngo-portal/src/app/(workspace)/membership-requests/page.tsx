@@ -29,7 +29,19 @@ type RoleSectionTab = 'all' | 'volunteer' | 'administrators' | 'operations';
 type StatusFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
 const ADMIN_REQUEST_ROLES = new Set(['ngo_hq_admin', 'branch_admin']);
-const OPERATIONS_REQUEST_ROLES = new Set(['department_operations_manager', 'finance_manager']);
+const OPERATIONS_REQUEST_ROLES = new Set([
+  'department_operations_manager',
+  'finance_manager',
+  'needs_officer',
+  'field_coordinator',
+]);
+const OPTIONAL_BRANCH_SCOPE_ROLES = new Set([
+  'needs_officer',
+  'field_coordinator',
+  'department_operations_manager',
+  'finance_manager',
+  'volunteer',
+]);
 
 export default function MembershipRequestsPage() {
   const { organization, refreshOrganization, isLoading: authLoading } = useAuth();
@@ -109,7 +121,10 @@ export default function MembershipRequestsPage() {
       setAssignedBranchMap((prev) => {
         const next = { ...prev };
         for (const r of reqList) {
-          if (!next[r.id]) next[r.id] = r.branch_id || defaultBranchId;
+          if (next[r.id] === undefined) {
+            next[r.id] =
+              r.branch_id || (r.requested_role === 'branch_admin' ? defaultBranchId : '');
+          }
         }
         return next;
       });
@@ -177,10 +192,15 @@ export default function MembershipRequestsPage() {
   const handleApproveRequest = async (req: MembershipRequestDTO) => {
     if (!orgId) return;
     const roleToAssign = assignedRoleMap[req.id] || req.requested_role || 'volunteer';
-    const isBranchRole = roleToAssign === 'branch_admin';
-    const branchToAssign = isBranchRole ? assignedBranchMap[req.id] || branches[0]?.id : undefined;
+    const isBranchRequiredRole = roleToAssign === 'branch_admin';
+    const isOptionalBranchRole = OPTIONAL_BRANCH_SCOPE_ROLES.has(roleToAssign);
+    const chosenBranchId = isBranchRequiredRole
+      ? assignedBranchMap[req.id] || branches[0]?.id || ''
+      : isOptionalBranchRole
+        ? assignedBranchMap[req.id] || ''
+        : '';
 
-    if (isBranchRole && !branchToAssign) {
+    if (isBranchRequiredRole && !chosenBranchId) {
       setFeedback({
         type: 'error',
         message: 'Please select a branch before approving a Branch Administrator role.',
@@ -188,13 +208,15 @@ export default function MembershipRequestsPage() {
       return;
     }
 
+    const useBranchScope = Boolean(chosenBranchId);
+
     setProcessingRequestId(req.id);
     setFeedback(null);
     try {
       await apiClient.governance.approveMembershipRequest(orgId, req.id, {
         assigned_role: roleToAssign,
-        branch_id: branchToAssign || null,
-        scope_type: isBranchRole ? 'branch' : 'organization',
+        branch_id: useBranchScope ? chosenBranchId : null,
+        scope_type: useBranchScope ? 'branch' : 'organization',
         decision_reason: `Approved as ${roleToAssign.replace(/_/g, ' ')}`,
       });
       setFeedback({
@@ -458,7 +480,9 @@ export default function MembershipRequestsPage() {
           <div className="divide-y divide-slate-200">
             {filteredRequests.map((req) => {
               const selectedRole = assignedRoleMap[req.id] || req.requested_role || 'volunteer';
-              const isBranchScoped = selectedRole === 'branch_admin';
+              const isBranchRequired = selectedRole === 'branch_admin';
+              const allowsBranchScope =
+                isBranchRequired || OPTIONAL_BRANCH_SCOPE_ROLES.has(selectedRole);
               const isAdminRoleRequest = ADMIN_REQUEST_ROLES.has(
                 (req.requested_role || '').toLowerCase()
               );
@@ -574,10 +598,14 @@ export default function MembershipRequestsPage() {
                         ))}
                       </select>
 
-                      {isBranchScoped && branches.length > 0 && (
+                      {allowsBranchScope && branches.length > 0 && (
                         <select
                           aria-label={`Assign branch for ${req.applicant_full_name}`}
-                          value={assignedBranchMap[req.id] || branches[0]?.id || ''}
+                          value={
+                            isBranchRequired
+                              ? assignedBranchMap[req.id] || branches[0]?.id || ''
+                              : assignedBranchMap[req.id] ?? ''
+                          }
                           onChange={(e) =>
                             setAssignedBranchMap((prev) => ({
                               ...prev,
@@ -586,6 +614,9 @@ export default function MembershipRequestsPage() {
                           }
                           className="text-xs border border-slate-300 rounded-lg px-2.5 py-2 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
                         >
+                          {!isBranchRequired && (
+                            <option value="">Organization-wide (All Branches)</option>
+                          )}
                           {branches.map((b) => (
                             <option key={b.id} value={b.id}>
                               {b.name}
