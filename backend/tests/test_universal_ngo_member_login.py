@@ -680,7 +680,10 @@ def test_rejected_revoked_and_suspended_needs_officer_denied(
     assert (
         rej_client.post(
             "/api/v1/auth/login",
-            json={"email": "rejected.officer@example.org", "password": "RejectPass!2026"},
+            json={
+                "email": "rejected.officer@example.org",
+                "password": "RejectPass!2026",
+            },
         ).status_code
         == 200
     )
@@ -716,7 +719,10 @@ def test_rejected_revoked_and_suspended_needs_officer_denied(
     assert (
         rev_client.post(
             "/api/v1/auth/login",
-            json={"email": "revoked.officer@example.org", "password": "RevokePass!2026"},
+            json={
+                "email": "revoked.officer@example.org",
+                "password": "RevokePass!2026",
+            },
         ).status_code
         == 200
     )
