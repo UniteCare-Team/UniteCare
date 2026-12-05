@@ -41,12 +41,16 @@ from app.needs.enums import (
     NeedSourceType,
     NeedStatus,
     NeedUrgency,
+    NeedVisibilityScope,
+    NeedWorkflowStatus,
 )
 
 _NEED_CATEGORY_VALUES = ", ".join(f"'{c.value}'" for c in NeedCategory)
 _NEED_URGENCY_VALUES = ", ".join(f"'{u.value}'" for u in NeedUrgency)
 _NEED_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in NeedStatus)
 _NEED_SOURCE_TYPE_VALUES = ", ".join(f"'{s.value}'" for s in NeedSourceType)
+_NEED_VISIBILITY_VALUES = ", ".join(f"'{v.value}'" for v in NeedVisibilityScope)
+_NEED_WORKFLOW_VALUES = ", ".join(f"'{w.value}'" for w in NeedWorkflowStatus)
 _COLLAB_STATUS_VALUES = ", ".join(f"'{c.value}'" for c in CollaborationStatus)
 
 
@@ -77,6 +81,14 @@ class CommunityNeed(Base):
             f"source_type IN ({_NEED_SOURCE_TYPE_VALUES})",
             name="community_needs_source_type_valid",
         ),
+        CheckConstraint(
+            f"visibility_scope IN ({_NEED_VISIBILITY_VALUES})",
+            name="community_needs_visibility_scope_valid",
+        ),
+        CheckConstraint(
+            f"workflow_status IN ({_NEED_WORKFLOW_VALUES})",
+            name="community_needs_workflow_status_valid",
+        ),
         Index("ix_community_needs_status", "status"),
         Index("ix_community_needs_category", "category"),
         Index("ix_community_needs_urgency", "urgency"),
@@ -84,6 +96,18 @@ class CommunityNeed(Base):
         Index("ix_community_needs_state_province", "state_province"),
         Index("ix_community_needs_submitting_org_id", "submitting_organization_id"),
         Index("ix_community_needs_created_at", "created_at"),
+        Index("ix_community_needs_branch_id", "branch_id"),
+        Index(
+            "ix_community_needs_visibility_status",
+            "visibility_scope",
+            "workflow_status",
+            "status",
+        ),
+        Index(
+            "ix_community_needs_org_workflow",
+            "submitting_organization_id",
+            "workflow_status",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -154,6 +178,80 @@ class CommunityNeed(Base):
     # Timeframe / due date
     target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     timeframe_label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+    # WP7 Needs Officer Workspace workflow & formal need structure (additive)
+    visibility_scope: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=NeedVisibilityScope.PUBLIC_POOL.value,
+        server_default=text(f"'{NeedVisibilityScope.PUBLIC_POOL.value}'"),
+    )
+    workflow_status: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        default=NeedWorkflowStatus.APPROVED.value,
+        server_default=text(f"'{NeedWorkflowStatus.APPROVED.value}'"),
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    assessment_group_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
+    )
+    parent_internal_need_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Private NGO-internal full address (NEVER exposed in public Need Pool views)
+    address_line: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Category-validated skill requirements: [{"skill_code": str, "skill_label": str, "min_people": int}]
+    required_skills: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+    )
+    manpower_required: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    min_manpower_required: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    contact_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    contact_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    is_sensitive_or_high_impact: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
+    required_approvals_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+    )
+    submitted_for_approval_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    approved_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    rejection_or_return_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Clean integration boundary for future WP7 AI extraction/generation (null in this phase)
+    ai_provenance: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(

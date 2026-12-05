@@ -13,6 +13,7 @@ from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.lifecycle import router as lifecycle_router
 from app.api.v1.needs import router as needs_router
+from app.api.v1.needs_officer import router as needs_officer_router
 from app.api.v1.ngo_onboarding import router as onboarding_router
 from app.api.v1.organizations import router as organizations_router
 
@@ -44,6 +45,11 @@ router.include_router(lifecycle_router, prefix="/lifecycle", tags=["Lifecycle"])
 
 # Needs & Multi-NGO Collaboration Workflow
 router.include_router(needs_router, prefix="/needs", tags=["Community Needs"])
+
+# WP7: Needs Officer Workspace
+router.include_router(
+    needs_officer_router, prefix="/needs-officer", tags=["Needs Officer Workspace"]
+)
 
 # Alias for explicit import conventions
 api_v1_router = router

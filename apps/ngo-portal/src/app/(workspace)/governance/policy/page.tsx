@@ -4,7 +4,11 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/context/LanguageContext';
-import type { GovernancePolicyDTO, ApprovalMode } from '@unitecare/api-client';
+import type {
+  GovernancePolicyDTO,
+  ApprovalMode,
+  NgoNeedApprovalPolicyDTO,
+} from '@unitecare/api-client';
 import { CheckCircle2, ShieldCheck, AlertCircle, Save } from 'lucide-react';
 
 const approvalModes: { mode: ApprovalMode; title: string; description: string }[] = [
@@ -42,6 +46,12 @@ export default function GovernancePolicyPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
   );
+  const [needPolicy, setNeedPolicy] = useState<NgoNeedApprovalPolicyDTO | null>(null);
+  const [savingNeedPolicy, setSavingNeedPolicy] = useState(false);
+  const [needPolicyFeedback, setNeedPolicyFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const loadPolicy = useCallback(async () => {
     if (!orgId) return;
@@ -57,6 +67,14 @@ export default function GovernancePolicyPage() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load governance policy.';
       setFeedback({ type: 'error', message: msg });
+    }
+    try {
+      if (typeof apiClient.needsOfficer?.getApprovalPolicy === 'function') {
+        const np = await apiClient.needsOfficer.getApprovalPolicy();
+        setNeedPolicy(np);
+      }
+    } catch {
+      // Optional for users without policy read access
     }
   }, [orgId]);
 
@@ -91,6 +109,35 @@ export default function GovernancePolicyPage() {
       setFeedback({ type: 'error', message: msg });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveNeedPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!needPolicy) return;
+    setSavingNeedPolicy(true);
+    setNeedPolicyFeedback(null);
+    try {
+      const updated = await apiClient.needsOfficer.updateApprovalPolicy({
+        ordinary_required_approvers: needPolicy.ordinary_required_approvers,
+        sensitive_required_approvers: needPolicy.sensitive_required_approvers,
+        require_additional_approval_for_critical:
+          needPolicy.require_additional_approval_for_critical,
+        high_manpower_threshold: needPolicy.high_manpower_threshold ?? null,
+        allow_ngo_admin_additional_approval: needPolicy.allow_ngo_admin_additional_approval,
+        allow_self_approval_ordinary: needPolicy.allow_self_approval_ordinary,
+      });
+      setNeedPolicy(updated);
+      setNeedPolicyFeedback({
+        type: 'success',
+        message: 'Formal Need approval policy updated successfully.',
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to update Need approval policy.';
+      setNeedPolicyFeedback({ type: 'error', message: msg });
+    } finally {
+      setSavingNeedPolicy(false);
     }
   };
 
@@ -150,7 +197,36 @@ export default function GovernancePolicyPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {approvalModes.map((item) => {
                 const isSelected = selectedMode === item.mode;
-                return (
+                const handleSaveNeedPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!needPolicy) return;
+    setSavingNeedPolicy(true);
+    setNeedPolicyFeedback(null);
+    try {
+      const updated = await apiClient.needsOfficer.updateApprovalPolicy({
+        ordinary_required_approvers: needPolicy.ordinary_required_approvers,
+        sensitive_required_approvers: needPolicy.sensitive_required_approvers,
+        require_additional_approval_for_critical:
+          needPolicy.require_additional_approval_for_critical,
+        high_manpower_threshold: needPolicy.high_manpower_threshold ?? null,
+        allow_ngo_admin_additional_approval: needPolicy.allow_ngo_admin_additional_approval,
+        allow_self_approval_ordinary: needPolicy.allow_self_approval_ordinary,
+      });
+      setNeedPolicy(updated);
+      setNeedPolicyFeedback({
+        type: 'success',
+        message: 'Formal Need approval policy updated successfully.',
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to update Need approval policy.';
+      setNeedPolicyFeedback({ type: 'error', message: msg });
+    } finally {
+      setSavingNeedPolicy(false);
+    }
+  };
+
+  return (
                   <div
                     key={item.mode}
                     onClick={() => setSelectedMode(item.mode)}
@@ -213,6 +289,170 @@ export default function GovernancePolicyPage() {
           </div>
         </form>
       </div>
+
+      {/* Need Approval Policy Configuration (WP7) */}
+      {needPolicy && (
+        <div
+          data-testid="need-approval-policy-section"
+          className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+        >
+          <div className="p-6 border-b border-slate-200 bg-slate-50">
+            <h2 className="text-base font-bold text-slate-900">
+              Formal Need Approval Policy (Needs Officer Workspace)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Configure when formal Community Needs require one authorized Needs Officer or an
+              additional second approver before entering My Active Needs.
+            </p>
+          </div>
+          <form onSubmit={handleSaveNeedPolicy} className="p-6 space-y-4">
+            {needPolicyFeedback && (
+              <div
+                className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                  needPolicyFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                {needPolicyFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{needPolicyFeedback.message}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="ordinary-approvers"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Ordinary Needs Approvers Required
+                </label>
+                <select
+                  id="ordinary-approvers"
+                  value={needPolicy.ordinary_required_approvers}
+                  onChange={(e) =>
+                    setNeedPolicy({
+                      ...needPolicy,
+                      ordinary_required_approvers: Number(e.target.value),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value={1}>1 Authorized Needs Officer (Default)</option>
+                  <option value={2}>2 Distinct Approvers</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="sensitive-approvers"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Sensitive / High-Impact Approvers Required
+                </label>
+                <select
+                  id="sensitive-approvers"
+                  value={needPolicy.sensitive_required_approvers}
+                  onChange={(e) =>
+                    setNeedPolicy({
+                      ...needPolicy,
+                      sensitive_required_approvers: Number(e.target.value),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value={1}>1 Approver</option>
+                  <option value={2}>2 Distinct Approvers (Default)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <div>
+                <label
+                  htmlFor="manpower-threshold"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  High-Manpower Escalation Threshold (People)
+                </label>
+                <input
+                  id="manpower-threshold"
+                  type="number"
+                  min={1}
+                  value={needPolicy.high_manpower_threshold ?? ''}
+                  onChange={(e) =>
+                    setNeedPolicy({
+                      ...needPolicy,
+                      high_manpower_threshold: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  placeholder="e.g. 25 (blank to disable)"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                />
+              </div>
+              <div className="space-y-2 pt-2">
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={needPolicy.require_additional_approval_for_critical}
+                    onChange={(e) =>
+                      setNeedPolicy({
+                        ...needPolicy,
+                        require_additional_approval_for_critical: e.target.checked,
+                      })
+                    }
+                    className="rounded border-slate-300 text-teal-600"
+                  />
+                  <span>Require additional approver for Critical urgency Needs</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={needPolicy.allow_ngo_admin_additional_approval}
+                    onChange={(e) =>
+                      setNeedPolicy({
+                        ...needPolicy,
+                        allow_ngo_admin_additional_approval: e.target.checked,
+                      })
+                    }
+                    className="rounded border-slate-300 text-teal-600"
+                  />
+                  <span>Allow NGO Admin / Owner to act as second approver</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={needPolicy.allow_self_approval_ordinary}
+                    onChange={(e) =>
+                      setNeedPolicy({
+                        ...needPolicy,
+                        allow_self_approval_ordinary: e.target.checked,
+                      })
+                    }
+                    className="rounded border-slate-300 text-teal-600"
+                  />
+                  <span>Allow drafting officer to approve ordinary single-step Needs</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200 flex justify-end">
+              <button
+                type="submit"
+                disabled={savingNeedPolicy}
+                data-testid="save-need-policy-btn"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingNeedPolicy ? 'Saving...' : 'Save Need Approval Policy'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

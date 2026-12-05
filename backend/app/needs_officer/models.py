@@ -1,0 +1,755 @@
+"""SQLAlchemy 2.x ORM models for WP7 Needs Officer Workspace.
+
+Reuses existing canonical entities:
+- CommunityNeed & NeedCollaboration (app.needs.models) for formal Needs, My Active Needs, and Need Pool.
+- Organization & OrganizationBranch (app.organizations.models) for multi-tenant & branch isolation.
+- UserAccount & UserRoleGrant (app.identity.models) for authentication & RBAC.
+- Private document storage (app.onboarding.storage / supabase_storage) for attachment file content.
+
+Adds only the minimum tables genuinely required for the officer workflow:
+1. ngo_need_approval_policies
+2. field_submissions
+3. field_submission_attachments
+4. assessment_groups
+5. assessment_group_submissions
+6. need_source_submissions
+7. need_approval_records
+8. need_collaboration_requests
+9. needs_officer_audit_logs
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    false,
+    func,
+    text,
+    true,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database.base import Base
+from app.needs.enums import NeedUrgency
+from app.needs_officer.enums import (
+    AssessmentGroupStatus,
+    AssistanceType,
+    AttachmentKind,
+    AuditEntityType,
+    CollaborationRequestStatus,
+    FieldSubmissionStatus,
+    GroupSubmissionRelation,
+    NeedApprovalDecision,
+    NeedSourceLinkType,
+)
+
+_URGENCY_VALUES = ", ".join(f"'{u.value}'" for u in NeedUrgency)
+_SUBMISSION_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in FieldSubmissionStatus)
+_ATTACHMENT_KIND_VALUES = ", ".join(f"'{k.value}'" for k in AttachmentKind)
+_GROUP_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in AssessmentGroupStatus)
+_GROUP_REL_VALUES = ", ".join(f"'{r.value}'" for r in GroupSubmissionRelation)
+_SOURCE_LINK_VALUES = ", ".join(f"'{t.value}'" for t in NeedSourceLinkType)
+_APPROVAL_DECISION_VALUES = ", ".join(f"'{d.value}'" for d in NeedApprovalDecision)
+_COLLAB_REQ_STATUS_VALUES = ", ".join(
+    f"'{s.value}'" for s in CollaborationRequestStatus
+)
+_ASSISTANCE_TYPE_VALUES = ", ".join(f"'{a.value}'" for a in AssistanceType)
+_AUDIT_ENTITY_VALUES = ", ".join(f"'{e.value}'" for e in AuditEntityType)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class NgoNeedApprovalPolicy(Base):
+    """Per-NGO configurable approval policy for formal Community Needs."""
+
+    __tablename__ = "ngo_need_approval_policies"
+
+    __table_args__ = (
+        CheckConstraint(
+            "ordinary_required_approvers >= 1 AND ordinary_required_approvers <= 2",
+            name="ck_need_policy_ordinary_approvers",
+        ),
+        CheckConstraint(
+            "sensitive_required_approvers >= 1 AND sensitive_required_approvers <= 2",
+            name="ck_need_policy_sensitive_approvers",
+        ),
+        CheckConstraint(
+            "high_manpower_threshold IS NULL OR high_manpower_threshold >= 1",
+            name="ck_need_policy_manpower_threshold",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    ordinary_required_approvers: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    sensitive_required_approvers: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=2, server_default=text("2")
+    )
+    require_additional_approval_for_critical: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    high_manpower_threshold: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=25, server_default=text("25")
+    )
+    allow_ngo_admin_additional_approval: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    allow_self_approval_ordinary: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    updated_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
+
+
+class FieldSubmission(Base):
+    """NGO-internal raw ground report submitted by NGO field workers/volunteers/coordinators."""
+
+    __tablename__ = "field_submissions"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({_SUBMISSION_STATUS_VALUES})",
+            name="ck_field_submissions_status_valid",
+        ),
+        CheckConstraint(
+            f"urgency IN ({_URGENCY_VALUES})",
+            name="ck_field_submissions_urgency_valid",
+        ),
+        CheckConstraint(
+            "affected_people_count IS NULL OR affected_people_count >= 0",
+            name="ck_field_submissions_people_nonneg",
+        ),
+        CheckConstraint(
+            "affected_families_count IS NULL OR affected_families_count >= 0",
+            name="ck_field_submissions_families_nonneg",
+        ),
+        Index("ix_field_submissions_org_status", "organization_id", "status"),
+        Index(
+            "ix_field_submissions_org_branch_status",
+            "organization_id",
+            "branch_id",
+            "status",
+        ),
+        Index("ix_field_submissions_org_urgency", "organization_id", "urgency"),
+        Index(
+            "ix_field_submissions_org_submitted_at", "organization_id", "submitted_at"
+        ),
+        Index("ix_field_submissions_linked_need", "linked_need_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    submitted_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    submitter_role: Mapped[str] = mapped_column(String(64), nullable=False)
+    submitter_membership_ref: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    locality: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    city: Mapped[str] = mapped_column(String(100), nullable=False)
+    district: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    state_province: Mapped[str] = mapped_column(String(100), nullable=False)
+    country_code: Mapped[str] = mapped_column(
+        String(2), nullable=False, default="IN", server_default=text("'IN'")
+    )
+    address_line: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    affected_people_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    affected_families_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    urgency: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=NeedUrgency.MEDIUM.value,
+        server_default=text(f"'{NeedUrgency.MEDIUM.value}'"),
+    )
+    source_of_information: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    additional_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=FieldSubmissionStatus.SUBMITTED.value,
+        server_default=text(f"'{FieldSubmissionStatus.SUBMITTED.value}'"),
+    )
+    duplicate_of_submission_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    duplicate_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    linked_need_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    is_follow_up: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+
+    clarification_request_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clarification_response_notes: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    clarification_responded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    # Future WP7 AI extraction boundary (always None unless real extraction result stored)
+    ai_extraction_result: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
+
+    attachments: Mapped[list[FieldSubmissionAttachment]] = relationship(
+        "FieldSubmissionAttachment",
+        back_populates="submission",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class FieldSubmissionAttachment(Base):
+    """Metadata for a privately stored form, document, photo, or geo-tagged photo."""
+
+    __tablename__ = "field_submission_attachments"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"attachment_kind IN ({_ATTACHMENT_KIND_VALUES})",
+            name="ck_field_submission_attachments_kind_valid",
+        ),
+        CheckConstraint(
+            "file_size_bytes > 0",
+            name="ck_field_submission_attachments_size_pos",
+        ),
+        Index("ix_field_submission_attachments_submission", "submission_id"),
+        Index("ix_field_submission_attachments_org", "organization_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    uploaded_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    attachment_kind: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=AttachmentKind.SUPPORTING_DOCUMENT.value,
+        server_default=text(f"'{AttachmentKind.SUPPORTING_DOCUMENT.value}'"),
+    )
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    caption: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # Geo metadata stored strictly for private officer review on geo-tagged photos (never public)
+    geo_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    geo_location_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_private: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+
+    submission: Mapped[FieldSubmission] = relationship(
+        "FieldSubmission",
+        back_populates="attachments",
+    )
+
+
+class AssessmentGroup(Base):
+    """Officer-controlled container relating multiple submissions describing a situation."""
+
+    __tablename__ = "assessment_groups"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({_GROUP_STATUS_VALUES})",
+            name="ck_assessment_groups_status_valid",
+        ),
+        Index("ix_assessment_groups_org_status", "organization_id", "status"),
+        Index("ix_assessment_groups_org_branch", "organization_id", "branch_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    locality: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=AssessmentGroupStatus.OPEN.value,
+        server_default=text(f"'{AssessmentGroupStatus.OPEN.value}'"),
+    )
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
+
+    submission_links: Mapped[list[AssessmentGroupSubmission]] = relationship(
+        "AssessmentGroupSubmission",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class AssessmentGroupSubmission(Base):
+    """Non-destructive link between an Assessment Group and a source Field Submission."""
+
+    __tablename__ = "assessment_group_submissions"
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "submission_id", name="uq_group_submission"),
+        CheckConstraint(
+            f"relation_type IN ({_GROUP_REL_VALUES})",
+            name="ck_group_submission_relation_valid",
+        ),
+        Index("ix_assessment_group_submissions_group", "group_id"),
+        Index("ix_assessment_group_submissions_submission", "submission_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    group_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assessment_groups.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    relation_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=GroupSubmissionRelation.SUPPORTING.value,
+        server_default=text(f"'{GroupSubmissionRelation.SUPPORTING.value}'"),
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    added_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+
+    group: Mapped[AssessmentGroup] = relationship(
+        "AssessmentGroup", back_populates="submission_links"
+    )
+    submission: Mapped[FieldSubmission] = relationship("FieldSubmission")
+
+
+class NeedSourceSubmission(Base):
+    """Preserves immutable provenance links from a formal CommunityNeed to FieldSubmissions."""
+
+    __tablename__ = "need_source_submissions"
+
+    __table_args__ = (
+        UniqueConstraint("need_id", "submission_id", name="uq_need_source_submission"),
+        CheckConstraint(
+            f"link_type IN ({_SOURCE_LINK_VALUES})",
+            name="ck_need_source_link_type_valid",
+        ),
+        Index("ix_need_source_submissions_need", "need_id"),
+        Index("ix_need_source_submissions_submission", "submission_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    need_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    link_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=NeedSourceLinkType.SOURCE_EVIDENCE.value,
+        server_default=text(f"'{NeedSourceLinkType.SOURCE_EVIDENCE.value}'"),
+    )
+    linked_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    linked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+
+    submission: Mapped[FieldSubmission] = relationship("FieldSubmission")
+
+
+class NeedApprovalRecord(Base):
+    """Immutable decision record for primary and additional Need approvals."""
+
+    __tablename__ = "need_approval_records"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"decision IN ({_APPROVAL_DECISION_VALUES})",
+            name="ck_need_approval_decision_valid",
+        ),
+        CheckConstraint(
+            "step_number >= 1 AND step_number <= 2", name="ck_need_approval_step"
+        ),
+        Index("ix_need_approval_records_need", "need_id"),
+        Index("ix_need_approval_records_org", "organization_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    need_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    step_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    approver_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    approver_role: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    policy_applied: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+
+
+class NeedCollaborationRequest(Base):
+    """Public collaboration coordination object linked to an NGO's internal Need.
+
+    Publishes a sanitized representation into the existing Need Pool (`pool_need_id`)
+    while preserving strict privacy and NGO ownership on `source_need_id`.
+    """
+
+    __tablename__ = "need_collaboration_requests"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({_COLLAB_REQ_STATUS_VALUES})",
+            name="ck_collab_req_status_valid",
+        ),
+        CheckConstraint(
+            f"assistance_type IN ({_ASSISTANCE_TYPE_VALUES})",
+            name="ck_collab_req_assistance_type_valid",
+        ),
+        CheckConstraint(
+            f"urgency IN ({_URGENCY_VALUES})",
+            name="ck_collab_req_urgency_valid",
+        ),
+        CheckConstraint(
+            "manpower_needed IS NULL OR manpower_needed >= 0",
+            name="ck_collab_req_manpower_nonneg",
+        ),
+        Index("ix_collab_req_org_status", "organization_id", "status"),
+        Index("ix_collab_req_source_need", "source_need_id"),
+        Index("ix_collab_req_pool_need", "pool_need_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_need_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    pool_need_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    assistance_sought: Mapped[str] = mapped_column(Text, nullable=False)
+    assistance_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=AssistanceType.MIXED.value,
+        server_default=text(f"'{AssistanceType.MIXED.value}'"),
+    )
+    requested_resources: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    requested_skills: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    manpower_needed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    urgency: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=NeedUrgency.MEDIUM.value,
+        server_default=text(f"'{NeedUrgency.MEDIUM.value}'"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=CollaborationRequestStatus.DRAFT.value,
+        server_default=text(f"'{CollaborationRequestStatus.DRAFT.value}'"),
+    )
+
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    published_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    issue_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    issue_raised_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    created_by_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
+
+
+class NeedsOfficerAuditLog(Base):
+    """Immutable audit trail for consequential Needs Officer Workspace actions."""
+
+    __tablename__ = "needs_officer_audit_logs"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"entity_type IN ({_AUDIT_ENTITY_VALUES})",
+            name="ck_needs_officer_audit_entity_valid",
+        ),
+        Index("ix_needs_officer_audit_org_created", "organization_id", "created_at"),
+        Index(
+            "ix_needs_officer_audit_entity",
+            "entity_type",
+            "entity_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    entity_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    to_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    actor_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    actor_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )

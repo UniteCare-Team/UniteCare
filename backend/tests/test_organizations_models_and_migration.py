@@ -187,7 +187,11 @@ def test_alembic_single_head_and_ancestry() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0011_needs_and_collaboration"]
+    assert heads == ["0012_wp7_needs_officer_workspace"]
+
+    rev_0012 = script.get_revision("0012_wp7_needs_officer_workspace")
+    assert rev_0012 is not None
+    assert rev_0012.down_revision == "0011_needs_and_collaboration"
 
     rev_0011 = script.get_revision("0011_needs_and_collaboration")
     assert rev_0011 is not None

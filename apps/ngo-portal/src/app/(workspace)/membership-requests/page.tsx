@@ -62,6 +62,8 @@ export default function MembershipRequestsPage() {
       department_operations_manager:
         t.role_department_operations_manager || 'Department Operations Manager',
       finance_manager: t.role_finance_manager || 'Finance Manager',
+      needs_officer: t.role_needs_officer || 'Needs Officer',
+      field_coordinator: t.role_field_coordinator || 'Field Coordinator',
       ngo_owner: t.role_ngo_owner || 'NGO Owner',
     }),
     [t]
@@ -70,6 +72,8 @@ export default function MembershipRequestsPage() {
   const assignableRoles = useMemo(
     () => [
       { code: 'volunteer', label: roleLabels.volunteer },
+      { code: 'needs_officer', label: roleLabels.needs_officer },
+      { code: 'field_coordinator', label: roleLabels.field_coordinator },
       { code: 'branch_admin', label: roleLabels.branch_admin },
       { code: 'department_operations_manager', label: roleLabels.department_operations_manager },
       { code: 'finance_manager', label: roleLabels.finance_manager },

@@ -837,6 +837,7 @@ class NgoDashboardService:
         is_ops_or_finance = bool(
             roles & {RoleCode.DEPARTMENT_OPERATIONS_MANAGER, RoleCode.FINANCE_MANAGER}
         )
+        is_needs_officer = RoleCode.NEEDS_OFFICER in roles
 
         if org is None:
             return DashboardOperationalSummary(
@@ -846,6 +847,8 @@ class NgoDashboardService:
                     is_org_level_admin=False,
                     is_branch_admin=False,
                     is_ops_or_finance=False,
+                    is_needs_officer=False,
+                    can_additional_approve_needs=False,
                 ),
             )
 
@@ -961,7 +964,12 @@ class NgoDashboardService:
         pending_collaboration_requests_count = 0
         if (
             is_operational_active
-            and (is_org_level_admin or is_branch_admin or is_ops_or_finance)
+            and (
+                is_org_level_admin
+                or is_branch_admin
+                or is_ops_or_finance
+                or is_needs_officer
+            )
             and self._has_table("community_needs")
         ):
             needs_repo = NeedsRepository(self._session)
@@ -1000,6 +1008,25 @@ class NgoDashboardService:
             else []
         )
 
+        allow_admin_additional_approval = True
+        if is_operational_active and self._has_table("ngo_need_approval_policies"):
+            from app.needs_officer.models import NgoNeedApprovalPolicy
+
+            policy = self._session.execute(
+                select(NgoNeedApprovalPolicy).where(
+                    NgoNeedApprovalPolicy.organization_id == org.id
+                )
+            ).scalar_one_or_none()
+            if policy is not None:
+                allow_admin_additional_approval = (
+                    policy.allow_ngo_admin_additional_approval
+                )
+
+        can_additional_approve_needs = is_needs_officer or (
+            bool(roles & {RoleCode.NGO_OWNER, RoleCode.NGO_HQ_ADMIN})
+            and allow_admin_additional_approval
+        )
+
         return DashboardOperationalSummary(
             is_operational_active=is_operational_active,
             active_administrators_count=len(active_admin_user_ids),
@@ -1026,6 +1053,8 @@ class NgoDashboardService:
                 is_org_level_admin=is_org_level_admin,
                 is_branch_admin=is_branch_admin,
                 is_ops_or_finance=is_ops_or_finance,
+                is_needs_officer=is_needs_officer,
+                can_additional_approve_needs=can_additional_approve_needs,
             ),
         )
 
@@ -1036,9 +1065,17 @@ class NgoDashboardService:
         is_org_level_admin: bool,
         is_branch_admin: bool,
         is_ops_or_finance: bool,
+        is_needs_officer: bool = False,
+        can_additional_approve_needs: bool = False,
     ) -> list[DashboardModulePermission]:
         locked_msg = (
             "Unlocks automatically once Platform Admin verifies and activates your NGO."
+        )
+        can_access_needs = (
+            is_org_level_admin
+            or is_branch_admin
+            or is_ops_or_finance
+            or is_needs_officer
         )
         return [
             DashboardModulePermission(
@@ -1050,18 +1087,46 @@ class NgoDashboardService:
                 locked_reason=None if is_operational_active else locked_msg,
             ),
             DashboardModulePermission(
+                key="needs_officer_workspace",
+                label="Needs Officer Workspace",
+                description="Restricted workspace for reviewing NGO field submissions, assessment groups, formal need drafts, approvals, and collaboration requests.",
+                route="/officer/overview",
+                enabled=is_operational_active and is_needs_officer,
+                locked_reason=(
+                    None
+                    if (is_operational_active and is_needs_officer)
+                    else (
+                        locked_msg
+                        if not is_operational_active
+                        else "Restricted to staff with the Needs Officer role."
+                    )
+                ),
+            ),
+            DashboardModulePermission(
+                key="needs_officer_approvals",
+                label="Need Approval Queue",
+                description="Review and decide on formal NGO community needs awaiting approval.",
+                route="/officer/approvals",
+                enabled=is_operational_active and can_additional_approve_needs,
+                locked_reason=(
+                    None
+                    if (is_operational_active and can_additional_approve_needs)
+                    else (
+                        locked_msg
+                        if not is_operational_active
+                        else "Restricted to authorized Needs Officers and permitted additional approvers."
+                    )
+                ),
+            ),
+            DashboardModulePermission(
                 key="need_pool",
                 label="Need Pool",
                 description="Discover eligible community needs and request multi-NGO collaboration.",
                 route="/needs/pool",
-                enabled=is_operational_active
-                and (is_org_level_admin or is_branch_admin or is_ops_or_finance),
+                enabled=is_operational_active and can_access_needs,
                 locked_reason=(
                     None
-                    if (
-                        is_operational_active
-                        and (is_org_level_admin or is_branch_admin or is_ops_or_finance)
-                    )
+                    if (is_operational_active and can_access_needs)
                     else (
                         locked_msg
                         if not is_operational_active
@@ -1074,14 +1139,10 @@ class NgoDashboardService:
                 label="My Active Needs",
                 description="Track accepted community need commitments and update delivery progress.",
                 route="/needs/active",
-                enabled=is_operational_active
-                and (is_org_level_admin or is_branch_admin or is_ops_or_finance),
+                enabled=is_operational_active and can_access_needs,
                 locked_reason=(
                     None
-                    if (
-                        is_operational_active
-                        and (is_org_level_admin or is_branch_admin or is_ops_or_finance)
-                    )
+                    if (is_operational_active and can_access_needs)
                     else (
                         locked_msg
                         if not is_operational_active

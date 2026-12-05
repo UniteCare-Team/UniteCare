@@ -1,0 +1,3704 @@
+"""Application service implementing all WP7 Needs Officer Workspace workflows (Cases A–G)."""
+
+from __future__ import annotations
+
+import base64
+import logging
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.identity.contracts import AuthenticatedPrincipal
+from app.identity.enums import IdentifierType
+from app.identity.service import IdentityService
+from app.needs.enums import (
+    CollaborationStatus,
+    NeedCategory,
+    NeedSourceType,
+    NeedStatus,
+    NeedUrgency,
+    NeedVisibilityScope,
+    NeedWorkflowStatus,
+)
+from app.needs.models import CommunityNeed, NeedCollaboration
+from app.needs.schemas import (
+    CollaborationReviewRequest,
+    NeedCollaborationResponse,
+    ResourceRequirementSchema,
+)
+from app.needs.service import NeedsService
+from app.needs_officer.authorization import (
+    NeedsOfficerActorContext,
+    NeedsOfficerAuthorizationResolver,
+    enforce_approval_queue_access,
+    enforce_entity_scope,
+    enforce_officer_workspace_access,
+    enforce_policy_manage_access,
+    enforce_policy_read_access,
+    enforce_unrestricted,
+    resolve_branch_filter,
+    resolve_branch_for_write,
+)
+from app.needs_officer.catalog import (
+    CATEGORY_SKILL_GROUPS,
+    validate_and_normalize_skills,
+)
+from app.needs_officer.enums import (
+    AssessmentGroupStatus,
+    AssistanceType,
+    AttachmentKind,
+    AuditEntityType,
+    CollaborationRequestStatus,
+    FieldSubmissionStatus,
+    GroupSubmissionRelation,
+    NeedApprovalDecision,
+    NeedSourceLinkType,
+)
+from app.needs_officer.exceptions import (
+    NeedsOfficerAuthorizationError,
+    NeedsOfficerConflictError,
+    NeedsOfficerNotFoundError,
+    NeedsOfficerValidationError,
+)
+from app.needs_officer.models import (
+    AssessmentGroup,
+    AssessmentGroupSubmission,
+    FieldSubmission,
+    FieldSubmissionAttachment,
+    NeedApprovalRecord,
+    NeedCollaborationRequest,
+    NeedsOfficerAuditLog,
+    NeedSourceSubmission,
+    NgoNeedApprovalPolicy,
+)
+from app.needs_officer.repository import NeedsOfficerRepository
+from app.needs_officer.schemas import (
+    ApprovalDetailResponse,
+    ApprovalQueueItem,
+    ApprovalQueueListResponse,
+    ApprovedNeedFollowUpUpdateRequest,
+    ApprovedNeedLinkedCollaborationSummary,
+    ApprovedNeedListItem,
+    ApprovedNeedsListResponse,
+    AssessmentGroupAddSubmissionRequest,
+    AssessmentGroupCreateRequest,
+    AssessmentGroupDetailResponse,
+    AssessmentGroupListItem,
+    AssessmentGroupListResponse,
+    AssessmentGroupMemberSubmission,
+    AssessmentGroupUpdateRequest,
+    AssessmentGroupUpdateSubmissionRequest,
+    AttachmentMetadataResponse,
+    AttachmentUploadRequest,
+    AuditLogItemResponse,
+    CategorySkillsCatalogResponse,
+    CategorySkillsReferenceItem,
+    CollaborationRequestCompleteInput,
+    CollaborationRequestCreateInput,
+    CollaborationRequestDetailResponse,
+    CollaborationRequestIssueInput,
+    CollaborationRequestListItem,
+    CollaborationRequestListResponse,
+    FieldSubmissionCreateRequest,
+    FieldSubmissionDetailResponse,
+    FieldSubmissionListItem,
+    FieldSubmissionListResponse,
+    GroupConflictItem,
+    GroupConflictValueItem,
+    NeedApprovalDecisionRequest,
+    NeedApprovalRecordResponse,
+    NeedDraftCreateRequest,
+    NeedDraftDetailResponse,
+    NeedDraftListItem,
+    NeedDraftListResponse,
+    NeedDraftUpdateRequest,
+    NgoNeedApprovalPolicyResponse,
+    NgoNeedApprovalPolicyUpdateRequest,
+    OfficerBranchOption,
+    OfficerContextResponse,
+    OfficerOverviewResponse,
+    OverviewCountsResponse,
+    OverviewPriorityItem,
+    SkillReferenceItem,
+    SkillRequirementSchema,
+    SourceSubmissionSummary,
+    SubmissionClarificationRequest,
+    SubmissionClarificationResponseInput,
+    SubmissionDuplicateRequest,
+    SubmissionLinkNeedRequest,
+    SubmissionRejectRequest,
+    SubmissionReviewNotesUpdate,
+    SubmissionStartReviewRequest,
+)
+from app.onboarding.storage import BaseFileStorage, StorageValidationError
+from app.organizations.models import Organization
+
+logger = logging.getLogger("unitecare.needs_officer")
+
+_URGENCY_RANK = {
+    NeedUrgency.CRITICAL.value: 0,
+    NeedUrgency.HIGH.value: 1,
+    NeedUrgency.MEDIUM.value: 2,
+    NeedUrgency.LOW.value: 3,
+}
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def _ensure_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt
+
+
+def _short_desc(text_val: str, max_len: int = 160) -> str:
+    cleaned = " ".join((text_val or "").split())
+    if len(cleaned) <= max_len:
+        return cleaned
+    return f"{cleaned[: max_len - 1].rstrip()}…"
+
+
+class NeedsOfficerService:
+    """Orchestrates the restricted WP7 Needs Officer Workspace inside the NGO Portal."""
+
+    def __init__(
+        self,
+        session: Session,
+        *,
+        storage: BaseFileStorage | None = None,
+    ) -> None:
+        self._session = session
+        self._repo = NeedsOfficerRepository(session)
+        self._authz = NeedsOfficerAuthorizationResolver(session)
+        self._identity = IdentityService(session)
+        self._storage = storage
+
+    # ------------------------------------------------------------------
+    # Internal Helpers
+    # ------------------------------------------------------------------
+
+    def _record_audit(
+        self,
+        *,
+        ctx: NeedsOfficerActorContext,
+        entity_type: AuditEntityType,
+        entity_id: UUID,
+        action: str,
+        branch_id: UUID | None = None,
+        from_status: str | None = None,
+        to_status: str | None = None,
+        reason: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        assert ctx.organization_id is not None
+        self._repo.add_audit_log(
+            NeedsOfficerAuditLog(
+                organization_id=ctx.organization_id,
+                branch_id=branch_id,
+                entity_type=entity_type.value,
+                entity_id=entity_id,
+                action=action,
+                from_status=from_status,
+                to_status=to_status,
+                actor_user_id=ctx.principal.user_id,
+                actor_role=ctx.primary_actor_role,
+                reason=reason,
+                details=details,
+            )
+        )
+
+    def _serialize_audit_logs(
+        self, logs: list[NeedsOfficerAuditLog]
+    ) -> list[AuditLogItemResponse]:
+        actor_ids = {log.actor_user_id for log in logs}
+        names = self._repo.load_user_names(actor_ids)
+        return [
+            AuditLogItemResponse(
+                id=log.id,
+                entity_type=AuditEntityType(log.entity_type),
+                entity_id=log.entity_id,
+                action=log.action,
+                from_status=log.from_status,
+                to_status=log.to_status,
+                actor_user_id=log.actor_user_id,
+                actor_name=names.get(log.actor_user_id, "Officer"),
+                actor_role=log.actor_role,
+                reason=log.reason,
+                details=log.details,
+                created_at=_ensure_utc(log.created_at) or _utcnow(),
+            )
+            for log in logs
+        ]
+
+    def _get_or_default_policy(self, organization_id: UUID) -> NgoNeedApprovalPolicy:
+        policy = self._repo.get_approval_policy(organization_id)
+        if policy is not None:
+            return policy
+        return NgoNeedApprovalPolicy(
+            organization_id=organization_id,
+            ordinary_required_approvers=1,
+            sensitive_required_approvers=2,
+            require_additional_approval_for_critical=True,
+            high_manpower_threshold=25,
+            allow_ngo_admin_additional_approval=True,
+            allow_self_approval_ordinary=True,
+        )
+
+    def _evaluate_policy_for_need(
+        self, policy: NgoNeedApprovalPolicy, need: CommunityNeed
+    ) -> tuple[int, str, str]:
+        """Return (required_approvers_count, policy_code, human_policy_label)."""
+        is_high_impact = bool(need.is_sensitive_or_high_impact)
+        if (
+            policy.require_additional_approval_for_critical
+            and need.urgency == NeedUrgency.CRITICAL.value
+        ):
+            is_high_impact = True
+        if (
+            policy.high_manpower_threshold is not None
+            and need.manpower_required
+            and (need.min_manpower_required or 0) >= policy.high_manpower_threshold
+        ):
+            is_high_impact = True
+
+        if is_high_impact and policy.sensitive_required_approvers >= 2:
+            return (
+                2,
+                "two_step_sensitive_high_impact",
+                "Two-Step Approval (Sensitive / High-Impact Need — requires additional authorized approver)",
+            )
+        if policy.ordinary_required_approvers >= 2:
+            return (
+                2,
+                "two_step_organization_policy",
+                "Two-Step Approval (Organization Policy requires 2 approvers)",
+            )
+        return (
+            1,
+            "standard_single_officer",
+            "Standard Policy (One authorized Needs Officer may approve)",
+        )
+
+    def _compute_missing_required_fields(self, need: CommunityNeed) -> list[str]:
+        missing: list[str] = []
+        if not need.title or len(need.title.strip()) < 3:
+            missing.append("title")
+        if not need.description or len(need.description.strip()) < 10:
+            missing.append("description")
+        if not (
+            (need.address_line and need.address_line.strip())
+            or (need.locality and need.locality.strip())
+        ):
+            missing.append("address_line")
+        if not need.city or len(need.city.strip()) < 2:
+            missing.append("city")
+        if not need.state_province or len(need.state_province.strip()) < 2:
+            missing.append("state_province")
+        if not need.urgency:
+            missing.append("urgency")
+        if not need.category:
+            missing.append("category")
+        if need.manpower_required and (
+            need.min_manpower_required is None or need.min_manpower_required < 1
+        ):
+            missing.append("min_manpower_required")
+        has_contact_name = bool(need.contact_name and need.contact_name.strip())
+        has_contact_channel = bool(
+            (need.contact_phone and need.contact_phone.strip())
+            or (need.contact_email and need.contact_email.strip())
+        )
+        if not (has_contact_name and has_contact_channel):
+            missing.append("contact_details")
+        return missing
+
+    def _compute_group_conflicts(
+        self, links: list[AssessmentGroupSubmission]
+    ) -> list[GroupConflictItem]:
+        """Detect differing source submission values without silently merging or summing."""
+        active_links = [
+            lnk
+            for lnk in links
+            if lnk.relation_type
+            not in (
+                GroupSubmissionRelation.DUPLICATE.value,
+                GroupSubmissionRelation.KEPT_SEPARATE.value,
+            )
+            and lnk.submission is not None
+            and lnk.submission.status != FieldSubmissionStatus.DUPLICATE_LINKED.value
+        ]
+        if len(active_links) < 2:
+            return []
+
+        conflicts: list[GroupConflictItem] = []
+
+        # Affected families conflict check
+        family_entries = [
+            (lnk.submission, lnk.submission.affected_families_count)
+            for lnk in active_links
+            if lnk.submission.affected_families_count is not None
+        ]
+        if len({val for _, val in family_entries}) > 1:
+            conflicts.append(
+                GroupConflictItem(
+                    field_name="affected_families_count",
+                    label="Affected Families",
+                    values=[
+                        GroupConflictValueItem(
+                            submission_id=sub.id,
+                            submission_title=sub.title,
+                            value=f"{val} families",
+                        )
+                        for sub, val in family_entries
+                    ],
+                )
+            )
+
+        # Affected people conflict check
+        people_entries = [
+            (lnk.submission, lnk.submission.affected_people_count)
+            for lnk in active_links
+            if lnk.submission.affected_people_count is not None
+        ]
+        if len({val for _, val in people_entries}) > 1:
+            conflicts.append(
+                GroupConflictItem(
+                    field_name="affected_people_count",
+                    label="Affected People",
+                    values=[
+                        GroupConflictValueItem(
+                            submission_id=sub.id,
+                            submission_title=sub.title,
+                            value=f"{val} people",
+                        )
+                        for sub, val in people_entries
+                    ],
+                )
+            )
+
+        # Urgency conflict check
+        urgency_entries = [
+            (lnk.submission, lnk.submission.urgency) for lnk in active_links
+        ]
+        if len({val for _, val in urgency_entries}) > 1:
+            conflicts.append(
+                GroupConflictItem(
+                    field_name="urgency",
+                    label="Reported Urgency",
+                    values=[
+                        GroupConflictValueItem(
+                            submission_id=sub.id,
+                            submission_title=sub.title,
+                            value=val.replace("_", " ").title(),
+                        )
+                        for sub, val in urgency_entries
+                    ],
+                )
+            )
+
+        return conflicts
+
+    def _serialize_submission_list_item(
+        self,
+        sub: FieldSubmission,
+        user_names: dict[UUID, str],
+        branch_names: dict[UUID, str],
+        att_counts: dict[UUID, int],
+    ) -> FieldSubmissionListItem:
+        return FieldSubmissionListItem(
+            id=sub.id,
+            title=sub.title,
+            short_description=_short_desc(sub.description),
+            submitter_user_id=sub.submitted_by_user_id,
+            submitter_name=user_names.get(sub.submitted_by_user_id, "Field Worker"),
+            submitter_role=sub.submitter_role,
+            submitter_membership_ref=sub.submitter_membership_ref,
+            branch_id=sub.branch_id,
+            branch_name=branch_names.get(sub.branch_id) if sub.branch_id else None,
+            locality=sub.locality,
+            city=sub.city,
+            district=sub.district,
+            state_province=sub.state_province,
+            affected_people_count=sub.affected_people_count,
+            affected_families_count=sub.affected_families_count,
+            urgency=NeedUrgency(sub.urgency),
+            status=FieldSubmissionStatus(sub.status),
+            attachment_count=att_counts.get(sub.id, 0),
+            is_follow_up=sub.is_follow_up,
+            linked_need_id=sub.linked_need_id,
+            duplicate_of_submission_id=sub.duplicate_of_submission_id,
+            submitted_at=_ensure_utc(sub.submitted_at) or _utcnow(),
+            updated_at=_ensure_utc(sub.updated_at) or _utcnow(),
+        )
+
+    def _serialize_attachment(
+        self, att: FieldSubmissionAttachment
+    ) -> AttachmentMetadataResponse:
+        base_url = f"/api/v1/needs-officer/submissions/{att.submission_id}/attachments/{att.id}/download"
+        return AttachmentMetadataResponse(
+            id=att.id,
+            submission_id=att.submission_id,
+            attachment_kind=AttachmentKind(att.attachment_kind),
+            file_name=att.file_name,
+            mime_type=att.mime_type,
+            file_size_bytes=att.file_size_bytes,
+            checksum_sha256=att.checksum_sha256,
+            caption=att.caption,
+            geo_latitude=att.geo_latitude,
+            geo_longitude=att.geo_longitude,
+            geo_captured_at=_ensure_utc(att.geo_captured_at),
+            geo_location_label=att.geo_location_label,
+            is_private=att.is_private,
+            download_url=base_url,
+            preview_url=f"{base_url}?inline=true",
+            created_at=_ensure_utc(att.created_at) or _utcnow(),
+        )
+
+    # ------------------------------------------------------------------
+    # Context & Reference Catalog
+    # ------------------------------------------------------------------
+
+    def get_officer_context(
+        self, principal: AuthenticatedPrincipal
+    ) -> OfficerContextResponse:
+        ctx = self._authz.resolve(principal)
+        user = self._identity.get_user(principal.user_id)
+        email: str | None = None
+        phone: str | None = None
+        if user is not None:
+            identifiers = list(user.identifiers or [])
+            emails = [
+                i
+                for i in identifiers
+                if i.identifier_type == IdentifierType.EMAIL.value
+            ]
+            phones = [
+                i
+                for i in identifiers
+                if i.identifier_type == IdentifierType.PHONE.value
+            ]
+            primary_email = next((i for i in emails if i.is_primary), None)
+            email = (
+                primary_email.normalized_value
+                if primary_email
+                else (emails[0].normalized_value if emails else None)
+            )
+            primary_phone = next((i for i in phones if i.is_primary), None)
+            phone = (
+                primary_phone.normalized_value
+                if primary_phone
+                else (phones[0].normalized_value if phones else None)
+            )
+
+        branches = [
+            OfficerBranchOption(
+                id=b.id,
+                name=b.name,
+                branch_code=b.branch_code,
+                is_headquarters=b.is_headquarters,
+                city=b.city,
+                state_province=b.state_province,
+                contact_email=b.contact_email,
+                contact_phone=b.contact_phone,
+            )
+            for b in ctx.accessible_branches
+        ]
+        org = ctx.organization
+        return OfficerContextResponse(
+            user_id=principal.user_id,
+            user_full_name=(user.full_name if user and user.full_name else "NGO Staff"),
+            user_email=email,
+            user_phone=phone,
+            primary_actor_role=ctx.primary_actor_role,
+            roles=sorted({g.role_code.value for g in principal.grants}),
+            organization_id=org.id if org else None,
+            organization_name=(org.display_name or org.name) if org else None,
+            organization_contact_email=org.contact_email if org else None,
+            organization_contact_phone=org.contact_phone if org else None,
+            organization_city=org.city if org else None,
+            organization_state=org.state_province if org else None,
+            is_org_wide_scope=ctx.is_org_wide_scope,
+            accessible_branches=branches,
+            can_access_workspace=ctx.can_access_workspace,
+            can_review_submissions=ctx.can_review_submissions,
+            can_manage_groups=ctx.can_manage_groups,
+            can_manage_drafts=ctx.can_manage_drafts,
+            can_approve_ordinary_needs=ctx.can_approve_ordinary_needs,
+            can_additional_approve=ctx.can_additional_approve,
+            can_access_approval_queue=ctx.can_access_approval_queue,
+            can_manage_collaborations=ctx.can_manage_collaborations,
+            can_manage_approval_policy=ctx.can_manage_approval_policy,
+            can_submit_field_report=ctx.can_submit_field_report,
+        )
+
+    @staticmethod
+    def get_categories_skills_catalog() -> CategorySkillsCatalogResponse:
+        return CategorySkillsCatalogResponse(
+            categories=[
+                CategorySkillsReferenceItem(
+                    category=group.category,
+                    label=group.label,
+                    skills=[
+                        SkillReferenceItem(code=s.code, label=s.label)
+                        for s in group.skills
+                    ],
+                )
+                for group in CATEGORY_SKILL_GROUPS
+            ]
+        )
+
+    # ------------------------------------------------------------------
+    # Screen A — Officer Overview
+    # ------------------------------------------------------------------
+
+    def get_overview(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        branch_id: UUID | None = None,
+    ) -> OfficerOverviewResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        counts_dict = self._repo.get_overview_counts(
+            ctx.organization_id, allowed_branch_ids=branch_filter
+        )
+
+        # Compact top priority items across awaiting approvals, new submissions, and drafts
+        pending_approvals, _ = self._repo.list_internal_needs(
+            organization_id=ctx.organization_id,
+            workflow_statuses=[
+                NeedWorkflowStatus.PENDING_APPROVAL.value,
+                NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value,
+            ],
+            allowed_branch_ids=branch_filter,
+            skip=0,
+            limit=4,
+        )
+        new_subs, _ = self._repo.list_submissions(
+            organization_id=ctx.organization_id,
+            allowed_branch_ids=branch_filter,
+            status=FieldSubmissionStatus.SUBMITTED.value,
+            skip=0,
+            limit=4,
+        )
+        active_drafts, _ = self._repo.list_internal_needs(
+            organization_id=ctx.organization_id,
+            workflow_statuses=[
+                NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value,
+                NeedWorkflowStatus.DRAFT.value,
+            ],
+            allowed_branch_ids=branch_filter,
+            skip=0,
+            limit=3,
+        )
+
+        need_ids = {n.id for n in pending_approvals} | {n.id for n in active_drafts}
+        source_counts = self._repo.count_source_submissions_by_need(need_ids)
+        branch_ids = {
+            bid
+            for bid in (
+                [n.branch_id for n in pending_approvals]
+                + [n.branch_id for n in active_drafts]
+                + [s.branch_id for s in new_subs]
+            )
+            if bid is not None
+        }
+        branch_names = self._repo.load_branch_names(branch_ids)
+
+        priority_items: list[OverviewPriorityItem] = []
+        for n in pending_approvals:
+            priority_items.append(
+                OverviewPriorityItem(
+                    item_type="approval_pending",
+                    id=n.id,
+                    title=n.title,
+                    locality_or_branch=(
+                        branch_names.get(n.branch_id)
+                        if n.branch_id
+                        else (n.locality or n.city)
+                    ),
+                    urgency=NeedUrgency(n.urgency),
+                    status=n.workflow_status,
+                    occurred_at=_ensure_utc(n.submitted_for_approval_at or n.updated_at)
+                    or _utcnow(),
+                    source_submissions_count=source_counts.get(n.id, 0),
+                    target_route=f"/officer/approvals/{n.id}",
+                )
+            )
+        for s in new_subs:
+            priority_items.append(
+                OverviewPriorityItem(
+                    item_type="field_submission",
+                    id=s.id,
+                    title=s.title,
+                    locality_or_branch=(
+                        branch_names.get(s.branch_id)
+                        if s.branch_id
+                        else (s.locality or s.city)
+                    ),
+                    urgency=NeedUrgency(s.urgency),
+                    status=s.status,
+                    occurred_at=_ensure_utc(s.submitted_at) or _utcnow(),
+                    source_submissions_count=1,
+                    target_route=f"/officer/submissions/{s.id}",
+                )
+            )
+        for d in active_drafts:
+            priority_items.append(
+                OverviewPriorityItem(
+                    item_type="need_draft",
+                    id=d.id,
+                    title=d.title,
+                    locality_or_branch=(
+                        branch_names.get(d.branch_id)
+                        if d.branch_id
+                        else (d.locality or d.city)
+                    ),
+                    urgency=NeedUrgency(d.urgency),
+                    status=d.workflow_status,
+                    occurred_at=_ensure_utc(d.updated_at) or _utcnow(),
+                    source_submissions_count=source_counts.get(d.id, 0),
+                    target_route=f"/officer/drafts/{d.id}",
+                )
+            )
+
+        priority_items.sort(
+            key=lambda item: (
+                _URGENCY_RANK.get(item.urgency.value, 3),
+                -item.occurred_at.timestamp(),
+            )
+        )
+        recent_logs = self._repo.list_recent_audit_logs(
+            ctx.organization_id, allowed_branch_ids=branch_filter, limit=10
+        )
+
+        return OfficerOverviewResponse(
+            counts=OverviewCountsResponse(**counts_dict),
+            priority_items=priority_items[:8],
+            recent_activity=self._serialize_audit_logs(recent_logs),
+        )
+
+    # ------------------------------------------------------------------
+    # Screen B — Field Submissions & Private Attachments
+    # ------------------------------------------------------------------
+
+    def create_field_submission(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: FieldSubmissionCreateRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        if not ctx.can_submit_field_report or ctx.organization_id is None:
+            raise NeedsOfficerAuthorizationError(
+                "An active verified NGO membership is required to submit an internal field report."
+            )
+
+        branch_id = resolve_branch_for_write(ctx, payload.branch_id)
+
+        if payload.linked_need_id is not None:
+            linked_need = self._repo.get_internal_need_by_id(payload.linked_need_id)
+            if linked_need is None:
+                raise NeedsOfficerNotFoundError("Linked community need was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=linked_need.submitting_organization_id,
+                entity_branch_id=linked_need.branch_id,
+                entity_label="community need",
+            )
+
+        submission = FieldSubmission(
+            organization_id=ctx.organization_id,
+            branch_id=branch_id,
+            submitted_by_user_id=principal.user_id,
+            submitter_role=ctx.primary_actor_role,
+            submitter_membership_ref=payload.submitter_membership_ref,
+            title=payload.title,
+            description=payload.description,
+            locality=payload.locality,
+            city=payload.city,
+            district=payload.district,
+            state_province=payload.state_province,
+            country_code=payload.country_code,
+            address_line=payload.address_line,
+            affected_people_count=payload.affected_people_count,
+            affected_families_count=payload.affected_families_count,
+            urgency=payload.urgency.value,
+            source_of_information=payload.source_of_information,
+            additional_notes=payload.additional_notes,
+            status=FieldSubmissionStatus.SUBMITTED.value,
+            is_follow_up=payload.is_follow_up,
+            linked_need_id=payload.linked_need_id,
+            submitted_at=_utcnow(),
+        )
+        self._repo.add_submission(submission)
+
+        if payload.linked_need_id is not None:
+            self._session.add(
+                NeedSourceSubmission(
+                    need_id=payload.linked_need_id,
+                    submission_id=submission.id,
+                    link_type=(
+                        NeedSourceLinkType.FOLLOW_UP.value
+                        if payload.is_follow_up
+                        else NeedSourceLinkType.SOURCE_EVIDENCE.value
+                    ),
+                    linked_by_user_id=principal.user_id,
+                )
+            )
+            self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=submission.id,
+            action="submission.created",
+            branch_id=branch_id,
+            to_status=FieldSubmissionStatus.SUBMITTED.value,
+            details={"title": submission.title, "urgency": submission.urgency},
+        )
+        return self._build_submission_detail(submission, ctx)
+
+    def list_field_submissions(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        status: FieldSubmissionStatus | None = None,
+        urgency: NeedUrgency | None = None,
+        branch_id: UUID | None = None,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> FieldSubmissionListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        items, total = self._repo.list_submissions(
+            organization_id=ctx.organization_id,
+            allowed_branch_ids=branch_filter,
+            status=status.value if status else None,
+            urgency=urgency.value if urgency else None,
+            date_from=date_from,
+            date_to=date_to,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+
+        sub_ids = {s.id for s in items}
+        user_ids = {s.submitted_by_user_id for s in items}
+        branch_ids = {s.branch_id for s in items if s.branch_id is not None}
+
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = self._repo.load_branch_names(branch_ids)
+        att_counts = self._repo.load_attachment_counts(sub_ids)
+
+        return FieldSubmissionListResponse(
+            items=[
+                self._serialize_submission_list_item(
+                    s, user_names, branch_names, att_counts
+                )
+                for s in items
+            ],
+            total=total,
+            skip=skip,
+            limit=limit,
+        )
+
+    def _build_submission_detail(
+        self, sub: FieldSubmission, ctx: NeedsOfficerActorContext
+    ) -> FieldSubmissionDetailResponse:
+        user_ids = {sub.submitted_by_user_id}
+        if sub.reviewed_by_user_id:
+            user_ids.add(sub.reviewed_by_user_id)
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = (
+            self._repo.load_branch_names({sub.branch_id}) if sub.branch_id else {}
+        )
+        org = ctx.organization
+        org_name = (org.display_name or org.name) if org else "Organization"
+
+        dup_title: str | None = None
+        if sub.duplicate_of_submission_id:
+            orig = self._repo.get_submission_by_id(sub.duplicate_of_submission_id)
+            dup_title = orig.title if orig else None
+
+        linked_need_title: str | None = None
+        if sub.linked_need_id:
+            linked = self._repo.get_internal_need_by_id(sub.linked_need_id)
+            linked_need_title = linked.title if linked else None
+
+        attachments = [
+            self._serialize_attachment(att)
+            for att in sorted(
+                sub.attachments or [],
+                key=lambda a: (
+                    _ensure_utc(a.created_at) or datetime.min.replace(tzinfo=UTC)
+                ),
+            )
+        ]
+        group_ids = self._repo.get_group_ids_for_submission(sub.id)
+        audit_logs = self._repo.list_audit_logs_for_entity(
+            AuditEntityType.FIELD_SUBMISSION, sub.id
+        )
+
+        return FieldSubmissionDetailResponse(
+            id=sub.id,
+            title=sub.title,
+            short_description=_short_desc(sub.description),
+            description=sub.description,
+            submitter_user_id=sub.submitted_by_user_id,
+            submitter_name=user_names.get(sub.submitted_by_user_id, "Field Worker"),
+            submitter_role=sub.submitter_role,
+            submitter_membership_ref=sub.submitter_membership_ref,
+            organization_id=sub.organization_id,
+            organization_name=org_name,
+            branch_id=sub.branch_id,
+            branch_name=branch_names.get(sub.branch_id) if sub.branch_id else None,
+            locality=sub.locality,
+            city=sub.city,
+            district=sub.district,
+            state_province=sub.state_province,
+            country_code=sub.country_code,
+            address_line=sub.address_line,
+            affected_people_count=sub.affected_people_count,
+            affected_families_count=sub.affected_families_count,
+            urgency=NeedUrgency(sub.urgency),
+            source_of_information=sub.source_of_information,
+            additional_notes=sub.additional_notes,
+            status=FieldSubmissionStatus(sub.status),
+            attachment_count=len(attachments),
+            is_follow_up=sub.is_follow_up,
+            linked_need_id=sub.linked_need_id,
+            linked_need_title=linked_need_title,
+            duplicate_of_submission_id=sub.duplicate_of_submission_id,
+            duplicate_of_title=dup_title,
+            duplicate_reason=sub.duplicate_reason,
+            review_notes=sub.review_notes,
+            clarification_request_notes=sub.clarification_request_notes,
+            clarification_response_notes=sub.clarification_response_notes,
+            clarification_responded_at=_ensure_utc(sub.clarification_responded_at),
+            rejection_reason=sub.rejection_reason,
+            reviewed_by_name=(
+                user_names.get(sub.reviewed_by_user_id)
+                if sub.reviewed_by_user_id
+                else None
+            ),
+            reviewed_at=_ensure_utc(sub.reviewed_at),
+            ai_extraction_result=sub.ai_extraction_result,
+            attachments=attachments,
+            assessment_group_ids=group_ids,
+            audit_history=self._serialize_audit_logs(audit_logs),
+            submitted_at=_ensure_utc(sub.submitted_at) or _utcnow(),
+            updated_at=_ensure_utc(sub.updated_at) or _utcnow(),
+        )
+
+    def get_field_submission_detail(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+
+        is_own_submitter = (
+            sub.submitted_by_user_id == principal.user_id
+            and ctx.organization_id == sub.organization_id
+        )
+        if not is_own_submitter:
+            enforce_officer_workspace_access(ctx)
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission",
+            )
+        return self._build_submission_detail(sub, ctx)
+
+    def upload_submission_attachment(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: AttachmentUploadRequest,
+    ) -> AttachmentMetadataResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        sub = self._repo.get_submission_by_id(submission_id)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+
+        is_own_submitter = (
+            sub.submitted_by_user_id == principal.user_id
+            and ctx.organization_id == sub.organization_id
+        )
+        if not is_own_submitter:
+            enforce_officer_workspace_access(ctx)
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission",
+            )
+
+        if self._storage is None:
+            raise NeedsOfficerValidationError(
+                "Private document storage is not configured."
+            )
+
+        try:
+            raw_bytes = base64.b64decode(payload.file_content_base64, validate=True)
+        except Exception as exc:
+            raise NeedsOfficerValidationError(
+                "Invalid base64 encoding for attachment file."
+            ) from exc
+
+        try:
+            storage_path, checksum, size_bytes = self._storage.save_file(
+                file_content=raw_bytes,
+                filename=payload.file_name,
+                application_id=sub.id,
+                mime_type=payload.mime_type,
+            )
+        except StorageValidationError as exc:
+            raise NeedsOfficerValidationError(str(exc)) from exc
+
+        resolved_mime = payload.mime_type or "application/octet-stream"
+        att = FieldSubmissionAttachment(
+            submission_id=sub.id,
+            organization_id=sub.organization_id,
+            uploaded_by_user_id=principal.user_id,
+            attachment_kind=payload.attachment_kind.value,
+            file_name=payload.file_name.strip(),
+            mime_type=resolved_mime,
+            file_size_bytes=size_bytes,
+            storage_path=storage_path,
+            checksum_sha256=checksum,
+            caption=payload.caption,
+            geo_latitude=payload.geo_latitude,
+            geo_longitude=payload.geo_longitude,
+            geo_captured_at=payload.geo_captured_at,
+            geo_location_label=payload.geo_location_label,
+            is_private=True,
+        )
+        self._repo.add_attachment(att)
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.attachment_uploaded",
+            branch_id=sub.branch_id,
+            details={
+                "attachment_id": str(att.id),
+                "file_name": att.file_name,
+                "kind": att.attachment_kind,
+            },
+        )
+        return self._serialize_attachment(att)
+
+    def download_submission_attachment(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        attachment_id: UUID,
+    ) -> tuple[FieldSubmissionAttachment, bytes]:
+        ctx = self._authz.resolve(principal)
+        sub = self._repo.get_submission_by_id(submission_id)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+
+        is_own_submitter = (
+            sub.submitted_by_user_id == principal.user_id
+            and ctx.organization_id == sub.organization_id
+        )
+        if not is_own_submitter:
+            enforce_officer_workspace_access(ctx)
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission attachment",
+            )
+
+        att = self._repo.get_attachment_by_id(attachment_id)
+        if att is None or att.submission_id != sub.id:
+            raise NeedsOfficerNotFoundError("Submission attachment was not found.")
+        if self._storage is None:
+            raise NeedsOfficerValidationError(
+                "Private document storage is not configured."
+            )
+
+        try:
+            content = self._storage.read_file(att.storage_path)
+        except FileNotFoundError as exc:
+            raise NeedsOfficerNotFoundError(
+                "Stored attachment file could not be found in private storage."
+            ) from exc
+        return att, content
+
+    def start_submission_review(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionStartReviewRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+
+        if sub.status in (
+            FieldSubmissionStatus.PROCESSED.value,
+            FieldSubmissionStatus.REJECTED.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Submission in status '{sub.status}' cannot be moved to under review."
+            )
+
+        prev = sub.status
+        sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        if payload.review_notes is not None:
+            sub.review_notes = payload.review_notes.strip() or None
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.under_review",
+            branch_id=sub.branch_id,
+            from_status=prev,
+            to_status=sub.status,
+            reason=payload.review_notes,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def request_submission_clarification(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionClarificationRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+        if sub.status in (
+            FieldSubmissionStatus.PROCESSED.value,
+            FieldSubmissionStatus.REJECTED.value,
+            FieldSubmissionStatus.DUPLICATE_LINKED.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Cannot request clarification for submission in status '{sub.status}'."
+            )
+
+        prev = sub.status
+        sub.status = FieldSubmissionStatus.CLARIFICATION_REQUIRED.value
+        sub.clarification_request_notes = payload.reason.strip()
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        self._session.flush()
+
+        logger.info(
+            "clarification_requested submission_id=%s submitter_user_id=%s",
+            sub.id,
+            sub.submitted_by_user_id,
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.clarification_requested",
+            branch_id=sub.branch_id,
+            from_status=prev,
+            to_status=sub.status,
+            reason=sub.clarification_request_notes,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def respond_to_clarification(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionClarificationResponseInput,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+
+        is_own_submitter = (
+            sub.submitted_by_user_id == principal.user_id
+            and ctx.organization_id == sub.organization_id
+        )
+        if not is_own_submitter:
+            enforce_officer_workspace_access(ctx)
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission",
+            )
+
+        if sub.status != FieldSubmissionStatus.CLARIFICATION_REQUIRED.value:
+            raise NeedsOfficerConflictError(
+                "Clarification response can only be submitted when clarification is requested."
+            )
+
+        prev = sub.status
+        sub.clarification_response_notes = payload.response_notes.strip()
+        sub.clarification_responded_at = _utcnow()
+        if payload.additional_notes is not None:
+            sub.additional_notes = (
+                payload.additional_notes.strip() or sub.additional_notes
+            )
+        if payload.affected_people_count is not None:
+            sub.affected_people_count = payload.affected_people_count
+        if payload.affected_families_count is not None:
+            sub.affected_families_count = payload.affected_families_count
+        sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.clarification_submitted",
+            branch_id=sub.branch_id,
+            from_status=prev,
+            to_status=sub.status,
+            reason=sub.clarification_response_notes,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def mark_submission_duplicate(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionDuplicateRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+        if payload.original_submission_id == sub.id:
+            raise NeedsOfficerValidationError(
+                "A submission cannot be marked as a duplicate of itself."
+            )
+
+        original = self._repo.get_submission_by_id(payload.original_submission_id)
+        if original is None:
+            raise NeedsOfficerNotFoundError(
+                "Original submission referenced for duplicate link was not found."
+            )
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=original.organization_id,
+            entity_branch_id=original.branch_id,
+            entity_label="original field submission",
+        )
+
+        prev = sub.status
+        sub.status = FieldSubmissionStatus.DUPLICATE_LINKED.value
+        sub.duplicate_of_submission_id = original.id
+        sub.duplicate_reason = payload.reason.strip()
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.marked_duplicate",
+            branch_id=sub.branch_id,
+            from_status=prev,
+            to_status=sub.status,
+            reason=sub.duplicate_reason,
+            details={"original_submission_id": str(original.id)},
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def reject_submission(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionRejectRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+        if sub.status == FieldSubmissionStatus.PROCESSED.value:
+            raise NeedsOfficerConflictError(
+                "Processed submissions linked to approved needs cannot be rejected."
+            )
+
+        prev = sub.status
+        sub.status = FieldSubmissionStatus.REJECTED.value
+        sub.rejection_reason = payload.reason.strip()
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.rejected",
+            branch_id=sub.branch_id,
+            from_status=prev,
+            to_status=sub.status,
+            reason=sub.rejection_reason,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def link_submission_to_need(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionLinkNeedRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+
+        need = self._repo.get_internal_need_by_id(payload.need_id)
+        if need is None:
+            raise NeedsOfficerNotFoundError("Target community need was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="community need",
+        )
+
+        existing = self._session.execute(
+            select(NeedSourceSubmission).where(
+                NeedSourceSubmission.need_id == need.id,
+                NeedSourceSubmission.submission_id == sub.id,
+            )
+        ).scalar_one_or_none()
+        link_type = (
+            NeedSourceLinkType.FOLLOW_UP.value
+            if payload.is_follow_up
+            else NeedSourceLinkType.SOURCE_EVIDENCE.value
+        )
+        if existing is None:
+            self._session.add(
+                NeedSourceSubmission(
+                    need_id=need.id,
+                    submission_id=sub.id,
+                    link_type=link_type,
+                    linked_by_user_id=principal.user_id,
+                )
+            )
+        else:
+            existing.link_type = link_type
+
+        prev = sub.status
+        sub.linked_need_id = need.id
+        sub.is_follow_up = payload.is_follow_up
+        if sub.status == FieldSubmissionStatus.SUBMITTED.value:
+            sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        if payload.notes:
+            sub.review_notes = (
+                f"{sub.review_notes}\n{payload.notes.strip()}"
+                if sub.review_notes
+                else payload.notes.strip()
+            )
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.linked_to_need",
+            branch_id=sub.branch_id,
+            from_status=prev,
+            to_status=sub.status,
+            reason=payload.notes,
+            details={"need_id": str(need.id), "is_follow_up": payload.is_follow_up},
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def update_submission_review_notes(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionReviewNotesUpdate,
+    ) -> FieldSubmissionDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+        sub.review_notes = payload.review_notes.strip() or None
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        self._session.flush()
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.review_notes_updated",
+            branch_id=sub.branch_id,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    # ------------------------------------------------------------------
+    # Screen C — Assessment Groups
+    # ------------------------------------------------------------------
+
+    def _find_latest_need_for_groups(
+        self, group_ids: set[UUID]
+    ) -> dict[UUID, CommunityNeed]:
+        if not group_ids:
+            return {}
+        rows = list(
+            self._session.execute(
+                select(CommunityNeed)
+                .where(CommunityNeed.assessment_group_id.in_(group_ids))
+                .order_by(CommunityNeed.updated_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+        result: dict[UUID, CommunityNeed] = {}
+        for row in rows:
+            if row.assessment_group_id and row.assessment_group_id not in result:
+                result[row.assessment_group_id] = row
+        return result
+
+    def _serialize_group_list_item(
+        self,
+        group: AssessmentGroup,
+        user_names: dict[UUID, str],
+        branch_names: dict[UUID, str],
+        linked_needs: dict[UUID, CommunityNeed],
+    ) -> AssessmentGroupListItem:
+        links = list(group.submission_links or [])
+        dates = [
+            _ensure_utc(lnk.submission.submitted_at)
+            for lnk in links
+            if lnk.submission is not None and lnk.submission.submitted_at is not None
+        ]
+        clean_dates = [d for d in dates if d is not None]
+        conflicts = self._compute_group_conflicts(links)
+        linked = linked_needs.get(group.id)
+        return AssessmentGroupListItem(
+            id=group.id,
+            title=group.title,
+            locality=group.locality,
+            branch_id=group.branch_id,
+            branch_name=branch_names.get(group.branch_id) if group.branch_id else None,
+            status=AssessmentGroupStatus(group.status),
+            submission_count=len(links),
+            earliest_submission_at=min(clean_dates) if clean_dates else None,
+            latest_submission_at=max(clean_dates) if clean_dates else None,
+            has_conflicts=len(conflicts) > 0,
+            linked_need_id=linked.id if linked else None,
+            linked_need_title=linked.title if linked else None,
+            linked_need_workflow_status=(
+                NeedWorkflowStatus(linked.workflow_status) if linked else None
+            ),
+            created_by_name=user_names.get(group.created_by_user_id, "Officer"),
+            created_at=_ensure_utc(group.created_at) or _utcnow(),
+            updated_at=_ensure_utc(group.updated_at) or _utcnow(),
+        )
+
+    def _build_group_detail(
+        self, group: AssessmentGroup
+    ) -> AssessmentGroupDetailResponse:
+        links = list(group.submission_links or [])
+        sub_ids = {lnk.submission_id for lnk in links}
+        user_ids = {group.created_by_user_id} | {
+            lnk.submission.submitted_by_user_id
+            for lnk in links
+            if lnk.submission is not None
+        }
+        branch_ids = {
+            bid
+            for bid in (
+                [group.branch_id]
+                + [lnk.submission.branch_id for lnk in links if lnk.submission]
+            )
+            if bid is not None
+        }
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = self._repo.load_branch_names(branch_ids)
+        att_counts = self._repo.load_attachment_counts(sub_ids)
+        linked_needs = self._find_latest_need_for_groups({group.id})
+
+        base = self._serialize_group_list_item(
+            group, user_names, branch_names, linked_needs
+        )
+        conflicts = self._compute_group_conflicts(links)
+        members = [
+            AssessmentGroupMemberSubmission(
+                link_id=lnk.id,
+                relation_type=GroupSubmissionRelation(lnk.relation_type),
+                notes=lnk.notes,
+                added_at=_ensure_utc(lnk.added_at) or _utcnow(),
+                submission=self._serialize_submission_list_item(
+                    lnk.submission, user_names, branch_names, att_counts
+                ),
+            )
+            for lnk in sorted(
+                links,
+                key=lambda x: (
+                    _ensure_utc(x.added_at) or datetime.min.replace(tzinfo=UTC)
+                ),
+            )
+            if lnk.submission is not None
+        ]
+        audit_logs = self._repo.list_audit_logs_for_entity(
+            AuditEntityType.ASSESSMENT_GROUP, group.id
+        )
+        return AssessmentGroupDetailResponse(
+            **base.model_dump(),
+            notes=group.notes,
+            submissions=members,
+            conflicts=conflicts,
+            audit_history=self._serialize_audit_logs(audit_logs),
+        )
+
+    def list_assessment_groups(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        status: AssessmentGroupStatus | None = None,
+        branch_id: UUID | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> AssessmentGroupListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        groups, total = self._repo.list_groups(
+            organization_id=ctx.organization_id,
+            allowed_branch_ids=branch_filter,
+            status=status.value if status else None,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+        group_ids = {g.id for g in groups}
+        user_ids = {g.created_by_user_id for g in groups}
+        branch_ids = {g.branch_id for g in groups if g.branch_id is not None}
+
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = self._repo.load_branch_names(branch_ids)
+        linked_needs = self._find_latest_need_for_groups(group_ids)
+
+        return AssessmentGroupListResponse(
+            items=[
+                self._serialize_group_list_item(
+                    g, user_names, branch_names, linked_needs
+                )
+                for g in groups
+            ],
+            total=total,
+            skip=skip,
+            limit=limit,
+        )
+
+    def create_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: AssessmentGroupCreateRequest,
+    ) -> AssessmentGroupDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_id = resolve_branch_for_write(ctx, payload.branch_id)
+        group = AssessmentGroup(
+            organization_id=ctx.organization_id,
+            branch_id=branch_id,
+            title=payload.title.strip(),
+            locality=payload.locality.strip() if payload.locality else None,
+            notes=payload.notes.strip() if payload.notes else None,
+            status=AssessmentGroupStatus.OPEN.value,
+            created_by_user_id=principal.user_id,
+        )
+        self._repo.add_group(group)
+
+        for idx, sid in enumerate(dict.fromkeys(payload.submission_ids)):
+            sub = self._repo.get_submission_by_id(sid)
+            if sub is None:
+                raise NeedsOfficerNotFoundError(f"Submission '{sid}' was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission",
+            )
+            if group.branch_id is None and sub.branch_id is not None:
+                group.branch_id = sub.branch_id
+            if not group.locality and (sub.locality or sub.city):
+                group.locality = sub.locality or sub.city
+            self._repo.add_group_submission_link(
+                AssessmentGroupSubmission(
+                    group_id=group.id,
+                    submission_id=sub.id,
+                    relation_type=(
+                        GroupSubmissionRelation.PRIMARY.value
+                        if idx == 0
+                        else GroupSubmissionRelation.SUPPORTING.value
+                    ),
+                    added_by_user_id=principal.user_id,
+                )
+            )
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.created",
+            branch_id=group.branch_id,
+            to_status=group.status,
+            details={
+                "title": group.title,
+                "initial_submissions": len(payload.submission_ids),
+            },
+        )
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def get_assessment_group_detail(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+    ) -> AssessmentGroupDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+        return self._build_group_detail(group)
+
+    def update_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        payload: AssessmentGroupUpdateRequest,
+    ) -> AssessmentGroupDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+
+        prev_status = group.status
+        if payload.title is not None:
+            group.title = payload.title.strip()
+        if payload.locality is not None:
+            group.locality = payload.locality.strip() or None
+        if payload.notes is not None:
+            group.notes = payload.notes.strip() or None
+        if payload.status is not None:
+            group.status = payload.status.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.updated",
+            branch_id=group.branch_id,
+            from_status=prev_status,
+            to_status=group.status,
+            details={"title": group.title},
+        )
+        return self._build_group_detail(group)
+
+    def add_submission_to_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        payload: AssessmentGroupAddSubmissionRequest,
+    ) -> AssessmentGroupDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+
+        sub = self._repo.get_submission_by_id(payload.submission_id)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+
+        existing = self._repo.get_group_submission_link(group.id, sub.id)
+        if existing is not None:
+            raise NeedsOfficerConflictError(
+                "This submission is already in the assessment group."
+            )
+
+        self._repo.add_group_submission_link(
+            AssessmentGroupSubmission(
+                group_id=group.id,
+                submission_id=sub.id,
+                relation_type=payload.relation_type.value,
+                notes=payload.notes.strip() if payload.notes else None,
+                added_by_user_id=principal.user_id,
+            )
+        )
+        if group.status == AssessmentGroupStatus.OPEN.value:
+            group.status = AssessmentGroupStatus.IN_REVIEW.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.submission_added",
+            branch_id=group.branch_id,
+            details={
+                "submission_id": str(sub.id),
+                "relation_type": payload.relation_type.value,
+            },
+        )
+        self._session.expire(group, ["submission_links"])
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def update_group_submission_relation(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        submission_id: UUID,
+        payload: AssessmentGroupUpdateSubmissionRequest,
+    ) -> AssessmentGroupDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+
+        link = self._repo.get_group_submission_link(group.id, submission_id)
+        if link is None:
+            raise NeedsOfficerNotFoundError(
+                "Submission is not linked to this assessment group."
+            )
+
+        link.relation_type = payload.relation_type.value
+        if payload.notes is not None:
+            link.notes = payload.notes.strip() or None
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.submission_relation_updated",
+            branch_id=group.branch_id,
+            details={
+                "submission_id": str(submission_id),
+                "relation_type": payload.relation_type.value,
+            },
+        )
+        self._session.expire(group, ["submission_links"])
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def remove_submission_from_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        submission_id: UUID,
+    ) -> AssessmentGroupDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+
+        link = self._repo.get_group_submission_link(group.id, submission_id)
+        if link is None:
+            raise NeedsOfficerNotFoundError(
+                "Submission is not linked to this assessment group."
+            )
+        self._repo.delete_group_submission_link(link)
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.submission_removed",
+            branch_id=group.branch_id,
+            details={"submission_id": str(submission_id)},
+        )
+        self._session.expire(group, ["submission_links"])
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    # ------------------------------------------------------------------
+    # Screen D — Need Drafts & Formal Need Editor
+    # ------------------------------------------------------------------
+
+    def _serialize_draft_list_item(
+        self,
+        need: CommunityNeed,
+        user_names: dict[UUID, str],
+        branch_names: dict[UUID, str],
+        group_titles: dict[UUID, str],
+        source_counts: dict[UUID, int],
+    ) -> NeedDraftListItem:
+        return NeedDraftListItem(
+            id=need.id,
+            title=need.title,
+            category=NeedCategory(need.category),
+            urgency=NeedUrgency(need.urgency),
+            workflow_status=NeedWorkflowStatus(need.workflow_status),
+            branch_id=need.branch_id,
+            branch_name=branch_names.get(need.branch_id) if need.branch_id else None,
+            locality=need.locality,
+            city=need.city,
+            state_province=need.state_province,
+            assessment_group_id=need.assessment_group_id,
+            assessment_group_title=(
+                group_titles.get(need.assessment_group_id)
+                if need.assessment_group_id
+                else None
+            ),
+            source_submissions_count=source_counts.get(need.id, 0),
+            created_by_name=user_names.get(need.submitted_by_user_id, "Officer"),
+            missing_required_fields=self._compute_missing_required_fields(need),
+            rejection_or_return_reason=need.rejection_or_return_reason,
+            updated_at=_ensure_utc(need.updated_at) or _utcnow(),
+            created_at=_ensure_utc(need.created_at) or _utcnow(),
+        )
+
+    def _build_draft_detail(
+        self, need: CommunityNeed, ctx: NeedsOfficerActorContext
+    ) -> NeedDraftDetailResponse:
+        assert ctx.organization_id is not None
+        source_links = self._repo.load_source_submission_links(need.id)
+        approval_records = self._repo.load_approval_records(need.id)
+        audit_logs = self._repo.list_audit_logs_for_entity(
+            AuditEntityType.COMMUNITY_NEED, need.id
+        )
+
+        user_ids = {need.submitted_by_user_id}
+        if need.approved_by_user_id:
+            user_ids.add(need.approved_by_user_id)
+        for lnk in source_links:
+            if lnk.submission:
+                user_ids.add(lnk.submission.submitted_by_user_id)
+        for rec in approval_records:
+            user_ids.add(rec.approver_user_id)
+
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = (
+            self._repo.load_branch_names({need.branch_id}) if need.branch_id else {}
+        )
+        sub_ids = {lnk.submission_id for lnk in source_links}
+        att_counts = self._repo.load_attachment_counts(sub_ids)
+
+        group_titles: dict[UUID, str] = {}
+        fields_requiring_confirmation: list[str] = []
+        if need.assessment_group_id:
+            grp = self._repo.get_group_by_id(need.assessment_group_id, load_links=True)
+            if grp:
+                group_titles[grp.id] = grp.title
+                grp_conflicts = self._compute_group_conflicts(
+                    list(grp.submission_links or [])
+                )
+                for c in grp_conflicts:
+                    fields_requiring_confirmation.append(
+                        f"Conflicting source reports for {c.label}"
+                    )
+
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, _, policy_label = self._evaluate_policy_for_need(policy, need)
+        if req_count >= 2:
+            fields_requiring_confirmation.append(
+                "Additional authorized approver required under NGO policy"
+            )
+        if not source_links:
+            fields_requiring_confirmation.append("No source field submissions linked")
+
+        base = self._serialize_draft_list_item(
+            need,
+            user_names,
+            branch_names,
+            group_titles,
+            {need.id: len(source_links)},
+        )
+
+        source_summaries = [
+            SourceSubmissionSummary(
+                id=lnk.submission.id,
+                title=lnk.submission.title,
+                submitter_name=user_names.get(
+                    lnk.submission.submitted_by_user_id, "Field Worker"
+                ),
+                submitter_role=lnk.submission.submitter_role,
+                locality=lnk.submission.locality,
+                city=lnk.submission.city,
+                urgency=NeedUrgency(lnk.submission.urgency),
+                status=FieldSubmissionStatus(lnk.submission.status),
+                link_type=NeedSourceLinkType(lnk.link_type),
+                affected_people_count=lnk.submission.affected_people_count,
+                affected_families_count=lnk.submission.affected_families_count,
+                attachment_count=att_counts.get(lnk.submission.id, 0),
+                submitted_at=_ensure_utc(lnk.submission.submitted_at) or _utcnow(),
+            )
+            for lnk in source_links
+            if lnk.submission is not None
+        ]
+
+        approval_history = [
+            NeedApprovalRecordResponse(
+                id=rec.id,
+                step_number=rec.step_number,
+                approver_user_id=rec.approver_user_id,
+                approver_name=user_names.get(rec.approver_user_id, "Approver"),
+                approver_role=rec.approver_role,
+                decision=NeedApprovalDecision(rec.decision),
+                policy_applied=rec.policy_applied,
+                reason=rec.reason,
+                decided_at=_ensure_utc(rec.decided_at) or _utcnow(),
+            )
+            for rec in approval_records
+        ]
+
+        return NeedDraftDetailResponse(
+            **base.model_dump(),
+            description=need.description,
+            address_line=need.address_line,
+            district=need.district,
+            country_code=need.country_code,
+            required_skills=[
+                SkillRequirementSchema(**item) for item in (need.required_skills or [])
+            ],
+            manpower_required=need.manpower_required,
+            min_manpower_required=need.min_manpower_required,
+            required_resources=[
+                ResourceRequirementSchema(**item)
+                for item in (need.required_resources or [])
+            ],
+            target_date=need.target_date,
+            timeframe_label=need.timeframe_label,
+            contact_name=need.contact_name,
+            contact_phone=need.contact_phone,
+            contact_email=need.contact_email,
+            is_sensitive_or_high_impact=need.is_sensitive_or_high_impact,
+            required_approvals_count=req_count,
+            policy_label=policy_label,
+            fields_requiring_confirmation=fields_requiring_confirmation,
+            ai_provenance=need.ai_provenance,
+            submitted_for_approval_at=_ensure_utc(need.submitted_for_approval_at),
+            approved_at=_ensure_utc(need.approved_at),
+            approved_by_name=(
+                user_names.get(need.approved_by_user_id)
+                if need.approved_by_user_id
+                else None
+            ),
+            source_submissions=source_summaries,
+            approval_history=approval_history,
+            audit_history=self._serialize_audit_logs(audit_logs),
+        )
+
+    def _load_group_titles(self, group_ids: set[UUID]) -> dict[UUID, str]:
+        if not group_ids:
+            return {}
+        rows = self._session.execute(
+            select(AssessmentGroup.id, AssessmentGroup.title).where(
+                AssessmentGroup.id.in_(group_ids)
+            )
+        ).all()
+        return {gid: title for gid, title in rows}
+
+    def list_need_drafts(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        branch_id: UUID | None = None,
+        urgency: NeedUrgency | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> NeedDraftListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        needs, total = self._repo.list_internal_needs(
+            organization_id=ctx.organization_id,
+            workflow_statuses=[
+                NeedWorkflowStatus.DRAFT.value,
+                NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value,
+            ],
+            allowed_branch_ids=branch_filter,
+            urgency=urgency.value if urgency else None,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+        need_ids = {n.id for n in needs}
+        user_ids = {n.submitted_by_user_id for n in needs}
+        branch_ids = {n.branch_id for n in needs if n.branch_id}
+        group_ids = {n.assessment_group_id for n in needs if n.assessment_group_id}
+
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = self._repo.load_branch_names(branch_ids)
+        group_titles = self._load_group_titles(group_ids)
+        source_counts = self._repo.count_source_submissions_by_need(need_ids)
+
+        return NeedDraftListResponse(
+            items=[
+                self._serialize_draft_list_item(
+                    n, user_names, branch_names, group_titles, source_counts
+                )
+                for n in needs
+            ],
+            total=total,
+            skip=skip,
+            limit=limit,
+        )
+
+    def create_need_draft(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: NeedDraftCreateRequest,
+    ) -> NeedDraftDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        try:
+            normalized_skills = validate_and_normalize_skills(
+                payload.category,
+                [s.model_dump() for s in payload.required_skills],
+                require_positive_counts=False,
+            )
+        except (ValueError, TypeError) as exc:
+            raise NeedsOfficerValidationError(str(exc)) from exc
+
+        group: AssessmentGroup | None = None
+        if payload.assessment_group_id is not None:
+            group = self._repo.get_group_by_id(
+                payload.assessment_group_id, load_links=True
+            )
+            if group is None:
+                raise NeedsOfficerNotFoundError("Assessment group was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=group.organization_id,
+                entity_branch_id=group.branch_id,
+                entity_label="assessment group",
+            )
+
+        requested_branch_id = payload.branch_id or (group.branch_id if group else None)
+        branch_id = resolve_branch_for_write(ctx, requested_branch_id)
+
+        # Validate source submissions
+        source_sub_ids: list[UUID] = list(dict.fromkeys(payload.source_submission_ids))
+        if not source_sub_ids and group is not None:
+            source_sub_ids = [
+                lnk.submission_id
+                for lnk in group.submission_links or []
+                if lnk.relation_type
+                not in (
+                    GroupSubmissionRelation.DUPLICATE.value,
+                    GroupSubmissionRelation.KEPT_SEPARATE.value,
+                )
+                and lnk.submission is not None
+                and lnk.submission.status
+                != FieldSubmissionStatus.DUPLICATE_LINKED.value
+            ]
+
+        validated_subs: list[FieldSubmission] = []
+        for sid in source_sub_ids:
+            sub = self._repo.get_submission_by_id(sid)
+            if sub is None:
+                raise NeedsOfficerNotFoundError(
+                    f"Source submission '{sid}' was not found."
+                )
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="source field submission",
+            )
+            validated_subs.append(sub)
+
+        if branch_id is None and validated_subs and validated_subs[0].branch_id:
+            branch_id = resolve_branch_for_write(ctx, validated_subs[0].branch_id)
+
+        need = CommunityNeed(
+            title=payload.title.strip(),
+            description=payload.description.strip(),
+            category=payload.category.value,
+            urgency=payload.urgency.value,
+            address_line=payload.address_line.strip() if payload.address_line else None,
+            locality=payload.locality.strip() if payload.locality else None,
+            city=payload.city.strip(),
+            district=payload.district.strip() if payload.district else None,
+            state_province=payload.state_province.strip(),
+            country_code=payload.country_code.strip().upper(),
+            required_resources=[r.model_dump() for r in payload.required_resources],
+            required_skills=normalized_skills,
+            manpower_required=payload.manpower_required,
+            min_manpower_required=(
+                payload.min_manpower_required if payload.manpower_required else None
+            ),
+            contact_name=payload.contact_name.strip() if payload.contact_name else None,
+            contact_phone=(
+                payload.contact_phone.strip() if payload.contact_phone else None
+            ),
+            contact_email=(
+                payload.contact_email.strip().lower() if payload.contact_email else None
+            ),
+            is_sensitive_or_high_impact=payload.is_sensitive_or_high_impact,
+            target_date=payload.target_date,
+            timeframe_label=(
+                payload.timeframe_label.strip() if payload.timeframe_label else None
+            ),
+            status=NeedStatus.OPEN.value,
+            source_type=NeedSourceType.NGO.value,
+            submitted_by_user_id=principal.user_id,
+            submitting_organization_id=ctx.organization_id,
+            disclose_source=False,
+            visibility_scope=NeedVisibilityScope.NGO_INTERNAL.value,
+            workflow_status=NeedWorkflowStatus.DRAFT.value,
+            branch_id=branch_id,
+            assessment_group_id=group.id if group else None,
+            ai_provenance=None,
+        )
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, _, _ = self._evaluate_policy_for_need(policy, need)
+        need.required_approvals_count = req_count
+
+        self._session.add(need)
+        self._session.flush()
+
+        for sub in validated_subs:
+            link_type = (
+                NeedSourceLinkType.DUPLICATE_REFERENCE.value
+                if sub.status == FieldSubmissionStatus.DUPLICATE_LINKED.value
+                else NeedSourceLinkType.SOURCE_EVIDENCE.value
+            )
+            self._session.add(
+                NeedSourceSubmission(
+                    need_id=need.id,
+                    submission_id=sub.id,
+                    link_type=link_type,
+                    linked_by_user_id=principal.user_id,
+                )
+            )
+            if sub.linked_need_id is None:
+                sub.linked_need_id = need.id
+
+        if group is not None:
+            group.status = AssessmentGroupStatus.DRAFT_CREATED.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="draft.created",
+            branch_id=branch_id,
+            to_status=NeedWorkflowStatus.DRAFT.value,
+            details={
+                "title": need.title,
+                "source_submissions_count": len(validated_subs),
+                "assessment_group_id": str(group.id) if group else None,
+            },
+        )
+        return self._build_draft_detail(need, ctx)
+
+    def get_need_draft_detail(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+    ) -> NeedDraftDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Need draft was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="need draft",
+        )
+        return self._build_draft_detail(need, ctx)
+
+    def update_need_draft(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedDraftUpdateRequest,
+    ) -> NeedDraftDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Need draft was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="need draft",
+        )
+        if need.workflow_status not in (
+            NeedWorkflowStatus.DRAFT.value,
+            NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Need in status '{need.workflow_status}' cannot be edited as a draft."
+            )
+
+        effective_category = (
+            payload.category
+            if payload.category is not None
+            else NeedCategory(need.category)
+        )
+        category_changed = effective_category.value != need.category
+
+        if payload.required_skills is not None:
+            try:
+                need.required_skills = validate_and_normalize_skills(
+                    effective_category,
+                    [s.model_dump() for s in payload.required_skills],
+                    require_positive_counts=False,
+                )
+            except ValueError as exc:
+                raise NeedsOfficerValidationError(str(exc)) from exc
+        elif category_changed:
+            # Never silently preserve invalid skills from a previous category
+            allowed = {
+                s.code
+                for g in CATEGORY_SKILL_GROUPS
+                if g.category == effective_category
+                for s in g.skills
+            }
+            need.required_skills = [
+                item
+                for item in (need.required_skills or [])
+                if item.get("skill_code") in allowed
+            ]
+
+        if payload.title is not None:
+            need.title = payload.title.strip()
+        if payload.description is not None:
+            need.description = payload.description.strip()
+        if payload.branch_id is not None:
+            need.branch_id = resolve_branch_for_write(ctx, payload.branch_id)
+        if payload.address_line is not None:
+            need.address_line = payload.address_line.strip() or None
+        if payload.locality is not None:
+            need.locality = payload.locality.strip() or None
+        if payload.city is not None:
+            need.city = payload.city.strip()
+        if payload.district is not None:
+            need.district = payload.district.strip() or None
+        if payload.state_province is not None:
+            need.state_province = payload.state_province.strip()
+        if payload.country_code is not None:
+            need.country_code = payload.country_code.strip().upper()
+        if payload.urgency is not None:
+            need.urgency = payload.urgency.value
+        if payload.category is not None:
+            need.category = payload.category.value
+
+        # Manpower toggle enforcement
+        if payload.manpower_required is not None:
+            need.manpower_required = payload.manpower_required
+            if not payload.manpower_required:
+                need.min_manpower_required = None
+            elif payload.min_manpower_required is not None:
+                need.min_manpower_required = payload.min_manpower_required
+        elif payload.min_manpower_required is not None:
+            if not need.manpower_required:
+                raise NeedsOfficerValidationError(
+                    "Minimum manpower cannot be set while 'Manpower required?' is No."
+                )
+            need.min_manpower_required = payload.min_manpower_required
+
+        if payload.required_resources is not None:
+            need.required_resources = [
+                r.model_dump() for r in payload.required_resources
+            ]
+        if payload.target_date is not None:
+            need.target_date = payload.target_date
+        if payload.timeframe_label is not None:
+            need.timeframe_label = payload.timeframe_label.strip() or None
+        if payload.contact_name is not None:
+            need.contact_name = payload.contact_name.strip() or None
+        if payload.contact_phone is not None:
+            need.contact_phone = payload.contact_phone.strip() or None
+        if payload.contact_email is not None:
+            need.contact_email = payload.contact_email.strip().lower() or None
+        if payload.is_sensitive_or_high_impact is not None:
+            need.is_sensitive_or_high_impact = payload.is_sensitive_or_high_impact
+
+        if payload.source_submission_ids is not None:
+            existing_links = self._repo.load_source_submission_links(need.id)
+            existing_by_sub = {lnk.submission_id: lnk for lnk in existing_links}
+            desired_ids = set(payload.source_submission_ids)
+            for sid in desired_ids - set(existing_by_sub.keys()):
+                sub = self._repo.get_submission_by_id(sid)
+                if sub is None:
+                    raise NeedsOfficerNotFoundError(
+                        f"Source submission '{sid}' was not found."
+                    )
+                enforce_entity_scope(
+                    ctx,
+                    entity_org_id=sub.organization_id,
+                    entity_branch_id=sub.branch_id,
+                    entity_label="source field submission",
+                )
+                self._session.add(
+                    NeedSourceSubmission(
+                        need_id=need.id,
+                        submission_id=sub.id,
+                        link_type=NeedSourceLinkType.SOURCE_EVIDENCE.value,
+                        linked_by_user_id=principal.user_id,
+                    )
+                )
+            for sid in set(existing_by_sub.keys()) - desired_ids:
+                self._session.delete(existing_by_sub[sid])
+
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, _, _ = self._evaluate_policy_for_need(policy, need)
+        need.required_approvals_count = req_count
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="draft.updated",
+            branch_id=need.branch_id,
+            to_status=need.workflow_status,
+        )
+        return self._build_draft_detail(need, ctx)
+
+    def submit_need_for_approval(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+    ) -> NeedDraftDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Need draft was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="need draft",
+        )
+        if need.workflow_status not in (
+            NeedWorkflowStatus.DRAFT.value,
+            NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Need in status '{need.workflow_status}' cannot be submitted for approval."
+            )
+
+        missing = self._compute_missing_required_fields(need)
+        if missing:
+            raise NeedsOfficerValidationError(
+                f"Complete all required fields before submitting for approval: {', '.join(missing)}."
+            )
+
+        # Strict skill validation against category before submission
+        try:
+            need.required_skills = validate_and_normalize_skills(
+                NeedCategory(need.category),
+                list(need.required_skills or []),
+                require_positive_counts=True,
+            )
+        except (ValueError, TypeError) as exc:
+            raise NeedsOfficerValidationError(str(exc)) from exc
+
+        if not need.manpower_required:
+            need.min_manpower_required = None
+
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, policy_code, _ = self._evaluate_policy_for_need(policy, need)
+
+        prev = need.workflow_status
+        need.required_approvals_count = req_count
+        need.workflow_status = NeedWorkflowStatus.PENDING_APPROVAL.value
+        need.submitted_for_approval_at = _utcnow()
+        need.rejection_or_return_reason = None
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="need.submitted_for_approval",
+            branch_id=need.branch_id,
+            from_status=prev,
+            to_status=need.workflow_status,
+            details={
+                "required_approvals_count": req_count,
+                "policy_code": policy_code,
+            },
+        )
+        return self._build_draft_detail(need, ctx)
+
+    # ------------------------------------------------------------------
+    # Screen E — Approval Queue & NGO Approval Policy
+    # ------------------------------------------------------------------
+
+    def _current_cycle_approvals(
+        self, need: CommunityNeed, all_records: list[NeedApprovalRecord]
+    ) -> list[NeedApprovalRecord]:
+        """Return approval records belonging to the latest submission cycle."""
+        submitted_at = _ensure_utc(need.submitted_for_approval_at)
+        cycle_records = [
+            rec
+            for rec in all_records
+            if rec.decision == NeedApprovalDecision.APPROVED.value
+            and (
+                submitted_at is None
+                or (_ensure_utc(rec.decided_at) or _utcnow()) >= submitted_at
+            )
+        ]
+        return cycle_records
+
+    def _check_caller_can_approve_now(
+        self,
+        ctx: NeedsOfficerActorContext,
+        need: CommunityNeed,
+        policy: NgoNeedApprovalPolicy,
+        cycle_approvals: list[NeedApprovalRecord],
+    ) -> tuple[bool, str | None]:
+        if ctx.principal.is_restricted:
+            return False, "Restricted accounts cannot approve community needs."
+
+        if need.workflow_status == NeedWorkflowStatus.PENDING_APPROVAL.value:
+            if not ctx.can_approve_ordinary_needs:
+                return (
+                    False,
+                    "Initial approval requires Needs Officer permission.",
+                )
+            if (
+                not policy.allow_self_approval_ordinary
+                and need.submitted_by_user_id == ctx.principal.user_id
+            ):
+                return (
+                    False,
+                    "Organization policy requires a different officer to approve this draft.",
+                )
+            return True, None
+
+        if (
+            need.workflow_status
+            == NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value
+        ):
+            if not ctx.can_additional_approve:
+                return (
+                    False,
+                    "Additional approval requires an authorized Needs Officer or permitted NGO Administrator.",
+                )
+            prior_approvers = {rec.approver_user_id for rec in cycle_approvals}
+            if ctx.principal.user_id in prior_approvers:
+                return (
+                    False,
+                    "A second distinct authorized approver is required to complete additional approval.",
+                )
+            return True, None
+
+        return (
+            False,
+            f"Need in status '{need.workflow_status}' is not awaiting approval.",
+        )
+
+    def list_approval_queue(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        branch_id: UUID | None = None,
+        urgency: NeedUrgency | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> ApprovalQueueListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_approval_queue_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        statuses = (
+            [
+                NeedWorkflowStatus.PENDING_APPROVAL.value,
+                NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value,
+            ]
+            if ctx.has_officer_role
+            else [NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value]
+        )
+
+        needs, total = self._repo.list_internal_needs(
+            organization_id=ctx.organization_id,
+            workflow_statuses=statuses,
+            allowed_branch_ids=branch_filter,
+            urgency=urgency.value if urgency else None,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+
+        need_ids = {n.id for n in needs}
+        user_ids = {n.submitted_by_user_id for n in needs}
+        branch_ids = {n.branch_id for n in needs if n.branch_id}
+        group_ids = {n.assessment_group_id for n in needs if n.assessment_group_id}
+
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = self._repo.load_branch_names(branch_ids)
+        group_titles = self._load_group_titles(group_ids)
+        source_counts = self._repo.count_source_submissions_by_need(need_ids)
+        approvals_map = self._repo.load_approval_records_for_needs(need_ids)
+        policy = self._get_or_default_policy(ctx.organization_id)
+
+        items: list[ApprovalQueueItem] = []
+        for n in needs:
+            base = self._serialize_draft_list_item(
+                n, user_names, branch_names, group_titles, source_counts
+            )
+            cycle_approvals = self._current_cycle_approvals(
+                n, approvals_map.get(n.id, [])
+            )
+            _, _, policy_label = self._evaluate_policy_for_need(policy, n)
+            can_approve, cannot_reason = self._check_caller_can_approve_now(
+                ctx, n, policy, cycle_approvals
+            )
+            items.append(
+                ApprovalQueueItem(
+                    **base.model_dump(),
+                    required_approvals_count=n.required_approvals_count,
+                    completed_approvals_count=len(cycle_approvals),
+                    policy_label=policy_label,
+                    is_sensitive_or_high_impact=n.is_sensitive_or_high_impact,
+                    submitted_for_approval_at=_ensure_utc(n.submitted_for_approval_at),
+                    can_caller_approve_now=can_approve,
+                    cannot_approve_reason=cannot_reason,
+                )
+            )
+
+        return ApprovalQueueListResponse(
+            items=items, total=total, skip=skip, limit=limit
+        )
+
+    def get_approval_detail(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+    ) -> ApprovalDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_approval_queue_access(ctx)
+        assert ctx.organization_id is not None
+
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Need approval item was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="need approval record",
+        )
+        all_records = self._repo.load_approval_records(need.id)
+        if (
+            not ctx.has_officer_role
+            and need.workflow_status
+            != NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value
+            and not any(r.approver_user_id == principal.user_id for r in all_records)
+        ):
+            raise NeedsOfficerAuthorizationError(
+                "NGO Admins without Needs Officer role may only review needs awaiting additional approval."
+            )
+
+        draft_detail = self._build_draft_detail(need, ctx)
+        policy = self._get_or_default_policy(ctx.organization_id)
+        cycle_approvals = self._current_cycle_approvals(need, all_records)
+        can_approve, cannot_reason = self._check_caller_can_approve_now(
+            ctx, need, policy, cycle_approvals
+        )
+
+        return ApprovalDetailResponse(
+            **draft_detail.model_dump(),
+            completed_approvals_count=len(cycle_approvals),
+            can_caller_approve_now=can_approve,
+            cannot_approve_reason=cannot_reason,
+        )
+
+    def _handoff_approved_need_to_active_needs(
+        self,
+        need: CommunityNeed,
+        ctx: NeedsOfficerActorContext,
+    ) -> NeedCollaboration:
+        """Hand off an approved NGO-internal Need into originating NGO's My Active Needs."""
+        assert ctx.organization_id is not None
+        existing = self._session.execute(
+            select(NeedCollaboration).where(
+                NeedCollaboration.need_id == need.id,
+                NeedCollaboration.organization_id == ctx.organization_id,
+                NeedCollaboration.status.in_(
+                    [
+                        CollaborationStatus.ACCEPTED.value,
+                        CollaborationStatus.IN_PROGRESS.value,
+                        CollaborationStatus.COMPLETED.value,
+                    ]
+                ),
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing
+
+        now = _utcnow()
+        commitment = NeedCollaboration(
+            need_id=need.id,
+            organization_id=ctx.organization_id,
+            branch_id=need.branch_id,
+            requested_by_user_id=need.submitted_by_user_id,
+            status=CollaborationStatus.ACCEPTED.value,
+            proposed_contribution=f"Approved internal NGO Need managed by {ctx.organization.display_name or ctx.organization.name if ctx.organization else 'originating NGO'}.",
+            contributed_resources=list(need.required_resources or []),
+            progress_percent=0,
+            progress_notes="Handed off from Needs Officer Workspace upon formal approval.",
+            reviewed_by_user_id=ctx.principal.user_id,
+            reviewed_at=now,
+            committed_at=now,
+        )
+        self._session.add(commitment)
+        if need.status == NeedStatus.OPEN.value:
+            need.status = NeedStatus.PARTIALLY_COMMITTED.value
+        self._session.flush()
+        return commitment
+
+    def decide_need_approval(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedApprovalDecisionRequest,
+    ) -> ApprovalDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_approval_queue_access(ctx)
+        assert ctx.organization_id is not None
+
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Need approval item was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="need approval record",
+        )
+        if need.workflow_status not in (
+            NeedWorkflowStatus.PENDING_APPROVAL.value,
+            NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Need in status '{need.workflow_status}' is not awaiting an approval decision."
+            )
+
+        policy = self._get_or_default_policy(ctx.organization_id)
+        all_records = self._repo.load_approval_records(need.id)
+        cycle_approvals = self._current_cycle_approvals(need, all_records)
+        req_count, policy_code, _ = self._evaluate_policy_for_need(policy, need)
+        effective_required = max(need.required_approvals_count, req_count)
+        step_number = 2 if len(cycle_approvals) >= 1 else 1
+        prev_status = need.workflow_status
+
+        if payload.decision == NeedApprovalDecision.APPROVED:
+            can_approve, cannot_reason = self._check_caller_can_approve_now(
+                ctx, need, policy, cycle_approvals
+            )
+            if not can_approve:
+                raise NeedsOfficerAuthorizationError(
+                    cannot_reason or "You are not authorized to approve this need."
+                )
+
+            now = _utcnow()
+            self._repo.add_approval_record(
+                NeedApprovalRecord(
+                    need_id=need.id,
+                    organization_id=ctx.organization_id,
+                    step_number=step_number,
+                    approver_user_id=principal.user_id,
+                    approver_role=ctx.primary_actor_role,
+                    decision=NeedApprovalDecision.APPROVED.value,
+                    policy_applied=policy_code,
+                    reason=payload.reason.strip() if payload.reason else None,
+                    decided_at=now,
+                )
+            )
+            completed = len(cycle_approvals) + 1
+            if completed < effective_required:
+                need.workflow_status = (
+                    NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value
+                )
+                self._session.flush()
+                self._record_audit(
+                    ctx=ctx,
+                    entity_type=AuditEntityType.COMMUNITY_NEED,
+                    entity_id=need.id,
+                    action="need.approved_step_1",
+                    branch_id=need.branch_id,
+                    from_status=prev_status,
+                    to_status=need.workflow_status,
+                    reason=payload.reason,
+                    details={
+                        "step_number": step_number,
+                        "required_approvals_count": effective_required,
+                        "policy_applied": policy_code,
+                    },
+                )
+            else:
+                need.workflow_status = NeedWorkflowStatus.APPROVED.value
+                need.approved_at = now
+                need.approved_by_user_id = principal.user_id
+                need.rejection_or_return_reason = None
+
+                # Mark non-duplicate linked source submissions as processed
+                source_links = self._repo.load_source_submission_links(need.id)
+                for lnk in source_links:
+                    if (
+                        lnk.submission is not None
+                        and lnk.submission.status
+                        != FieldSubmissionStatus.DUPLICATE_LINKED.value
+                        and lnk.submission.status
+                        != FieldSubmissionStatus.REJECTED.value
+                    ):
+                        lnk.submission.status = FieldSubmissionStatus.PROCESSED.value
+                        lnk.submission.linked_need_id = need.id
+
+                # Hand off into originating NGO's My Active Needs workflow
+                commitment = self._handoff_approved_need_to_active_needs(need, ctx)
+                self._session.flush()
+
+                self._record_audit(
+                    ctx=ctx,
+                    entity_type=AuditEntityType.COMMUNITY_NEED,
+                    entity_id=need.id,
+                    action="need.approved",
+                    branch_id=need.branch_id,
+                    from_status=prev_status,
+                    to_status=need.workflow_status,
+                    reason=payload.reason,
+                    details={
+                        "step_number": step_number,
+                        "policy_applied": policy_code,
+                        "active_need_commitment_id": str(commitment.id),
+                    },
+                )
+                self._record_audit(
+                    ctx=ctx,
+                    entity_type=AuditEntityType.COMMUNITY_NEED,
+                    entity_id=need.id,
+                    action="need.handed_off_active_needs",
+                    branch_id=need.branch_id,
+                    to_status=need.status,
+                    details={"commitment_id": str(commitment.id)},
+                )
+        else:
+            # Return for correction or reject
+            if (
+                not ctx.has_officer_role
+                and need.workflow_status
+                != NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value
+            ):
+                raise NeedsOfficerAuthorizationError(
+                    "Only an authorized Needs Officer may decide on initial approval."
+                )
+            if not payload.reason or len(payload.reason.strip()) < 5:
+                raise NeedsOfficerValidationError(
+                    "A clear reason (at least 5 characters) is required when returning or rejecting a Need."
+                )
+            reason_clean = payload.reason.strip()
+            now = _utcnow()
+            self._repo.add_approval_record(
+                NeedApprovalRecord(
+                    need_id=need.id,
+                    organization_id=ctx.organization_id,
+                    step_number=step_number,
+                    approver_user_id=principal.user_id,
+                    approver_role=ctx.primary_actor_role,
+                    decision=payload.decision.value,
+                    policy_applied=policy_code,
+                    reason=reason_clean,
+                    decided_at=now,
+                )
+            )
+            if payload.decision == NeedApprovalDecision.RETURNED_FOR_CORRECTION:
+                need.workflow_status = NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value
+                action_name = "need.returned_for_correction"
+            else:
+                need.workflow_status = NeedWorkflowStatus.REJECTED.value
+                action_name = "need.rejected"
+            need.rejection_or_return_reason = reason_clean
+            self._session.flush()
+
+            self._record_audit(
+                ctx=ctx,
+                entity_type=AuditEntityType.COMMUNITY_NEED,
+                entity_id=need.id,
+                action=action_name,
+                branch_id=need.branch_id,
+                from_status=prev_status,
+                to_status=need.workflow_status,
+                reason=reason_clean,
+                details={"policy_applied": policy_code},
+            )
+
+        return self.get_approval_detail(principal, need.id)
+
+    def get_approval_policy(
+        self, principal: AuthenticatedPrincipal
+    ) -> NgoNeedApprovalPolicyResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_policy_read_access(ctx)
+        assert ctx.organization_id is not None
+        policy = self._get_or_default_policy(ctx.organization_id)
+        return NgoNeedApprovalPolicyResponse(
+            organization_id=ctx.organization_id,
+            ordinary_required_approvers=policy.ordinary_required_approvers,
+            sensitive_required_approvers=policy.sensitive_required_approvers,
+            require_additional_approval_for_critical=policy.require_additional_approval_for_critical,
+            high_manpower_threshold=policy.high_manpower_threshold,
+            allow_ngo_admin_additional_approval=policy.allow_ngo_admin_additional_approval,
+            allow_self_approval_ordinary=policy.allow_self_approval_ordinary,
+            updated_at=_ensure_utc(policy.updated_at),
+        )
+
+    def update_approval_policy(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: NgoNeedApprovalPolicyUpdateRequest,
+    ) -> NgoNeedApprovalPolicyResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_policy_manage_access(ctx)
+        assert ctx.organization_id is not None
+
+        policy = self._repo.get_approval_policy(ctx.organization_id)
+        if policy is None:
+            policy = NgoNeedApprovalPolicy(organization_id=ctx.organization_id)
+
+        policy.ordinary_required_approvers = payload.ordinary_required_approvers
+        policy.sensitive_required_approvers = payload.sensitive_required_approvers
+        policy.require_additional_approval_for_critical = (
+            payload.require_additional_approval_for_critical
+        )
+        policy.high_manpower_threshold = payload.high_manpower_threshold
+        policy.allow_ngo_admin_additional_approval = (
+            payload.allow_ngo_admin_additional_approval
+        )
+        policy.allow_self_approval_ordinary = payload.allow_self_approval_ordinary
+        policy.updated_by_user_id = principal.user_id
+        self._repo.save_approval_policy(policy)
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.APPROVAL_POLICY,
+            entity_id=policy.id,
+            action="approval_policy.updated",
+            details=payload.model_dump(),
+        )
+        return NgoNeedApprovalPolicyResponse(
+            organization_id=ctx.organization_id,
+            ordinary_required_approvers=policy.ordinary_required_approvers,
+            sensitive_required_approvers=policy.sensitive_required_approvers,
+            require_additional_approval_for_critical=policy.require_additional_approval_for_critical,
+            high_manpower_threshold=policy.high_manpower_threshold,
+            allow_ngo_admin_additional_approval=policy.allow_ngo_admin_additional_approval,
+            allow_self_approval_ordinary=policy.allow_self_approval_ordinary,
+            updated_at=_ensure_utc(policy.updated_at),
+        )
+
+    # ------------------------------------------------------------------
+    # Screen F — Approved Needs (Handoff View — My Active Needs stays SOT)
+    # ------------------------------------------------------------------
+
+    def list_approved_needs(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        branch_id: UUID | None = None,
+        urgency: NeedUrgency | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> ApprovedNeedsListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        needs, total = self._repo.list_internal_needs(
+            organization_id=ctx.organization_id,
+            workflow_statuses=[NeedWorkflowStatus.APPROVED.value],
+            allowed_branch_ids=branch_filter,
+            urgency=urgency.value if urgency else None,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+
+        need_ids = {n.id for n in needs}
+        user_ids = {n.approved_by_user_id for n in needs if n.approved_by_user_id}
+        branch_ids = {n.branch_id for n in needs if n.branch_id}
+
+        user_names = self._repo.load_user_names(user_ids)
+        branch_names = self._repo.load_branch_names(branch_ids)
+        collab_reqs = self._repo.load_latest_collaboration_requests_by_source_need(
+            need_ids
+        )
+
+        followup_counts: dict[UUID, int] = {}
+        if need_ids:
+            rows = self._session.execute(
+                select(
+                    NeedSourceSubmission.need_id,
+                    func.count(NeedSourceSubmission.id),
+                )
+                .where(
+                    NeedSourceSubmission.need_id.in_(need_ids),
+                    NeedSourceSubmission.link_type
+                    == NeedSourceLinkType.FOLLOW_UP.value,
+                )
+                .group_by(NeedSourceSubmission.need_id)
+            ).all()
+            followup_counts = {nid: int(cnt) for nid, cnt in rows}
+
+        items: list[ApprovedNeedListItem] = []
+        for n in needs:
+            own_collab = next(
+                (
+                    c
+                    for c in (n.collaborations or [])
+                    if c.organization_id == ctx.organization_id
+                ),
+                None,
+            )
+            linked_cr = collab_reqs.get(n.id)
+            items.append(
+                ApprovedNeedListItem(
+                    id=n.id,
+                    title=n.title,
+                    category=NeedCategory(n.category),
+                    urgency=NeedUrgency(n.urgency),
+                    branch_id=n.branch_id,
+                    branch_name=branch_names.get(n.branch_id) if n.branch_id else None,
+                    locality=n.locality,
+                    city=n.city,
+                    state_province=n.state_province,
+                    approved_at=_ensure_utc(n.approved_at),
+                    approved_by_name=(
+                        user_names.get(n.approved_by_user_id)
+                        if n.approved_by_user_id
+                        else None
+                    ),
+                    operational_need_status=NeedStatus(n.status),
+                    my_active_contribution_status=(
+                        CollaborationStatus(own_collab.status) if own_collab else None
+                    ),
+                    my_active_progress_percent=(
+                        own_collab.progress_percent if own_collab else None
+                    ),
+                    linked_collaboration_request=(
+                        ApprovedNeedLinkedCollaborationSummary(
+                            id=linked_cr.id,
+                            title=linked_cr.title,
+                            status=CollaborationRequestStatus(linked_cr.status),
+                            pool_need_id=linked_cr.pool_need_id,
+                        )
+                        if linked_cr
+                        else None
+                    ),
+                    follow_up_submissions_count=followup_counts.get(n.id, 0),
+                    need_detail_route=f"/needs/{n.id}",
+                )
+            )
+
+        return ApprovedNeedsListResponse(
+            items=items, total=total, skip=skip, limit=limit
+        )
+
+    def apply_follow_up_update_to_approved_need(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: ApprovedNeedFollowUpUpdateRequest,
+    ) -> NeedDraftDetailResponse:
+        """Case E: Record an approved follow-up update from a linked submission without duplicating the Need."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+            or need.workflow_status != NeedWorkflowStatus.APPROVED.value
+        ):
+            raise NeedsOfficerNotFoundError("Approved NGO Need was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="approved community need",
+        )
+
+        sub = self._repo.get_submission_by_id(payload.follow_up_submission_id)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Follow-up submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="follow-up submission",
+        )
+
+        existing = self._session.execute(
+            select(NeedSourceSubmission).where(
+                NeedSourceSubmission.need_id == need.id,
+                NeedSourceSubmission.submission_id == sub.id,
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            self._session.add(
+                NeedSourceSubmission(
+                    need_id=need.id,
+                    submission_id=sub.id,
+                    link_type=NeedSourceLinkType.FOLLOW_UP.value,
+                    linked_by_user_id=principal.user_id,
+                )
+            )
+
+        sub.linked_need_id = need.id
+        sub.is_follow_up = True
+        sub.status = FieldSubmissionStatus.PROCESSED.value
+        if payload.updated_urgency is not None:
+            need.urgency = payload.updated_urgency.value
+        if payload.updated_min_manpower is not None:
+            need.manpower_required = True
+            need.min_manpower_required = payload.updated_min_manpower
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="need.follow_up_update_applied",
+            branch_id=need.branch_id,
+            reason=payload.update_summary.strip(),
+            details={
+                "follow_up_submission_id": str(sub.id),
+                "updated_urgency": payload.updated_urgency.value
+                if payload.updated_urgency
+                else None,
+                "updated_min_manpower": payload.updated_min_manpower,
+            },
+        )
+        return self._build_draft_detail(need, ctx)
+
+    # ------------------------------------------------------------------
+    # Screen G — Collaboration Requests (Integrated with Need Pool)
+    # ------------------------------------------------------------------
+
+    def _serialize_collaboration_request(
+        self,
+        req: NeedCollaborationRequest,
+        source_need: CommunityNeed,
+        pool_need: CommunityNeed | None,
+        branch_names: dict[UUID, str],
+        org_names: dict[UUID, str],
+        *,
+        include_details: bool = False,
+    ) -> CollaborationRequestListItem | CollaborationRequestDetailResponse:
+        responses_models = list(pool_need.collaborations or []) if pool_need else []
+        # Exclude own org if ever present
+        external_responses = [
+            c for c in responses_models if c.organization_id != req.organization_id
+        ]
+        pending_count = sum(
+            1
+            for c in external_responses
+            if c.status == CollaborationStatus.REQUESTED.value
+        )
+        accepted_names = [
+            org_names.get(c.organization_id, "Partner NGO")
+            for c in external_responses
+            if c.status
+            in (
+                CollaborationStatus.ACCEPTED.value,
+                CollaborationStatus.IN_PROGRESS.value,
+                CollaborationStatus.COMPLETED.value,
+            )
+        ]
+
+        # Derive live coordination status unless completed/cancelled/issue_raised/draft
+        live_status = CollaborationRequestStatus(req.status)
+        if live_status not in (
+            CollaborationRequestStatus.DRAFT,
+            CollaborationRequestStatus.COMPLETED,
+            CollaborationRequestStatus.ISSUE_RAISED,
+            CollaborationRequestStatus.CANCELLED,
+        ):
+            if any(
+                c.status == CollaborationStatus.IN_PROGRESS.value
+                for c in external_responses
+            ):
+                live_status = CollaborationRequestStatus.IN_PROGRESS
+            elif accepted_names:
+                live_status = CollaborationRequestStatus.ACCEPTED
+            elif external_responses:
+                live_status = CollaborationRequestStatus.RESPONDED
+            elif req.pool_need_id is not None:
+                live_status = CollaborationRequestStatus.PUBLISHED
+
+        base_kwargs = {
+            "id": req.id,
+            "source_need_id": req.source_need_id,
+            "source_need_title": source_need.title,
+            "pool_need_id": req.pool_need_id,
+            "branch_id": req.branch_id,
+            "branch_name": branch_names.get(req.branch_id) if req.branch_id else None,
+            "title": req.title,
+            "assistance_sought": req.assistance_sought,
+            "assistance_type": AssistanceType(req.assistance_type),
+            "requested_resources": [
+                ResourceRequirementSchema(**r) for r in (req.requested_resources or [])
+            ],
+            "requested_skills": [
+                SkillRequirementSchema(**s) for s in (req.requested_skills or [])
+            ],
+            "manpower_needed": req.manpower_needed,
+            "urgency": NeedUrgency(req.urgency),
+            "status": live_status,
+            "published_at": _ensure_utc(req.published_at),
+            "response_count": len(external_responses),
+            "pending_response_count": pending_count,
+            "accepted_ngo_names": accepted_names,
+            "completed_at": _ensure_utc(req.completed_at),
+            "issue_notes": req.issue_notes,
+            "created_at": _ensure_utc(req.created_at) or _utcnow(),
+            "updated_at": _ensure_utc(req.updated_at) or _utcnow(),
+        }
+
+        if not include_details:
+            return CollaborationRequestListItem(**base_kwargs)
+
+        resp_branch_ids = {c.branch_id for c in external_responses if c.branch_id}
+        resp_branch_names = self._repo.load_branch_names(resp_branch_ids)
+        serialized_responses = [
+            NeedCollaborationResponse(
+                id=c.id,
+                need_id=c.need_id,
+                organization_id=c.organization_id,
+                organization_name=org_names.get(c.organization_id),
+                branch_id=c.branch_id,
+                branch_name=resp_branch_names.get(c.branch_id) if c.branch_id else None,
+                status=CollaborationStatus(c.status),
+                proposed_contribution=c.proposed_contribution,
+                contributed_resources=[
+                    ResourceRequirementSchema(**r)
+                    for r in (c.contributed_resources or [])
+                ],
+                progress_percent=c.progress_percent,
+                progress_notes=c.progress_notes,
+                decision_reason=c.decision_reason,
+                reviewed_at=_ensure_utc(c.reviewed_at),
+                committed_at=_ensure_utc(c.committed_at),
+                completed_at=_ensure_utc(c.completed_at),
+                created_at=_ensure_utc(c.created_at) or _utcnow(),
+                updated_at=_ensure_utc(c.updated_at) or _utcnow(),
+            )
+            for c in sorted(
+                external_responses,
+                key=lambda x: (
+                    0 if x.status == CollaborationStatus.REQUESTED.value else 1,
+                    -(
+                        _ensure_utc(x.created_at) or datetime.min.replace(tzinfo=UTC)
+                    ).timestamp(),
+                ),
+            )
+        ]
+        audit_logs = self._repo.list_audit_logs_for_entity(
+            AuditEntityType.COLLABORATION_REQUEST, req.id
+        )
+
+        return CollaborationRequestDetailResponse(
+            **base_kwargs,
+            source_need_category=NeedCategory(source_need.category),
+            source_need_city=source_need.city,
+            source_need_state=source_need.state_province,
+            responses=serialized_responses,
+            audit_history=self._serialize_audit_logs(audit_logs),
+        )
+
+    def _load_org_names(self, org_ids: set[UUID]) -> dict[UUID, str]:
+        if not org_ids:
+            return {}
+        rows = self._session.execute(
+            select(Organization.id, Organization.display_name, Organization.name).where(
+                Organization.id.in_(org_ids)
+            )
+        ).all()
+        return {oid: (disp or name) for oid, disp, name in rows}
+
+    def list_collaboration_requests(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        status: CollaborationRequestStatus | None = None,
+        branch_id: UUID | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> CollaborationRequestListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        branch_filter = resolve_branch_filter(ctx, branch_id)
+        reqs, total = self._repo.list_collaboration_requests(
+            organization_id=ctx.organization_id,
+            allowed_branch_ids=branch_filter,
+            status=status.value if status else None,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+
+        need_ids = {r.source_need_id for r in reqs} | {
+            r.pool_need_id for r in reqs if r.pool_need_id is not None
+        }
+        needs_by_id: dict[UUID, CommunityNeed] = {}
+        if need_ids:
+            rows = (
+                self._session.execute(
+                    select(CommunityNeed)
+                    .where(CommunityNeed.id.in_(need_ids))
+                    .options(selectinload(CommunityNeed.collaborations))
+                )
+                .scalars()
+                .all()
+            )
+            needs_by_id = {n.id: n for n in rows}
+
+        branch_ids = {r.branch_id for r in reqs if r.branch_id}
+        org_ids: set[UUID] = set()
+        for r in reqs:
+            pn = needs_by_id.get(r.pool_need_id) if r.pool_need_id else None
+            if pn:
+                for c in pn.collaborations or []:
+                    org_ids.add(c.organization_id)
+
+        branch_names = self._repo.load_branch_names(branch_ids)
+        org_names = self._load_org_names(org_ids)
+
+        items: list[CollaborationRequestListItem] = []
+        for r in reqs:
+            src = needs_by_id.get(r.source_need_id)
+            if src is None:
+                continue
+            pool = needs_by_id.get(r.pool_need_id) if r.pool_need_id else None
+            serialized = self._serialize_collaboration_request(
+                r, src, pool, branch_names, org_names, include_details=False
+            )
+            assert isinstance(serialized, CollaborationRequestListItem)
+            items.append(serialized)
+
+        return CollaborationRequestListResponse(
+            items=items, total=total, skip=skip, limit=limit
+        )
+
+    def _publish_request_to_pool_internal(
+        self,
+        req: NeedCollaborationRequest,
+        source_need: CommunityNeed,
+        ctx: NeedsOfficerActorContext,
+    ) -> CommunityNeed:
+        """Create a sanitized public Need Pool entry without leaking internal private address."""
+        assert ctx.organization_id is not None
+        pool_need = CommunityNeed(
+            title=req.title,
+            description=req.assistance_sought,
+            category=source_need.category,
+            urgency=req.urgency,
+            # Privacy-safe location only: NEVER copy private address_line or beneficiary details
+            locality=source_need.locality,
+            city=source_need.city,
+            district=source_need.district,
+            state_province=source_need.state_province,
+            country_code=source_need.country_code,
+            address_line=None,
+            required_resources=list(req.requested_resources or []),
+            required_skills=list(req.requested_skills or []),
+            manpower_required=bool(req.manpower_needed and req.manpower_needed > 0),
+            min_manpower_required=(
+                req.manpower_needed
+                if (req.manpower_needed and req.manpower_needed > 0)
+                else None
+            ),
+            status=NeedStatus.OPEN.value,
+            source_type=NeedSourceType.NGO.value,
+            submitted_by_user_id=ctx.principal.user_id,
+            submitting_organization_id=ctx.organization_id,
+            disclose_source=True,
+            target_date=source_need.target_date,
+            timeframe_label=source_need.timeframe_label,
+            visibility_scope=NeedVisibilityScope.PUBLIC_POOL.value,
+            workflow_status=NeedWorkflowStatus.APPROVED.value,
+            branch_id=req.branch_id,
+            parent_internal_need_id=source_need.id,
+        )
+        self._session.add(pool_need)
+        self._session.flush()
+
+        now = _utcnow()
+        req.pool_need_id = pool_need.id
+        req.status = CollaborationRequestStatus.PUBLISHED.value
+        req.published_at = now
+        req.published_by_user_id = ctx.principal.user_id
+        self._session.flush()
+        return pool_need
+
+    def create_collaboration_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: CollaborationRequestCreateInput,
+    ) -> CollaborationRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        source_need = self._repo.get_internal_need_by_id(payload.source_need_id)
+        if (
+            source_need is None
+            or source_need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Source internal Need was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=source_need.submitting_organization_id,
+            entity_branch_id=source_need.branch_id,
+            entity_label="community need",
+        )
+        if source_need.workflow_status != NeedWorkflowStatus.APPROVED.value:
+            raise NeedsOfficerConflictError(
+                "Collaboration requests can only be created for formally approved Needs."
+            )
+
+        try:
+            normalized_skills = validate_and_normalize_skills(
+                NeedCategory(source_need.category),
+                [s.model_dump() for s in payload.requested_skills],
+                require_positive_counts=False,
+            )
+        except (ValueError, TypeError) as exc:
+            raise NeedsOfficerValidationError(str(exc)) from exc
+
+        req = NeedCollaborationRequest(
+            organization_id=ctx.organization_id,
+            branch_id=source_need.branch_id,
+            source_need_id=source_need.id,
+            title=payload.title.strip(),
+            assistance_sought=payload.assistance_sought.strip(),
+            assistance_type=payload.assistance_type.value,
+            requested_resources=[r.model_dump() for r in payload.requested_resources],
+            requested_skills=normalized_skills,
+            manpower_needed=payload.manpower_needed,
+            urgency=payload.urgency.value,
+            status=CollaborationRequestStatus.DRAFT.value,
+            created_by_user_id=principal.user_id,
+        )
+        self._repo.add_collaboration_request(req)
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COLLABORATION_REQUEST,
+            entity_id=req.id,
+            action="collab_request.created",
+            branch_id=req.branch_id,
+            to_status=req.status,
+            details={"source_need_id": str(source_need.id), "title": req.title},
+        )
+
+        if payload.publish_immediately:
+            pool_need = self._publish_request_to_pool_internal(req, source_need, ctx)
+            self._record_audit(
+                ctx=ctx,
+                entity_type=AuditEntityType.COLLABORATION_REQUEST,
+                entity_id=req.id,
+                action="collab_request.published",
+                branch_id=req.branch_id,
+                from_status=CollaborationRequestStatus.DRAFT.value,
+                to_status=CollaborationRequestStatus.PUBLISHED.value,
+                details={"pool_need_id": str(pool_need.id)},
+            )
+
+        return self.get_collaboration_request_detail(principal, req.id)
+
+    def get_collaboration_request_detail(
+        self,
+        principal: AuthenticatedPrincipal,
+        request_id: UUID,
+    ) -> CollaborationRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        req = self._repo.get_collaboration_request_by_id(request_id)
+        if req is None:
+            raise NeedsOfficerNotFoundError("Collaboration request was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=req.organization_id,
+            entity_branch_id=req.branch_id,
+            entity_label="collaboration request",
+        )
+
+        source_need = self._repo.get_internal_need_by_id(req.source_need_id)
+        if source_need is None:
+            raise NeedsOfficerNotFoundError("Related source Need was not found.")
+        pool_need = (
+            self._repo.get_internal_need_by_id(req.pool_need_id)
+            if req.pool_need_id
+            else None
+        )
+
+        org_ids = (
+            {c.organization_id for c in (pool_need.collaborations or [])}
+            if pool_need
+            else set()
+        )
+        org_names = self._load_org_names(org_ids)
+        branch_names = (
+            self._repo.load_branch_names({req.branch_id}) if req.branch_id else {}
+        )
+        detail = self._serialize_collaboration_request(
+            req, source_need, pool_need, branch_names, org_names, include_details=True
+        )
+        assert isinstance(detail, CollaborationRequestDetailResponse)
+        return detail
+
+    def publish_collaboration_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        request_id: UUID,
+    ) -> CollaborationRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        req = self._repo.get_collaboration_request_by_id(request_id)
+        if req is None:
+            raise NeedsOfficerNotFoundError("Collaboration request was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=req.organization_id,
+            entity_branch_id=req.branch_id,
+            entity_label="collaboration request",
+        )
+        if (
+            req.pool_need_id is not None
+            or req.status != CollaborationRequestStatus.DRAFT.value
+        ):
+            raise NeedsOfficerConflictError(
+                f"Collaboration request in status '{req.status}' cannot be published again."
+            )
+
+        source_need = self._repo.get_internal_need_by_id(req.source_need_id)
+        if source_need is None:
+            raise NeedsOfficerNotFoundError("Related source Need was not found.")
+
+        pool_need = self._publish_request_to_pool_internal(req, source_need, ctx)
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COLLABORATION_REQUEST,
+            entity_id=req.id,
+            action="collab_request.published",
+            branch_id=req.branch_id,
+            from_status=CollaborationRequestStatus.DRAFT.value,
+            to_status=CollaborationRequestStatus.PUBLISHED.value,
+            details={"pool_need_id": str(pool_need.id)},
+        )
+        return self.get_collaboration_request_detail(principal, req.id)
+
+    def review_collaboration_request_response(
+        self,
+        principal: AuthenticatedPrincipal,
+        request_id: UUID,
+        collaboration_id: UUID,
+        payload: CollaborationReviewRequest,
+    ) -> CollaborationRequestDetailResponse:
+        """Accept or decline a partner NGO's response via the existing NeedsService workflow."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        req = self._repo.get_collaboration_request_by_id(request_id)
+        if req is None:
+            raise NeedsOfficerNotFoundError("Collaboration request was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=req.organization_id,
+            entity_branch_id=req.branch_id,
+            entity_label="collaboration request",
+        )
+        if req.pool_need_id is None:
+            raise NeedsOfficerConflictError(
+                "Collaboration request must be published to the Need Pool before reviewing responses."
+            )
+
+        needs_service = NeedsService(self._session)
+        reviewed = needs_service.review_collaboration_request(
+            principal, req.pool_need_id, collaboration_id, payload
+        )
+
+        prev_status = req.status
+        if payload.decision == "approve":
+            req.status = CollaborationRequestStatus.ACCEPTED.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COLLABORATION_REQUEST,
+            entity_id=req.id,
+            action="collab_request.response_reviewed",
+            branch_id=req.branch_id,
+            from_status=prev_status,
+            to_status=req.status,
+            reason=payload.decision_reason,
+            details={
+                "collaboration_id": str(collaboration_id),
+                "partner_org_id": str(reviewed.organization_id),
+                "decision": payload.decision,
+            },
+        )
+        return self.get_collaboration_request_detail(principal, req.id)
+
+    def complete_collaboration_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        request_id: UUID,
+        payload: CollaborationRequestCompleteInput,
+    ) -> CollaborationRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        req = self._repo.get_collaboration_request_by_id(request_id)
+        if req is None:
+            raise NeedsOfficerNotFoundError("Collaboration request was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=req.organization_id,
+            entity_branch_id=req.branch_id,
+            entity_label="collaboration request",
+        )
+        if req.status == CollaborationRequestStatus.COMPLETED.value:
+            raise NeedsOfficerConflictError(
+                "Collaboration request is already completed."
+            )
+
+        prev_status = req.status
+        req.status = CollaborationRequestStatus.COMPLETED.value
+        req.completed_at = _utcnow()
+        if req.pool_need_id is not None:
+            pool_need = self._repo.get_internal_need_by_id(req.pool_need_id)
+            if pool_need is not None and pool_need.status in (
+                NeedStatus.OPEN.value,
+                NeedStatus.PARTIALLY_COMMITTED.value,
+                NeedStatus.IN_PROGRESS.value,
+            ):
+                pool_need.status = NeedStatus.FULFILLED.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COLLABORATION_REQUEST,
+            entity_id=req.id,
+            action="collab_request.completed",
+            branch_id=req.branch_id,
+            from_status=prev_status,
+            to_status=req.status,
+            reason=payload.completion_notes,
+        )
+        return self.get_collaboration_request_detail(principal, req.id)
+
+    def raise_collaboration_issue(
+        self,
+        principal: AuthenticatedPrincipal,
+        request_id: UUID,
+        payload: CollaborationRequestIssueInput,
+    ) -> CollaborationRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        req = self._repo.get_collaboration_request_by_id(request_id)
+        if req is None:
+            raise NeedsOfficerNotFoundError("Collaboration request was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=req.organization_id,
+            entity_branch_id=req.branch_id,
+            entity_label="collaboration request",
+        )
+
+        prev_status = req.status
+        req.status = CollaborationRequestStatus.ISSUE_RAISED.value
+        req.issue_notes = payload.reason.strip()
+        req.issue_raised_at = _utcnow()
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COLLABORATION_REQUEST,
+            entity_id=req.id,
+            action="collab_request.issue_raised",
+            branch_id=req.branch_id,
+            from_status=prev_status,
+            to_status=req.status,
+            reason=req.issue_notes,
+        )
+        return self.get_collaboration_request_detail(principal, req.id)

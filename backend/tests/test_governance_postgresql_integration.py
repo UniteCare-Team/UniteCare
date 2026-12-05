@@ -128,6 +128,16 @@ CREATE TABLE IF NOT EXISTS organization_branches (
 """
 
 GOVERNANCE_AND_SCAFFOLDING_TABLES = [
+    # WP7 Needs Officer Workspace tables (drop dependent rows first)
+    "needs_officer_audit_logs",
+    "need_collaboration_requests",
+    "need_approval_records",
+    "need_source_submissions",
+    "assessment_group_submissions",
+    "assessment_groups",
+    "field_submission_attachments",
+    "field_submissions",
+    "ngo_need_approval_policies",
     # WP7 Needs tables (dependent collaboration rows before parent needs)
     "need_collaborations",
     "community_needs",

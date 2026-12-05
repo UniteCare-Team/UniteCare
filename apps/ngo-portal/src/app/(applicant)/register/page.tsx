@@ -51,6 +51,8 @@ type RegistrationEntryMode = 'join' | 'register-ngo';
 
 const JOIN_ROLE_OPTIONS = [
   { value: 'volunteer', label: 'Volunteer / Field Member' },
+  { value: 'needs_officer', label: 'Needs Officer' },
+  { value: 'field_coordinator', label: 'Field Coordinator' },
   { value: 'branch_admin', label: 'Branch Administrator' },
   { value: 'department_operations_manager', label: 'Operations Manager' },
   { value: 'finance_manager', label: 'Finance Manager' },
