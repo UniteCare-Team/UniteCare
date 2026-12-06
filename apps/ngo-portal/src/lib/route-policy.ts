@@ -22,6 +22,7 @@ export const APPLICANT_ROUTES = [
 
 export const WORKSPACE_ROUTES = [
   '/overview',
+  '/members',
   '/officer',
   '/needs',
   '/needs/pool',

@@ -649,7 +649,7 @@ class OrganizationMembershipRequest(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'approved', 'rejected', 'revoked')",
+            "status IN ('pending', 'approved', 'rejected', 'revoked', 'correction_requested')",
             name="ck_membership_request_status_valid",
         ),
         CheckConstraint(
@@ -694,9 +694,9 @@ class OrganizationMembershipRequest(Base):
         String(255),
         nullable=False,
     )
-    applicant_email: Mapped[str] = mapped_column(
+    applicant_email: Mapped[str | None] = mapped_column(
         String(320),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     applicant_phone: Mapped[str | None] = mapped_column(
@@ -740,6 +740,10 @@ class OrganizationMembershipRequest(Base):
         nullable=True,
     )
     decision_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    correction_notes: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )

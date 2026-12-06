@@ -1098,8 +1098,8 @@ def test_alembic_0012_upgrade_downgrade_reupgrade_postgresql(
         assert "required_skills" in need_cols
         assert "manpower_required" in need_cols
 
-        # Downgrade 1 step to 0011
-        command.downgrade(cfg, "-1")
+        # Downgrade to 0011 (rolling back 0013 and 0012 cleanly)
+        command.downgrade(cfg, "0011_needs_and_collaboration")
         insp_down = inspect(engine)
         tables_down = set(insp_down.get_table_names())
         for tbl in wp7_tables:
@@ -1107,7 +1107,7 @@ def test_alembic_0012_upgrade_downgrade_reupgrade_postgresql(
         need_cols_down = {c["name"] for c in insp_down.get_columns("community_needs")}
         assert "visibility_scope" not in need_cols_down
 
-        # Re-upgrade cleanly to 0012 head
+        # Re-upgrade cleanly to head
         command.upgrade(cfg, "head")
         insp_reup = inspect(engine)
         tables_reup = set(insp_reup.get_table_names())
@@ -1115,6 +1115,6 @@ def test_alembic_0012_upgrade_downgrade_reupgrade_postgresql(
             assert tbl in tables_reup
         with engine.connect() as conn:
             ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            assert ver == "0012_wp7_needs_officer_workspace"
+            assert ver == "0013_mobile_otp_members_kyc_and_idempotency"
     finally:
         engine.dispose()

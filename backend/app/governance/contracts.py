@@ -96,7 +96,7 @@ class MembershipRequestDTO:
     branch_id: UUID | None
     branch_name: str | None
     applicant_full_name: str
-    applicant_email: str
+    applicant_email: str | None
     applicant_phone: str | None
     requested_role: str
     assigned_role: str | None
@@ -109,6 +109,7 @@ class MembershipRequestDTO:
     decision_reason: str | None
     created_at: datetime
     updated_at: datetime
+    correction_notes: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

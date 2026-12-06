@@ -12,6 +12,7 @@ from app.api.v1.branches import router as branches_router
 from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.lifecycle import router as lifecycle_router
+from app.api.v1.members import router as members_router
 from app.api.v1.needs import router as needs_router
 from app.api.v1.needs_officer import router as needs_officer_router
 from app.api.v1.ngo_onboarding import router as onboarding_router
@@ -42,6 +43,9 @@ router.include_router(governance_router, tags=["NGO Governance"])
 
 # WP6-D: Organization lifecycle management
 router.include_router(lifecycle_router, prefix="/lifecycle", tags=["Lifecycle"])
+
+# Mobile OTP Members, Volunteer Invitations, Government ID KYC & Independent Field Reports
+router.include_router(members_router, tags=["Members & Volunteers"])
 
 # Needs & Multi-NGO Collaboration Workflow
 router.include_router(needs_router, prefix="/needs", tags=["Community Needs"])

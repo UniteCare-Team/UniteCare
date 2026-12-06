@@ -28,6 +28,11 @@ class OTPRequestPayload(BaseModel):
         default=None,
         description="Optional client source/device fingerprint for rate-limiting.",
     )
+    locale: str = Field(
+        default="en",
+        max_length=10,
+        description="Preferred SMS template language: en, hi, or bn.",
+    )
 
     @field_validator("phone")
     @classmethod
@@ -100,6 +105,10 @@ class OTPLoginResponse(BaseModel):
     mfa_verified: bool = False
     is_restricted: bool = False
     roles: list[str]
+    member_code: str | None = None
+    membership_status: str | None = None
+    active_organization_id: UUID | None = None
+    active_branch_id: UUID | None = None
     session: dict[str, Any] | None = None
     access_token: str | None = None
 
@@ -132,6 +141,34 @@ class OTPRegisterPayload(BaseModel):
         default=None,
         description="Jurisdiction code if applicable.",
     )
+    # Extended mobile registration details (Volunteer & Independent Worker — no email/password)
+    full_name: str | None = Field(default=None, min_length=2, max_length=255)
+    account_category: str | None = Field(
+        default=None,
+        description="Account category: 'volunteer' or 'independent_worker'.",
+    )
+    invite_code: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Optional NGO volunteer invitation code to redeem atomically.",
+    )
+    organization_id: UUID | None = Field(
+        default=None,
+        description="Optional target NGO UUID for a pending volunteer membership request.",
+    )
+    branch_id: UUID | None = Field(
+        default=None,
+        description="Optional target branch UUID.",
+    )
+    skills: list[str] | None = None
+    languages: list[str] | None = None
+    availability: str | None = Field(default=None, max_length=128)
+    experience_summary: str | None = Field(default=None, max_length=2000)
+    location_city: str | None = Field(default=None, max_length=128)
+    location_state: str | None = Field(default=None, max_length=128)
+    location_postal_code: str | None = Field(default=None, max_length=32)
+    emergency_contact_name: str | None = Field(default=None, max_length=255)
+    emergency_contact_phone: str | None = Field(default=None, max_length=32)
 
     @field_validator("otp_code")
     @classmethod
@@ -151,6 +188,10 @@ class OTPRegisterResponse(BaseModel):
     phone: str
     role_code: str
     scope_type: str
+    member_code: str | None = None
+    membership_status: str | None = None
+    organization_id: UUID | None = None
+    branch_id: UUID | None = None
     session: dict[str, Any] | None = None
     access_token: str
 

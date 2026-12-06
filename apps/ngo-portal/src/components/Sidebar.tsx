@@ -119,6 +119,13 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
     fallbackTitle: 'Operations & Membership',
     items: [
       {
+        id: 'members',
+        labelKey: 'nav_members',
+        fallbackLabel: 'Members & Volunteers',
+        href: '/members',
+        icon: Users,
+      },
+      {
         id: 'membership-requests',
         labelKey: 'nav_membership_requests',
         fallbackLabel: 'Membership Requests',

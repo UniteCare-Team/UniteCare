@@ -202,7 +202,7 @@ class MembershipRequestResponse(BaseSchema):
     branch_id: UUID | None = None
     branch_name: str | None = None
     applicant_full_name: str
-    applicant_email: str
+    applicant_email: str | None = None
     applicant_phone: str | None = None
     requested_role: str
     assigned_role: str | None = None
@@ -213,6 +213,7 @@ class MembershipRequestResponse(BaseSchema):
     reviewed_by_user_id: UUID | None = None
     reviewed_at: datetime | None = None
     decision_reason: str | None = None
+    correction_notes: str | None = None
     created_at: datetime
     updated_at: datetime
 
