@@ -111,6 +111,10 @@ jobs:
           CI: "1"
         run: npx expo prebuild --platform android --clean --no-install
 
+      - name: Verify Android autolinking package imports
+        working-directory: apps/android
+        run: node scripts/verify-autolinking.mjs --post-prebuild
+
       - name: Configure Gradle release signing from environment variables
         working-directory: apps/android
         run: |
