@@ -3,3 +3,7 @@ packages:
   - "packages/*"
 allowBuilds:
   esbuild: true
+publicHoistPattern:
+  - "*eslint*"
+  - "*prettier*"
+  - "expo-modules-autolinking"
