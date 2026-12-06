@@ -47,6 +47,8 @@ pnpm-debug.log*
 # Test, Staging & Document Storage
 storage/
 **/storage/
+!apps/android/src/storage/
+!apps/android/src/storage/**
 test_storage/
 test-results/
 playwright-report/
