@@ -23,6 +23,7 @@ class MembershipRequestStatus(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     REVOKED = "revoked"
+    CORRECTION_REQUESTED = "correction_requested"
 
 
 class TransferStatus(StrEnum):

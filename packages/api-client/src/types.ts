@@ -745,7 +745,12 @@ export interface StorageHealthResponse {
 
 export type InvitationStatus = 'pending' | 'accepted' | 'rejected' | 'expired' | 'revoked';
 
-export type MembershipRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
+export type MembershipRequestStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'revoked'
+  | 'correction_requested';
 
 export interface MembershipRequestDTO {
   id: string;
@@ -753,17 +758,19 @@ export interface MembershipRequestDTO {
   organization_name?: string | null;
   applicant_user_id: string;
   applicant_full_name: string;
-  applicant_email: string;
+  applicant_email?: string | null;
   applicant_phone?: string | null;
   requested_role: string;
   assigned_role?: string | null;
   branch_id?: string | null;
+  branch_name?: string | null;
   scope_type: string;
   status: MembershipRequestStatus | string;
   message?: string | null;
   reviewed_by_user_id?: string | null;
   reviewed_at?: string | null;
   decision_reason?: string | null;
+  correction_notes?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -989,4 +996,184 @@ export interface SetupInvitedPasswordResponse {
   success: boolean;
   message: string;
   user_id: string;
+}
+
+// ==============================================================================
+// 5. Mobile OTP Members, Volunteer Invitations, Government ID KYC & Submissions
+// ==============================================================================
+
+export type MembershipStatus =
+  | 'invited'
+  | 'registration_pending'
+  | 'membership_requested'
+  | 'pending_approval'
+  | 'active'
+  | 'restricted'
+  | 'suspended'
+  | 'deactivated'
+  | 'removed';
+
+export type VolunteerInvitationStatus =
+  | 'pending'
+  | 'accepted'
+  | 'redeemed'
+  | 'revoked'
+  | 'expired';
+
+export type GovernmentIDType =
+  | 'masked_aadhaar'
+  | 'pan_card'
+  | 'voter_id'
+  | 'driving_license'
+  | 'passport'
+  | 'other_govt_id';
+
+export type GovernmentIDVerificationStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'correction_requested';
+
+export type SubmissionStatus =
+  | 'submitted'
+  | 'under_review'
+  | 'verified'
+  | 'rejected'
+  | 'resolved';
+
+export type SubmissionUrgency = 'low' | 'medium' | 'high' | 'critical';
+
+export interface MemberSummaryDTO {
+  id: string;
+  member_code: string;
+  user_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  full_name?: string | null;
+  phone?: string | null;
+  role_code: string;
+  status: MembershipStatus;
+  is_primary_ngo: boolean;
+  gov_id_status?: GovernmentIDVerificationStatus | null;
+  joined_at?: string | null;
+  last_activity_at?: string | null;
+  status_reason?: string | null;
+  created_at: string;
+}
+
+export interface MemberListResponse {
+  items: MemberSummaryDTO[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface MemberUpdateRequest {
+  branch_id?: string | null;
+  clear_branch?: boolean;
+  role_code?: string;
+  status?: MembershipStatus;
+  reason?: string;
+}
+
+export interface MemberAuditLogDTO {
+  id: string;
+  membership_id?: string | null;
+  organization_id: string;
+  branch_id?: string | null;
+  target_user_id: string;
+  actor_user_id?: string | null;
+  action: string;
+  details?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface VolunteerInvitationCreateRequest {
+  phone: string;
+  branch_id?: string | null;
+  intended_role?: string;
+  message?: string | null;
+  expires_in_days?: number;
+  locale?: string;
+}
+
+export interface VolunteerInvitationDTO {
+  id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  invitee_phone: string;
+  existing_user_id?: string | null;
+  is_existing_user: boolean;
+  intended_role: string;
+  invite_code: string;
+  message?: string | null;
+  delivery_channel: string;
+  delivery_status: string;
+  status: VolunteerInvitationStatus;
+  invited_by_user_id: string;
+  expires_at: string;
+  redeemed_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+}
+
+export interface GovernmentIDMetadataDTO {
+  id: string;
+  user_id: string;
+  document_type: GovernmentIDType;
+  document_number_masked?: string | null;
+  front_mime_type: string;
+  front_file_size: number;
+  has_back_side: boolean;
+  back_mime_type?: string | null;
+  back_file_size?: number | null;
+  is_encrypted: boolean;
+  verification_status: GovernmentIDVerificationStatus;
+  reviewed_by_user_id?: string | null;
+  reviewed_at?: string | null;
+  review_notes?: string | null;
+  retention_expires_at?: string | null;
+  created_at: string;
+}
+
+export interface GovernmentIDReviewRequest {
+  decision: GovernmentIDVerificationStatus;
+  notes?: string;
+}
+
+export interface FieldSubmissionDTO {
+  id: string;
+  reporter_user_id: string;
+  reporter_display_name?: string | null;
+  title: string;
+  category: string;
+  description: string;
+  location_text?: string | null;
+  urgency: SubmissionUrgency;
+  selected_organization_ids: string[];
+  status: SubmissionStatus;
+  reviewed_by_user_id?: string | null;
+  reviewed_at?: string | null;
+  review_notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecoveryAuthorizeRequest {
+  user_id: string;
+  organization_id?: string | null;
+  new_phone_hint?: string | null;
+  reason: string;
+  expires_in_minutes?: number;
+}
+
+export interface RecoveryAuthorizeResponse {
+  authorization_id: string;
+  user_id: string;
+  recovery_token: string;
+  expires_at: string;
 }

@@ -235,6 +235,7 @@ class OTPService:
         *,
         user_id: UUID | None = None,
         request_source_fingerprint: str | None = None,
+        locale: str = "en",
     ) -> tuple[OTPChallenge, bool]:
         """Validate input, rate limits, and generate a new cryptographically secure OTP challenge.
 
@@ -365,11 +366,19 @@ class OTPService:
         # Transmit via delivery provider only if account is eligible
         if account_eligible:
             try:
-                self._delivery_provider.send_otp(
-                    normalized_phone,
-                    otp_code,
-                    resolved_purpose.value,
-                )
+                try:
+                    self._delivery_provider.send_otp(
+                        normalized_phone,
+                        otp_code,
+                        resolved_purpose.value,
+                        locale=locale,
+                    )
+                except TypeError:
+                    self._delivery_provider.send_otp(
+                        normalized_phone,
+                        otp_code,
+                        resolved_purpose.value,
+                    )
                 challenge.delivery_status = OTPDeliveryStatus.SENT.value
                 challenge.sent_at = _utcnow()
                 self._session.flush()
@@ -529,6 +538,7 @@ class OTPService:
         scope_type: ScopeType | str = ScopeType.PLATFORM,
         scope_id: UUID | None = None,
         jurisdiction_code: str | None = None,
+        defer_volunteer_grant: bool = False,
     ) -> tuple[UserAccount, UserIdentifier, AuthenticatedPrincipal]:
         """Complete user registration or role capability acquisition with verified OTP."""
         resolved_role = RoleCode(role_code)
@@ -587,19 +597,20 @@ class OTPService:
                 identifier = existing
 
             # Check if role grant already exists
-            existing_active_grants = [
-                g
-                for g in user.role_grants
-                if g.is_active and g.role_code == resolved_role.value
-            ]
-            if not existing_active_grants:
-                self._identity_service.grant_role(
-                    user.id,
-                    role_code=resolved_role,
-                    scope_type=resolved_scope,
-                    scope_id=scope_id,
-                    jurisdiction_code=jurisdiction_code,
-                )
+            if not (defer_volunteer_grant and resolved_role == RoleCode.VOLUNTEER):
+                existing_active_grants = [
+                    g
+                    for g in user.role_grants
+                    if g.is_active and g.role_code == resolved_role.value
+                ]
+                if not existing_active_grants:
+                    self._identity_service.grant_role(
+                        user.id,
+                        role_code=resolved_role,
+                        scope_type=resolved_scope,
+                        scope_id=scope_id,
+                        jurisdiction_code=jurisdiction_code,
+                    )
         else:
             # Create canonical user and verified phone identifier
             user, identifier = self._identity_service.create_user_with_identifier(
@@ -609,14 +620,15 @@ class OTPService:
                 is_primary=True,
                 verified_at=_utcnow(),
             )
-            # Grant requested role
-            self._identity_service.grant_role(
-                user.id,
-                role_code=resolved_role,
-                scope_type=resolved_scope,
-                scope_id=scope_id,
-                jurisdiction_code=jurisdiction_code,
-            )
+            # Grant requested role (deferred for volunteers pending NGO approval)
+            if not (defer_volunteer_grant and resolved_role == RoleCode.VOLUNTEER):
+                self._identity_service.grant_role(
+                    user.id,
+                    role_code=resolved_role,
+                    scope_type=resolved_scope,
+                    scope_id=scope_id,
+                    jurisdiction_code=jurisdiction_code,
+                )
 
         # If volunteer role, check active membership
         check_volunteer_membership_eligibility(

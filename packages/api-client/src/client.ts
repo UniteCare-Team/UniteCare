@@ -91,6 +91,17 @@ import type {
   SetupInvitedPasswordResponse,
   StorageHealthResponse,
   UpdatePolicyRequest,
+  MemberSummaryDTO,
+  MemberListResponse,
+  MemberUpdateRequest,
+  MemberAuditLogDTO,
+  VolunteerInvitationCreateRequest,
+  VolunteerInvitationDTO,
+  GovernmentIDMetadataDTO,
+  GovernmentIDReviewRequest,
+  FieldSubmissionDTO,
+  RecoveryAuthorizeRequest,
+  RecoveryAuthorizeResponse,
 } from './types';
 
 export {
@@ -1772,6 +1783,171 @@ export class ApiClient {
   async getAdminStorageHealth(): Promise<StorageHealthResponse> {
     return this.request<StorageHealthResponse>('/onboarding/admin/storage/health');
   }
+
+  // =========================================================================
+  // Members, Volunteer Invitations, Government ID KYC & Submissions
+  // =========================================================================
+
+  readonly members = {
+    list: (
+      organizationId: string,
+      params?: {
+        search?: string;
+        status?: string;
+        role_code?: string;
+        branch_id?: string;
+        page?: number;
+        page_size?: number;
+      }
+    ): Promise<MemberListResponse> => {
+      const qs = new URLSearchParams();
+      if (params?.search) qs.set('search', params.search);
+      if (params?.status && params.status !== 'all') qs.set('status', params.status);
+      if (params?.role_code && params.role_code !== 'all') qs.set('role_code', params.role_code);
+      if (params?.branch_id && params.branch_id !== 'all') qs.set('branch_id', params.branch_id);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.page_size) qs.set('page_size', String(params.page_size));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return this.request<MemberListResponse>(`/organizations/${organizationId}/members${suffix}`);
+    },
+
+    get: (organizationId: string, membershipId: string): Promise<MemberSummaryDTO> => {
+      return this.request<MemberSummaryDTO>(
+        `/organizations/${organizationId}/members/${membershipId}`
+      );
+    },
+
+    update: (
+      organizationId: string,
+      membershipId: string,
+      payload: MemberUpdateRequest
+    ): Promise<MemberSummaryDTO> => {
+      return this.request<MemberSummaryDTO>(
+        `/organizations/${organizationId}/members/${membershipId}`,
+        'PATCH',
+        payload
+      );
+    },
+
+    listAuditLogs: (
+      organizationId: string,
+      membershipId: string
+    ): Promise<MemberAuditLogDTO[]> => {
+      return this.request<MemberAuditLogDTO[]>(
+        `/organizations/${organizationId}/members/${membershipId}/audit`
+      );
+    },
+
+    createVolunteerInvitation: (
+      organizationId: string,
+      payload: VolunteerInvitationCreateRequest
+    ): Promise<VolunteerInvitationDTO> => {
+      return this.request<VolunteerInvitationDTO>(
+        `/organizations/${organizationId}/volunteer-invitations`,
+        'POST',
+        payload
+      );
+    },
+
+    listVolunteerInvitations: (
+      organizationId: string,
+      params?: { status?: string; branch_id?: string }
+    ): Promise<VolunteerInvitationDTO[]> => {
+      const qs = new URLSearchParams();
+      if (params?.status && params.status !== 'all') qs.set('status', params.status);
+      if (params?.branch_id && params.branch_id !== 'all') qs.set('branch_id', params.branch_id);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return this.request<VolunteerInvitationDTO[]>(
+        `/organizations/${organizationId}/volunteer-invitations${suffix}`
+      );
+    },
+
+    resendVolunteerInvitation: (
+      organizationId: string,
+      invitationId: string
+    ): Promise<VolunteerInvitationDTO> => {
+      return this.request<VolunteerInvitationDTO>(
+        `/organizations/${organizationId}/volunteer-invitations/${invitationId}/resend`,
+        'POST',
+        {}
+      );
+    },
+
+    revokeVolunteerInvitation: (
+      organizationId: string,
+      invitationId: string
+    ): Promise<VolunteerInvitationDTO> => {
+      return this.request<VolunteerInvitationDTO>(
+        `/organizations/${organizationId}/volunteer-invitations/${invitationId}/revoke`,
+        'POST',
+        {}
+      );
+    },
+
+    requestMembershipCorrection: (
+      organizationId: string,
+      requestId: string,
+      correctionNotes: string
+    ): Promise<{ id: string; status: string; correction_notes: string }> => {
+      return this.request<{ id: string; status: string; correction_notes: string }>(
+        `/organizations/${organizationId}/membership-requests/${requestId}/request-correction`,
+        'POST',
+        { correction_notes: correctionNotes }
+      );
+    },
+
+    getMemberGovernmentId: (
+      organizationId: string,
+      userId: string
+    ): Promise<GovernmentIDMetadataDTO> => {
+      return this.request<GovernmentIDMetadataDTO>(
+        `/organizations/${organizationId}/members/${userId}/government-id`
+      );
+    },
+
+    reviewMemberGovernmentId: (
+      organizationId: string,
+      userId: string,
+      documentId: string,
+      payload: GovernmentIDReviewRequest
+    ): Promise<GovernmentIDMetadataDTO> => {
+      return this.request<GovernmentIDMetadataDTO>(
+        `/organizations/${organizationId}/members/${userId}/government-id/${documentId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    listOrganizationSubmissions: (
+      organizationId: string
+    ): Promise<FieldSubmissionDTO[]> => {
+      return this.request<FieldSubmissionDTO[]>(
+        `/organizations/${organizationId}/submissions`
+      );
+    },
+
+    reviewSubmission: (
+      organizationId: string,
+      submissionId: string,
+      payload: { status: string; review_notes?: string }
+    ): Promise<FieldSubmissionDTO> => {
+      return this.request<FieldSubmissionDTO>(
+        `/organizations/${organizationId}/submissions/${submissionId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    authorizeRecovery: (
+      payload: RecoveryAuthorizeRequest
+    ): Promise<RecoveryAuthorizeResponse> => {
+      return this.request<RecoveryAuthorizeResponse>(
+        '/auth/otp/recovery/authorize',
+        'POST',
+        payload
+      );
+    },
+  };
 }
 
 export const UniteCareApiClient = ApiClient;

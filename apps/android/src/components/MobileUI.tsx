@@ -2,11 +2,14 @@
  * UniteCare Mobile Shared UI Foundation
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 
 export interface MobileButtonProps {
-  label: string;
-  onPress: () => void;
+  label?: string;
+  children?: React.ReactNode;
+  onPress?: () => void;
+  onClick?: () => void;
+  type?: 'button' | 'submit' | 'reset';
   disabled?: boolean;
   loading?: boolean;
   variant?: 'primary' | 'secondary' | 'danger';
@@ -14,7 +17,10 @@ export interface MobileButtonProps {
 
 export function MobileButton({
   label,
+  children,
   onPress,
+  onClick,
+  type = 'button',
   disabled = false,
   loading = false,
   variant = 'primary',
@@ -29,14 +35,14 @@ export function MobileButton({
 
   return (
     <button
-      type="button"
-      onClick={onPress}
+      type={type}
+      onClick={onClick || onPress}
       disabled={disabled || loading}
       className={`${baseStyle} ${variantStyles[variant]} ${
         disabled ? 'opacity-50 cursor-not-allowed' : ''
       }`}
     >
-      {loading ? <span>Please wait...</span> : <span>{label}</span>}
+      {loading ? <span>Please wait...</span> : <span>{children ?? label}</span>}
     </button>
   );
 }
@@ -44,26 +50,29 @@ export function MobileButton({
 export interface CountdownTimerProps {
   initialSeconds: number;
   onTimeout?: () => void;
+  onComplete?: () => void;
   formatText?: (seconds: number) => string;
 }
 
 export function CountdownTimer({
   initialSeconds,
   onTimeout,
+  onComplete,
   formatText,
 }: CountdownTimerProps) {
   const [seconds, setSeconds] = useState(initialSeconds);
+  const handleDone = onComplete || onTimeout;
 
   useEffect(() => {
     if (seconds <= 0) {
-      if (onTimeout) onTimeout();
+      if (handleDone) handleDone();
       return;
     }
     const timer = setInterval(() => {
       setSeconds((prev: number) => {
         if (prev <= 1) {
           clearInterval(timer);
-          if (onTimeout) onTimeout();
+          if (handleDone) handleDone();
           return 0;
         }
         return prev - 1;
@@ -71,7 +80,7 @@ export function CountdownTimer({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [seconds, onTimeout]);
+  }, [seconds, handleDone]);
 
   if (seconds <= 0) {
     return null;

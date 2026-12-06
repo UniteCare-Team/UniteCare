@@ -1,146 +1,200 @@
-/**
- * Mobile OTP Verification Screen
- */
-
-import React, { useState } from 'react';
-import { t } from '../localization/i18n';
-import { MobileAuthService, type VerifyOtpResponse } from '../services/auth';
-import { MobileButton, CountdownTimer } from '../components/MobileUI';
+import React, { useRef, useState } from 'react';
+import { CountdownTimer, MobileButton } from '../components/MobileUI';
+import { getLocale, t } from '../localization/i18n';
+import { MobileAuthService, OTPLoginResponse } from '../services/auth';
 
 export interface OtpVerifyScreenProps {
-  challengeId: string;
   phone: string;
+  challengeId: string;
+  purpose?: 'login' | 'registration';
+  resendCooldownSeconds?: number;
   authService?: MobileAuthService;
-  onSuccess: (response: VerifyOtpResponse) => void;
+  onLoginSuccess?: (response: OTPLoginResponse) => void;
+  onRegistrationOtpReady?: (challengeId: string, otpCode: string) => void;
   onBack: () => void;
 }
 
-export function OtpVerifyScreen({
-  challengeId,
+export const OtpVerifyScreen: React.FC<OtpVerifyScreenProps> = ({
   phone,
+  challengeId,
+  purpose = 'login',
+  resendCooldownSeconds = 30,
   authService,
-  onSuccess,
+  onLoginSuccess,
+  onRegistrationOtpReady,
   onBack,
-}: OtpVerifyScreenProps) {
-  const service = authService || new MobileAuthService();
+}) => {
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [currentChallengeId, setCurrentChallengeId] = useState(challengeId);
-  const [otpCode, setOtpCode] = useState('');
-  const [resendAvailable, setResendAvailable] = useState(false);
-  const [attemptsLeft, setAttemptsLeft] = useState(5);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attemptsLeft, setAttemptsLeft] = useState<number | null>(5);
+  const [cooldownActive, setCooldownActive] = useState(true);
+  const [timerKey, setTimerKey] = useState(0);
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
-  const handleVerify = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const service = authService || new MobileAuthService();
+  const otpCode = digits.join('');
+
+  const handleDigitChange = (index: number, raw: string) => {
+    const cleaned = raw.replace(/\D/g, '');
+    if (cleaned.length > 1) {
+      // Support paste across all 6 boxes
+      const next = [...digits];
+      for (let i = 0; i < 6; i++) {
+        next[i] = cleaned[i] || '';
+      }
+      setDigits(next);
+      const focusIdx = Math.min(cleaned.length, 5);
+      inputRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    const next = [...digits];
+    next[index] = cleaned;
+    setDigits(next);
+    if (cleaned && index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !digits[index] && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
 
     if (otpCode.length !== 6) {
-      setError(t('invalidOtpError'));
+      return;
+    }
+
+    if (purpose === 'registration' && onRegistrationOtpReady) {
+      onRegistrationOtpReady(currentChallengeId, otpCode);
       return;
     }
 
     setLoading(true);
     try {
-      const res = await service.loginWithOtp(currentChallengeId, otpCode);
-      onSuccess(res);
+      const response = await service.loginWithOtp(currentChallengeId, otpCode);
+      onLoginSuccess?.(response);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Verification failed.';
-      setAttemptsLeft((prev) => Math.max(0, prev - 1));
+      const msg = err instanceof Error ? err.message : t('networkError');
       setError(msg);
+      const match = msg.match(/(\d+)\s+attempts?\s+remaining/i);
+      if (match) {
+        setAttemptsLeft(Number(match[1]));
+      }
     } finally {
       setLoading(false);
     }
   };
 
   const handleResend = async () => {
+    if (cooldownActive) return;
+    setResending(true);
     setError(null);
-    setResendAvailable(false);
     try {
-      const res = await service.requestOtp(phone);
-      setCurrentChallengeId(res.challenge_id);
-      setAttemptsLeft(5);
+      const response = await service.requestOtp(phone, purpose, getLocale());
+      if (response.challenge_id) {
+        setCurrentChallengeId(response.challenge_id);
+        setDigits(['', '', '', '', '', '']);
+        setAttemptsLeft(5);
+        setCooldownActive(true);
+        setTimerKey((k) => k + 1);
+        inputRefs.current[0]?.focus();
+      }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to resend code.';
-      setError(msg);
-      setResendAvailable(true);
+      setError(err instanceof Error ? err.message : t('networkError'));
+    } finally {
+      setResending(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#0f172a] text-slate-100 flex flex-col justify-between p-6 max-w-md mx-auto">
-      <div className="pt-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="text-xs text-slate-400 hover:text-white"
-        >
-          ← Change phone number
-        </button>
-      </div>
+    <div className="max-w-md mx-auto p-6 bg-white rounded-xl shadow-sm border border-gray-100">
+      <button
+        type="button"
+        onClick={onBack}
+        className="text-sm text-gray-500 hover:text-gray-800 mb-4"
+      >
+        ← {t('changePhoneButton')}
+      </button>
 
-      <div className="space-y-6 my-auto">
-        <div className="text-center space-y-2">
-          <h1 className="text-2xl font-bold text-white tracking-tight">{t('otpVerifyTitle')}</h1>
-          <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
-            {t('otpVerifySubtitle')}
-          </p>
-          <p className="text-xs font-semibold text-[#0d9488]">{phone}</p>
+      <h1 className="text-2xl font-bold text-gray-900 mb-2">{t('verifyTitle')}</h1>
+      <p className="text-sm text-gray-600 mb-6">{t('verifySubtitle', { phone })}</p>
+
+      <form onSubmit={handleVerify} className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">
+            {t('otpLabel')}
+          </label>
+          <div className="grid grid-cols-6 gap-2" role="group" aria-label={t('otpLabel')}>
+            {digits.map((digit, idx) => (
+              <input
+                key={idx}
+                ref={(el) => {
+                  inputRefs.current[idx] = el;
+                }}
+                type="text"
+                inputMode="numeric"
+                autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                aria-label={`${t('otpLabel')} ${idx + 1}`}
+                maxLength={6}
+                value={digit}
+                onChange={(e) => handleDigitChange(idx, e.target.value)}
+                onKeyDown={(e) => handleKeyDown(idx, e)}
+                disabled={loading}
+                className="w-full h-12 text-center text-xl font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            ))}
+          </div>
+          {attemptsLeft !== null && purpose === 'login' && (
+            <p className="mt-2 text-xs text-gray-500">
+              {t('attemptsRemaining', { count: attemptsLeft })}
+            </p>
+          )}
         </div>
 
         {error && (
-          <div className="p-3.5 bg-rose-950/60 border border-rose-800 rounded-xl text-rose-300 text-xs">
+          <div role="alert" className="p-3 text-sm text-red-700 bg-red-50 rounded-lg">
             {error}
           </div>
         )}
 
-        <div className="bg-slate-800/80 p-5 rounded-2xl border border-slate-700/60 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5 text-center">
-              {t('otpPlaceholder')}
-            </label>
-            <input
-              type="text"
-              maxLength={6}
-              autoFocus
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-              placeholder="••••••"
-              className="w-full text-center text-2xl tracking-[0.5em] font-mono py-3 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-[#0d9488]"
-            />
-          </div>
+        <MobileButton
+          type="submit"
+          loading={loading}
+          disabled={otpCode.length !== 6}
+          variant="primary"
+        >
+          {t('verifyButton')}
+        </MobileButton>
+      </form>
 
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Remaining attempts: {attemptsLeft}</span>
-            {!resendAvailable ? (
-              <CountdownTimer
-                initialSeconds={30}
-                onTimeout={() => setResendAvailable(true)}
-                formatText={(sec) => t('resendIn', { seconds: sec })}
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={handleResend}
-                className="text-xs font-semibold text-[#0d9488] hover:underline"
-              >
-                {t('resendNow')}
-              </button>
-            )}
-          </div>
-
-          <MobileButton
-            label={t('verifyButton')}
-            onPress={handleVerify}
-            loading={loading}
-            disabled={otpCode.length !== 6 || attemptsLeft <= 0}
+      <div className="mt-6 text-center">
+        {cooldownActive ? (
+          <CountdownTimer
+            key={timerKey}
+            initialSeconds={resendCooldownSeconds}
+            onComplete={() => setCooldownActive(false)}
+            formatText={(sec) => t('resendCountdown', { seconds: sec })}
           />
-        </div>
-      </div>
-
-      <div className="text-center text-[11px] text-slate-500 py-4">
-        Strict Constant-Time HMAC-SHA256 Challenge Verification
+        ) : (
+          <button
+            type="button"
+            onClick={handleResend}
+            disabled={resending}
+            className="text-sm font-medium text-blue-600 hover:text-blue-800 disabled:opacity-50"
+          >
+            {t('resendOtpButton')}
+          </button>
+        )}
       </div>
     </div>
   );
-}
-
+};

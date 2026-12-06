@@ -70,7 +70,7 @@ jobs:
             echo "Error: Multiple Alembic heads detected! Expected exactly 1 head."
             exit 1
           fi
-          echo "$HEADS" | grep "0010_unified_ngo_registration_and_membership"
+          echo "$HEADS" | grep "0011_mobile_otp_members_kyc_and_idempotency"
 
       - name: Run Pytest Test Suite
         env:

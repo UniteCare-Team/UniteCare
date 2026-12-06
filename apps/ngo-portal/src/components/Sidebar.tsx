@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Users,
+  UserPlus,
   MailCheck,
   ShieldAlert,
   Sliders,
@@ -22,6 +23,7 @@ const navigationItems = [
   { name: 'Achievements', href: '/overview#achievements', icon: Award },
   { name: 'Onboarding Applications', href: '/applications', icon: FileText },
   { name: 'Branches', href: '/branches', icon: GitFork, requiredCapability: 'can_view_branches' as const },
+  { name: 'Members & Volunteers', href: '/members', icon: UserPlus },
   { name: 'Organization Profile', href: '/profile', icon: Building2 },
   { name: 'Administrators', href: '/administrators', icon: Users },
   { name: 'Invitations', href: '/invitations', icon: MailCheck },

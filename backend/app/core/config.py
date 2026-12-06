@@ -156,6 +156,12 @@ class Settings(BaseSettings):
         ),
     )
     otp_delivery_timeout_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
+    otp_default_country_code: str = Field(
+        default="+91",
+        validation_alias=AliasChoices(
+            "UNITECARE_OTP_DEFAULT_COUNTRY_CODE", "OTP_DEFAULT_COUNTRY_CODE"
+        ),
+    )
     otp_hmac_secret: str = Field(
         default="unitecare-dev-otp-hmac-secret-change-in-prod-secure-key",
         validation_alias=AliasChoices(
@@ -164,6 +170,110 @@ class Settings(BaseSettings):
         ),
         repr=False,
         exclude=True,
+    )
+
+    # Real SMS Provider Credentials (server-side only, never exposed to clients)
+    sms_sender_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("UNITECARE_SMS_SENDER_ID", "SMS_SENDER_ID"),
+    )
+    sms_dlt_entity_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_SMS_DLT_ENTITY_ID", "SMS_DLT_ENTITY_ID"
+        ),
+    )
+    sms_dlt_template_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_SMS_DLT_TEMPLATE_ID", "SMS_DLT_TEMPLATE_ID"
+        ),
+    )
+    # MSG91 (India DLT-compliant transactional OTP)
+    msg91_auth_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("UNITECARE_MSG91_AUTH_KEY", "MSG91_AUTH_KEY"),
+        repr=False,
+        exclude=True,
+    )
+    msg91_template_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_MSG91_TEMPLATE_ID", "MSG91_TEMPLATE_ID"
+        ),
+    )
+    # Fast2SMS (India DLT-compliant transactional OTP)
+    fast2sms_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("UNITECARE_FAST2SMS_API_KEY", "FAST2SMS_API_KEY"),
+        repr=False,
+        exclude=True,
+    )
+    # Twilio (Global SMS)
+    twilio_account_sid: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_TWILIO_ACCOUNT_SID", "TWILIO_ACCOUNT_SID"
+        ),
+        repr=False,
+    )
+    twilio_auth_token: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_TWILIO_AUTH_TOKEN", "TWILIO_AUTH_TOKEN"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    twilio_from_number: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_TWILIO_FROM_NUMBER", "TWILIO_FROM_NUMBER"
+        ),
+    )
+    twilio_messaging_service_sid: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_TWILIO_MESSAGING_SERVICE_SID", "TWILIO_MESSAGING_SERVICE_SID"
+        ),
+    )
+    # AWS SNS (Global + India DLT SMS via boto3)
+    aws_sns_region: str = Field(
+        default="ap-south-1",
+        validation_alias=AliasChoices("UNITECARE_AWS_SNS_REGION", "AWS_SNS_REGION"),
+    )
+    aws_sns_access_key_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_AWS_SNS_ACCESS_KEY_ID", "AWS_SNS_ACCESS_KEY_ID"
+        ),
+        repr=False,
+    )
+    aws_sns_secret_access_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_AWS_SNS_SECRET_ACCESS_KEY", "AWS_SNS_SECRET_ACCESS_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+
+    # Government ID Encryption Key (AES-256-GCM at rest)
+    gov_id_encryption_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_GOV_ID_ENCRYPTION_SECRET", "GOV_ID_ENCRYPTION_SECRET"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    gov_id_retention_days: int = Field(
+        default=365,
+        ge=30,
+        le=3650,
+        validation_alias=AliasChoices(
+            "UNITECARE_GOV_ID_RETENTION_DAYS", "GOV_ID_RETENTION_DAYS"
+        ),
     )
 
     # WP5-D Session CSRF Protection

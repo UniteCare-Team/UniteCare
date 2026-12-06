@@ -2,7 +2,8 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -55,8 +56,20 @@ router = APIRouter()
 
 
 def get_otp_service(db: Annotated[Session, Depends(get_db)]) -> OTPService:
-    """Dependency providing an instance of OTPService."""
-    return OTPService(session=db)
+    """Dependency providing an instance of OTPService wired to configured SMS provider."""
+    from app.auth.otp.delivery import (
+        build_delivery_provider_from_settings,
+        get_delivery_provider,
+        is_delivery_provider_overridden,
+    )
+    from app.core.config import get_settings
+
+    delivery = (
+        get_delivery_provider()
+        if is_delivery_provider_overridden()
+        else build_delivery_provider_from_settings(get_settings())
+    )
+    return OTPService(session=db, delivery_provider=delivery)
 
 
 def _issue_android_session(
@@ -145,6 +158,7 @@ def request_otp(
             raw_phone=payload.phone,
             purpose=payload.purpose,
             request_source_fingerprint=fingerprint,
+            locale=payload.locale,
         )
         service._session.commit()
     except InvalidPhoneError as exc:
@@ -280,6 +294,28 @@ def login_with_otp(
 
     role_codes = [g.role_code.value for g in principal.grants]
 
+    # Enrich login response with member_code & membership_status when available
+    member_code: str | None = None
+    membership_status: str | None = None
+    active_org_id = None
+    active_branch_id = None
+    try:
+        from app.members.service import MemberService
+
+        prof = MemberService(db).get_user_profile(principal.user_id)
+        member_code = prof.get("member_code")
+        memberships = prof.get("memberships") or []
+        if memberships:
+            primary_m = next(
+                (m for m in memberships if m.get("status") == "active"),
+                memberships[0],
+            )
+            membership_status = primary_m.get("status")
+            active_org_id = primary_m.get("organization_id")
+            active_branch_id = primary_m.get("branch_id")
+    except Exception:  # noqa: BLE001
+        pass
+
     return OTPLoginResponse(
         status="ok",
         user_id=principal.user_id,
@@ -288,6 +324,10 @@ def login_with_otp(
         mfa_verified=principal.mfa_verified,
         is_restricted=principal.is_restricted,
         roles=role_codes,
+        member_code=member_code,
+        membership_status=membership_status,
+        active_organization_id=active_org_id,
+        active_branch_id=active_branch_id,
         session=session_data,
         access_token=access_token,
     )
@@ -310,8 +350,40 @@ def register_with_otp(
     service: Annotated[OTPService, Depends(get_otp_service)],
     session_service: Annotated[SessionService, Depends(get_session_service)],
     db: Annotated[Session, Depends(get_db)],
-) -> OTPRegisterResponse:
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> OTPRegisterResponse | JSONResponse:
     """Register or acquire capabilities using a verified OTP challenge."""
+    from app.identity.enums import RoleCode
+    from app.members.enums import AccountCategory
+    from app.members.service import IdempotencyService, MemberDomainError, MemberService
+
+    idem = IdempotencyService(db)
+    req_fingerprint = {
+        "challenge_id": str(payload.challenge_id),
+        "role_code": payload.role_code.value,
+        "invite_code": payload.invite_code,
+        "organization_id": str(payload.organization_id),
+    }
+    try:
+        cached = idem.check(
+            idempotency_key=idempotency_key,
+            scope="otp_register",
+            request_payload=req_fingerprint,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached[0], content=cached[1])
+    except MemberDomainError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    is_volunteer_onboarding = (
+        payload.role_code == RoleCode.VOLUNTEER
+        and (
+            payload.invite_code is not None
+            or payload.organization_id is not None
+            or payload.account_category == AccountCategory.VOLUNTEER.value
+        )
+    )
+
     try:
         user, identifier, principal = service.register_user_with_otp(
             challenge_id=payload.challenge_id,
@@ -320,6 +392,7 @@ def register_with_otp(
             scope_type=payload.scope_type,
             scope_id=payload.scope_id,
             jurisdiction_code=payload.jurisdiction_code,
+            defer_volunteer_grant=is_volunteer_onboarding,
         )
     except ChallengeNotFoundError as exc:
         raise HTTPException(
@@ -378,6 +451,66 @@ def register_with_otp(
             detail=str(exc),
         ) from exc
 
+    # Persist worker profile, member_code, and optional invitation redemption / membership request
+    member_code: str | None = None
+    membership_status: str | None = None
+    resolved_org_id = payload.organization_id
+    resolved_branch_id = payload.branch_id
+    if (
+        payload.full_name
+        or payload.account_category
+        or payload.invite_code
+        or payload.organization_id
+        or payload.skills
+        or payload.languages
+    ):
+        member_svc = MemberService(db)
+        category = (
+            AccountCategory.INDEPENDENT_WORKER
+            if payload.account_category == AccountCategory.INDEPENDENT_WORKER.value
+            or payload.role_code
+            in (RoleCode.INDEPENDENT_SOCIAL_WORKER, RoleCode.FIELD_REPORTER)
+            else AccountCategory.VOLUNTEER
+        )
+        try:
+            profile = member_svc.ensure_worker_profile(
+                user_id=user.id,
+                account_category=category,
+                full_name=payload.full_name,
+                skills=payload.skills,
+                languages=payload.languages,
+                availability=payload.availability,
+                experience_summary=payload.experience_summary,
+                location_city=payload.location_city,
+                location_state=payload.location_state,
+                location_postal_code=payload.location_postal_code,
+                emergency_contact_name=payload.emergency_contact_name,
+                emergency_contact_phone=payload.emergency_contact_phone,
+            )
+            member_code = profile.member_code
+            if payload.invite_code:
+                mem = member_svc.redeem_volunteer_invitation(
+                    user_id=user.id,
+                    verified_phone=identifier.normalized_value,
+                    invite_code=payload.invite_code,
+                )
+                membership_status = mem["status"]
+                resolved_org_id = mem["organization_id"]
+                resolved_branch_id = mem["branch_id"]
+            elif payload.organization_id and is_volunteer_onboarding:
+                mem = member_svc.create_mobile_membership_request(
+                    user_id=user.id,
+                    organization_id=payload.organization_id,
+                    branch_id=payload.branch_id,
+                    requested_role=RoleCode.VOLUNTEER.value,
+                )
+                membership_status = mem["status"]
+                resolved_org_id = mem["organization_id"]
+                resolved_branch_id = mem["branch_id"]
+        except MemberDomainError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     # Identity, role grant, OTP consumption and session commit atomically.
     try:
         session_data, access_token = _issue_android_session(
@@ -389,16 +522,33 @@ def register_with_otp(
             detail="Session issuance is temporarily unavailable.",
         ) from exc
 
-    return OTPRegisterResponse(
+    resp_model = OTPRegisterResponse(
         status="ok",
         user_id=user.id,
         identifier_id=identifier.id,
         phone=identifier.normalized_value,
         role_code=payload.role_code.value,
         scope_type=payload.scope_type.value,
+        member_code=member_code,
+        membership_status=membership_status,
+        organization_id=resolved_org_id,
+        branch_id=resolved_branch_id,
         session=session_data,
         access_token=access_token,
     )
+    if idempotency_key:
+        try:
+            idem.store(
+                idempotency_key=idempotency_key,
+                scope="otp_register",
+                request_payload=req_fingerprint,
+                response_status=status.HTTP_201_CREATED,
+                response_body=resp_model.model_dump(mode="json"),
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+    return resp_model
 
 
 # ----------------------------------------------------------------------
