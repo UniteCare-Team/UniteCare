@@ -24,7 +24,7 @@ export default function ApplicantLayout({
   const router = useRouter();
   const rawPathname = usePathname();
   const pathname = rawPathname || '/applications';
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
   const { session, dashboard, isLoading, isAuthenticated, logout } = useAuth();
 
   // Application tracking requires authentication; /register is open to all
@@ -109,7 +109,7 @@ export default function ApplicantLayout({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>My Applications</span>
+                <span>{t.nav_my_applications || 'My Applications'}</span>
               </Link>
               <Link
                 href="/register"
@@ -120,7 +120,7 @@ export default function ApplicantLayout({
                 }`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>New Registration</span>
+                <span>{language === 'en' ? 'New Registration' : t.nav_register_ngo || 'New Registration'}</span>
               </Link>
             </nav>
           </div>

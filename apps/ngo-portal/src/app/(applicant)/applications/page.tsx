@@ -25,6 +25,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
+import { resolveAuthorizedWorkspaceHome } from '@/lib/route-policy';
 import {
   UniteCareApiClient,
   OnboardingApplicationSummary as ApplicationSummary,
@@ -73,7 +74,9 @@ export default function ApplicationsListPage() {
     }
     setError(null);
     try {
-      const client = new UniteCareApiClient();
+      const client = new UniteCareApiClient({
+        baseUrl: typeof window !== 'undefined' ? '' : undefined,
+      });
       const [list, memRes, dashRes] = await Promise.all([
         client.listMyApplications(),
         client.listMyMembershipRequests().catch(() => ({ items: [], total: 0 })),
@@ -160,7 +163,11 @@ export default function ApplicationsListPage() {
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200 animate-pulse">
             <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
-            <span>Action Required: Correction Requested</span>
+            <span>
+              {t.status_correction_requested === 'Correction Requested'
+                ? 'Action Required: Correction Requested'
+                : t.status_correction_requested}
+            </span>
           </span>
         );
       case 'approved':
@@ -279,11 +286,11 @@ export default function ApplicationsListPage() {
             <span className="text-teal-700 font-semibold">Application & Membership Tracking</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            NGO Applications & Status Tracking
+            {t.apps_page_title || 'NGO Applications & Status Tracking'}
           </h1>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Track NGO onboarding registrations, monitor membership requests to join existing NGOs,
-            amend requested corrections, and view verification status.
+            {t.apps_page_subtitle ||
+              'Track NGO onboarding registrations, monitor membership requests to join existing NGOs, amend requested corrections, and view verification status.'}
           </p>
         </div>
 
@@ -293,19 +300,19 @@ export default function ApplicationsListPage() {
             onClick={() => fetchApplications(true)}
             disabled={refreshing || loading}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-sm disabled:opacity-50"
-            title="Refresh application status"
+            title={t.refresh || 'Refresh application status'}
           >
             <RefreshCw
               className={`w-4 h-4 text-slate-500 ${refreshing ? 'animate-spin' : ''}`}
             />
-            <span className="hidden sm:inline">Refresh</span>
+            <span className="hidden sm:inline">{t.refresh || 'Refresh'}</span>
           </button>
           <Link
             href="/register"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm transition-colors"
           >
             <PlusCircle className="w-4 h-4" />
-            <span>Join or Register an NGO</span>
+            <span>{t.apps_join_or_register || 'Join or Register an NGO'}</span>
           </Link>
         </div>
       </div>
@@ -346,15 +353,34 @@ export default function ApplicationsListPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {dashboard.dashboard_mode === 'verified_operational' ? (
-                <Link
-                  href="/overview"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-sm transition-colors"
-                >
-                  <span>Open Verified NGO Dashboard</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              ) : dashboard.application ? (
+              {dashboard.dashboard_mode === 'verified_operational' ? (() => {
+                const resolvedRoles = dashboard.user?.roles ?? [];
+                const targetHome = resolveAuthorizedWorkspaceHome(resolvedRoles);
+                if (targetHome === '/applications') {
+                  return (
+                    <span
+                      data-testid="active-volunteer-membership-badge"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-100 text-xs font-bold"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Active NGO Volunteer Membership</span>
+                    </span>
+                  );
+                }
+                return (
+                  <Link
+                    href={targetHome}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shadow-sm transition-colors"
+                  >
+                    <span>
+                      {targetHome === '/officer/overview'
+                        ? 'Open Needs Officer Workspace'
+                        : t.apps_open_verified_dashboard || 'Open Verified NGO Dashboard'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                );
+              })() : dashboard.application ? (
                 <Link
                   href={
                     dashboard.application.status === 'draft'
@@ -369,10 +395,10 @@ export default function ApplicationsListPage() {
                 >
                   <span>
                     {dashboard.application.status === 'correction_requested'
-                      ? 'Resolve Requested Corrections'
+                      ? t.apps_resolve_corrections || 'Resolve Requested Corrections'
                       : dashboard.application.status === 'draft'
-                        ? 'Continue Application Draft'
-                        : 'Inspect Full Application'}
+                        ? t.apps_continue_draft || 'Continue Application Draft'
+                        : t.apps_inspect_application || 'Inspect Full Application'}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
@@ -384,15 +410,15 @@ export default function ApplicationsListPage() {
           <div className="flex items-center gap-1 px-4 sm:px-6 border-b border-slate-200 bg-slate-50/70 overflow-x-auto">
             {(
               [
-                { id: 'overview', label: 'Application Status & Progress' },
-                { id: 'timeline', label: `Timeline (${dashboard.timeline.length})` },
+                { id: 'overview', label: t.apps_tab_overview || 'Application Status & Progress' },
+                { id: 'timeline', label: `${t.apps_tab_timeline || 'Timeline'} (${dashboard.timeline.length})` },
                 {
                   id: 'documents',
-                  label: `Profile & Documents (${dashboard.application?.documents?.length ?? 0})`,
+                  label: `${t.apps_tab_documents || 'Profile & Documents'} (${dashboard.application?.documents?.length ?? 0})`,
                 },
                 {
                   id: 'notifications',
-                  label: `Notifications & Modules (${dashboard.notifications.length})`,
+                  label: `${t.apps_tab_notifications || 'Notifications & Modules'} (${dashboard.notifications.length})`,
                 },
               ] as const
             ).map((tab) => (
@@ -415,11 +441,79 @@ export default function ApplicationsListPage() {
             {/* TAB 1: Overview & Real Progress */}
             {dashboardTab === 'overview' && (
               <div className="space-y-5">
+                {/* Prominent Correction Request Summary when Corrections are Required */}
+                {dashboard.application?.status === 'correction_requested' && (
+                  <div
+                    data-testid="dashboard-correction-summary"
+                    className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-300 space-y-3 text-xs text-rose-950"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <h3 className="text-sm font-extrabold text-rose-950">
+                            {t.apps_correction_summary_title || 'Corrections Requested by Platform Admin'}
+                          </h3>
+                          <p className="text-xs text-rose-800 mt-0.5">
+                            {t.apps_correction_next_step ||
+                              'Next step: Open your application, update the highlighted fields or documents below, and resubmit for review.'}
+                          </p>
+                        </div>
+                      </div>
+                      <Link
+                        href={`/applications/${dashboard.application.id}`}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition-colors shrink-0"
+                      >
+                        <span>{t.apps_resolve_corrections || 'Resolve Requested Corrections'}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
+
+                    {(dashboard.application.correction_requests || [])
+                      .filter((c) => c.status === 'pending')
+                      .map((corr) => (
+                        <div
+                          key={corr.id}
+                          className="bg-white border border-rose-200 rounded-lg p-3.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between text-[11px] text-rose-700 font-semibold">
+                            <span>{t.reviewer_comments || 'Reviewer Comments'}:</span>
+                            <span>{new Date(corr.created_at).toLocaleString()}</span>
+                          </div>
+                          <p className="text-xs text-slate-800 italic">&ldquo;{corr.general_comments}&rdquo;</p>
+                          {corr.requested_changes.length > 0 && (
+                            <div className="pt-1 space-y-1">
+                              <span className="font-bold text-[11px] text-rose-900 block">
+                                {t.requested_changes || 'Requested Changes'} ({corr.requested_changes.length}):
+                              </span>
+                              <ul className="space-y-1">
+                                {corr.requested_changes.map((item, idx) => (
+                                  <li
+                                    key={idx}
+                                    className="flex items-start gap-1.5 text-xs bg-rose-50/70 px-2.5 py-1.5 rounded border border-rose-100"
+                                  >
+                                    <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                                    <span>
+                                      <strong className="font-mono text-[11px] text-slate-900">
+                                        {item.field_or_doc}:
+                                      </strong>{' '}
+                                      {item.instructions}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+
                 {dashboard.progress && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-800">Profile Completion</span>
+                        <span className="font-bold text-slate-800">{t.apps_profile_completion || 'Profile Completion'}</span>
                         <span
                           data-testid="progress-profile-pct"
                           className="font-extrabold text-teal-700"
@@ -609,7 +703,9 @@ export default function ApplicationsListPage() {
                           </p>
                         </div>
                         <a
-                          href={new UniteCareApiClient().getDocumentDownloadUrl(
+                          href={new UniteCareApiClient({
+                            baseUrl: typeof window !== 'undefined' ? '' : undefined,
+                          }).getDocumentDownloadUrl(
                             dashboard.application!.id,
                             doc.id
                           )}
@@ -617,7 +713,7 @@ export default function ApplicationsListPage() {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold shrink-0"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>Download</span>
+                          <span>{t.download || 'Download'}</span>
                         </a>
                       </div>
                     ))
@@ -777,14 +873,31 @@ export default function ApplicationsListPage() {
                   )}
                 </div>
 
-                {req.status === 'approved' && (
-                  <Link
-                    href="/overview"
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
-                  >
-                    <span>Open NGO Workspace →</span>
-                  </Link>
-                )}
+                {req.status === 'approved' && (() => {
+                  const effectiveRole = (req.assigned_role || req.requested_role || '').toLowerCase();
+                  if (effectiveRole === 'volunteer') {
+                    return (
+                      <span className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Active NGO Volunteer</span>
+                      </span>
+                    );
+                  }
+                  const workspaceHref =
+                    effectiveRole === 'needs_officer' ? '/officer/overview' : '/overview';
+                  return (
+                    <Link
+                      href={workspaceHref}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors"
+                    >
+                      <span>
+                        {effectiveRole === 'needs_officer'
+                          ? 'Open Needs Officer Workspace →'
+                          : 'Open NGO Workspace →'}
+                      </span>
+                    </Link>
+                  );
+                })()}
               </div>
             ))}
           </div>

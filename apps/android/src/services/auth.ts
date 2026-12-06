@@ -1,42 +1,51 @@
 /**
- * Mobile OTP Authentication, Registration, Government ID, and Field Worker Service for UniteCare Android.
+ * UniteCare Mobile Authentication & Session Service
  *
- * Uses WP5-C Bearer token authentication (never NGO Portal cookies).
+ * Wraps the shared @unitecare/api-client directly and integrates with canonical
+ * WP5-C Mobile OTP, WP5-D Bearer Sessions, WP6-B/WP6-C NGO Membership Requests &
+ * Invitations, and backend-authoritative capability resolution.
  */
 
-import type {
-  FieldSubmissionDTO,
-  GovernmentIDMetadataDTO,
-  GovernmentIDType,
-  MemberSummaryDTO,
-  VolunteerInvitationDTO,
+import {
+  ApiClient,
+  ApiError,
+  ForbiddenError,
+  RateLimitError,
+  UnauthorizedError,
+  type EligibleOrganizationListResponse,
+  type IntegratedMembershipRequestCreate,
+  type InvitationDetailsResponse,
+  type AcceptInvitationResponse,
+  type LogoutAllResponse,
+  type MembershipRequestDTO,
+  type NgoDashboardResponse,
+  type OTPLoginResponse,
+  type OTPPurpose,
+  type OTPRegisterResponse,
+  type OTPRequestResponse,
+  type PhoneChangeResponse,
 } from '@unitecare/api-client';
 
-export interface CountryOption {
-  code: string;
-  label: string;
-  iso: string;
-}
+import { resolveApiBaseUrl } from '../config/env';
+import {
+  MemorySecureSessionStorage,
+  type SecureSessionStorage,
+} from '../storage/secureSessionStorage';
+import {
+  resolveUserCapabilities,
+  type MobileCapability,
+  type ResolvedUserCapabilities,
+} from './capabilities';
 
-export const SUPPORTED_COUNTRIES: CountryOption[] = [
-  { code: '+91', label: 'India (+91)', iso: 'IN' },
-  { code: '+880', label: 'Bangladesh (+880)', iso: 'BD' },
-  { code: '+977', label: 'Nepal (+977)', iso: 'NP' },
-  { code: '+94', label: 'Sri Lanka (+94)', iso: 'LK' },
-  { code: '+1', label: 'United States (+1)', iso: 'US' },
-  { code: '+44', label: 'United Kingdom (+44)', iso: 'GB' },
-  { code: '+971', label: 'UAE (+971)', iso: 'AE' },
-];
-
-export interface OTPRequestResponse {
+export interface RequestOtpResponse {
   status: string;
   message: string;
-  challenge_id: string | null;
+  challenge_id: string;
   resend_cooldown_seconds: number;
   expires_in_seconds: number;
 }
 
-export interface OTPLoginResponse {
+export interface VerifyOtpResponse {
   status: string;
   user_id: string;
   auth_method: string;
@@ -44,276 +53,507 @@ export interface OTPLoginResponse {
   mfa_verified: boolean;
   is_restricted: boolean;
   roles: string[];
-  member_code?: string | null;
-  membership_status?: string | null;
-  active_organization_id?: string | null;
-  active_branch_id?: string | null;
-  access_token: string;
   session: {
     session_id: string;
     auth_method: string;
-    original_auth_method: string;
-    assurance_level: string;
-    mfa_verified: boolean;
   } | null;
+  access_token?: string | null;
 }
 
-export interface OTPRegisterPayload {
-  challenge_id: string;
-  otp_code: string;
-  role_code: 'volunteer' | 'independent_social_worker' | 'field_reporter';
-  scope_type?: 'platform' | 'organization' | 'branch';
-  full_name: string;
-  account_category: 'volunteer' | 'independent_worker';
-  invite_code?: string;
-  organization_id?: string;
-  branch_id?: string;
-  skills?: string[];
-  languages?: string[];
-  availability?: string;
-  experience_summary?: string;
-  location_city?: string;
-  location_state?: string;
-  location_postal_code?: string;
-  emergency_contact_name?: string;
-  emergency_contact_phone?: string;
+export type AuthFailureCategory =
+  | 'invalid_otp'
+  | 'challenge_expired'
+  | 'challenge_locked'
+  | 'challenge_consumed'
+  | 'rate_limited'
+  | 'volunteer_approval_required'
+  | 'account_blocked'
+  | 'session_expired'
+  | 'network_or_service'
+  | 'validation'
+  | 'unknown';
+
+export interface ClassifiedAuthError {
+  category: AuthFailureCategory;
+  message: string;
+  status?: number;
 }
 
-export interface OTPRegisterResponse {
-  status: string;
-  user_id: string;
-  identifier_id: string;
-  phone: string;
-  role_code: string;
-  scope_type: string;
-  member_code?: string | null;
-  membership_status?: string | null;
-  organization_id?: string | null;
-  branch_id?: string | null;
-  access_token: string;
-  session: OTPLoginResponse['session'];
+export type IndependentRegistrationRole =
+  | 'independent_social_worker'
+  | 'field_reporter';
+
+export interface MobileAuthServiceOptions {
+  baseUrl?: string;
+  apiClient?: ApiClient;
+  secureStorage?: SecureSessionStorage;
+  fetchFn?: typeof fetch;
 }
 
-export interface MobileUserProfile {
-  user_id: string;
-  full_name?: string | null;
-  phone?: string | null;
-  account_status: string;
-  member_code?: string | null;
-  account_category?: 'volunteer' | 'independent_worker' | null;
-  roles: string[];
-  skills: string[];
-  languages: string[];
-  availability?: string | null;
-  experience_summary?: string | null;
-  location_city?: string | null;
-  location_state?: string | null;
-  location_postal_code?: string | null;
-  emergency_contact_name?: string | null;
-  emergency_contact_phone?: string | null;
-  government_id?: GovernmentIDMetadataDTO | null;
-  memberships: MemberSummaryDTO[];
-}
-
-export interface GovernmentIDUploadPayload {
-  document_type: GovernmentIDType;
-  document_number?: string;
-  front_file_name: string;
-  front_mime_type: string;
-  front_content_base64: string;
-  back_file_name?: string;
-  back_mime_type?: string;
-  back_content_base64?: string;
-}
-
-export interface SecureTokenStore {
-  getToken(): string | null;
-  setToken(token: string | null): void;
-}
-
-export class MemoryTokenStore implements SecureTokenStore {
-  private token: string | null = null;
-  getToken(): string | null {
-    return this.token;
+/**
+ * Formats a phone number to E.164 format.
+ * Preserved for backward compatibility with existing mobile auth utilities.
+ */
+export function formatE164Phone(rawPhone: string, defaultCountryCode = '+91'): string {
+  let cleaned = rawPhone.replace(/[\s\-()]/g, '');
+  if (!cleaned.startsWith('+')) {
+    if (cleaned.startsWith('0')) {
+      cleaned = cleaned.substring(1);
+    }
+    cleaned = `${defaultCountryCode}${cleaned}`;
   }
-  setToken(token: string | null): void {
-    this.token = token;
-  }
+  return cleaned;
 }
 
-export function formatE164Phone(rawInput: string, defaultCountryCode = '+91'): string {
-  const cleaned = rawInput.replace(/[\s\-()]/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('+')) {
-    return cleaned;
-  }
-  const digits = cleaned.replace(/\D/g, '').replace(/^0+/, '');
-  return `${defaultCountryCode}${digits}`;
-}
-
+/**
+ * Validates canonical E.164 international phone format (+ followed by 7 to 15 digits).
+ */
 export function isValidE164Phone(phone: string): boolean {
   return /^\+[1-9]\d{6,14}$/.test(phone);
 }
 
-export class MobileAuthService {
-  private baseUrl: string;
-  private tokenStore: SecureTokenStore;
+/**
+ * Strips spaces/hyphens/parentheses while requiring the user to supply an explicit
+ * international '+' calling code per WP5-A/WP5-C contract (never silently guessing a country).
+ */
+export function normalizeExplicitInternationalPhone(rawPhone: string): string {
+  return rawPhone.trim().replace(/[\s\-()]/g, '');
+}
 
-  constructor(
-    baseUrl: string = '/api/v1',
-    tokenStore: SecureTokenStore = new MemoryTokenStore()
-  ) {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
-    this.tokenStore = tokenStore;
-  }
-
-  getAccessToken(): string | null {
-    return this.tokenStore.getToken();
-  }
-
-  setAccessToken(token: string | null): void {
-    this.tokenStore.setToken(token);
-  }
-
-  private async request<T>(
-    path: string,
-    method: 'GET' | 'POST' | 'PATCH' = 'GET',
-    body?: unknown,
-    extraHeaders?: Record<string, string>
-  ): Promise<T> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(extraHeaders || {}),
+export function classifyAuthError(err: unknown): ClassifiedAuthError {
+  if (err instanceof UnauthorizedError) {
+    return {
+      category: 'session_expired',
+      message: err.detail || err.message,
+      status: err.status,
     };
-    const token = this.tokenStore.getToken();
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (err instanceof RateLimitError) {
+    return {
+      category: 'rate_limited',
+      message: err.detail || err.message,
+      status: err.status,
+    };
+  }
+  if (err instanceof ForbiddenError) {
+    const text = (err.detail || err.message || '').toLowerCase();
+    if (
+      text.includes('membership') ||
+      text.includes('volunteer') ||
+      text.includes('ngo') ||
+      text.includes('branch')
+    ) {
+      return {
+        category: 'volunteer_approval_required',
+        message: err.detail || err.message,
+        status: err.status,
+      };
+    }
+    return {
+      category: 'account_blocked',
+      message: err.detail || err.message,
+      status: err.status,
+    };
+  }
+  if (err instanceof ApiError) {
+    const text = (err.detail || err.message || '').toLowerCase();
+    if (err.status === 423 || text.includes('locked')) {
+      return {
+        category: 'challenge_locked',
+        message: err.detail || err.message,
+        status: err.status,
+      };
+    }
+    if (err.status === 409 && text.includes('consumed')) {
+      return {
+        category: 'challenge_consumed',
+        message: err.detail || err.message,
+        status: err.status,
+      };
+    }
+    if (text.includes('expired')) {
+      return {
+        category: 'challenge_expired',
+        message: err.detail || err.message,
+        status: err.status,
+      };
+    }
+    if (text.includes('invalid otp') || text.includes('attempts remaining')) {
+      return {
+        category: 'invalid_otp',
+        message: err.detail || err.message,
+        status: err.status,
+      };
+    }
+    if (err.status >= 500 || err.status === 0) {
+      return {
+        category: 'network_or_service',
+        message: err.detail || err.message,
+        status: err.status,
+      };
+    }
+    return {
+      category: 'validation',
+      message: err.detail || err.message,
+      status: err.status,
+    };
+  }
+  return {
+    category: 'unknown',
+    message: err instanceof Error ? err.message : 'An unexpected error occurred.',
+  };
+}
+
+export class MobileAuthService {
+  public readonly api: ApiClient;
+  private readonly storage: SecureSessionStorage;
+
+  constructor(optionsOrBaseUrl?: string | MobileAuthServiceOptions) {
+    const opts: MobileAuthServiceOptions =
+      typeof optionsOrBaseUrl === 'string'
+        ? { baseUrl: optionsOrBaseUrl }
+        : (optionsOrBaseUrl ?? {});
+
+    this.storage = opts.secureStorage ?? new MemorySecureSessionStorage();
+    this.api =
+      opts.apiClient ??
+      new ApiClient({
+        baseUrl: resolveApiBaseUrl(opts.baseUrl),
+        fetchFn: opts.fetchFn,
+        getBearerToken: () => this.storage.getBearerToken(),
+      });
+  }
+
+  /**
+   * Request a 6-digit SMS OTP challenge via canonical WP5-C endpoint.
+   * Requires explicit E.164 format (+countrycode...).
+   */
+  async requestOtp(
+    phone: string,
+    purpose: OTPPurpose = 'login'
+  ): Promise<RequestOtpResponse> {
+    const normalized = normalizeExplicitInternationalPhone(phone);
+    if (!isValidE164Phone(normalized)) {
+      throw new Error(
+        'Invalid E.164 phone number format. Must start with explicit international country code (e.g. +919876543210).'
+      );
     }
 
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+    const res: OTPRequestResponse = await this.api.auth.requestOtp({
+      phone: normalized,
+      purpose,
     });
 
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      const err: Error & { status?: number } = new Error(
-        errData.detail || `Request failed (${res.status})`
+    if (!res.challenge_id) {
+      throw new Error(res.message || 'Unable to create verification challenge.');
+    }
+
+    return {
+      status: res.status,
+      message: res.message,
+      challenge_id: res.challenge_id,
+      resend_cooldown_seconds: res.resend_cooldown_seconds,
+      expires_in_seconds: res.expires_in_seconds,
+    };
+  }
+
+  /**
+   * Verify OTP and establish an Android Bearer session (ClientType.ANDROID).
+   * Persists the Bearer token strictly in Expo SecureStore.
+   */
+  async loginWithOtp(challengeId: string, otpCode: string): Promise<VerifyOtpResponse> {
+    const trimmed = otpCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      throw new Error('Verification code must be exactly 6 numeric digits.');
+    }
+
+    const res: OTPLoginResponse = await this.api.auth.loginWithOtp({
+      challenge_id: challengeId,
+      otp_code: trimmed,
+      client_type: 'android',
+    });
+
+    if (!res.access_token) {
+      throw new Error(
+        'Mobile session token was not issued by the server. Please try again.'
       );
-      err.status = res.status;
+    }
+
+    await this.storage.setBearerToken(res.access_token);
+    this.api.setBearerToken(res.access_token);
+    await this.storage.setMetadata({
+      userId: res.user_id,
+      sessionId: typeof res.session?.session_id === 'string' ? res.session.session_id : undefined,
+      savedAt: new Date().toISOString(),
+    });
+
+    return {
+      status: res.status,
+      user_id: res.user_id,
+      auth_method: res.auth_method,
+      assurance_level: res.assurance_level,
+      mfa_verified: res.mfa_verified,
+      is_restricted: res.is_restricted,
+      roles: res.roles,
+      session: res.session
+        ? {
+            session_id: String(res.session.session_id ?? ''),
+            auth_method: String(res.session.auth_method ?? res.auth_method),
+          }
+        : null,
+      access_token: res.access_token,
+    };
+  }
+
+  /**
+   * Register or attach an independent social worker / field reporter capability on a canonical identity.
+   * Note: Volunteer self-activation is intentionally not performed here because volunteers require
+   * explicit NGO approval via Path A membership request or Path B NGO pre-enrollment invitation.
+   */
+  async registerIndependentWithOtp(
+    challengeId: string,
+    otpCode: string,
+    roleCode: IndependentRegistrationRole
+  ): Promise<OTPRegisterResponse> {
+    const trimmed = otpCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      throw new Error('Verification code must be exactly 6 numeric digits.');
+    }
+
+    const res = await this.api.auth.registerWithOtp({
+      challenge_id: challengeId,
+      otp_code: trimmed,
+      role_code: roleCode,
+      scope_type: 'platform',
+    });
+
+    if (!res.access_token) {
+      throw new Error('Mobile session token was not issued after registration.');
+    }
+
+    await this.storage.setBearerToken(res.access_token);
+    this.api.setBearerToken(res.access_token);
+    await this.storage.setMetadata({
+      userId: res.user_id,
+      sessionId: typeof res.session?.session_id === 'string' ? res.session.session_id : undefined,
+      phone: res.phone,
+      lastCapability: 'independent',
+      savedAt: new Date().toISOString(),
+    });
+
+    return res;
+  }
+
+  /**
+   * Hydrate the active session and resolve authoritative capabilities strictly from backend APIs.
+   * Returns null if no local Bearer token exists.
+   * Throws UnauthorizedError if the stored token is expired or revoked.
+   */
+  async hydrateSession(hints?: {
+    isRestricted?: boolean;
+    roles?: string[];
+  }): Promise<ResolvedUserCapabilities | null> {
+    const token = await this.storage.getBearerToken();
+    if (!token) {
+      this.api.setBearerToken(null);
+      return null;
+    }
+
+    this.api.setBearerToken(token);
+
+    let sessionMeta;
+    try {
+      sessionMeta = await this.api.auth.getSession();
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        await this.clearLocalSession();
+      }
       throw err;
     }
 
-    if (res.status === 204) {
-      return undefined as T;
+    // Fetch authoritative context from backend (available to all authenticated principals)
+    const officerContext = await this.api.needsOfficer.getContext();
+
+    // Fetch NGO dashboard & membership requests (non-fatal 403 for restricted accounts)
+    let dashboard: NgoDashboardResponse | null = null;
+    let detectedRestricted = Boolean(hints?.isRestricted);
+
+    try {
+      dashboard = await this.api.getMyNgoDashboard();
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        await this.clearLocalSession();
+        throw err;
+      }
+      if (err instanceof ForbiddenError) {
+        if ((err.detail || '').toLowerCase().includes('restricted')) {
+          detectedRestricted = true;
+        }
+      }
     }
-    return res.json();
+
+    let membershipRequests: MembershipRequestDTO[] = [];
+    try {
+      const reqResp = await this.api.onboarding.listMyMembershipRequests();
+      membershipRequests = reqResp.items ?? [];
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        await this.clearLocalSession();
+        throw err;
+      }
+      if (err instanceof ForbiddenError) {
+        if ((err.detail || '').toLowerCase().includes('restricted')) {
+          detectedRestricted = true;
+        }
+      }
+    }
+
+    const resolved = resolveUserCapabilities({
+      session: sessionMeta,
+      officerContext,
+      dashboard,
+      membershipRequests,
+      loginHintRestricted: detectedRestricted,
+      loginHintRoles: hints?.roles,
+    });
+
+    const existingMeta = await this.storage.getMetadata();
+    await this.storage.setMetadata({
+      userId: resolved.userId,
+      sessionId: sessionMeta.session_id,
+      phone: resolved.phone,
+      lastCapability: existingMeta?.lastCapability ?? resolved.defaultCapability ?? undefined,
+      savedAt: new Date().toISOString(),
+    });
+
+    return resolved;
   }
 
-  async requestOtp(
-    phone: string,
-    purpose: 'login' | 'registration' = 'login',
-    locale: 'en' | 'hi' | 'bn' = 'en'
-  ): Promise<OTPRequestResponse> {
-    return this.request<OTPRequestResponse>('/auth/otp/request', 'POST', {
-      phone,
-      purpose,
-      locale,
+  async getStoredPreferredCapability(): Promise<MobileCapability | null> {
+    const meta = await this.storage.getMetadata();
+    return meta?.lastCapability ?? null;
+  }
+
+  async setStoredPreferredCapability(
+    userId: string,
+    capability: MobileCapability
+  ): Promise<void> {
+    const existing = await this.storage.getMetadata();
+    await this.storage.setMetadata({
+      userId,
+      sessionId: existing?.sessionId,
+      phone: existing?.phone,
+      lastCapability: capability,
+      savedAt: new Date().toISOString(),
     });
   }
 
-  async loginWithOtp(challengeId: string, otpCode: string): Promise<OTPLoginResponse> {
-    const resp = await this.request<OTPLoginResponse>('/auth/otp/login', 'POST', {
-      challenge_id: challengeId,
-      otp_code: otpCode,
-    });
-    if (resp.access_token) {
-      this.tokenStore.setToken(resp.access_token);
-    }
-    return resp;
-  }
-
-  async registerWithOtp(
-    payload: OTPRegisterPayload,
-    idempotencyKey?: string
-  ): Promise<OTPRegisterResponse> {
-    const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
-    const resp = await this.request<OTPRegisterResponse>(
-      '/auth/otp/register',
-      'POST',
-      payload,
-      headers
-    );
-    if (resp.access_token) {
-      this.tokenStore.setToken(resp.access_token);
-    }
-    return resp;
-  }
-
-  async getMyProfile(): Promise<MobileUserProfile> {
-    return this.request<MobileUserProfile>('/me/profile', 'GET');
-  }
-
-  async uploadGovernmentId(
-    payload: GovernmentIDUploadPayload
-  ): Promise<GovernmentIDMetadataDTO> {
-    return this.request<GovernmentIDMetadataDTO>('/me/government-id', 'POST', payload);
-  }
-
-  async listMyInvitations(): Promise<VolunteerInvitationDTO[]> {
-    return this.request<VolunteerInvitationDTO[]>('/me/invitations', 'GET');
-  }
-
-  async redeemInvitation(inviteCode: string): Promise<MemberSummaryDTO> {
-    return this.request<MemberSummaryDTO>('/me/invitations/redeem', 'POST', {
-      invite_code: inviteCode,
-    });
-  }
-
-  async createMembershipRequest(payload: {
-    organization_id: string;
-    branch_id?: string;
-    message?: string;
-  }): Promise<MemberSummaryDTO> {
-    return this.request<MemberSummaryDTO>('/me/membership-requests', 'POST', payload);
-  }
-
-  async createFieldSubmission(payload: {
-    title: string;
-    category: string;
-    description: string;
-    location_text?: string;
-    urgency?: 'low' | 'medium' | 'high' | 'critical';
-    selected_organization_ids: string[];
-  }): Promise<FieldSubmissionDTO> {
-    return this.request<FieldSubmissionDTO>('/submissions', 'POST', payload);
-  }
-
-  async listMySubmissions(): Promise<FieldSubmissionDTO[]> {
-    return this.request<FieldSubmissionDTO[]>('/submissions/mine', 'GET');
-  }
-
+  /**
+   * Request OTP for updating the authenticated user's primary phone number.
+   */
   async requestPhoneChange(newPhone: string): Promise<OTPRequestResponse> {
-    return this.request<OTPRequestResponse>('/auth/otp/phone-change/request', 'POST', {
-      new_phone: newPhone,
+    const normalized = normalizeExplicitInternationalPhone(newPhone);
+    if (!isValidE164Phone(normalized)) {
+      throw new Error(
+        'Invalid E.164 phone number format. Must include explicit international country code (e.g. +919876543210).'
+      );
+    }
+    return this.api.auth.requestPhoneChange({ new_phone: normalized });
+  }
+
+  /**
+   * Verify phone-change OTP and promote new phone to primary on canonical identity.
+   */
+  async verifyPhoneChange(
+    challengeId: string,
+    otpCode: string
+  ): Promise<PhoneChangeResponse> {
+    const trimmed = otpCode.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      throw new Error('Verification code must be exactly 6 numeric digits.');
+    }
+    return this.api.auth.verifyPhoneChange({
+      challenge_id: challengeId,
+      otp_code: trimmed,
     });
   }
 
-  async verifyPhoneChange(challengeId: string, otpCode: string): Promise<unknown> {
-    return this.request('/auth/otp/phone-change/verify', 'POST', {
-      challenge_id: challengeId,
-      otp_code: otpCode,
+  /**
+   * Path A Volunteer Onboarding: discover verified active NGOs open for membership requests.
+   */
+  async listEligibleOrganizations(
+    search?: string
+  ): Promise<EligibleOrganizationListResponse> {
+    return this.api.onboarding.listEligibleOrganizations({
+      search: search?.trim() || undefined,
+      limit: 50,
     });
+  }
+
+  /**
+   * Path A Volunteer Onboarding: submit a volunteer membership request to an existing verified NGO.
+   */
+  async submitVolunteerMembershipRequest(
+    payload: Omit<IntegratedMembershipRequestCreate, 'requested_role'>
+  ): Promise<MembershipRequestDTO> {
+    return this.api.onboarding.submitMembershipRequest({
+      ...payload,
+      requested_role: 'volunteer',
+    });
+  }
+
+  /**
+   * Path B NGO Pre-Enrollment: inspect an NGO-issued invitation token.
+   */
+  async getInvitationDetails(token: string): Promise<InvitationDetailsResponse> {
+    const cleaned = token.trim();
+    if (!cleaned) {
+      throw new Error('Please enter a valid invitation token.');
+    }
+    return this.api.invitations.getDetails(cleaned);
+  }
+
+  /**
+   * Path B NGO Pre-Enrollment: accept an NGO invitation for the currently authenticated canonical account.
+   */
+  async acceptInvitation(token: string): Promise<AcceptInvitationResponse> {
+    const cleaned = token.trim();
+    if (!cleaned) {
+      throw new Error('Please enter a valid invitation token.');
+    }
+    return this.api.invitations.accept(cleaned);
   }
 
   async logout(): Promise<void> {
     try {
-      await this.request('/auth/logout', 'POST', {});
+      const token = await this.storage.getBearerToken();
+      if (token) {
+        this.api.setBearerToken(token);
+        await this.api.auth.logout();
+      }
     } catch {
-      // Clear local token even if session already expired
+      // Always revoke local credentials even if network is offline or session already expired
     } finally {
-      this.tokenStore.setToken(null);
+      await this.clearLocalSession();
     }
+  }
+
+  async logoutAll(): Promise<LogoutAllResponse | null> {
+    let response: LogoutAllResponse | null = null;
+    try {
+      const token = await this.storage.getBearerToken();
+      if (token) {
+        this.api.setBearerToken(token);
+        response = await this.api.auth.logoutAll();
+      }
+    } finally {
+      await this.clearLocalSession();
+    }
+    return response;
+  }
+
+  async clearLocalSession(): Promise<void> {
+    this.api.setBearerToken(null);
+    await this.storage.clearAll();
   }
 }

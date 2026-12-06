@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,9 +11,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_principal
-from app.sessions.dependencies import (
-    get_current_principal as sessions_get_current_principal,
-)
 from app.auth.otp.delivery import (
     MockSMSDeliveryProvider,
     UnavailableSMSDeliveryProvider,
@@ -34,7 +30,7 @@ from app.auth.otp.recovery import (
 from app.core.config import Settings
 from app.database.base import Base
 from app.database.session import get_db
-from app.identity.contracts import AuthenticatedPrincipal, ScopeContext
+from app.identity.contracts import ScopeContext
 from app.identity.enums import (
     AuthAssuranceLevel,
     AuthMethod,
@@ -48,9 +44,7 @@ from app.main import create_app
 from app.members.models import (
     GovernmentIDAccessLog,
     GovernmentIDDocument,
-    MemberAuditLog,
     OrganizationMembership,
-    VolunteerInvitation,
 )
 from app.members.service import (
     DatabaseRecoveryAuthorizer,
@@ -62,6 +56,9 @@ from app.organizations.enums import (
     VerificationStatus,
 )
 from app.organizations.models import Organization, OrganizationBranch
+from app.sessions.dependencies import (
+    get_current_principal as sessions_get_current_principal,
+)
 
 # Minimal valid 1x1 PNG bytes for Gov ID upload tests
 VALID_PNG_BYTES = (
@@ -149,7 +146,10 @@ def e2e_env(tmp_path):
     )
 
     branch_a_user, branch_a_ident = identity.create_user_with_identifier(
-        IdentifierType.EMAIL, "brancha@hoperelief.org", is_verified=True, is_primary=True
+        IdentifierType.EMAIL,
+        "brancha@hoperelief.org",
+        is_verified=True,
+        is_primary=True,
     )
     branch_a_user.full_name = "Branch A Admin"
     identity.grant_role(
@@ -290,13 +290,17 @@ def test_journey_a_new_volunteer_otp_gov_id_ngo_approval_and_login(e2e_env):
     # Verify stored bytes on disk are encrypted (not raw PNG)
     doc_row = db.get(GovernmentIDDocument, UUID(gov_data["id"]))
     assert doc_row is not None
-    stored_path = e2e_env["tmp_path"] / "docs" / "identity-kyc" / doc_row.front_storage_key
+    stored_path = (
+        e2e_env["tmp_path"] / "docs" / "identity-kyc" / doc_row.front_storage_key
+    )
     assert stored_path.exists()
     assert stored_path.read_bytes() != VALID_PNG_BYTES
 
     # HQ Admin reviews Gov ID & downloads decrypted file (audit logged)
     app.dependency_overrides[get_current_principal] = lambda: e2e_env["hq_principal"]
-    app.dependency_overrides[sessions_get_current_principal] = lambda: e2e_env["hq_principal"]
+    app.dependency_overrides[sessions_get_current_principal] = lambda: e2e_env[
+        "hq_principal"
+    ]
     dl_resp = client.get(
         f"/api/v1/organizations/{org.id}/members/{volunteer_user_id}/government-id/{gov_data['id']}/file/front"
     )
@@ -304,11 +308,15 @@ def test_journey_a_new_volunteer_otp_gov_id_ngo_approval_and_login(e2e_env):
     assert dl_resp.content == VALID_PNG_BYTES
     assert "no-store" in dl_resp.headers["cache-control"]
 
-    access_logs = db.execute(
-        select(GovernmentIDAccessLog).where(
-            GovernmentIDAccessLog.document_id == doc_row.id
+    access_logs = (
+        db.execute(
+            select(GovernmentIDAccessLog).where(
+                GovernmentIDAccessLog.document_id == doc_row.id
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert any(log.action == "download_front" for log in access_logs)
 
     review_gov = client.post(
@@ -319,7 +327,9 @@ def test_journey_a_new_volunteer_otp_gov_id_ngo_approval_and_login(e2e_env):
     assert review_gov.json()["verification_status"] == "approved"
 
     # HQ Admin approves incoming membership request
-    reqs = client.get(f"/api/v1/organizations/{org.id}/membership-requests").json()["items"]
+    reqs = client.get(f"/api/v1/organizations/{org.id}/membership-requests").json()[
+        "items"
+    ]
     assert len(reqs) >= 1
     req_id = reqs[0]["id"]
     approve_resp = client.post(
@@ -441,10 +451,14 @@ def test_journey_b_and_c_volunteer_invitation_revocation_and_existing_user(e2e_e
     assert reg2.json()["branch_id"] == str(branch_b.id)
 
     # 5. Cross-branch RBAC: Branch A Admin CANNOT view or manage Branch B member!
-    app.dependency_overrides[get_current_principal] = lambda: e2e_env["branch_a_principal"]
+    app.dependency_overrides[get_current_principal] = lambda: e2e_env[
+        "branch_a_principal"
+    ]
     branch_a_list = client.get(f"/api/v1/organizations/{org.id}/members")
     assert branch_a_list.status_code == 200
-    assert all(m["branch_id"] != str(branch_b.id) for m in branch_a_list.json()["items"])
+    assert all(
+        m["branch_id"] != str(branch_b.id) for m in branch_a_list.json()["items"]
+    )
 
     mem_b = db.execute(
         select(OrganizationMembership).where(

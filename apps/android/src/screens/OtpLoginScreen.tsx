@@ -1,167 +1,298 @@
+/**
+ * Native Mobile OTP Login & Independent Registration Entry Screen
+ *
+ * Uses React Native primitives (no HTML/DOM elements), preserves EN/HI/BN localization,
+ * requires explicit international '+' E.164 phone numbers, and keeps volunteer approval
+ * strictly NGO-governed while allowing independent social workers / field reporters
+ * to self-register on a canonical identity.
+ */
+
 import React, { useState } from 'react';
-import { MobileButton } from '../components/MobileUI';
-import { getLocale, Locale, setLocale, t } from '../localization/i18n';
 import {
-  formatE164Phone,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocale } from '../context/LocaleContext';
+import {
+  classifyAuthError,
   isValidE164Phone,
   MobileAuthService,
-  SUPPORTED_COUNTRIES,
+  normalizeExplicitInternationalPhone,
+  type IndependentRegistrationRole,
 } from '../services/auth';
+import {
+  AlertBanner,
+  ChipSelector,
+  FormField,
+  LanguageSwitcher,
+  MobileButton,
+} from '../components/MobileUI';
+import { colors, radii, spacing, typography } from '../theme/tokens';
+
+export type OtpFlowMode = 'login' | 'register_independent';
 
 export interface OtpLoginScreenProps {
-  authService?: MobileAuthService;
-  purpose?: 'login' | 'registration';
-  onBack?: () => void;
-  onOtpRequested: (
-    phone: string,
-    challengeId: string,
-    resendCooldownSeconds?: number,
-    expiresInSeconds?: number
-  ) => void;
+  authService: MobileAuthService;
+  initialError?: string | null;
+  onOtpSent: (params: {
+    challengeId: string;
+    phone: string;
+    mode: OtpFlowMode;
+    registrationRole?: IndependentRegistrationRole;
+    resendCooldownSeconds: number;
+  }) => void;
 }
 
-export const OtpLoginScreen: React.FC<OtpLoginScreenProps> = ({
+export function OtpLoginScreen({
   authService,
-  purpose = 'login',
-  onBack,
-  onOtpRequested,
-}) => {
-  const [countryCode, setCountryCode] = useState('+91');
-  const [phoneInput, setPhoneInput] = useState('');
+  initialError,
+  onOtpSent,
+}: OtpLoginScreenProps) {
+  const { locale, setLocale, t } = useLocale();
+  const [mode, setMode] = useState<OtpFlowMode>('login');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [registrationRole, setRegistrationRole] =
+    useState<IndependentRegistrationRole>('independent_social_worker');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [locale, setLocaleState] = useState<Locale>(getLocale());
+  const [error, setError] = useState<string | null>(initialError ?? null);
 
-  const service = authService || new MobileAuthService();
-
-  const handleLanguageChange = (newLocale: Locale) => {
-    setLocale(newLocale);
-    setLocaleState(newLocale);
-  };
-
-  const handleRequestOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     setError(null);
-
-    const formatted = formatE164Phone(phoneInput, countryCode);
-    if (!isValidE164Phone(formatted)) {
+    const normalized = normalizeExplicitInternationalPhone(phoneNumber);
+    if (!isValidE164Phone(normalized)) {
       setError(t('invalidPhoneError'));
       return;
     }
 
     setLoading(true);
     try {
-      const response = await service.requestOtp(formatted, purpose, locale);
-      if (response.challenge_id) {
-        onOtpRequested(
-          formatted,
-          response.challenge_id,
-          response.resend_cooldown_seconds,
-          response.expires_in_seconds
-        );
-      } else {
-        setError(response.message || t('otpSentMessage'));
-      }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : t('networkError'));
+      const purpose = mode === 'register_independent' ? 'registration' : 'login';
+      const res = await authService.requestOtp(normalized, purpose);
+      onOtpSent({
+        challengeId: res.challenge_id,
+        phone: normalized,
+        mode,
+        registrationRole: mode === 'register_independent' ? registrationRole : undefined,
+        resendCooldownSeconds: res.resend_cooldown_seconds || 30,
+      });
+    } catch (err) {
+      const classified = classifyAuthError(err);
+      setError(classified.message);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="max-w-md mx-auto p-6 bg-white rounded-xl shadow-sm border border-gray-100">
-      <div className="flex items-center justify-between mb-4">
-        {onBack ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-sm text-gray-500 hover:text-gray-800"
-          >
-            ← {t('backButton')}
-          </button>
-        ) : (
-          <span />
-        )}
-        <div className="flex space-x-1.5">
-          {(['en', 'hi', 'bn'] as Locale[]).map((loc) => (
-            <button
-              key={loc}
-              type="button"
-              onClick={() => handleLanguageChange(loc)}
-              className={`px-2 py-1 text-xs rounded ${
-                locale === loc ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700'
-              }`}
-            >
-              {loc.toUpperCase()}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">
-        {purpose === 'registration' ? t('registerPhoneTitle') : t('loginTitle')}
-      </h1>
-      <p className="text-xs text-gray-500 mb-5">{t('noEmailPasswordNote')}</p>
-
-      <form onSubmit={handleRequestOtp} className="space-y-4">
-        <div>
-          <label
-            htmlFor="country-code"
-            className="block text-sm font-medium text-gray-700 mb-1"
-          >
-            {t('countryCodeLabel')}
-          </label>
-          <select
-            id="country-code"
-            value={countryCode}
-            onChange={(e) => setCountryCode(e.target.value)}
-            className="w-full px-3 py-2.5 border border-gray-300 rounded-lg bg-white text-sm"
-            disabled={loading}
-          >
-            {SUPPORTED_COUNTRIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor="phone-input"
-            className="block text-sm font-medium text-gray-700 mb-1"
-          >
-            {t('phoneLabel')}
-          </label>
-          <div className="flex items-center border border-gray-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-blue-500">
-            <span className="px-3 py-3 bg-gray-50 text-gray-700 text-sm font-medium border-r border-gray-200">
-              {countryCode}
-            </span>
-            <input
-              id="phone-input"
-              type="tel"
-              inputMode="numeric"
-              value={phoneInput}
-              onChange={(e) => setPhoneInput(e.target.value)}
-              placeholder={t('phonePlaceholder')}
-              className="w-full px-3 py-3 text-base focus:outline-none"
-              disabled={loading}
-              autoComplete="tel-national"
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.topRow}>
+            <LanguageSwitcher
+              current={locale}
+              onChange={(loc) => void setLocale(loc)}
+              dark
             />
-          </div>
-        </div>
+          </View>
 
-        {error && (
-          <div role="alert" className="p-3 text-sm text-red-700 bg-red-50 rounded-lg">
-            {error}
-          </div>
-        )}
+          <View style={styles.headerBlock}>
+            <View style={styles.logoBadge}>
+              <Text style={styles.logoText}>UC</Text>
+            </View>
+            <Text style={styles.appTitle}>{t('appName')}</Text>
+            <Text style={styles.heading}>{t('loginTitle')}</Text>
+            <Text style={styles.subtitle}>{t('loginSubtitle')}</Text>
+          </View>
 
-        <MobileButton type="submit" loading={loading} variant="primary">
-          {t('requestOtpButton')}
-        </MobileButton>
-      </form>
-    </div>
+          <View style={styles.modeRow} accessibilityRole="tablist">
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: mode === 'login' }}
+              onPress={() => {
+                setMode('login');
+                setError(null);
+              }}
+              style={[styles.modeTab, mode === 'login' && styles.modeTabActive]}
+            >
+              <Text
+                style={[styles.modeTabText, mode === 'login' && styles.modeTabTextActive]}
+              >
+                {t('signInMode')}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: mode === 'register_independent' }}
+              onPress={() => {
+                setMode('register_independent');
+                setError(null);
+              }}
+              style={[
+                styles.modeTab,
+                mode === 'register_independent' && styles.modeTabActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.modeTabText,
+                  mode === 'register_independent' && styles.modeTabTextActive,
+                ]}
+              >
+                {t('registerIndependentMode')}
+              </Text>
+            </Pressable>
+          </View>
+
+          {error ? <AlertBanner tone="danger" message={error} /> : null}
+
+          <View style={styles.card}>
+            {mode === 'register_independent' ? (
+              <ChipSelector
+                label={t('registerRoleLabel')}
+                selected={registrationRole}
+                onSelect={setRegistrationRole}
+                options={[
+                  {
+                    value: 'independent_social_worker',
+                    label: t('roleIndependentSocialWorker'),
+                  },
+                  {
+                    value: 'field_reporter',
+                    label: t('roleFieldReporter'),
+                  },
+                ]}
+              />
+            ) : null}
+
+            <FormField
+              label={t('phoneLabel')}
+              value={phoneNumber}
+              onChangeText={setPhoneNumber}
+              placeholder={t('phonePlaceholder')}
+              keyboardType="phone-pad"
+              autoCapitalize="none"
+              helperText={t('invalidPhoneError')}
+            />
+
+            <MobileButton
+              label={t('requestOtpButton')}
+              onPress={() => void handleSubmit()}
+              loading={loading}
+              disabled={!phoneNumber.trim()}
+            />
+
+            <Text style={styles.hintText}>{t('registerHint')}</Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
-};
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.surfaceDark,
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    padding: spacing.xl,
+    justifyContent: 'space-between',
+  },
+  topRow: {
+    alignItems: 'flex-end',
+    marginBottom: spacing.lg,
+  },
+  headerBlock: {
+    alignItems: 'center',
+    marginBottom: spacing.xl,
+  },
+  logoBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: radii.lg,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.md,
+  },
+  logoText: {
+    color: colors.textInverse,
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  appTitle: {
+    color: colors.primarySoft,
+    fontSize: typography.caption,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    marginBottom: spacing.xs,
+  },
+  heading: {
+    color: colors.textInverse,
+    fontSize: typography.title,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  subtitle: {
+    color: '#CBD5E1',
+    fontSize: typography.body,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+    lineHeight: 20,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    backgroundColor: colors.surfaceDarkCard,
+    borderRadius: radii.md,
+    padding: 4,
+    marginBottom: spacing.md,
+    gap: 4,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  modeTabActive: {
+    backgroundColor: colors.primary,
+  },
+  modeTabText: {
+    color: '#CBD5E1',
+    fontSize: typography.caption,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  modeTabTextActive: {
+    color: colors.textInverse,
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    padding: spacing.xl,
+  },
+  hintText: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+    marginTop: spacing.md,
+    lineHeight: 18,
+  },
+});

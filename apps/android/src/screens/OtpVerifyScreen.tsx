@@ -1,200 +1,291 @@
-import React, { useRef, useState } from 'react';
-import { CountdownTimer, MobileButton } from '../components/MobileUI';
-import { getLocale, t } from '../localization/i18n';
-import { MobileAuthService, OTPLoginResponse } from '../services/auth';
+/**
+ * Native Mobile OTP Verification Screen
+ *
+ * Handles both OTP login (ClientType.ANDROID Bearer token) and independent reporter
+ * self-registration, displaying clear feedback for invalid OTP, cooldowns, blocked
+ * accounts, and unapproved volunteer memberships.
+ */
+
+import React, { useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocale } from '../context/LocaleContext';
+import {
+  classifyAuthError,
+  MobileAuthService,
+  type IndependentRegistrationRole,
+} from '../services/auth';
+import { AlertBanner, CountdownTimer, MobileButton } from '../components/MobileUI';
+import { colors, MIN_TOUCH_TARGET, radii, spacing, typography } from '../theme/tokens';
+import type { OtpFlowMode } from './OtpLoginScreen';
 
 export interface OtpVerifyScreenProps {
-  phone: string;
   challengeId: string;
-  purpose?: 'login' | 'registration';
+  phone: string;
+  mode: OtpFlowMode;
+  registrationRole?: IndependentRegistrationRole;
   resendCooldownSeconds?: number;
-  authService?: MobileAuthService;
-  onLoginSuccess?: (response: OTPLoginResponse) => void;
-  onRegistrationOtpReady?: (challengeId: string, otpCode: string) => void;
+  authService: MobileAuthService;
+  onAuthenticated: (hints: { isRestricted?: boolean; roles?: string[] }) => void;
   onBack: () => void;
 }
 
-export const OtpVerifyScreen: React.FC<OtpVerifyScreenProps> = ({
-  phone,
+export function OtpVerifyScreen({
   challengeId,
-  purpose = 'login',
+  phone,
+  mode,
+  registrationRole = 'independent_social_worker',
   resendCooldownSeconds = 30,
   authService,
-  onLoginSuccess,
-  onRegistrationOtpReady,
+  onAuthenticated,
   onBack,
-}) => {
-  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+}: OtpVerifyScreenProps) {
+  const { t } = useLocale();
   const [currentChallengeId, setCurrentChallengeId] = useState(challengeId);
+  const [otpCode, setOtpCode] = useState('');
+  const [resendAvailable, setResendAvailable] = useState(false);
+  const [cooldownSeed, setCooldownSeed] = useState(resendCooldownSeconds);
+  const [attemptsLeft, setAttemptsLeft] = useState(5);
   const [loading, setLoading] = useState(false);
-  const [resending, setResending] = useState(false);
+  const [errorTitle, setErrorTitle] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [attemptsLeft, setAttemptsLeft] = useState<number | null>(5);
-  const [cooldownActive, setCooldownActive] = useState(true);
-  const [timerKey, setTimerKey] = useState(0);
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
-  const service = authService || new MobileAuthService();
-  const otpCode = digits.join('');
-
-  const handleDigitChange = (index: number, raw: string) => {
-    const cleaned = raw.replace(/\D/g, '');
-    if (cleaned.length > 1) {
-      // Support paste across all 6 boxes
-      const next = [...digits];
-      for (let i = 0; i < 6; i++) {
-        next[i] = cleaned[i] || '';
-      }
-      setDigits(next);
-      const focusIdx = Math.min(cleaned.length, 5);
-      inputRefs.current[focusIdx]?.focus();
-      return;
-    }
-
-    const next = [...digits];
-    next[index] = cleaned;
-    setDigits(next);
-    if (cleaned && index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !digits[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
-  };
-
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleVerify = async () => {
     setError(null);
+    setErrorTitle(null);
 
     if (otpCode.length !== 6) {
-      return;
-    }
-
-    if (purpose === 'registration' && onRegistrationOtpReady) {
-      onRegistrationOtpReady(currentChallengeId, otpCode);
+      setError(t('invalidOtpError'));
       return;
     }
 
     setLoading(true);
     try {
-      const response = await service.loginWithOtp(currentChallengeId, otpCode);
-      onLoginSuccess?.(response);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : t('networkError');
-      setError(msg);
-      const match = msg.match(/(\d+)\s+attempts?\s+remaining/i);
-      if (match) {
-        setAttemptsLeft(Number(match[1]));
+      if (mode === 'register_independent') {
+        const reg = await authService.registerIndependentWithOtp(
+          currentChallengeId,
+          otpCode,
+          registrationRole
+        );
+        onAuthenticated({ isRestricted: false, roles: [reg.role_code] });
+      } else {
+        const res = await authService.loginWithOtp(currentChallengeId, otpCode);
+        onAuthenticated({
+          isRestricted: res.is_restricted,
+          roles: res.roles,
+        });
       }
+    } catch (err) {
+      const classified = classifyAuthError(err);
+      if (classified.category === 'invalid_otp') {
+        setAttemptsLeft((prev) => Math.max(0, prev - 1));
+      } else if (classified.category === 'challenge_locked') {
+        setAttemptsLeft(0);
+      } else if (classified.category === 'volunteer_approval_required') {
+        setErrorTitle(t('volunteerApprovalRequiredTitle'));
+      } else if (classified.category === 'account_blocked') {
+        setErrorTitle(t('accountBlockedTitle'));
+      }
+      setError(classified.message);
     } finally {
       setLoading(false);
     }
   };
 
   const handleResend = async () => {
-    if (cooldownActive) return;
-    setResending(true);
     setError(null);
+    setErrorTitle(null);
+    setResendAvailable(false);
     try {
-      const response = await service.requestOtp(phone, purpose, getLocale());
-      if (response.challenge_id) {
-        setCurrentChallengeId(response.challenge_id);
-        setDigits(['', '', '', '', '', '']);
-        setAttemptsLeft(5);
-        setCooldownActive(true);
-        setTimerKey((k) => k + 1);
-        inputRefs.current[0]?.focus();
-      }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : t('networkError'));
-    } finally {
-      setResending(false);
+      const purpose = mode === 'register_independent' ? 'registration' : 'login';
+      const res = await authService.requestOtp(phone, purpose);
+      setCurrentChallengeId(res.challenge_id);
+      setAttemptsLeft(5);
+      setCooldownSeed(res.resend_cooldown_seconds || 30);
+    } catch (err) {
+      const classified = classifyAuthError(err);
+      setError(classified.message);
+      setResendAvailable(true);
     }
   };
 
   return (
-    <div className="max-w-md mx-auto p-6 bg-white rounded-xl shadow-sm border border-gray-100">
-      <button
-        type="button"
-        onClick={onBack}
-        className="text-sm text-gray-500 hover:text-gray-800 mb-4"
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        ← {t('changePhoneButton')}
-      </button>
-
-      <h1 className="text-2xl font-bold text-gray-900 mb-2">{t('verifyTitle')}</h1>
-      <p className="text-sm text-gray-600 mb-6">{t('verifySubtitle', { phone })}</p>
-
-      <form onSubmit={handleVerify} className="space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            {t('otpLabel')}
-          </label>
-          <div className="grid grid-cols-6 gap-2" role="group" aria-label={t('otpLabel')}>
-            {digits.map((digit, idx) => (
-              <input
-                key={idx}
-                ref={(el) => {
-                  inputRefs.current[idx] = el;
-                }}
-                type="text"
-                inputMode="numeric"
-                autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                aria-label={`${t('otpLabel')} ${idx + 1}`}
-                maxLength={6}
-                value={digit}
-                onChange={(e) => handleDigitChange(idx, e.target.value)}
-                onKeyDown={(e) => handleKeyDown(idx, e)}
-                disabled={loading}
-                className="w-full h-12 text-center text-xl font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            ))}
-          </div>
-          {attemptsLeft !== null && purpose === 'login' && (
-            <p className="mt-2 text-xs text-gray-500">
-              {t('attemptsRemaining', { count: attemptsLeft })}
-            </p>
-          )}
-        </div>
-
-        {error && (
-          <div role="alert" className="p-3 text-sm text-red-700 bg-red-50 rounded-lg">
-            {error}
-          </div>
-        )}
-
-        <MobileButton
-          type="submit"
-          loading={loading}
-          disabled={otpCode.length !== 6}
-          variant="primary"
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
         >
-          {t('verifyButton')}
-        </MobileButton>
-      </form>
-
-      <div className="mt-6 text-center">
-        {cooldownActive ? (
-          <CountdownTimer
-            key={timerKey}
-            initialSeconds={resendCooldownSeconds}
-            onComplete={() => setCooldownActive(false)}
-            formatText={(sec) => t('resendCountdown', { seconds: sec })}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={handleResend}
-            disabled={resending}
-            className="text-sm font-medium text-blue-600 hover:text-blue-800 disabled:opacity-50"
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('changePhone')}
+            onPress={onBack}
+            style={styles.backButton}
           >
-            {t('resendOtpButton')}
-          </button>
-        )}
-      </div>
-    </div>
+            <Text style={styles.backText}>← {t('changePhone')}</Text>
+          </Pressable>
+
+          <View style={styles.headerBlock}>
+            <Text style={styles.heading}>{t('otpVerifyTitle')}</Text>
+            <Text style={styles.subtitle}>{t('otpVerifySubtitle')}</Text>
+            <Text style={styles.phoneBadge}>{phone}</Text>
+          </View>
+
+          {error ? (
+            <AlertBanner tone="danger" title={errorTitle ?? undefined} message={error} />
+          ) : null}
+
+          <View style={styles.card}>
+            <Text style={styles.codeLabel}>{t('otpPlaceholder')}</Text>
+            <TextInput
+              accessibilityLabel={t('otpPlaceholder')}
+              value={otpCode}
+              onChangeText={(val) => setOtpCode(val.replace(/\D/g, '').slice(0, 6))}
+              keyboardType="number-pad"
+              maxLength={6}
+              placeholder="••••••"
+              placeholderTextColor={colors.textMuted}
+              autoFocus
+              style={styles.otpInput}
+            />
+
+            <View style={styles.metaRow}>
+              <Text style={styles.metaText}>
+                {t('attemptsRemaining', { count: attemptsLeft })}
+              </Text>
+              {!resendAvailable ? (
+                <CountdownTimer
+                  key={currentChallengeId}
+                  initialSeconds={cooldownSeed}
+                  onTimeout={() => setResendAvailable(true)}
+                  formatText={(sec) => t('resendIn', { seconds: sec })}
+                />
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void handleResend()}
+                  style={styles.resendBtn}
+                >
+                  <Text style={styles.resendText}>{t('resendNow')}</Text>
+                </Pressable>
+              )}
+            </View>
+
+            <MobileButton
+              label={mode === 'register_independent' ? t('registerButton') : t('verifyButton')}
+              onPress={() => void handleVerify()}
+              loading={loading}
+              disabled={otpCode.length !== 6 || attemptsLeft <= 0}
+            />
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
-};
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.surfaceDark,
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    padding: spacing.xl,
+  },
+  backButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    marginBottom: spacing.md,
+  },
+  backText: {
+    color: '#CBD5E1',
+    fontSize: typography.body,
+    fontWeight: '600',
+  },
+  headerBlock: {
+    alignItems: 'center',
+    marginBottom: spacing.xl,
+  },
+  heading: {
+    color: colors.textInverse,
+    fontSize: typography.title,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  subtitle: {
+    color: '#CBD5E1',
+    fontSize: typography.body,
+    textAlign: 'center',
+    marginTop: spacing.xs,
+    lineHeight: 20,
+  },
+  phoneBadge: {
+    color: colors.primarySoft,
+    fontSize: typography.subheading,
+    fontWeight: '700',
+    marginTop: spacing.sm,
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    padding: spacing.xl,
+  },
+  codeLabel: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.sm,
+    textTransform: 'uppercase',
+  },
+  otpInput: {
+    minHeight: 56,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    textAlign: 'center',
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: 10,
+    color: colors.textPrimary,
+    backgroundColor: colors.background,
+    marginBottom: spacing.md,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.lg,
+  },
+  metaText: {
+    fontSize: typography.caption,
+    color: colors.textMuted,
+  },
+  resendBtn: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+  },
+  resendText: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.primaryDarkText,
+  },
+});

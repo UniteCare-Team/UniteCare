@@ -21,7 +21,7 @@ export default function PublicLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { language, setLanguage } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans selection:bg-teal-500 selection:text-white">
@@ -64,6 +64,9 @@ export default function PublicLayout({
             <a href="#faq" className="hover:text-teal-400 transition-colors">
               FAQ
             </a>
+            <Link href="/download" className="text-teal-300 hover:text-teal-200 font-semibold transition-colors">
+              Android App
+            </Link>
           </nav>
 
           {/* Right Action Buttons */}
@@ -95,7 +98,7 @@ export default function PublicLayout({
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-200 hover:text-white hover:bg-slate-800 border border-slate-700 text-xs font-semibold transition-colors"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>Sign In</span>
+              <span>{t.sign_in || 'Sign In'}</span>
             </Link>
 
             {/* Primary CTA: Apply as a New NGO */}
@@ -103,7 +106,7 @@ export default function PublicLayout({
               href="/register"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-teal-900/30 transition-all duration-150"
             >
-              <span>Apply as NGO</span>
+              <span>{language === 'en' ? 'Apply as NGO' : t.nav_register_ngo || 'Apply as NGO'}</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>

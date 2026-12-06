@@ -18,6 +18,19 @@ ALEMBIC_INI_PATH = BACKEND_DIR / "alembic.ini"
 IDENTITY_TABLES = {"users", "user_identifiers", "user_role_grants"}
 
 DEPENDENT_WP6_TABLES = [
+    # WP7 Needs Officer Workspace tables (drop dependent rows first)
+    "needs_officer_audit_logs",
+    "need_collaboration_requests",
+    "need_approval_records",
+    "need_source_submissions",
+    "assessment_group_submissions",
+    "assessment_groups",
+    "field_submission_attachments",
+    "field_submissions",
+    "ngo_need_approval_policies",
+    # WP7 Needs tables (drop dependent collaboration rows before their parent needs)
+    "need_collaborations",
+    "community_needs",
     # WP6-D lifecycle tables
     "lifecycle_outbox_messages",
     "lifecycle_audit_events",
@@ -54,7 +67,7 @@ DEPENDENT_WP6_TABLES = [
 
 
 def _cleanup_dependent_wp6_tables(engine: Engine) -> None:
-    """Drop unmanaged WP6 tables in reverse dependency order before migration tests."""
+    """Drop post-baseline tables in reverse dependency order before migration tests."""
     with engine.begin() as conn:
         for table in DEPENDENT_WP6_TABLES:
             conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
@@ -94,7 +107,19 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0011_mobile_otp_members_kyc_and_idempotency"]
+    assert heads == ["0013_mobile_otp_members_kyc_and_idempotency"]
+
+    rev_0013 = script.get_revision("0013_mobile_otp_members_kyc_and_idempotency")
+    assert rev_0013 is not None
+    assert rev_0013.down_revision == "0012_wp7_needs_officer_workspace"
+
+    rev_0012 = script.get_revision("0012_wp7_needs_officer_workspace")
+    assert rev_0012 is not None
+    assert rev_0012.down_revision == "0011_needs_and_collaboration"
+
+    rev_0011 = script.get_revision("0011_needs_and_collaboration")
+    assert rev_0011 is not None
+    assert rev_0011.down_revision == "0010_unified_ngo_registration_and_membership"
 
     rev_0010 = script.get_revision("0010_unified_ngo_registration_and_membership")
     assert rev_0010 is not None
@@ -231,7 +256,7 @@ def test_postgresql_live_migration_if_configured(
     test_settings = Settings(database_url=test_url)
     monkeypatch.setattr("app.core.config.get_settings", lambda: test_settings)
 
-    # Clean up unmanaged WP6-dependent tables before testing WP5 rollback.
+    # Clean up post-baseline tables before testing the full migration rollback.
     engine = create_engine(test_url)
     try:
         _cleanup_dependent_wp6_tables(engine)

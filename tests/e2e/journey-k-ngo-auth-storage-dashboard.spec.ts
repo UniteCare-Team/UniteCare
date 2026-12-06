@@ -378,7 +378,7 @@ test.describe('Browser Journey K — Master NGO Auth, Private Storage, Individua
       .locator('input[maxlength="6"]')
       .fill(generateTotp(getAdminTotpSecret()));
     await adminPage.getByRole('button', { name: /Verify & Continue/i }).click();
-    await adminPage.waitForURL('**/applications**', { timeout: 20000 });
+    await adminPage.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 20000 });
 
     await adminPage.goto(`${PLATFORM_ADMIN_URL}/applications/${ngo1AppId}`);
     await expect(adminPage.locator(`text=${ngo1Name}`).first()).toBeVisible({ timeout: 15000 });
@@ -490,8 +490,12 @@ test.describe('Browser Journey K — Master NGO Auth, Private Storage, Individua
     await expect(ngo1Page.getByTestId('metric-active-admins')).toHaveText('1');
     await expect(ngo1Page.getByTestId('metric-pending-invitations')).toHaveText('0');
 
-    // Journey 6: Strictly factual DB-backed achievements only!
-    await expect(ngo1Page.getByTestId('achievement-card-ngo_verified')).toBeVisible();
+    // Journey 6: Verified Achievements section removed from /overview; dedicated /achievements page accessible via sidebar!
+    await expect(ngo1Page.getByTestId('overview-achievements-summary')).toHaveCount(0);
+    await expect(ngo1Page.getByTestId('metric-profile-completion')).toHaveCount(0);
+    await ngo1Page.getByTestId('sidebar-link-achievements').click();
+    await ngo1Page.waitForURL('**/achievements**', { timeout: 15000 });
+    await expect(ngo1Page.getByTestId('achievement-card-ngo_verified')).toBeVisible({ timeout: 15000 });
     await expect(
       ngo1Page.getByTestId('achievement-card-compliance_documentation_complete')
     ).toBeVisible();

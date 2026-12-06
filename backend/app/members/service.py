@@ -33,9 +33,9 @@ from app.members.encryption import (
 )
 from app.members.enums import (
     AccountCategory,
-    GovIDAccessAction,
     GovernmentIDType,
     GovernmentIDVerificationStatus,
+    GovIDAccessAction,
     MemberAuditAction,
     MembershipStatus,
     SubmissionStatus,
@@ -43,10 +43,10 @@ from app.members.enums import (
     VolunteerInvitationStatus,
 )
 from app.members.models import (
-    FieldSubmission,
     GovernmentIDAccessLog,
     GovernmentIDDocument,
     IdempotencyRecord,
+    IndependentFieldReport,
     MemberAuditLog,
     OrganizationMembership,
     RecoveryAuthorization,
@@ -206,7 +206,7 @@ class DatabaseRecoveryAuthorizer:
             try:
                 if normalize_phone(record.new_phone_hint) != normalize_phone(new_phone):
                     return False
-            except Exception:
+            except ValueError:
                 return False
         return True
 
@@ -258,7 +258,9 @@ class IdempotencyService:
             self._session.delete(existing)
             self._session.flush()
             return None
-        req_hash = hashlib.sha256(str(sorted(request_payload.items())).encode("utf-8")).hexdigest()
+        req_hash = hashlib.sha256(
+            str(sorted(request_payload.items())).encode("utf-8")
+        ).hexdigest()
         if existing.request_hash != req_hash:
             raise MemberConflictError(
                 "Idempotency-Key was already used with a different request payload."
@@ -278,7 +280,9 @@ class IdempotencyService:
         if not idempotency_key:
             return
         key = idempotency_key.strip()[:128]
-        req_hash = hashlib.sha256(str(sorted(request_payload.items())).encode("utf-8")).hexdigest()
+        req_hash = hashlib.sha256(
+            str(sorted(request_payload.items())).encode("utf-8")
+        ).hexdigest()
         record = IdempotencyRecord(
             idempotency_key=key,
             scope=scope,
@@ -313,12 +317,16 @@ class MemberService:
         self, principal: AuthenticatedPrincipal, organization_id: UUID
     ) -> tuple[bool, set[UUID]]:
         """Return (is_hq_or_platform_admin, authorized_branch_ids) for actor in organization."""
-        grants = self._session.execute(
-            select(UserRoleGrant).where(
-                UserRoleGrant.user_id == principal.user_id,
-                UserRoleGrant.revoked_at.is_(None),
+        grants = (
+            self._session.execute(
+                select(UserRoleGrant).where(
+                    UserRoleGrant.user_id == principal.user_id,
+                    UserRoleGrant.revoked_at.is_(None),
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         is_hq = False
         branch_ids: set[UUID] = set()
@@ -326,7 +334,8 @@ class MemberService:
             if grant.role_code == RoleCode.PLATFORM_ADMIN.value:
                 return True, set()
             if (
-                grant.role_code in {RoleCode.NGO_OWNER.value, RoleCode.NGO_HQ_ADMIN.value}
+                grant.role_code
+                in {RoleCode.NGO_OWNER.value, RoleCode.NGO_HQ_ADMIN.value}
                 and grant.scope_type == ScopeType.ORGANIZATION.value
                 and grant.scope_id == organization_id
             ):
@@ -354,7 +363,9 @@ class MemberService:
             return None
         branch = self._session.get(OrganizationBranch, branch_id)
         if branch is None or branch.organization_id != organization_id:
-            raise MemberValidationError("Selected branch does not belong to this organization.")
+            raise MemberValidationError(
+                "Selected branch does not belong to this organization."
+            )
         return branch
 
     def _audit(
@@ -391,11 +402,15 @@ class MemberService:
         return ident.normalized_value if ident else None
 
     def _get_latest_gov_id(self, user_id: UUID) -> GovernmentIDDocument | None:
-        return self._session.execute(
-            select(GovernmentIDDocument)
-            .where(GovernmentIDDocument.user_id == user_id)
-            .order_by(GovernmentIDDocument.created_at.desc())
-        ).scalars().first()
+        return (
+            self._session.execute(
+                select(GovernmentIDDocument)
+                .where(GovernmentIDDocument.user_id == user_id)
+                .order_by(GovernmentIDDocument.created_at.desc())
+            )
+            .scalars()
+            .first()
+        )
 
     # ------------------------------------------------------------------
     # Worker Profile & Member Code
@@ -473,17 +488,25 @@ class MemberService:
         profile = self._session.execute(
             select(WorkerProfile).where(WorkerProfile.user_id == user_id)
         ).scalar_one_or_none()
-        grants = self._session.execute(
-            select(UserRoleGrant).where(
-                UserRoleGrant.user_id == user_id,
-                UserRoleGrant.revoked_at.is_(None),
+        grants = (
+            self._session.execute(
+                select(UserRoleGrant).where(
+                    UserRoleGrant.user_id == user_id,
+                    UserRoleGrant.revoked_at.is_(None),
+                )
             )
-        ).scalars().all()
-        memberships = self._session.execute(
-            select(OrganizationMembership)
-            .where(OrganizationMembership.user_id == user_id)
-            .order_by(OrganizationMembership.created_at.desc())
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
+        memberships = (
+            self._session.execute(
+                select(OrganizationMembership)
+                .where(OrganizationMembership.user_id == user_id)
+                .order_by(OrganizationMembership.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
 
         gov_doc = self._get_latest_gov_id(user_id)
         return {
@@ -501,8 +524,12 @@ class MemberService:
             "location_city": profile.location_city if profile else None,
             "location_state": profile.location_state if profile else None,
             "location_postal_code": profile.location_postal_code if profile else None,
-            "emergency_contact_name": profile.emergency_contact_name if profile else None,
-            "emergency_contact_phone": profile.emergency_contact_phone if profile else None,
+            "emergency_contact_name": profile.emergency_contact_name
+            if profile
+            else None,
+            "emergency_contact_phone": profile.emergency_contact_phone
+            if profile
+            else None,
             "government_id": self._serialize_gov_id(gov_doc) if gov_doc else None,
             "memberships": [self._serialize_membership(m) for m in memberships],
         }
@@ -572,7 +599,9 @@ class MemberService:
             back_storage_key=str(back_meta["storage_key"]) if back_meta else None,
             back_mime_type=str(back_meta["mime_type"]) if back_meta else None,
             back_file_size=int(back_meta["file_size"]) if back_meta else None,  # type: ignore[arg-type]
-            back_checksum_sha256=str(back_meta["checksum_sha256"]) if back_meta else None,
+            back_checksum_sha256=str(back_meta["checksum_sha256"])
+            if back_meta
+            else None,
             is_encrypted=True,
             encryption_key_id=str(front_meta["encryption_key_id"]),
             verification_status=GovernmentIDVerificationStatus.PENDING.value,
@@ -613,12 +642,16 @@ class MemberService:
                 OrganizationMembership.user_id == target_user_id,
             )
         ).scalar_one_or_none()
-        req = self._session.execute(
-            select(OrganizationMembershipRequest).where(
-                OrganizationMembershipRequest.organization_id == organization_id,
-                OrganizationMembershipRequest.applicant_user_id == target_user_id,
+        req = (
+            self._session.execute(
+                select(OrganizationMembershipRequest).where(
+                    OrganizationMembershipRequest.organization_id == organization_id,
+                    OrganizationMembershipRequest.applicant_user_id == target_user_id,
+                )
             )
-        ).scalars().first()
+            .scalars()
+            .first()
+        )
 
         if membership is None and req is None:
             raise MemberForbiddenError(
@@ -649,7 +682,9 @@ class MemberService:
         )
         doc = self._get_latest_gov_id(target_user_id)
         if doc is None:
-            raise MemberNotFoundError("No government ID document uploaded for this user.")
+            raise MemberNotFoundError(
+                "No government ID document uploaded for this user."
+            )
 
         self._session.add(
             GovernmentIDAccessLog(
@@ -814,7 +849,9 @@ class MemberService:
                     "Branch administrators must invite volunteers into their assigned branch."
                 )
         elif intended_role not in HQ_ADMIN_ALLOWED_TARGET_ROLES:
-            raise MemberForbiddenError(f"Role '{intended_role}' cannot be assigned via volunteer invitation.")
+            raise MemberForbiddenError(
+                f"Role '{intended_role}' cannot be assigned via volunteer invitation."
+            )
 
         self._assert_branch_in_org(organization_id, branch_id)
 
@@ -886,7 +923,7 @@ class MemberService:
                 )
                 send_text(normalized_phone, body, purpose="volunteer_invite")
                 delivery_status = "sent"
-            except Exception:
+            except Exception:  # noqa: BLE001
                 delivery_status = "delivery_failed"
         inv.delivery_status = delivery_status
 
@@ -968,7 +1005,9 @@ class MemberService:
         if inv is None or inv.organization_id != organization_id:
             raise MemberNotFoundError("Volunteer invitation not found.")
         if not is_hq and (inv.branch_id is None or inv.branch_id not in branch_ids):
-            raise MemberForbiddenError("Cannot resend an invitation outside your branch.")
+            raise MemberForbiddenError(
+                "Cannot resend an invitation outside your branch."
+            )
         if inv.status in {
             VolunteerInvitationStatus.REDEEMED.value,
             VolunteerInvitationStatus.REVOKED.value,
@@ -995,7 +1034,9 @@ class MemberService:
         if inv is None or inv.organization_id != organization_id:
             raise MemberNotFoundError("Volunteer invitation not found.")
         if not is_hq and (inv.branch_id is None or inv.branch_id not in branch_ids):
-            raise MemberForbiddenError("Cannot revoke an invitation outside your branch.")
+            raise MemberForbiddenError(
+                "Cannot revoke an invitation outside your branch."
+            )
         if inv.status == VolunteerInvitationStatus.REDEEMED.value:
             raise MemberConflictError("Invitation has already been redeemed.")
 
@@ -1009,14 +1050,19 @@ class MemberService:
         phone = self._get_primary_phone(user_id)
         if not phone:
             return []
-        rows = self._session.execute(
-            select(VolunteerInvitation)
-            .where(
-                VolunteerInvitation.invitee_phone == phone,
-                VolunteerInvitation.status == VolunteerInvitationStatus.PENDING.value,
+        rows = (
+            self._session.execute(
+                select(VolunteerInvitation)
+                .where(
+                    VolunteerInvitation.invitee_phone == phone,
+                    VolunteerInvitation.status
+                    == VolunteerInvitationStatus.PENDING.value,
+                )
+                .order_by(VolunteerInvitation.created_at.desc())
             )
-            .order_by(VolunteerInvitation.created_at.desc())
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         now = _utcnow()
         active: list[dict[str, Any]] = []
         for inv in rows:
@@ -1313,9 +1359,9 @@ class MemberService:
     ) -> dict[str, Any]:
         is_hq, branch_ids = self._get_actor_org_scope(principal, organization_id)
 
-        stmt: Select[tuple[OrganizationMembership]] = select(OrganizationMembership).where(
-            OrganizationMembership.organization_id == organization_id
-        )
+        stmt: Select[tuple[OrganizationMembership]] = select(
+            OrganizationMembership
+        ).where(OrganizationMembership.organization_id == organization_id)
         if not is_hq:
             stmt = stmt.where(OrganizationMembership.branch_id.in_(branch_ids))
         elif branch_id is not None:
@@ -1407,13 +1453,19 @@ class MemberService:
             )
 
         # Prevent self-privilege escalation
-        if mem.user_id == principal.user_id and role_code is not None and role_code != mem.role_code:
+        if (
+            mem.user_id == principal.user_id
+            and role_code is not None
+            and role_code != mem.role_code
+        ):
             raise MemberForbiddenError("Administrators cannot modify their own role.")
 
         # Branch change
         if clear_branch:
             if not is_hq:
-                raise MemberForbiddenError("Only HQ administrators can unassign a branch.")
+                raise MemberForbiddenError(
+                    "Only HQ administrators can unassign a branch."
+                )
             old_branch = mem.branch_id
             mem.branch_id = None
             self._audit(
@@ -1426,7 +1478,9 @@ class MemberService:
             )
         elif branch_id is not None and branch_id != mem.branch_id:
             if not is_hq and branch_id not in branch_ids:
-                raise MemberForbiddenError("Cannot move a member to an unauthorized branch.")
+                raise MemberForbiddenError(
+                    "Cannot move a member to an unauthorized branch."
+                )
             self._assert_branch_in_org(organization_id, branch_id)
             old_branch = mem.branch_id
             mem.branch_id = branch_id
@@ -1442,7 +1496,11 @@ class MemberService:
 
         # Role change
         if role_code is not None and role_code != mem.role_code:
-            allowed = HQ_ADMIN_ALLOWED_TARGET_ROLES if is_hq else BRANCH_ADMIN_ALLOWED_TARGET_ROLES
+            allowed = (
+                HQ_ADMIN_ALLOWED_TARGET_ROLES
+                if is_hq
+                else BRANCH_ADMIN_ALLOWED_TARGET_ROLES
+            )
             if role_code not in allowed:
                 raise MemberForbiddenError(
                     f"You are not authorized to assign role '{role_code}'."
@@ -1534,16 +1592,20 @@ class MemberService:
         )
         target_scope_id = mem.branch_id or mem.organization_id
 
-        existing_grants = self._session.execute(
-            select(UserRoleGrant).where(
-                UserRoleGrant.user_id == mem.user_id,
-                UserRoleGrant.revoked_at.is_(None),
-                or_(
-                    UserRoleGrant.scope_id == mem.organization_id,
-                    UserRoleGrant.scope_id == mem.branch_id,
-                ),
+        existing_grants = (
+            self._session.execute(
+                select(UserRoleGrant).where(
+                    UserRoleGrant.user_id == mem.user_id,
+                    UserRoleGrant.revoked_at.is_(None),
+                    or_(
+                        UserRoleGrant.scope_id == mem.organization_id,
+                        UserRoleGrant.scope_id == mem.branch_id,
+                    ),
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         if mem.status == MembershipStatus.ACTIVE.value:
             already_active = any(
@@ -1584,14 +1646,18 @@ class MemberService:
         if not is_hq and (mem.branch_id is None or mem.branch_id not in branch_ids):
             raise MemberForbiddenError("Cannot view audit logs outside your branch.")
 
-        logs = self._session.execute(
-            select(MemberAuditLog)
-            .where(
-                MemberAuditLog.organization_id == organization_id,
-                MemberAuditLog.target_user_id == mem.user_id,
+        logs = (
+            self._session.execute(
+                select(MemberAuditLog)
+                .where(
+                    MemberAuditLog.organization_id == organization_id,
+                    MemberAuditLog.target_user_id == mem.user_id,
+                )
+                .order_by(MemberAuditLog.created_at.desc())
             )
-            .order_by(MemberAuditLog.created_at.desc())
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return [
             {
                 "id": log.id,
@@ -1612,12 +1678,16 @@ class MemberService:
     # ------------------------------------------------------------------
 
     def list_my_assignments(self, user_id: UUID) -> list[dict[str, Any]]:
-        active_memberships = self._session.execute(
-            select(OrganizationMembership).where(
-                OrganizationMembership.user_id == user_id,
-                OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+        active_memberships = (
+            self._session.execute(
+                select(OrganizationMembership).where(
+                    OrganizationMembership.user_id == user_id,
+                    OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if not active_memberships:
             raise MemberForbiddenError(
                 "Active NGO membership approval is required before accessing volunteer assignments."
@@ -1635,7 +1705,9 @@ class MemberService:
                     "membership_id": mem.id,
                     "member_code": mem.member_code,
                     "organization_id": mem.organization_id,
-                    "organization_name": (org.display_name or org.name) if org else None,
+                    "organization_name": (org.display_name or org.name)
+                    if org
+                    else None,
                     "branch_id": mem.branch_id,
                     "branch_name": branch.name if branch else None,
                     "role_code": mem.role_code,
@@ -1650,7 +1722,7 @@ class MemberService:
     # ------------------------------------------------------------------
 
     def _serialize_submission(
-        self, sub: FieldSubmission, *, include_reporter_name: bool = True
+        self, sub: IndependentFieldReport, *, include_reporter_name: bool = True
     ) -> dict[str, Any]:
         reporter = (
             self._session.get(UserAccount, sub.reporter_user_id)
@@ -1666,7 +1738,9 @@ class MemberService:
             "description": sub.description,
             "location_text": sub.location_text,
             "urgency": sub.urgency,
-            "selected_organization_ids": [UUID(x) for x in sub.selected_organization_ids],
+            "selected_organization_ids": [
+                UUID(x) for x in sub.selected_organization_ids
+            ],
             "status": sub.status,
             "reviewed_by_user_id": sub.reviewed_by_user_id,
             "reviewed_at": sub.reviewed_at,
@@ -1700,7 +1774,7 @@ class MemberService:
                 raise MemberValidationError(f"Selected organization {oid} not found.")
             valid_org_ids.append(str(oid))
 
-        sub = FieldSubmission(
+        sub = IndependentFieldReport(
             reporter_user_id=principal.user_id,
             title=title.strip(),
             category=category.strip(),
@@ -1715,11 +1789,15 @@ class MemberService:
         return self._serialize_submission(sub)
 
     def list_my_submissions(self, user_id: UUID) -> list[dict[str, Any]]:
-        rows = self._session.execute(
-            select(FieldSubmission)
-            .where(FieldSubmission.reporter_user_id == user_id)
-            .order_by(FieldSubmission.created_at.desc())
-        ).scalars().all()
+        rows = (
+            self._session.execute(
+                select(IndependentFieldReport)
+                .where(IndependentFieldReport.reporter_user_id == user_id)
+                .order_by(IndependentFieldReport.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
         return [self._serialize_submission(s) for s in rows]
 
     def list_organization_submissions(
@@ -1729,9 +1807,15 @@ class MemberService:
         organization_id: UUID,
     ) -> list[dict[str, Any]]:
         self._get_actor_org_scope(principal, organization_id)
-        rows = self._session.execute(
-            select(FieldSubmission).order_by(FieldSubmission.created_at.desc())
-        ).scalars().all()
+        rows = (
+            self._session.execute(
+                select(IndependentFieldReport).order_by(
+                    IndependentFieldReport.created_at.desc()
+                )
+            )
+            .scalars()
+            .all()
+        )
         org_str = str(organization_id)
         matching = [s for s in rows if org_str in (s.selected_organization_ids or [])]
         return [self._serialize_submission(s) for s in matching]
@@ -1746,7 +1830,7 @@ class MemberService:
         review_notes: str | None = None,
     ) -> dict[str, Any]:
         self._get_actor_org_scope(principal, organization_id)
-        sub = self._session.get(FieldSubmission, submission_id)
+        sub = self._session.get(IndependentFieldReport, submission_id)
         if sub is None or str(organization_id) not in (
             sub.selected_organization_ids or []
         ):

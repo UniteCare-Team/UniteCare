@@ -91,7 +91,7 @@ test.describe('Browser Journey I — Direct Applicant Registration, Immediate Lo
     // Pre-approval guard check on the applicant before NGO submission/approval
     await applicantPage.goto(`${NGO_PORTAL_URL}/overview`);
     await applicantPage.waitForURL('**/applications', { timeout: 15000 });
-    await expect(applicantPage.locator('text=Organization Overview & Governance')).toHaveCount(0);
+    await expect(applicantPage.getByTestId('ngo-overview-page')).toHaveCount(0);
 
     // =========================================================================
     // Steps 5 & 6: Draft application, upload 4 mandatory compliance docs, submit
@@ -207,7 +207,8 @@ test.describe('Browser Journey I — Direct Applicant Registration, Immediate Lo
     await adminPage.locator('input[maxlength="6"]').fill(generateTotp(getAdminTotpSecret()));
     await adminPage.getByRole('button', { name: /Verify & Continue/i }).click();
 
-    await adminPage.waitForURL('**/applications', { timeout: 15000 });
+    await adminPage.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
+    await adminPage.goto(`${PLATFORM_ADMIN_URL}/applications`);
     await expect(adminPage.locator(`text=${orgLegalName}`)).toBeVisible({ timeout: 15000 });
     await expect(
       adminPage.locator('text=/Pending Applicant Account Verifications/i')
@@ -326,7 +327,7 @@ test.describe('Browser Journey I — Direct Applicant Registration, Immediate Lo
     await applicantPage.getByRole('button', { name: /Sign In/i }).click();
 
     await applicantPage.waitForURL('**/overview', { timeout: 15000 });
-    await expect(applicantPage.locator('text=Organization Overview & Governance')).toBeVisible({
+    await expect(applicantPage.getByTestId('ngo-overview-page')).toBeVisible({
       timeout: 15000,
     });
     await applicantContext.close();
@@ -361,7 +362,7 @@ test.describe('Browser Journey I — Direct Applicant Registration, Immediate Lo
     // Attempting direct navigation to /overview redirects back to /applications
     await unapprovedPage.goto(`${NGO_PORTAL_URL}/overview`);
     await unapprovedPage.waitForURL('**/applications', { timeout: 15000 });
-    await expect(unapprovedPage.locator('text=Organization Overview & Governance')).toHaveCount(0);
+    await expect(unapprovedPage.getByTestId('ngo-overview-page')).toHaveCount(0);
 
     // Backend operational APIs enforce 403 Forbidden (not merely frontend hiding)
     const orgMeStatus = await unapprovedPage.evaluate(async () => {

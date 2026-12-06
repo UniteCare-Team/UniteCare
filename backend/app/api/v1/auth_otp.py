@@ -1,5 +1,6 @@
 """Mobile OTP Authentication API endpoints for UniteCare (WP5-C)."""
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -8,6 +9,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_principal
+from app.auth.otp.eligibility import (
+    DatabaseVolunteerEligibilityProvider,
+    FailClosedVolunteerEligibilityProvider,
+    VolunteerEligibilityProvider,
+    get_membership_provider,
+)
 from app.auth.otp.exceptions import (
     ChallengeAlreadyConsumedError,
     ChallengeExpiredError,
@@ -38,8 +45,10 @@ from app.auth.otp.schemas import (
     RecoveryVerifyPayload,
 )
 from app.auth.otp.service import OTPService
+from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal, ScopeContext
+from app.identity.enums import RoleCode
 from app.identity.exceptions import (
     AccountStatusBlockedError,
     DuplicateIdentifierError,
@@ -50,13 +59,23 @@ from app.sessions.dependencies import get_session_service
 from app.sessions.enums import ClientType, SessionRevocationReason
 from app.sessions.exceptions import SessionError
 from app.sessions.service import SessionService
-from app.sessions.transport import MobileMemoryTokenSink
+from app.sessions.tokens import generate_csrf_token
+from app.sessions.transport import MobileMemoryTokenSink, WebCookieTransportSink
 
 router = APIRouter()
 
+_WEB_OTP_DISALLOWED_ROLES: frozenset[RoleCode] = frozenset(
+    {
+        RoleCode.PLATFORM_ADMIN,
+        RoleCode.GOVERNMENT_DISTRICT,
+        RoleCode.GOVERNMENT_STATE,
+        RoleCode.GOVERNMENT_CENTRAL,
+    }
+)
+
 
 def get_otp_service(db: Annotated[Session, Depends(get_db)]) -> OTPService:
-    """Dependency providing an instance of OTPService wired to configured SMS provider."""
+    """Dependency providing an instance of OTPService with configured SMS provider and authoritative volunteer eligibility."""
     from app.auth.otp.delivery import (
         build_delivery_provider_from_settings,
         get_delivery_provider,
@@ -69,7 +88,119 @@ def get_otp_service(db: Annotated[Session, Depends(get_db)]) -> OTPService:
         if is_delivery_provider_overridden()
         else build_delivery_provider_from_settings(get_settings())
     )
-    return OTPService(session=db, delivery_provider=delivery)
+    configured_provider = get_membership_provider()
+    membership_provider: VolunteerEligibilityProvider = (
+        DatabaseVolunteerEligibilityProvider(db)
+        if isinstance(configured_provider, FailClosedVolunteerEligibilityProvider)
+        else configured_provider
+    )
+    return OTPService(
+        session=db,
+        delivery_provider=delivery,
+        membership_provider=membership_provider,
+    )
+
+
+def _issue_web_otp_session(
+    principal: AuthenticatedPrincipal,
+    session_service: SessionService,
+    response: Response,
+    db: Session,
+    settings: Settings,
+    *,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+) -> dict[str, Any]:
+    """Commit OTP verification and Web cookie session together; publish cookies strictly post-commit."""
+    secret_key = settings.csrf_secret_key
+    trusted_origins = settings.csrf_trusted_origins
+    if (
+        not isinstance(secret_key, str)
+        or len(secret_key) < 32
+        or not isinstance(trusted_origins, list)
+        or not trusted_origins
+        or any(
+            not isinstance(origin, str) or not origin.strip()
+            for origin in trusted_origins
+        )
+    ):
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="CSRF protection is not configured.",
+        )
+
+    sink = WebCookieTransportSink(response, max_age_seconds=1)
+    try:
+        result = session_service.issue_session(
+            principal,
+            client_type=ClientType.WEB,
+            transport_sink=sink,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            active_scope=principal.active_scope,
+        )
+        session_meta = session_service.get_session_metadata(result.session_id)
+        if session_meta is None:
+            raise RuntimeError("Issued session metadata could not be resolved.")
+        expires_at = session_meta.absolute_expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        max_age_seconds = max(
+            1,
+            int((expires_at - datetime.now(UTC)).total_seconds()),
+        )
+        sink.set_max_age_seconds(max_age_seconds)
+        csrf_token = generate_csrf_token(result.session_id, secret_key)
+        db.commit()
+    except Exception:
+        sink.discard()
+        db.rollback()
+        raise
+
+    try:
+        sink.publish_after_commit()
+        response.set_cookie(
+            key="uc_csrf_token",
+            value=csrf_token,
+            max_age=max_age_seconds,
+            httponly=False,
+            secure=True,
+            samesite="lax",
+            path="/",
+        )
+    except Exception:
+        response.delete_cookie(
+            key="uc_session",
+            path="/",
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        response.delete_cookie(
+            key="uc_csrf_token",
+            path="/",
+            secure=True,
+            httponly=False,
+            samesite="lax",
+        )
+        try:
+            session_service.revoke_session(
+                result.session_id,
+                reason=SessionRevocationReason.SECURITY_ROTATION,
+            )
+            db.commit()
+        except SQLAlchemyError, RuntimeError, SessionError:
+            db.rollback()
+        raise
+
+    return {
+        "session_id": str(result.session_id),
+        "auth_method": result.auth_method,
+        "original_auth_method": result.original_auth_method,
+        "assurance_level": result.assurance_level,
+        "mfa_verified": result.mfa_verified,
+    }
 
 
 def _issue_android_session(
@@ -220,9 +351,12 @@ def request_otp(
 )
 def login_with_otp(
     payload: OTPVerifyPayload,
+    request: Request,
+    response: Response,
     service: Annotated[OTPService, Depends(get_otp_service)],
     session_service: Annotated[SessionService, Depends(get_session_service)],
     db: Annotated[Session, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> OTPLoginResponse:
     """Verify OTP and authenticate the user."""
     active_scope: ScopeContext | None = None
@@ -282,15 +416,49 @@ def login_with_otp(
         ) from exc
 
     # OTP challenge consumption and session creation commit atomically.
-    try:
-        session_data, access_token = _issue_android_session(
-            principal, session_service, db
-        )
-    except SessionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Session issuance is temporarily unavailable.",
-        ) from exc
+    if payload.client_type == "web":
+        user_roles = {g.role_code for g in principal.grants}
+        if RoleCode.PLATFORM_ADMIN in user_roles:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Platform Administrators must sign in through the dedicated Platform Admin Portal with password and MFA.",
+            )
+        if user_roles & _WEB_OTP_DISALLOWED_ROLES:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account type is not eligible for NGO Portal web OTP authentication.",
+            )
+
+        ip_address = request.client.host if request.client else None
+        user_agent = request.headers.get("user-agent")
+        try:
+            session_data = _issue_web_otp_session(
+                principal,
+                session_service,
+                response,
+                db,
+                settings,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
+        except SessionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Session issuance is temporarily unavailable.",
+            ) from exc
+        access_token: str | None = None
+    else:
+        try:
+            session_data, access_token = _issue_android_session(
+                principal, session_service, db
+            )
+        except SessionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Session issuance is temporarily unavailable.",
+            ) from exc
 
     role_codes = [g.role_code.value for g in principal.grants]
 
@@ -313,7 +481,7 @@ def login_with_otp(
             membership_status = primary_m.get("status")
             active_org_id = primary_m.get("organization_id")
             active_branch_id = primary_m.get("branch_id")
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110
         pass
 
     return OTPLoginResponse(
@@ -375,13 +543,10 @@ def register_with_otp(
     except MemberDomainError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
-    is_volunteer_onboarding = (
-        payload.role_code == RoleCode.VOLUNTEER
-        and (
-            payload.invite_code is not None
-            or payload.organization_id is not None
-            or payload.account_category == AccountCategory.VOLUNTEER.value
-        )
+    is_volunteer_onboarding = payload.role_code == RoleCode.VOLUNTEER and (
+        payload.invite_code is not None
+        or payload.organization_id is not None
+        or payload.account_category == AccountCategory.VOLUNTEER.value
     )
 
     try:

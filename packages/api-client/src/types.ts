@@ -14,9 +14,13 @@ export type RoleCode =
   | 'branch_admin'
   | 'department_operations_manager'
   | 'finance_manager'
+  | 'needs_officer'
+  | 'field_coordinator'
   | 'platform_admin'
   | 'volunteer'
-  | 'field_reporter';
+  | 'field_reporter'
+  | 'independent_social_worker'
+  | 'donor';
 
 export type ScopeType = 'platform' | 'organization' | 'branch';
 export type AccountStatus = 'active' | 'suspended' | 'deactivated';
@@ -72,7 +76,94 @@ export interface PasswordLoginResponse {
   status?: string;
   session?: any;
   challenge_token?: string | null;
+  enrollment_token?: string | null;
+  totp_uri?: string | null;
   message?: string;
+}
+
+export type OTPPurpose = 'login' | 'registration' | 'phone_change' | 'recovery';
+
+export interface OTPRequestPayload {
+  phone: string;
+  purpose?: OTPPurpose;
+  request_source_fingerprint?: string | null;
+}
+
+export interface OTPRequestResponse {
+  status: string;
+  message: string;
+  challenge_id: string | null;
+  resend_cooldown_seconds: number;
+  expires_in_seconds: number;
+}
+
+export interface OTPLoginRequest {
+  challenge_id: string;
+  otp_code: string;
+  active_scope_type?: ScopeType | null;
+  active_scope_id?: string | null;
+  active_jurisdiction_code?: string | null;
+  client_type?: 'android' | 'web';
+}
+
+export interface OTPLoginResponse {
+  status: string;
+  user_id: string;
+  auth_method: string;
+  assurance_level: string;
+  mfa_verified: boolean;
+  is_restricted: boolean;
+  roles: string[];
+  session: Record<string, any> | null;
+  access_token?: string | null;
+}
+
+export type OTPSelfRegistrationRole =
+  | 'volunteer'
+  | 'field_reporter'
+  | 'independent_social_worker'
+  | 'donor';
+
+export interface OTPRegisterRequest {
+  challenge_id: string;
+  otp_code: string;
+  role_code: OTPSelfRegistrationRole;
+  scope_type?: ScopeType;
+  scope_id?: string | null;
+  jurisdiction_code?: string | null;
+}
+
+export interface OTPRegisterResponse {
+  status: string;
+  user_id: string;
+  identifier_id: string;
+  phone: string;
+  role_code: string;
+  scope_type: string;
+  session: Record<string, any> | null;
+  access_token: string;
+}
+
+export interface PhoneChangeRequestPayload {
+  new_phone: string;
+}
+
+export interface PhoneChangeVerifyPayload {
+  challenge_id: string;
+  otp_code: string;
+}
+
+export interface PhoneChangeResponse {
+  status: string;
+  identifier_id: string;
+  phone: string;
+  is_primary: boolean;
+}
+
+export interface LogoutAllResponse {
+  status: string;
+  message: string;
+  revoked_count: number;
 }
 
 // ==============================================================================
@@ -672,6 +763,10 @@ export interface DashboardOperationalSummary {
   approved_membership_requests_count: number;
   total_branches_count: number;
   active_branches_count: number;
+  standby_branches_count?: number;
+  need_pool_count?: number;
+  active_needs_count?: number;
+  pending_collaboration_requests_count?: number;
   has_headquarters: boolean;
   headquarters_city?: string | null;
   branches: DashboardBranchSummary[];
@@ -739,26 +834,51 @@ export interface StorageHealthResponse {
   diagnostic_message: string;
 }
 
+export interface BootstrapStatusResponse {
+  bootstrap_available: boolean;
+  reason?: string | null;
+}
+
+export interface BootstrapAdminRequest {
+  bootstrap_secret: string;
+  full_name: string;
+  email: string;
+  password: string;
+}
+
+export interface BootstrapAdminResponse {
+  status: string;
+  message: string;
+  user_id: string;
+  email: string;
+  mfa_required: boolean;
+  enrollment_token: string;
+  totp_uri: string;
+}
+
+export interface MfaEnrollConfirmResponse {
+  success: boolean;
+  session?: any | null;
+  recovery_codes?: string[];
+  message: string;
+}
+
 // ==============================================================================
 // 4. Governance, Ownership & Invitations Types (WP6-C)
 // ==============================================================================
 
 export type InvitationStatus = 'pending' | 'accepted' | 'rejected' | 'expired' | 'revoked';
 
-export type MembershipRequestStatus =
-  | 'pending'
-  | 'approved'
-  | 'rejected'
-  | 'revoked'
-  | 'correction_requested';
+export type MembershipRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
 
 export interface MembershipRequestDTO {
   id: string;
   organization_id: string;
   organization_name?: string | null;
+  organization_display_name?: string | null;
   applicant_user_id: string;
   applicant_full_name: string;
-  applicant_email?: string | null;
+  applicant_email: string;
   applicant_phone?: string | null;
   requested_role: string;
   assigned_role?: string | null;
@@ -770,7 +890,6 @@ export interface MembershipRequestDTO {
   reviewed_by_user_id?: string | null;
   reviewed_at?: string | null;
   decision_reason?: string | null;
-  correction_notes?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -837,6 +956,7 @@ export interface AdministratorDTO {
   name?: string;
   fullName?: string | null;
   full_name?: string | null;
+  status?: string;
 }
 
 export interface InvitationDTO {
@@ -999,7 +1119,732 @@ export interface SetupInvitedPasswordResponse {
 }
 
 // ==============================================================================
-// 5. Mobile OTP Members, Volunteer Invitations, Government ID KYC & Submissions
+// 5. Community Needs, Need Pool & Multi-NGO Collaboration Types
+// ==============================================================================
+
+export type NeedCategory =
+  | 'disaster_relief'
+  | 'healthcare'
+  | 'education'
+  | 'child_welfare'
+  | 'community_development'
+  | 'food_and_nutrition'
+  | 'housing_and_shelter'
+  | 'environment'
+  | 'other';
+
+export type NeedUrgency = 'low' | 'medium' | 'high' | 'critical';
+
+export type NeedStatus =
+  | 'open'
+  | 'partially_committed'
+  | 'in_progress'
+  | 'fulfilled'
+  | 'closed'
+  | 'cancelled';
+
+export type NeedSourceType =
+  | 'ngo'
+  | 'volunteer'
+  | 'independent_social_worker'
+  | 'field_reporter'
+  | 'platform_admin';
+
+export type CollaborationStatus =
+  | 'requested'
+  | 'accepted'
+  | 'in_progress'
+  | 'completed'
+  | 'declined'
+  | 'withdrawn';
+
+export interface NeedResourceRequirement {
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface NeedCollaboratorSummary {
+  organization_id: string;
+  organization_name: string;
+  status: CollaborationStatus;
+  committed_at?: string | null;
+}
+
+export interface NeedCollaborationDTO {
+  id: string;
+  need_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  status: CollaborationStatus;
+  proposed_contribution: string;
+  contributed_resources: NeedResourceRequirement[];
+  progress_percent?: number | null;
+  progress_notes?: string | null;
+  decision_reason?: string | null;
+  reviewed_at?: string | null;
+  committed_at?: string | null;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NeedsCapabilities {
+  can_view_needs: boolean;
+  can_create_need: boolean;
+  can_request_collaboration: boolean;
+  can_update_collaboration: boolean;
+  organization_id?: string | null;
+  organization_name?: string | null;
+}
+
+export interface NeedPoolItem {
+  id: string;
+  title: string;
+  description: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code: string;
+  required_resources: NeedResourceRequirement[];
+  status: NeedStatus;
+  source_disclosed: boolean;
+  source_type?: NeedSourceType | null;
+  source_label?: string | null;
+  submitting_organization_name?: string | null;
+  target_date?: string | null;
+  timeframe_label?: string | null;
+  active_collaborators_count: number;
+  active_collaborators: NeedCollaboratorSummary[];
+  my_collaboration?: NeedCollaborationDTO | null;
+  can_request_collaboration: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NeedDetailResponse extends NeedPoolItem {
+  can_review_collaborations: boolean;
+  incoming_collaboration_requests: NeedCollaborationDTO[];
+}
+
+export interface NeedPoolListResponse {
+  items: NeedPoolItem[];
+  total: number;
+  skip: number;
+  limit: number;
+  capabilities: NeedsCapabilities;
+}
+
+export interface ActiveNeedItem {
+  need: NeedPoolItem;
+  collaboration: NeedCollaborationDTO;
+  is_shared_need: boolean;
+  can_update_collaboration: boolean;
+  allowed_next_statuses: CollaborationStatus[];
+}
+
+export interface ActiveNeedsListResponse {
+  items: ActiveNeedItem[];
+  total: number;
+  skip: number;
+  limit: number;
+  counts_by_status: Record<string, number>;
+  capabilities: NeedsCapabilities;
+}
+
+export interface NeedCreateInput {
+  title: string;
+  description: string;
+  category?: NeedCategory;
+  urgency?: NeedUrgency;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code?: string;
+  required_resources?: NeedResourceRequirement[];
+  disclose_source?: boolean;
+  target_date?: string | null;
+  timeframe_label?: string | null;
+}
+
+export interface CollaborationRequestInput {
+  proposed_contribution: string;
+  contributed_resources?: NeedResourceRequirement[];
+  branch_id?: string | null;
+}
+
+export interface CollaborationUpdateInput {
+  status?: CollaborationStatus | null;
+  progress_percent?: number | null;
+  progress_notes?: string | null;
+}
+
+export interface CollaborationReviewInput {
+  decision: 'approve' | 'decline';
+  decision_reason?: string | null;
+}
+
+// ==============================================================================
+// 6. WP7 Needs Officer Workspace Types
+// ==============================================================================
+
+export type NeedWorkflowStatus =
+  | 'draft'
+  | 'pending_approval'
+  | 'awaiting_additional_approval'
+  | 'returned_for_correction'
+  | 'approved'
+  | 'rejected';
+
+export type FieldSubmissionStatus =
+  | 'submitted'
+  | 'under_review'
+  | 'clarification_required'
+  | 'processed'
+  | 'rejected'
+  | 'duplicate_linked';
+
+export type AttachmentKind =
+  | 'form_document'
+  | 'photograph'
+  | 'geo_tagged_photograph'
+  | 'supporting_document';
+
+export type AssessmentGroupStatus = 'open' | 'in_review' | 'draft_created' | 'closed';
+
+export type GroupSubmissionRelation =
+  | 'primary'
+  | 'supporting'
+  | 'follow_up'
+  | 'duplicate'
+  | 'kept_separate';
+
+export type NeedSourceLinkType = 'source_evidence' | 'follow_up' | 'duplicate_reference';
+
+export type NeedApprovalDecision = 'approved' | 'returned_for_correction' | 'rejected';
+
+export type OfficerCollaborationRequestStatus =
+  | 'draft'
+  | 'published'
+  | 'responded'
+  | 'accepted'
+  | 'in_progress'
+  | 'completed'
+  | 'issue_raised'
+  | 'cancelled';
+
+export type AssistanceType = 'resource' | 'skill' | 'manpower' | 'mixed';
+
+export interface OfficerBranchOption {
+  id: string;
+  name: string;
+  branch_code: string;
+  is_headquarters: boolean;
+  city: string;
+  state_province: string;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+}
+
+export interface OfficerContextResponse {
+  user_id: string;
+  user_full_name: string;
+  user_email?: string | null;
+  user_phone?: string | null;
+  primary_actor_role: string;
+  roles: string[];
+  organization_id?: string | null;
+  organization_name?: string | null;
+  organization_contact_email?: string | null;
+  organization_contact_phone?: string | null;
+  organization_city?: string | null;
+  organization_state?: string | null;
+  is_org_wide_scope: boolean;
+  accessible_branches: OfficerBranchOption[];
+  can_access_workspace: boolean;
+  can_review_submissions: boolean;
+  can_manage_groups: boolean;
+  can_manage_drafts: boolean;
+  can_approve_ordinary_needs: boolean;
+  can_additional_approve: boolean;
+  can_access_approval_queue: boolean;
+  can_manage_collaborations: boolean;
+  can_manage_approval_policy: boolean;
+  can_submit_field_report: boolean;
+}
+
+export interface SkillReferenceItem {
+  code: string;
+  label: string;
+}
+
+export interface CategorySkillsReferenceItem {
+  category: NeedCategory;
+  label: string;
+  skills: SkillReferenceItem[];
+}
+
+export interface CategorySkillsCatalogResponse {
+  categories: CategorySkillsReferenceItem[];
+}
+
+export interface OfficerAuditLogItem {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  actor_user_id: string;
+  actor_name: string;
+  actor_role?: string | null;
+  reason?: string | null;
+  details?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface OfficerOverviewCounts {
+  new_submissions_awaiting_review: number;
+  drafts_in_progress: number;
+  needs_awaiting_approval: number;
+  submissions_requiring_clarification: number;
+}
+
+export interface OfficerOverviewPriorityItem {
+  item_type: 'field_submission' | 'need_draft' | 'approval_pending';
+  id: string;
+  title: string;
+  locality_or_branch?: string | null;
+  urgency: NeedUrgency;
+  status: string;
+  occurred_at: string;
+  source_submissions_count?: number | null;
+  target_route: string;
+}
+
+export interface OfficerOverviewResponse {
+  counts: OfficerOverviewCounts;
+  priority_items: OfficerOverviewPriorityItem[];
+  recent_activity: OfficerAuditLogItem[];
+}
+
+export interface SubmissionAttachmentMetadata {
+  id: string;
+  submission_id: string;
+  attachment_kind: AttachmentKind;
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  checksum_sha256: string;
+  caption?: string | null;
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_captured_at?: string | null;
+  geo_location_label?: string | null;
+  is_private: boolean;
+  download_url: string;
+  preview_url: string;
+  created_at: string;
+}
+
+export interface FieldSubmissionListItem {
+  id: string;
+  title: string;
+  short_description: string;
+  submitter_user_id: string;
+  submitter_name: string;
+  submitter_role: string;
+  submitter_membership_ref?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  urgency: NeedUrgency;
+  status: FieldSubmissionStatus;
+  attachment_count: number;
+  is_follow_up: boolean;
+  linked_need_id?: string | null;
+  duplicate_of_submission_id?: string | null;
+  submitted_at: string;
+  updated_at: string;
+}
+
+export interface FieldSubmissionListResponse {
+  items: FieldSubmissionListItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface FieldSubmissionDetail extends FieldSubmissionListItem {
+  description: string;
+  address_line?: string | null;
+  country_code: string;
+  organization_id: string;
+  organization_name: string;
+  source_of_information?: string | null;
+  additional_notes?: string | null;
+  review_notes?: string | null;
+  clarification_request_notes?: string | null;
+  clarification_response_notes?: string | null;
+  clarification_responded_at?: string | null;
+  duplicate_reason?: string | null;
+  duplicate_of_title?: string | null;
+  linked_need_title?: string | null;
+  rejection_reason?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_at?: string | null;
+  ai_extraction_result?: Record<string, unknown> | null;
+  attachments: SubmissionAttachmentMetadata[];
+  assessment_group_ids: string[];
+  audit_history: OfficerAuditLogItem[];
+}
+
+export interface FieldSubmissionCreateInput {
+  title: string;
+  description: string;
+  branch_id?: string | null;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code?: string;
+  address_line?: string | null;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  urgency?: NeedUrgency;
+  source_of_information?: string | null;
+  additional_notes?: string | null;
+  submitter_membership_ref?: string | null;
+  is_follow_up?: boolean;
+  linked_need_id?: string | null;
+}
+
+export interface SubmissionAttachmentUploadInput {
+  file_name: string;
+  mime_type?: string | null;
+  file_content_base64: string;
+  attachment_kind?: AttachmentKind;
+  caption?: string | null;
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_captured_at?: string | null;
+  geo_location_label?: string | null;
+}
+
+export interface GroupConflictValueItem {
+  submission_id: string;
+  submission_title: string;
+  value: string;
+}
+
+export interface GroupConflictItem {
+  field_name: string;
+  label: string;
+  values: GroupConflictValueItem[];
+}
+
+export interface AssessmentGroupMemberSubmission {
+  link_id: string;
+  relation_type: GroupSubmissionRelation;
+  notes?: string | null;
+  added_at: string;
+  submission: FieldSubmissionListItem;
+}
+
+export interface AssessmentGroupListItem {
+  id: string;
+  title: string;
+  locality?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  status: AssessmentGroupStatus;
+  submission_count: number;
+  earliest_submission_at?: string | null;
+  latest_submission_at?: string | null;
+  has_conflicts: boolean;
+  linked_need_id?: string | null;
+  linked_need_title?: string | null;
+  linked_need_workflow_status?: NeedWorkflowStatus | null;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AssessmentGroupListResponse {
+  items: AssessmentGroupListItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface AssessmentGroupDetail extends AssessmentGroupListItem {
+  notes?: string | null;
+  submissions: AssessmentGroupMemberSubmission[];
+  conflicts: GroupConflictItem[];
+  audit_history: OfficerAuditLogItem[];
+}
+
+export interface SkillRequirementInput {
+  skill_code: string;
+  skill_label?: string | null;
+  min_people: number;
+}
+
+export interface SourceSubmissionSummary {
+  id: string;
+  title: string;
+  submitter_name: string;
+  submitter_role: string;
+  locality?: string | null;
+  city: string;
+  urgency: NeedUrgency;
+  status: FieldSubmissionStatus;
+  link_type: NeedSourceLinkType;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  attachment_count: number;
+  submitted_at: string;
+}
+
+export interface NeedApprovalRecordDTO {
+  id: string;
+  step_number: number;
+  approver_user_id: string;
+  approver_name: string;
+  approver_role: string;
+  decision: NeedApprovalDecision;
+  policy_applied: string;
+  reason?: string | null;
+  decided_at: string;
+}
+
+export interface NeedDraftListItem {
+  id: string;
+  title: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  workflow_status: NeedWorkflowStatus;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  locality?: string | null;
+  city: string;
+  state_province: string;
+  assessment_group_id?: string | null;
+  assessment_group_title?: string | null;
+  source_submissions_count: number;
+  created_by_name: string;
+  missing_required_fields: string[];
+  rejection_or_return_reason?: string | null;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface NeedDraftListResponse {
+  items: NeedDraftListItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface NeedDraftDetail extends NeedDraftListItem {
+  description: string;
+  address_line?: string | null;
+  district?: string | null;
+  country_code: string;
+  required_skills: SkillRequirementInput[];
+  manpower_required: boolean;
+  min_manpower_required?: number | null;
+  required_resources: NeedResourceRequirement[];
+  target_date?: string | null;
+  timeframe_label?: string | null;
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  contact_email?: string | null;
+  is_sensitive_or_high_impact: boolean;
+  required_approvals_count: number;
+  policy_label: string;
+  fields_requiring_confirmation: string[];
+  ai_provenance?: Record<string, unknown> | null;
+  submitted_for_approval_at?: string | null;
+  approved_at?: string | null;
+  approved_by_name?: string | null;
+  source_submissions: SourceSubmissionSummary[];
+  approval_history: NeedApprovalRecordDTO[];
+  audit_history: OfficerAuditLogItem[];
+}
+
+export interface NeedDraftCreateInput {
+  title: string;
+  description?: string;
+  branch_id?: string | null;
+  assessment_group_id?: string | null;
+  source_submission_ids?: string[];
+  address_line?: string | null;
+  locality?: string | null;
+  city?: string;
+  district?: string | null;
+  state_province?: string;
+  country_code?: string;
+  urgency?: NeedUrgency;
+  category?: NeedCategory;
+  required_skills?: SkillRequirementInput[];
+  manpower_required?: boolean;
+  min_manpower_required?: number | null;
+  required_resources?: NeedResourceRequirement[];
+  target_date?: string | null;
+  timeframe_label?: string | null;
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  contact_email?: string | null;
+  is_sensitive_or_high_impact?: boolean;
+}
+
+export interface NeedDraftUpdateInput extends Partial<NeedDraftCreateInput> {}
+
+export interface ApprovalQueueItem extends NeedDraftListItem {
+  required_approvals_count: number;
+  completed_approvals_count: number;
+  policy_label: string;
+  is_sensitive_or_high_impact: boolean;
+  submitted_for_approval_at?: string | null;
+  can_caller_approve_now: boolean;
+  cannot_approve_reason?: string | null;
+}
+
+export interface ApprovalQueueListResponse {
+  items: ApprovalQueueItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface ApprovalDetailResponse extends NeedDraftDetail {
+  completed_approvals_count: number;
+  can_caller_approve_now: boolean;
+  cannot_approve_reason?: string | null;
+}
+
+export interface NgoNeedApprovalPolicyDTO {
+  organization_id: string;
+  ordinary_required_approvers: number;
+  sensitive_required_approvers: number;
+  require_additional_approval_for_critical: boolean;
+  high_manpower_threshold?: number | null;
+  allow_ngo_admin_additional_approval: boolean;
+  allow_self_approval_ordinary: boolean;
+  updated_at?: string | null;
+}
+
+export interface NgoNeedApprovalPolicyUpdateInput {
+  ordinary_required_approvers: number;
+  sensitive_required_approvers: number;
+  require_additional_approval_for_critical: boolean;
+  high_manpower_threshold?: number | null;
+  allow_ngo_admin_additional_approval: boolean;
+  allow_self_approval_ordinary: boolean;
+}
+
+export interface ApprovedNeedLinkedCollaborationSummary {
+  id: string;
+  title: string;
+  status: OfficerCollaborationRequestStatus;
+  pool_need_id?: string | null;
+}
+
+export interface ApprovedNeedListItem {
+  id: string;
+  title: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  locality?: string | null;
+  city: string;
+  state_province: string;
+  approved_at?: string | null;
+  approved_by_name?: string | null;
+  operational_need_status: NeedStatus;
+  my_active_contribution_status?: CollaborationStatus | null;
+  my_active_progress_percent?: number | null;
+  linked_collaboration_request?: ApprovedNeedLinkedCollaborationSummary | null;
+  follow_up_submissions_count: number;
+  need_detail_route: string;
+}
+
+export interface ApprovedNeedsListResponse {
+  items: ApprovedNeedListItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface OfficerCollaborationRequestCreateInput {
+  source_need_id: string;
+  title: string;
+  assistance_sought: string;
+  assistance_type?: AssistanceType;
+  requested_resources?: NeedResourceRequirement[];
+  requested_skills?: SkillRequirementInput[];
+  manpower_needed?: number | null;
+  urgency?: NeedUrgency;
+  publish_immediately?: boolean;
+}
+
+export interface OfficerCollaborationRequestListItem {
+  id: string;
+  source_need_id: string;
+  source_need_title: string;
+  pool_need_id?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  title: string;
+  assistance_sought: string;
+  assistance_type: AssistanceType;
+  requested_resources: NeedResourceRequirement[];
+  requested_skills: SkillRequirementInput[];
+  manpower_needed?: number | null;
+  urgency: NeedUrgency;
+  status: OfficerCollaborationRequestStatus;
+  published_at?: string | null;
+  response_count: number;
+  pending_response_count: number;
+  accepted_ngo_names: string[];
+  completed_at?: string | null;
+  issue_notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OfficerCollaborationRequestListResponse {
+  items: OfficerCollaborationRequestListItem[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface OfficerCollaborationRequestDetail
+  extends OfficerCollaborationRequestListItem {
+  source_need_category: NeedCategory;
+  source_need_city: string;
+  source_need_state: string;
+  responses: NeedCollaborationDTO[];
+  audit_history: OfficerAuditLogItem[];
+}
+
+
+// ==============================================================================
+// Mobile OTP Members, Volunteer Invitations, Government ID KYC & Independent Field Reports
 // ==============================================================================
 
 export type MembershipStatus =

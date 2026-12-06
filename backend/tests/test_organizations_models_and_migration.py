@@ -187,7 +187,19 @@ def test_alembic_single_head_and_ancestry() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0011_mobile_otp_members_kyc_and_idempotency"]
+    assert heads == ["0013_mobile_otp_members_kyc_and_idempotency"]
+
+    rev_0013 = script.get_revision("0013_mobile_otp_members_kyc_and_idempotency")
+    assert rev_0013 is not None
+    assert rev_0013.down_revision == "0012_wp7_needs_officer_workspace"
+
+    rev_0012 = script.get_revision("0012_wp7_needs_officer_workspace")
+    assert rev_0012 is not None
+    assert rev_0012.down_revision == "0011_needs_and_collaboration"
+
+    rev_0011 = script.get_revision("0011_needs_and_collaboration")
+    assert rev_0011 is not None
+    assert rev_0011.down_revision == "0010_unified_ngo_registration_and_membership"
 
     rev_0010 = script.get_revision("0010_unified_ngo_registration_and_membership")
     assert rev_0010 is not None

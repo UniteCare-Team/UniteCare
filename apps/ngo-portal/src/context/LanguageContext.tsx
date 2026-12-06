@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from "react";
 import * as ApiClientModule from "@unitecare/api-client";
 
 export type Locale = "en" | "hi" | "bn";
@@ -81,7 +81,7 @@ const LanguageContext = createContext<LanguageContextType>({
   setLocale: () => {},
   language: "en",
   setLanguage: () => {},
-  t: defaultTranslations,
+  t: getTranslation("en"),
 });
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
@@ -99,8 +99,11 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const setLocale = (newLocale: Locale) => {
+  const setLocale = useCallback((newLocale: Locale) => {
     setLocaleState(newLocale);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = newLocale;
+    }
     if (typeof window !== "undefined" && typeof localStorage !== "undefined") {
       try {
         localStorage.setItem("unitecare_locale", newLocale);
@@ -108,12 +111,23 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
         // Ignore localStorage quota errors
       }
     }
-  };
+  }, []);
 
-  const t = getTranslation(locale);
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
+
+  const t = useMemo(() => getTranslation(locale), [locale]);
+
+  const contextValue = useMemo(
+    () => ({ locale, setLocale, language: locale, setLanguage: setLocale, t }),
+    [locale, setLocale, t]
+  );
 
   return (
-    <LanguageContext.Provider value={{ locale, setLocale, language: locale, setLanguage: setLocale, t }}>
+    <LanguageContext.Provider value={contextValue}>
       {children}
     </LanguageContext.Provider>
   );

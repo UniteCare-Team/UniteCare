@@ -99,6 +99,10 @@ class MembershipRequestNotFoundError(GovernanceError):
 class DuplicateMembershipRequestError(GovernanceError):
     """Raised when an active pending membership request or membership already exists."""
 
+    def __init__(self, message: str, *, error_code: str | None = None) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
 
 class InvalidMembershipRequestStateError(GovernanceError):
     """Raised when a membership request is not in a state allowing review decisions."""

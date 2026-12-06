@@ -100,6 +100,10 @@ def get_my_organization(
         OrganizationAccessPolicy.is_platform_admin(principal)
         or OrganizationAccessPolicy.get_authorized_organization_ids(principal)
         or OrganizationAccessPolicy.get_authorized_branch_ids(principal)
+        or OrganizationAccessPolicy.get_needs_officer_organization_ids(principal)
+        or OrganizationAccessPolicy.get_needs_officer_branch_ids(principal)
+        or OrganizationAccessPolicy.get_operational_staff_organization_ids(principal)
+        or OrganizationAccessPolicy.get_operational_staff_branch_ids(principal)
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

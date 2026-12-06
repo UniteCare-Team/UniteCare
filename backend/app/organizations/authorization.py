@@ -60,6 +60,76 @@ class OrganizationAccessPolicy:
                 branch_ids.add(grant.scope.scope_id)
         return branch_ids
 
+    @staticmethod
+    def get_needs_officer_organization_ids(
+        principal: AuthenticatedPrincipal,
+    ) -> set[UUID]:
+        """Return set of Organization UUIDs where principal holds org-scoped NEEDS_OFFICER."""
+        org_ids: set[UUID] = set()
+        for grant in principal.grants:
+            if (
+                grant.role_code == RoleCode.NEEDS_OFFICER
+                and grant.scope.scope_type == ScopeType.ORGANIZATION
+                and grant.scope.scope_id is not None
+            ):
+                org_ids.add(grant.scope.scope_id)
+        return org_ids
+
+    @staticmethod
+    def get_needs_officer_branch_ids(principal: AuthenticatedPrincipal) -> set[UUID]:
+        """Return set of Branch UUIDs where principal holds branch-scoped NEEDS_OFFICER."""
+        branch_ids: set[UUID] = set()
+        for grant in principal.grants:
+            if (
+                grant.role_code == RoleCode.NEEDS_OFFICER
+                and grant.scope.scope_type == ScopeType.BRANCH
+                and grant.scope.scope_id is not None
+            ):
+                branch_ids.add(grant.scope.scope_id)
+        return branch_ids
+
+    @staticmethod
+    def get_operational_staff_organization_ids(
+        principal: AuthenticatedPrincipal,
+    ) -> set[UUID]:
+        """Return Organization UUIDs where principal holds an active NGO operational staff role."""
+        org_ids: set[UUID] = set()
+        for grant in principal.grants:
+            if (
+                grant.role_code
+                in (
+                    RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+                    RoleCode.FINANCE_MANAGER,
+                    RoleCode.NEEDS_OFFICER,
+                    RoleCode.FIELD_COORDINATOR,
+                )
+                and grant.scope.scope_type == ScopeType.ORGANIZATION
+                and grant.scope.scope_id is not None
+            ):
+                org_ids.add(grant.scope.scope_id)
+        return org_ids
+
+    @staticmethod
+    def get_operational_staff_branch_ids(
+        principal: AuthenticatedPrincipal,
+    ) -> set[UUID]:
+        """Return Branch UUIDs where principal holds an active branch-scoped NGO operational staff role."""
+        branch_ids: set[UUID] = set()
+        for grant in principal.grants:
+            if (
+                grant.role_code
+                in (
+                    RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+                    RoleCode.FINANCE_MANAGER,
+                    RoleCode.NEEDS_OFFICER,
+                    RoleCode.FIELD_COORDINATOR,
+                )
+                and grant.scope.scope_type == ScopeType.BRANCH
+                and grant.scope.scope_id is not None
+            ):
+                branch_ids.add(grant.scope.scope_id)
+        return branch_ids
+
     @classmethod
     def can_read_organization(
         cls,

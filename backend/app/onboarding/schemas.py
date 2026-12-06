@@ -188,6 +188,13 @@ class ApplicationDraftUpdateRequest(BaseModel):
     primary_representative_email: str | None = None
     primary_representative_phone: str | None = None
 
+    @field_validator("registration_date", mode="before")
+    @classmethod
+    def _empty_date_as_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
 
 class ApplicationSubmitRequest(BaseModel):
     """Payload to submit application for initial review."""
@@ -228,8 +235,10 @@ class ApplicationRevisionResponse(BaseModel):
 class CorrectionItem(BaseModel):
     """Itemized correction instructions for a specific field or document."""
 
-    field_or_doc: str
-    instructions: str
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    field_or_doc: str = Field(..., min_length=1, max_length=128)
+    instructions: str = Field(..., min_length=1, max_length=2000)
 
 
 class CorrectionRequestPayload(BaseModel):
@@ -615,6 +624,10 @@ class DashboardOperationalSummary(BaseModel):
     approved_membership_requests_count: int = 0
     total_branches_count: int = 0
     active_branches_count: int = 0
+    standby_branches_count: int = 0
+    need_pool_count: int = 0
+    active_needs_count: int = 0
+    pending_collaboration_requests_count: int = 0
     has_headquarters: bool = False
     headquarters_city: str | None = None
     branches: list[DashboardBranchSummary] = Field(default_factory=list)

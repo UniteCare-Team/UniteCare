@@ -1,7 +1,7 @@
 """Pydantic schemas for WP5-C Mobile OTP Authentication API."""
 
 import re
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -81,6 +81,10 @@ class OTPVerifyPayload(BaseModel):
         default=None,
         description="Optional jurisdiction code for the active scope.",
     )
+    client_type: Literal["android", "web"] = Field(
+        default="android",
+        description="Session transport target: 'android' (Bearer token) or 'web' (HttpOnly session + CSRF cookies).",
+    )
 
     @field_validator("otp_code")
     @classmethod
@@ -106,7 +110,7 @@ class OTPLoginResponse(BaseModel):
     active_organization_id: UUID | None = None
     active_branch_id: UUID | None = None
     session: dict[str, Any] | None = None
-    access_token: str
+    access_token: str | None = None
 
 
 class OTPRegisterPayload(BaseModel):

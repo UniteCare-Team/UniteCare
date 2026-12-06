@@ -82,12 +82,16 @@ class OrganizationMembership(Base):
     branch_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("organization_branches.id", ondelete="SET NULL"), nullable=True
     )
-    role_code: Mapped[str] = mapped_column(String(64), nullable=False, default="volunteer")
+    role_code: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="volunteer"
+    )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=MembershipStatus.PENDING_APPROVAL.value
     )
     is_primary_ngo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    joined_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_activity_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -102,7 +106,10 @@ class OrganizationMembership(Base):
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -158,7 +165,9 @@ class VolunteerInvitation(Base):
     invited_by_user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     redeemed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -172,7 +181,10 @@ class VolunteerInvitation(Base):
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -208,7 +220,9 @@ class GovernmentIDDocument(Base):
     document_type: Mapped[str] = mapped_column(
         String(64), nullable=False, default=GovernmentIDType.MASKED_AADHAAR.value
     )
-    document_number_masked: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    document_number_masked: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
     document_number_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
     front_storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
     front_mime_type: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -236,7 +250,10 @@ class GovernmentIDDocument(Base):
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -258,7 +275,9 @@ class GovernmentIDAccessLog(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     document_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("government_id_documents.id", ondelete="CASCADE"), nullable=False
+        Uuid,
+        ForeignKey("government_id_documents.id", ondelete="CASCADE"),
+        nullable=False,
     )
     actor_user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
@@ -268,7 +287,10 @@ class GovernmentIDAccessLog(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
 
 
@@ -300,10 +322,17 @@ class WorkerProfile(Base):
     location_city: Mapped[str | None] = mapped_column(String(128), nullable=True)
     location_state: Mapped[str | None] = mapped_column(String(128), nullable=True)
     location_postal_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    emergency_contact_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    emergency_contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    emergency_contact_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    emergency_contact_phone: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -314,20 +343,20 @@ class WorkerProfile(Base):
     )
 
 
-class FieldSubmission(Base):
+class IndependentFieldReport(Base):
     """Independent field worker / social worker / reporter submission with multi-NGO selection."""
 
-    __tablename__ = "field_submissions"
+    __tablename__ = "independent_field_reports"
     __table_args__ = (
-        Index("ix_field_submissions_reporter_id", "reporter_user_id"),
-        Index("ix_field_submissions_status", "status"),
+        Index("ix_ind_field_reports_reporter_id", "reporter_user_id"),
+        Index("ix_ind_field_reports_status", "status"),
         CheckConstraint(
             "status IN ('submitted', 'under_review', 'verified', 'rejected', 'resolved')",
-            name="ck_field_submissions_status_valid",
+            name="ck_ind_field_reports_status_valid",
         ),
         CheckConstraint(
             "urgency IN ('low', 'medium', 'high', 'critical')",
-            name="ck_field_submissions_urgency_valid",
+            name="ck_ind_field_reports_urgency_valid",
         ),
     )
 
@@ -356,7 +385,10 @@ class FieldSubmission(Base):
     )
     review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -389,12 +421,17 @@ class RecoveryAuthorization(Base):
     token_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     new_phone_hint: Mapped[str | None] = mapped_column(String(32), nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     consumed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
 
 
@@ -413,9 +450,14 @@ class IdempotencyRecord(Base):
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     response_status: Mapped[int] = mapped_column(Integer, nullable=False)
     response_body: Mapped[dict] = mapped_column(JSON, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )
 
 
@@ -431,7 +473,9 @@ class MemberAuditLog(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     membership_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("organization_memberships.id", ondelete="SET NULL"), nullable=True
+        Uuid,
+        ForeignKey("organization_memberships.id", ondelete="SET NULL"),
+        nullable=True,
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
@@ -446,5 +490,8 @@ class MemberAuditLog(Base):
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
     )

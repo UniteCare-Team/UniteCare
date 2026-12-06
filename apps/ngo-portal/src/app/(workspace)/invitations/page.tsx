@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 import type { Branch, InvitationDTO, InvitationStatus } from '@unitecare/api-client';
 import {
   Mail,
@@ -20,6 +21,7 @@ import { InviteAdministratorDialog } from '@/components/InviteAdministratorDialo
 
 export default function InvitationsPage() {
   const { organization, isLoading: authLoading } = useAuth();
+  const { t } = useLanguage();
   const orgId = organization?.id;
 
   const [invitations, setInvitations] = useState<InvitationDTO[]>([]);
@@ -159,9 +161,11 @@ export default function InvitationsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Administrator Invitations</h1>
+          <h1 className="text-2xl font-bold text-slate-900">
+            {t.invitations_title || 'Administrator Invitations'}
+          </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Track, resend, and revoke secure single-use administrator invitations.
+            {t.invitations_subtitle || 'Track, resend, and revoke secure single-use administrator invitations.'}
           </p>
         </div>
         <button
@@ -169,7 +173,7 @@ export default function InvitationsPage() {
           className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-medium text-sm shadow-sm transition-colors"
         >
           <UserPlus className="w-4 h-4" />
-          <span>New Invitation</span>
+          <span>{t.invitations_issue_btn || 'New Invitation'}</span>
         </button>
       </div>
 

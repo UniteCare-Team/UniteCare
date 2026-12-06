@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Alert } from '@/components/ui/Alert';
 import { useAdminAuth } from '@/lib/admin-auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 import { adminApiClient } from '@/lib/admin-api';
 import type { PlatformAdminOverview } from '@unitecare/api-client';
 
@@ -47,6 +48,7 @@ function StatCard({ label, value, icon, variant = 'default' }: StatCardProps) {
 
 export default function LifecycleOverviewPage() {
   const { isPlatformAdmin, accessDenied, isLoading: authLoading } = useAdminAuth();
+  const { t } = useLanguage();
   const [overview, setOverview] = useState<PlatformAdminOverview | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -113,9 +115,9 @@ export default function LifecycleOverviewPage() {
         {/* Page heading */}
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-lg font-bold text-slate-900">Lifecycle Overview</h1>
+            <h1 className="text-lg font-bold text-slate-900">{t.admin_lifecycle_title}</h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Real-time platform-wide lifecycle health across all organizations and branches.
+              {t.admin_lifecycle_subtitle}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -124,10 +126,10 @@ export default function LifecycleOverviewPage() {
               size="sm"
               onClick={loadOverview}
               isLoading={isLoading}
-              title="Refresh metrics"
+              title={t.refresh}
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              Refresh
+              {t.refresh}
             </Button>
             <Button
               variant="primary"
@@ -136,7 +138,7 @@ export default function LifecycleOverviewPage() {
               isLoading={schedulerRunning}
             >
               <Activity className="w-3.5 h-3.5" />
-              Run Scheduler
+              {t.admin_lifecycle_run_scheduler}
             </Button>
           </div>
         </div>

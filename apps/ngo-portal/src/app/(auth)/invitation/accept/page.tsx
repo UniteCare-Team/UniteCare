@@ -207,10 +207,14 @@ function InvitationAcceptContent() {
           </div>
 
           <a
-            href="/"
+            href={
+              details?.intendedRole
+                ? `/login?category=${encodeURIComponent(details.intendedRole)}`
+                : '/login'
+            }
             className="w-full inline-flex items-center justify-center space-x-2 py-3 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm shadow-md transition-colors"
           >
-            <span>Proceed to NGO Portal</span>
+            <span>Sign In to NGO Portal</span>
             <ArrowRight className="w-4 h-4" />
           </a>
         </div>

@@ -11,6 +11,7 @@ Integrates:
 import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 from uuid import UUID
 
 from sqlalchemy import select
@@ -77,6 +78,7 @@ from app.identity import (
     ScopeType,
     normalize_email,
 )
+from app.identity.contracts import RoleGrantDTO
 from app.identity.enums import ROLE_ALLOWED_SCOPES
 
 
@@ -399,6 +401,8 @@ class GovernanceService:
             RoleCode.BRANCH_ADMIN,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
             RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
         )
 
         admin_dtos: list[AdministratorDTO] = []
@@ -537,6 +541,8 @@ class GovernanceService:
             RoleCode.NGO_HQ_ADMIN,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
             RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
         ):
             self._identity.revoke_role(
                 user_id=user_id,
@@ -576,6 +582,8 @@ class GovernanceService:
                 RoleCode.BRANCH_ADMIN,
                 RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
                 RoleCode.FINANCE_MANAGER,
+                RoleCode.NEEDS_OFFICER,
+                RoleCode.FIELD_COORDINATOR,
             ):
                 self._identity.revoke_role(
                     user_id=user_id,
@@ -1126,9 +1134,132 @@ class GovernanceService:
             RoleCode.BRANCH_ADMIN,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
             RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
             RoleCode.NGO_HQ_ADMIN,
         }
     )
+
+    _NGO_MEMBERSHIP_ROLES: frozenset[RoleCode] = frozenset(
+        {
+            RoleCode.NGO_OWNER,
+            RoleCode.NGO_HQ_ADMIN,
+            RoleCode.BRANCH_ADMIN,
+            RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
+            RoleCode.FINANCE_MANAGER,
+            RoleCode.NEEDS_OFFICER,
+            RoleCode.FIELD_COORDINATOR,
+            RoleCode.VOLUNTEER,
+        }
+    )
+
+    _ROLE_DISPLAY_LABELS: ClassVar[dict[RoleCode, str]] = {
+        RoleCode.NGO_OWNER: "NGO Owner",
+        RoleCode.NGO_HQ_ADMIN: "NGO HQ Administrator",
+        RoleCode.BRANCH_ADMIN: "Branch Administrator",
+        RoleCode.DEPARTMENT_OPERATIONS_MANAGER: "Operations Manager",
+        RoleCode.FINANCE_MANAGER: "Finance Manager",
+        RoleCode.NEEDS_OFFICER: "Needs Officer",
+        RoleCode.FIELD_COORDINATOR: "Field Coordinator",
+        RoleCode.VOLUNTEER: "Volunteer",
+    }
+
+    _NON_ACTIVE_LIFECYCLE_STATES: frozenset[str] = frozenset(
+        {
+            "pending_activation",
+            "suspended",
+            "inactive",
+            "closure_pending",
+            "closed",
+        }
+    )
+
+    def _is_active_branch_of_organization(
+        self,
+        candidate_branch_id: UUID,
+        organization_id: UUID,
+    ) -> bool:
+        """Return True iff candidate_branch_id belongs to organization_id and is operational."""
+        try:
+            from sqlalchemy import inspect as sa_inspect
+
+            from app.organizations.models import OrganizationBranch
+
+            inspector = sa_inspect(self._session.connection())
+            if inspector.has_table("organization_branches"):
+                branch = self._session.get(OrganizationBranch, candidate_branch_id)
+                if branch is not None:
+                    if branch.organization_id != organization_id:
+                        return False
+                    if branch.operational_status not in ("active", "standby"):
+                        return False
+                    if inspector.has_table("lifecycle_entity_states"):
+                        from app.lifecycle.models import LifecycleEntityState
+
+                        lc_state = self._session.execute(
+                            select(LifecycleEntityState.current_state).where(
+                                LifecycleEntityState.branch_id == branch.id
+                            )
+                        ).scalar_one_or_none()
+                        if lc_state in self._NON_ACTIVE_LIFECYCLE_STATES:
+                            return False
+                    return True
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+        return bool(
+            self._org_validator.validate_branch(candidate_branch_id, organization_id)
+        )
+
+    def _get_active_organization_membership_grants(
+        self,
+        organization_id: UUID,
+        user_id: UUID,
+    ) -> tuple[list[RoleGrantDTO], list[RoleGrantDTO]]:
+        """Return genuinely active (org_grants, branch_grants) for user_id strictly in organization_id.
+
+        Excludes:
+        - Revoked role grants (filtered by IdentityService.list_role_grants)
+        - Grants belonging to any other NGO or platform/government scope
+        - Stale NGO_OWNER grants whose OrganizationOwner record is removed/transferred
+        - Branch-scoped grants attached to inactive, closed, suspended, or unrelated branches
+        """
+        active_grants = self._identity.list_role_grants(user_id)
+        org_grants: list[RoleGrantDTO] = []
+        branch_grants: list[RoleGrantDTO] = []
+
+        for g in active_grants:
+            if g.role_code not in self._NGO_MEMBERSHIP_ROLES:
+                continue
+
+            if g.scope.scope_type == ScopeType.ORGANIZATION:
+                if g.scope.scope_id != organization_id:
+                    continue
+                if g.role_code == RoleCode.NGO_OWNER:
+                    owner_rows = self._session.execute(
+                        select(
+                            OrganizationOwner.status, OrganizationOwner.removed_at
+                        ).where(
+                            OrganizationOwner.organization_id == organization_id,
+                            OrganizationOwner.user_id == user_id,
+                        )
+                    ).all()
+                    if owner_rows and not any(
+                        row[0] == OwnerStatus.ACTIVE.value and row[1] is None
+                        for row in owner_rows
+                    ):
+                        continue
+                org_grants.append(g)
+            elif (
+                g.scope.scope_type == ScopeType.BRANCH
+                and g.scope.scope_id is not None
+                and self._is_active_branch_of_organization(
+                    g.scope.scope_id, organization_id
+                )
+            ):
+                branch_grants.append(g)
+
+        return org_grants, branch_grants
 
     def _membership_model_to_dto(
         self, req: OrganizationMembershipRequest
@@ -1211,27 +1342,64 @@ class GovernanceService:
         )
         if existing_pending is not None:
             raise DuplicateMembershipRequestError(
-                "You already have a pending membership request for this NGO."
+                "You already have a pending membership request for this NGO.",
+                error_code="PENDING_MEMBERSHIP_REQUEST_EXISTS",
             )
 
-        # Ensure user does not already hold an active membership grant in this NGO
-        active_grants = self._identity.list_role_grants(applicant_user_id)
-        for g in active_grants:
-            if (
-                g.scope.scope_type == ScopeType.ORGANIZATION
-                and g.scope.scope_id == organization_id
-            ):
+        # Evaluate only genuinely active NGO/branch membership grants scoped strictly to this NGO
+        role_label = self._ROLE_DISPLAY_LABELS.get(
+            role_enum, role_enum.value.replace("_", " ").title()
+        )
+        org_grants, branch_grants = self._get_active_organization_membership_grants(
+            organization_id, applicant_user_id
+        )
+        matching_branch_grants = (
+            [g for g in branch_grants if g.scope.scope_id == branch_id]
+            if branch_id is not None
+            else []
+        )
+
+        if branch_id is not None:
+            if any(g.role_code == role_enum for g in matching_branch_grants):
                 raise DuplicateMembershipRequestError(
-                    "You are already an active member of this NGO."
+                    f"You already hold the {role_label} role for this branch.",
+                    error_code="ALREADY_HAS_REQUESTED_ROLE",
                 )
-            if (
-                branch_id is not None
-                and g.scope.scope_type == ScopeType.BRANCH
-                and g.scope.scope_id == branch_id
-            ):
+            if any(g.role_code == role_enum for g in org_grants):
                 raise DuplicateMembershipRequestError(
-                    "You are already an active member of this branch."
+                    f"You already hold the {role_label} role for this NGO.",
+                    error_code="ALREADY_HAS_REQUESTED_ROLE",
                 )
+        else:
+            if any(g.role_code == role_enum for g in org_grants):
+                raise DuplicateMembershipRequestError(
+                    f"You already hold the {role_label} role for this NGO.",
+                    error_code="ALREADY_HAS_REQUESTED_ROLE",
+                )
+            if any(g.role_code == role_enum for g in branch_grants):
+                raise DuplicateMembershipRequestError(
+                    f"You already hold the {role_label} role for a branch of this NGO. "
+                    "Ask an NGO Administrator to update your scope through the NGO role-management "
+                    "or staff invitation workflow if you need organization-wide access.",
+                    error_code="ALREADY_HAS_REQUESTED_ROLE",
+                )
+
+        if matching_branch_grants:
+            raise DuplicateMembershipRequestError(
+                f"You are already an active member of this branch. "
+                f"Do not submit a new membership application; ask an NGO Administrator to assign "
+                f"the {role_label} role to your existing account through the NGO role-management "
+                f"or staff invitation workflow.",
+                error_code="ALREADY_ACTIVE_BRANCH_MEMBER",
+            )
+        if org_grants or branch_grants:
+            raise DuplicateMembershipRequestError(
+                f"You are already an active member of this NGO. "
+                f"Do not submit a new membership application; ask an NGO Administrator to assign "
+                f"the {role_label} role to your existing account through the NGO role-management "
+                f"or staff invitation workflow.",
+                error_code="ALREADY_ACTIVE_NGO_MEMBER",
+            )
 
         scope_type = (
             ScopeType.BRANCH.value
@@ -1506,7 +1674,7 @@ class GovernanceService:
                 )
             )
             self._session.flush()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110
             # Keep governance approval functional even if tests run on older schema subsets
             pass
 
@@ -1569,7 +1737,10 @@ class GovernanceService:
                     OrganizationMembership.user_id == req.applicant_user_id,
                 )
             ).scalar_one_or_none()
-            if membership is not None and membership.status != MembershipStatus.ACTIVE.value:
+            if (
+                membership is not None
+                and membership.status != MembershipStatus.ACTIVE.value
+            ):
                 membership.status = MembershipStatus.DEACTIVATED.value
                 membership.status_changed_at = now
                 membership.status_reason = req.decision_reason
@@ -1590,7 +1761,7 @@ class GovernanceService:
                 )
             )
             self._session.flush()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110
             pass
 
         self._events.emit_event(

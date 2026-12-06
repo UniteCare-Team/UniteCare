@@ -5,6 +5,7 @@ import io
 import logging
 from dataclasses import asdict
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import (
@@ -37,7 +38,10 @@ from app.auth.exceptions import (
 from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.governance.dependencies import get_governance_service
-from app.governance.exceptions import GovernanceError
+from app.governance.exceptions import (
+    DuplicateMembershipRequestError,
+    GovernanceError,
+)
 from app.governance.schemas import (
     MembershipRequestListResponse,
     MembershipRequestResponse,
@@ -47,8 +51,10 @@ from app.identity import (
     AuthAssuranceLevel,
     IdentifierType,
     IdentityService,
+    InvalidIdentifierError,
     ScopeContext,
     ScopeType,
+    normalize_email,
 )
 from app.identity.contracts import AuthenticatedPrincipal
 from app.onboarding.applicant_provisioner import (
@@ -228,23 +234,80 @@ def submit_membership_request_to_join_ngo(
         if principal is not None:
             user = identity_service.get_user(principal.user_id, raise_if_missing=True)
             assert user is not None
-            if not user.full_name and payload.applicant_full_name:
-                user.full_name = payload.applicant_full_name.strip()
 
             email_identifiers = identity_service.repository.list_user_identifiers(
                 user.id,
                 identifier_type=IdentifierType.EMAIL,
             )
+            user_emails = {i.normalized_value for i in email_identifiers}
             primary_email = next(
                 (i.normalized_value for i in email_identifiers if i.is_primary),
                 email_identifiers[0].normalized_value if email_identifiers else None,
             )
-            applicant_email = primary_email or (payload.applicant_email or "").strip()
+
+            submitted_raw_email = (payload.applicant_email or "").strip()
+            if submitted_raw_email:
+                try:
+                    submitted_email = normalize_email(submitted_raw_email)
+                except InvalidIdentifierError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid email address: {exc}",
+                    ) from exc
+
+                if user_emails and submitted_email not in user_emails:
+                    session.rollback()
+                    return JSONResponse(
+                        status_code=status.HTTP_409_CONFLICT,
+                        content={
+                            "detail": (
+                                f"You are currently signed in as {primary_email}, which does not "
+                                f"match '{submitted_email}'. Please sign out first to submit an "
+                                "application for a different email address, or submit using your "
+                                "signed-in account."
+                            ),
+                            "error_code": "SIGNED_IN_ACCOUNT_MISMATCH",
+                        },
+                        headers={
+                            "X-UniteCare-Error-Code": "SIGNED_IN_ACCOUNT_MISMATCH"
+                        },
+                    )
+
+                if not user_emails:
+                    existing_owner = identity_service.find_user_by_identifier(
+                        IdentifierType.EMAIL,
+                        submitted_email,
+                        require_verified=False,
+                    )
+                    if existing_owner is not None and existing_owner[0].id != user.id:
+                        session.rollback()
+                        return JSONResponse(
+                            status_code=status.HTTP_409_CONFLICT,
+                            content={
+                                "detail": (
+                                    f"You are currently signed in to a different account that does "
+                                    f"not own '{submitted_email}'. Please sign out first and sign in "
+                                    "with the matching account to submit this application."
+                                ),
+                                "error_code": "SIGNED_IN_ACCOUNT_MISMATCH",
+                            },
+                            headers={
+                                "X-UniteCare-Error-Code": "SIGNED_IN_ACCOUNT_MISMATCH"
+                            },
+                        )
+
+                applicant_email = submitted_email
+            else:
+                applicant_email = primary_email or ""
+
             if not applicant_email:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="An email address is required to submit a membership request.",
                 )
+
+            if not user.full_name and payload.applicant_full_name:
+                user.full_name = payload.applicant_full_name.strip()
             applicant_user_id = user.id
         else:
             if not payload.applicant_email or not payload.password:
@@ -314,6 +377,18 @@ def submit_membership_request_to_join_ngo(
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
+    except DuplicateMembershipRequestError as exc:
+        session.rollback()
+        if exc.error_code:
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={
+                    "detail": str(exc),
+                    "error_code": exc.error_code,
+                },
+                headers={"X-UniteCare-Error-Code": exc.error_code},
+            )
+        raise _map_governance_exception(exc) from exc
     except GovernanceError as exc:
         session.rollback()
         raise _map_governance_exception(exc) from exc
@@ -1179,6 +1254,18 @@ def get_document_signed_url(
         return _storage_error_response(exc)
 
 
+def _build_content_disposition(disposition: str, filename: str) -> str:
+    """Build a safe Content-Disposition header preserving the original filename."""
+    cleaned = filename.replace("\r", "").replace("\n", "").replace('"', "'").strip()
+    if not cleaned:
+        cleaned = "document"
+    ascii_fallback = (
+        cleaned.encode("ascii", "ignore").decode("ascii").strip() or "document"
+    )
+    encoded = quote(cleaned, safe="")
+    return f"{disposition}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
+
+
 @router.get(
     "/applications/{application_id}/documents/{document_id}/download",
     response_model=None,
@@ -1205,7 +1292,10 @@ def download_document(
             io.BytesIO(content),
             media_type=mime_type,
             headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Disposition": _build_content_disposition(
+                    "attachment", filename
+                ),
+                "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "private, no-store",
             },
         )
@@ -1423,16 +1513,21 @@ def start_application_review(
     application_id: UUID,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Transition a submitted application to under_review."""
     try:
-        app = review_service.start_review(
+        review_service.start_review(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(
@@ -1446,6 +1541,46 @@ def start_application_review(
     except Exception:
         session.rollback()
         raise
+
+
+@router.get(
+    "/admin/applications/{application_id}/documents/{document_id}/preview",
+    response_model=None,
+    summary="Platform Admin Authorized Document Inline Preview (AAL2)",
+)
+def admin_preview_document(
+    application_id: UUID,
+    document_id: UUID,
+    admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
+) -> StreamingResponse | JSONResponse:
+    """Authorized Platform Admin (AAL2) inline preview of compliance document bytes."""
+    try:
+        content, filename, mime_type = service.download_document(
+            application_id=application_id,
+            document_id=document_id,
+            requesting_user_id=admin.user_id,
+            is_platform_admin=True,
+        )
+        return StreamingResponse(
+            io.BytesIO(content),
+            media_type=mime_type,
+            headers={
+                "Content-Disposition": _build_content_disposition("inline", filename),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+    except ApplicationAuthorizationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except (ApplicationValidationError, FileNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except StorageProviderError as exc:
+        return _storage_error_response(exc)
 
 
 @router.get(
@@ -1471,7 +1606,10 @@ def admin_download_document(
             io.BytesIO(content),
             media_type=mime_type,
             headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Disposition": _build_content_disposition(
+                    "attachment", filename
+                ),
+                "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "private, no-store",
             },
         )
@@ -1543,18 +1681,23 @@ def approve_application(
     payload: ReviewApproveRequest,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Approve application, setting status to approved and organization to verified."""
     try:
-        app = review_service.approve_application(
+        review_service.approve_application(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
             decision_reason=payload.decision_reason,
             review_checklist=payload.review_checklist,
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(
@@ -1581,18 +1724,23 @@ def request_application_correction(
     payload: CorrectionRequestPayload,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Request itemized corrections from applicant."""
     try:
-        app = review_service.request_correction(
+        review_service.request_correction(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
             general_comments=payload.general_comments,
             requested_changes=[item.model_dump() for item in payload.requested_changes],
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(
@@ -1619,17 +1767,22 @@ def reject_application(
     payload: ReviewRejectRequest,
     admin: Annotated[AuthenticatedPrincipal, Depends(require_platform_admin)],
     review_service: Annotated[ApplicationReviewService, Depends(get_review_service)],
+    service: Annotated[NgoOnboardingService, Depends(get_onboarding_service)],
     session: Annotated[Session, Depends(get_db)],
 ) -> ApplicationDetailResponse:
     """Formally reject NGO application with recorded reasoning."""
     try:
-        app = review_service.reject_application(
+        review_service.reject_application(
             application_id=application_id,
             reviewer_user_id=admin.user_id,
             rejection_reason=payload.rejection_reason,
         )
         session.commit()
-        return ApplicationDetailResponse.model_validate(app)
+        refreshed = review_service.get_application_review_bundle(application_id)
+        result = ApplicationDetailResponse.model_validate(refreshed)
+        for doc in result.documents:
+            _enrich_document_schema(doc, service)
+        return result
     except ReviewAuthorizationError as exc:
         session.rollback()
         raise HTTPException(

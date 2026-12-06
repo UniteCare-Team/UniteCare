@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useAuth } from '@/lib/auth-context';
+import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
 import type { Branch, BranchCreateInput, BranchOperationalStatus } from '@unitecare/api-client';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
@@ -29,6 +30,7 @@ import { Alert, Skeleton } from '@/components/ui/Alert';
 
 function BranchDirectoryContent() {
   const { organization } = useAuth();
+  const { locale, t } = useLanguage();
   const searchParams = useSearchParams();
 
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -138,16 +140,18 @@ function BranchDirectoryContent() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Branch Directory
+              {locale === 'en' ? 'Branch Directory' : t.branches_title || 'Branch Directory'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Operational field offices, regional hubs, and headquarters for {organization?.name || 'organization'}.
+              {locale === 'en'
+                ? `Operational field offices, regional hubs, and headquarters for ${organization?.name || 'organization'}.`
+                : t.branches_subtitle || 'Operational field offices and regional hubs.'}
             </p>
           </div>
           {organization?.capabilities?.can_create_branches && (
             <Button variant="primary" size="sm" onClick={() => setIsModalOpen(true)}>
               <PlusCircle className="w-4 h-4 mr-1.5" />
-              Add New Branch
+              {locale === 'en' ? 'Add New Branch' : t.branches_add_btn || 'Add New Branch'}
             </Button>
           )}
         </div>

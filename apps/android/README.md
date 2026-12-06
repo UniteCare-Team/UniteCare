@@ -1,16 +1,20 @@
-# UniteCare Android Mobile Foundation (WP6-C)
+# UniteCare Original WP7 — Volunteer & Field Operations Android App
 
-## Status Classification
-**Classification:** Preliminary Mobile-Compatible Authentication Shell & Component Foundation (Non-Native Prototype).
+Expo + React Native + TypeScript mobile application for:
+- **Volunteers / NGO Field Workers** (Home, Assignments, Reports, Activity, Profile)
+- **Independent Social Workers / Field Reporters** (Home, Report a Need, My Reports, Opportunities, Profile)
 
-This package implements the bounded mobile authentication logic assigned under WP6-C, integrating directly with canonical WP5-C Mobile OTP and WP5-D session endpoints.
+## Key Guarantees
+- **Canonical Identity & Capability Switcher:** Reuses WP5-A/WP5-C/WP5-D identity and Android Bearer sessions stored in `expo-secure-store`. Users holding both approved volunteer and independent capabilities switch seamlessly without duplicate accounts.
+- **Backend-Authoritative Authorization:** Role, NGO, home branch, and submission permissions are resolved strictly from backend APIs (`/api/v1/auth/session`, `/api/v1/needs-officer/context`, `/api/v1/onboarding/dashboard`, `/api/v1/onboarding/membership-requests/mine`).
+- **Offline-Safe Field Reports:** Drafts persist locally in `AsyncStorage` scoped per user with explicit `Draft`, `Pending Sync`, `Submitted`, and `Failed · Retry` states. Reports require explicit human confirmation before submission and never mark themselves submitted until the backend confirms HTTP 201.
+- **Private Evidence & Privacy:** Private attachments upload only after explicit human submission confirmation and are never uploaded silently. Android location permissions (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`) are explicitly blocked in `app.json`.
+- **Trilingual Localization:** English (`en`), Hindi (`hi`), and Bengali (`bn`).
 
-### Implemented Foundation:
-- **Multilingual Localization (`src/localization/i18n.ts`):** Complete i18n support for English (`en`), Hindi (`hi`), and Bengali (`bn`) with parameter interpolation.
-- **Mobile Auth Service (`src/services/auth.ts`):** Client for E.164 phone formatting, OTP requests (`POST /api/v1/auth/otp/request`), and OTP login (`POST /api/v1/auth/otp/login`).
-- **Stateful Navigation Shell (`src/navigation/NavigationShell.tsx`):** Screen states for Login, OTP Verification, Authenticated Dashboard, and Session Expired renewal.
-- **Mobile UI Primitives (`src/components/MobileUI.tsx`):** Resend countdown timer (30s) and action buttons.
-
-### Explicit Operational Boundaries:
-- **Native Android Compilation Incomplete:** This is a preliminary TypeScript prototype. Full React Native native dependencies, Gradle wrappers, EAS CLI configuration, and APK/AAB compilation are not included in this work package and are scheduled for the dedicated mobile/volunteer workstream (WP7).
-- **Web DOM Elements:** Prototype components utilize web-compatible markup and should be migrated to `react-native` primitives (`View`, `Text`, `TouchableOpacity`, `StyleSheet`) upon integration with the full React Native mobile runtime.
+## Scripts
+```bash
+pnpm --filter @unitecare/android start
+pnpm --filter @unitecare/android android
+pnpm --filter @unitecare/android typecheck
+pnpm --filter @unitecare/android test
+```

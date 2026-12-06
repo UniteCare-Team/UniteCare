@@ -281,6 +281,8 @@ class OrganizationService:
             if grant.role_code in (
                 RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
                 RoleCode.FINANCE_MANAGER,
+                RoleCode.NEEDS_OFFICER,
+                RoleCode.FIELD_COORDINATOR,
             ):
                 if (
                     grant.scope.scope_type == ScopeType.ORGANIZATION

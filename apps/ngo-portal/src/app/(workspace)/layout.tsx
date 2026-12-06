@@ -5,7 +5,12 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { Sidebar } from '@/components/Sidebar';
 import { Header } from '@/components/Header';
+import { OfficerWorkspaceProvider } from '@/lib/officer-context';
 import { useAuth } from '@/lib/auth-context';
+import {
+  isRouteAuthorizedForRoles,
+  resolveAuthorizedWorkspaceHome,
+} from '@/lib/route-policy';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -34,8 +39,22 @@ export default function WorkspaceLayout({
     isApplicant,
     isSuspendedOrDeactivated,
     organization,
+    dashboard,
     logout,
   } = useAuth();
+
+  const resolvedRoles = dashboard?.user?.roles ?? [];
+  const hasResolvedRoles = resolvedRoles.length > 0;
+  const authorizedHome = hasResolvedRoles
+    ? resolveAuthorizedWorkspaceHome(resolvedRoles)
+    : '/overview';
+  const isRouteUnauthorized =
+    hasResolvedRoles &&
+    isAuthenticated &&
+    !isApplicant &&
+    isApprovedNgoUser &&
+    (!isRouteAuthorizedForRoles(pathname, resolvedRoles) ||
+      (pathname === '/overview' && authorizedHome === '/officer/overview'));
 
   useEffect(() => {
     if (!isLoading) {
@@ -45,9 +64,19 @@ export default function WorkspaceLayout({
       } else if (isApplicant) {
         // Applicants have no operational workspace access; redirect to application tracking
         router.replace('/applications');
+      } else if (isRouteUnauthorized) {
+        router.replace(authorizedHome);
       }
     }
-  }, [isLoading, isAuthenticated, isApplicant, pathname, router]);
+  }, [
+    isLoading,
+    isAuthenticated,
+    isApplicant,
+    isRouteUnauthorized,
+    authorizedHome,
+    pathname,
+    router,
+  ]);
 
   // 1. Prevent protected content flashing during session resolution
   if (isLoading) {
@@ -255,8 +284,26 @@ export default function WorkspaceLayout({
     );
   }
 
+  // 6b. Role-based route guard (prevent direct URL access to unauthorized workspace modules)
+  if (isRouteUnauthorized) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="workspace-route-redirecting"
+        className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center font-sans"
+      >
+        <Loader2 className="w-8 h-8 text-teal-600 animate-spin mb-3" />
+        <p className="text-sm font-semibold text-slate-700">
+          Redirecting to your authorized workspace...
+        </p>
+      </div>
+    );
+  }
+
   // 7. Approved and active NGO workspace (with responsive mobile navigation drawer)
-  return (
+  const isOfficerRoute = Boolean(pathname && pathname.startsWith('/officer'));
+  const workspaceContent = (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans antialiased">
       {/* Desktop persistent sidebar */}
       <div className="hidden lg:flex">
@@ -290,5 +337,11 @@ export default function WorkspaceLayout({
         <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>
+  );
+
+  return isOfficerRoute ? (
+    <OfficerWorkspaceProvider>{workspaceContent}</OfficerWorkspaceProvider>
+  ) : (
+    workspaceContent
   );
 }

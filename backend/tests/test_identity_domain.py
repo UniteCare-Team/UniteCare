@@ -46,7 +46,7 @@ def test_account_status_vocabulary_and_auth_rules() -> None:
 
 
 def test_role_vocabulary_completeness() -> None:
-    """All 13 required role codes exist and define allowed scope types."""
+    """All required role codes (including WP7 Needs Officer and Field Coordinator) exist and define allowed scope types."""
     expected_roles = {
         "platform_admin",
         "ngo_owner",
@@ -54,6 +54,8 @@ def test_role_vocabulary_completeness() -> None:
         "branch_admin",
         "department_operations_manager",
         "finance_manager",
+        "needs_officer",
+        "field_coordinator",
         "volunteer",
         "independent_social_worker",
         "field_reporter",

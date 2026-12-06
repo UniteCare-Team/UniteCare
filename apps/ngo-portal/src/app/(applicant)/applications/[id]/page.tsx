@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
@@ -55,6 +55,30 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   other: 'Supporting Compliance Document',
 };
 
+function createPortalClient() {
+  return new UniteCareApiClient({
+    baseUrl: typeof window !== 'undefined' ? '' : undefined,
+  });
+}
+
+function buildSanitizedUpdatePayload(
+  values: ApplicationDraftUpdateRequest
+): ApplicationDraftUpdateRequest {
+  const toNullable = (val?: string | null) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+  return {
+    ...values,
+    registration_date: toNullable(values.registration_date ?? null),
+    website_url: toNullable(values.website_url ?? null),
+    address_line2: toNullable(values.address_line2 ?? null),
+    mission_statement: toNullable(values.mission_statement ?? null),
+  };
+}
+
 interface ApplicationDetailPageProps {
   params?: Promise<{ id: string }>;
   searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -64,6 +88,10 @@ export default function ApplicationDetailPage({
   params: pageParams,
 }: ApplicationDetailPageProps) {
   const { t } = useLanguage();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   
   let hookParams: any = null;
   try {
@@ -125,6 +153,7 @@ export default function ApplicationDetailPage({
   const [showResubmitModal, setShowResubmitModal] = useState(false);
   const [resubmitNotes, setResubmitNotes] = useState('');
   const [resubmitting, setResubmitting] = useState(false);
+  const [resubmitModalError, setResubmitModalError] = useState<string | null>(null);
   const [resubmitSuccess, setResubmitSuccess] = useState<string | null>(null);
 
   // Active Tab for Read-Only Inspection
@@ -139,7 +168,7 @@ export default function ApplicationDetailPage({
     }
     setError(null);
     try {
-      const client = new UniteCareApiClient();
+      const client = createPortalClient();
       const data = await client.getApplication(applicationId);
       setApplication(data);
 
@@ -169,22 +198,23 @@ export default function ApplicationDetailPage({
         primary_representative_phone: data.primary_representative_phone,
       });
     } catch (err: any) {
+      const tr = tRef.current;
       if (err?.isUpstreamChallenge || err?.code === 'UPSTREAM_CHALLENGE') {
         setError(getSafeUserErrorMessage(err));
       } else if (err?.status === 401) {
-        setError(t.unauthorized || 'Please sign in to view this application.');
+        setError(tr.unauthorized || 'Please sign in to view this application.');
       } else if (err?.status === 403) {
-        setError(t.forbidden || 'You do not have authorization to view this application.');
+        setError(tr.forbidden || 'You do not have authorization to view this application.');
       } else if (err?.status === 404) {
         setError('Application not found.');
       } else {
-        setError(getSafeUserErrorMessage(err, t.error_state || 'Failed to load application details.'));
+        setError(getSafeUserErrorMessage(err, tr.error_state || 'Failed to load application details.'));
       }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [applicationId, t]);
+  }, [applicationId]);
 
   useEffect(() => {
     fetchDetail();
@@ -232,9 +262,9 @@ export default function ApplicationDetailPage({
     setError(null);
     setEditSuccessMsg(null);
     try {
-      const client = new UniteCareApiClient();
-      await client.updateDraftApplication(applicationId, formValues);
-      setEditSuccessMsg('Draft amendments saved successfully.');
+      const client = createPortalClient();
+      await client.updateDraftApplication(applicationId, buildSanitizedUpdatePayload(formValues));
+      setEditSuccessMsg(t.app_detail_amendments_saved || 'Draft amendments saved successfully.');
       await fetchDetail();
       setTimeout(() => setEditSuccessMsg(null), 4000);
     } catch (err: any) {
@@ -257,7 +287,7 @@ export default function ApplicationDetailPage({
     setUploadingDocType(docType);
 
     try {
-      const client = new UniteCareApiClient();
+      const client = createPortalClient();
       // Atomic upload-first-then-replace: existing document is NEVER deleted before the new upload succeeds.
       await client.uploadDocument(applicationId, {
         document_type: docType,
@@ -333,19 +363,25 @@ export default function ApplicationDetailPage({
   const handleConfirmResubmit = async () => {
     if (!applicationId || resubmitting) return;
     setResubmitting(true);
+    setResubmitModalError(null);
     setError(null);
     try {
-      const client = new UniteCareApiClient();
+      const client = createPortalClient();
       // First persist all current form field amendments
-      await client.updateDraftApplication(applicationId, formValues);
+      await client.updateDraftApplication(applicationId, buildSanitizedUpdatePayload(formValues));
       // Resubmit application
       await client.resubmitApplication(applicationId, resubmitNotes.trim() || undefined);
       setShowResubmitModal(false);
-      setResubmitSuccess('Application successfully resubmitted for verification review!');
+      setResubmitNotes('');
+      setResubmitSuccess(
+        t.app_detail_resubmit_success ||
+          'Application successfully resubmitted for verification review!'
+      );
       await fetchDetail();
     } catch (err: any) {
-      setShowResubmitModal(false);
-      setError(getSafeUserErrorMessage(err, 'Failed to resubmit application.'));
+      const msg = getSafeUserErrorMessage(err, 'Failed to resubmit application.');
+      setResubmitModalError(msg);
+      setError(msg);
     } finally {
       setResubmitting(false);
     }
@@ -454,7 +490,7 @@ export default function ApplicationDetailPage({
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800 transition-colors mb-2"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to All Applications</span>
+            <span>{t.app_detail_back || 'Back to All Applications'}</span>
           </Link>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -509,7 +545,7 @@ export default function ApplicationDetailPage({
             <RefreshCw
               className={`w-4 h-4 text-slate-500 ${refreshing ? 'animate-spin' : ''}`}
             />
-            <span>Refresh</span>
+            <span>{t.refresh || 'Refresh'}</span>
           </button>
         </div>
       </div>
@@ -555,7 +591,9 @@ export default function ApplicationDetailPage({
               <ShieldAlert className="w-6 h-6 text-rose-600 shrink-0 mt-0.5" />
               <div className="flex-1">
                 <span className="font-extrabold text-base block text-rose-950">
-                  Action Required: Corrections Requested by Reviewer
+                  {t.corrections_required_notice === 'The platform reviewer has requested amendments to your application.'
+                    ? 'Action Required: Corrections Requested by Reviewer'
+                    : t.corrections_required_notice}
                 </span>
                 <p className="mt-1 text-rose-800">
                   The verification reviewer has requested amendments to your application. Please review the itemized remarks below, update only the requested fields or documents, and resubmit for evaluation.
@@ -713,10 +751,11 @@ export default function ApplicationDetailPage({
             <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Amend Requested Application Fields
+                  {t.app_detail_amend_title || 'Amend Requested Application Fields'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Fields requested for modification are highlighted with a badge. Other verified information is preserved.
+                  {t.app_detail_amend_subtitle ||
+                    'Fields requested for modification are highlighted with a badge. Other verified information is preserved.'}
                 </p>
               </div>
               <button
@@ -728,10 +767,10 @@ export default function ApplicationDetailPage({
                 {savingEdits ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" />
-                    <span>Saving Amendments...</span>
+                    <span>{t.app_detail_saving_amendments || 'Saving Amendments...'}</span>
                   </>
                 ) : (
-                  <span>Save Draft Amendments</span>
+                  <span>{t.app_detail_save_amendments || 'Save Draft Amendments'}</span>
                 )}
               </button>
             </div>
@@ -889,7 +928,7 @@ export default function ApplicationDetailPage({
                 {/* Address Line 1 */}
                 <div className="space-y-1 sm:col-span-2">
                   <div className="flex items-center justify-between">
-                    <label className="font-semibold text-slate-700">Address Line 1</label>
+                    <label className="font-semibold text-slate-700">{t.address_line1 || 'Address Line 1'}</label>
                     {requestedChangesMap.has('address_line1') && (
                       <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                         Amends: {requestedChangesMap.get('address_line1')}
@@ -908,21 +947,98 @@ export default function ApplicationDetailPage({
                   />
                 </div>
 
+                {/* Address Line 2 */}
+                <div className="space-y-1 sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700">{t.address_line2 || 'Address Line 2 (Optional)'}</label>
+                    {requestedChangesMap.has('address_line2') && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        Amends: {requestedChangesMap.get('address_line2')}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={formValues.address_line2 || ''}
+                    onChange={(e) => handleFieldChange('address_line2', e.target.value)}
+                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      requestedChangesMap.has('address_line2')
+                        ? 'border-rose-400 bg-rose-50/20'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                </div>
+
                 {/* City */}
                 <div className="space-y-1">
-                  <label className="font-semibold text-slate-700">City / Town</label>
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700">{t.city || 'City / Town'}</label>
+                    {requestedChangesMap.has('city') && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        Amends: {requestedChangesMap.get('city')}
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={formValues.city || ''}
                     onChange={(e) => handleFieldChange('city', e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      requestedChangesMap.has('city')
+                        ? 'border-rose-400 bg-rose-50/20'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                </div>
+
+                {/* District */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700">{t.district || 'District'}</label>
+                    {requestedChangesMap.has('district') && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        Amends: {requestedChangesMap.get('district')}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={formValues.district || ''}
+                    onChange={(e) => handleFieldChange('district', e.target.value)}
+                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      requestedChangesMap.has('district')
+                        ? 'border-rose-400 bg-rose-50/20'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                </div>
+
+                {/* State */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700">{t.state || 'State'}</label>
+                    {requestedChangesMap.has('state') && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        Amends: {requestedChangesMap.get('state')}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={formValues.state || ''}
+                    onChange={(e) => handleFieldChange('state', e.target.value)}
+                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      requestedChangesMap.has('state')
+                        ? 'border-rose-400 bg-rose-50/20'
+                        : 'border-slate-300'
+                    }`}
                   />
                 </div>
 
                 {/* Postal Code */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="font-semibold text-slate-700">Postal PIN Code</label>
+                    <label className="font-semibold text-slate-700">{t.postal_code || 'Postal PIN Code'}</label>
                     {requestedChangesMap.has('postal_code') && (
                       <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                         Amends: {requestedChangesMap.get('postal_code')}
@@ -935,6 +1051,28 @@ export default function ApplicationDetailPage({
                     onChange={(e) => handleFieldChange('postal_code', e.target.value)}
                     className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
                       requestedChangesMap.has('postal_code')
+                        ? 'border-rose-400 bg-rose-50/20'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                </div>
+
+                {/* Mission Statement */}
+                <div className="space-y-1 sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-slate-700">{t.mission_statement || 'Mission Statement'}</label>
+                    {requestedChangesMap.has('mission_statement') && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                        Amends: {requestedChangesMap.get('mission_statement')}
+                      </span>
+                    )}
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={formValues.mission_statement || ''}
+                    onChange={(e) => handleFieldChange('mission_statement', e.target.value)}
+                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      requestedChangesMap.has('mission_statement')
                         ? 'border-rose-400 bg-rose-50/20'
                         : 'border-slate-300'
                     }`}
@@ -985,7 +1123,11 @@ export default function ApplicationDetailPage({
                     type="text"
                     value={formValues.primary_representative_designation || ''}
                     onChange={(e) => handleFieldChange('primary_representative_designation', e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      requestedChangesMap.has('primary_representative_designation')
+                        ? 'border-rose-400 bg-rose-50/20'
+                        : 'border-slate-300'
+                    }`}
                   />
                 </div>
 
@@ -1042,10 +1184,11 @@ export default function ApplicationDetailPage({
           <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                Compliance Documents & Replacement
+                {t.app_detail_docs_replace_title || 'Compliance Documents & Replacement'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Replace documents requested by the verification committee. Permitted formats: PDF, PNG, JPG (up to 10MB).
+                {t.app_detail_docs_replace_subtitle ||
+                  'Replace documents requested by the verification committee. Permitted formats: PDF, PNG, JPG (up to 10MB).'}
               </p>
             </div>
 
@@ -1058,6 +1201,7 @@ export default function ApplicationDetailPage({
                 'section_12a_80g',
                 'fcra_certificate',
                 'annual_report',
+                'other',
               ].map((slotType) => {
                 const existingDoc = application.documents.find((d) => d.document_type === slotType);
                 const isRequested = requestedChangesMap.has(slotType);
@@ -1085,7 +1229,7 @@ export default function ApplicationDetailPage({
                         </span>
                         {isRequested && (
                           <span className="text-[10px] font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded border border-rose-200">
-                            Replacement Requested
+                            {t.app_detail_replacement_requested || 'Replacement Requested'}
                           </span>
                         )}
                       </div>
@@ -1112,13 +1256,13 @@ export default function ApplicationDetailPage({
                     <div className="flex items-center gap-2 pl-6 sm:pl-0">
                       {existingDoc && (
                         <a
-                          href={new UniteCareApiClient().getDocumentDownloadUrl(application.id, existingDoc.id)}
+                          href={createPortalClient().getDocumentDownloadUrl(application.id, existingDoc.id)}
                           download
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium"
                           title="Download current file"
                         >
                           <Download className="w-3.5 h-3.5 text-slate-500" />
-                          <span>View Current</span>
+                          <span>{t.app_detail_view_current || 'View Current'}</span>
                         </a>
                       )}
 
@@ -1163,7 +1307,7 @@ export default function ApplicationDetailPage({
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <SendHorizontal className="w-5 h-5 text-teal-400" />
-                <span>Ready to Resubmit Application?</span>
+                <span>{t.app_detail_ready_resubmit_title || 'Ready to Resubmit Application?'}</span>
               </h3>
               <p className="text-xs text-slate-300 mt-1 max-w-xl">
                 Once submitted, Revision #{application.current_revision_number + 1} will be frozen and placed back in the verification queue. Reviewers will verify your amendments against requested items.
@@ -1172,10 +1316,13 @@ export default function ApplicationDetailPage({
 
             <button
               type="button"
-              onClick={() => setShowResubmitModal(true)}
+              onClick={() => {
+                setResubmitModalError(null);
+                setShowResubmitModal(true);
+              }}
               className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold shadow-lg transition-all shrink-0"
             >
-              <span>Resubmit for Review →</span>
+              <span>{t.app_detail_resubmit_btn || 'Resubmit for Review →'}</span>
             </button>
           </div>
         </div>
@@ -1195,7 +1342,7 @@ export default function ApplicationDetailPage({
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              Application Profile
+              {t.app_detail_tab_profile || 'Application Profile'}
             </button>
             <button
               type="button"
@@ -1206,7 +1353,7 @@ export default function ApplicationDetailPage({
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              Compliance Documents ({application.documents?.length || 0})
+              {t.app_detail_tab_documents || 'Compliance Documents'} ({application.documents?.length || 0})
             </button>
             <button
               type="button"
@@ -1217,7 +1364,7 @@ export default function ApplicationDetailPage({
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              Revision History ({application.revisions?.length || 0})
+              {t.app_detail_tab_revisions || 'Revision History'} ({application.revisions?.length || 0})
             </button>
             <button
               type="button"
@@ -1228,7 +1375,7 @@ export default function ApplicationDetailPage({
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              Review Decisions ({application.reviews?.length || 0})
+              {t.app_detail_tab_reviews || 'Review Decisions'} ({application.reviews?.length || 0})
             </button>
           </div>
 
@@ -1408,12 +1555,12 @@ export default function ApplicationDetailPage({
                       </div>
 
                       <a
-                        href={new UniteCareApiClient().getDocumentDownloadUrl(application.id, doc.id)}
+                        href={createPortalClient().getDocumentDownloadUrl(application.id, doc.id)}
                         download
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm"
                       >
                         <Download className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Download</span>
+                        <span>{t.download || 'Download'}</span>
                       </a>
                     </div>
                   ))}
@@ -1523,7 +1670,7 @@ export default function ApplicationDetailPage({
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Confirm Application Resubmission
+                  {t.app_detail_resubmit_modal_title || 'Confirm Application Resubmission'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Resubmitting will freeze Revision #{application.current_revision_number + 1} and return your application to the Platform Verification queue.
@@ -1531,15 +1678,31 @@ export default function ApplicationDetailPage({
               </div>
             </div>
 
+            {resubmitModalError && (
+              <div
+                role="alert"
+                className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>{resubmitModalError}</div>
+              </div>
+            )}
+
             <div className="space-y-2 text-xs">
               <label className="font-semibold text-slate-700">
-                Remarks for the Verification Reviewer (Optional)
+                {t.app_detail_resubmit_notes_label || 'Remarks for the Verification Reviewer (Optional)'}
               </label>
               <textarea
                 rows={3}
                 value={resubmitNotes}
-                onChange={(e) => setResubmitNotes(e.target.value)}
-                placeholder="Explain the specific changes and document replacements made in response to reviewer remarks..."
+                onChange={(e) => {
+                  setResubmitModalError(null);
+                  setResubmitNotes(e.target.value);
+                }}
+                placeholder={
+                  t.app_detail_resubmit_notes_placeholder ||
+                  'Explain the specific changes and document replacements made in response to reviewer remarks...'
+                }
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 text-xs"
               />
             </div>
@@ -1547,18 +1710,23 @@ export default function ApplicationDetailPage({
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
-                <strong>Lock Notice:</strong> Once submitted, you will not be able to edit fields until the verification committee completes its review.
+                <strong>Lock Notice:</strong>{' '}
+                {t.app_detail_resubmit_lock_notice ||
+                  'Once submitted, you will not be able to edit fields until the verification committee completes its review.'}
               </div>
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setShowResubmitModal(false)}
+                onClick={() => {
+                  setResubmitModalError(null);
+                  setShowResubmitModal(false);
+                }}
                 disabled={resubmitting}
                 className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-50"
               >
-                Review Changes
+                {t.app_detail_review_changes || 'Review Changes'}
               </button>
               <button
                 type="button"
@@ -1569,10 +1737,10 @@ export default function ApplicationDetailPage({
                 {resubmitting ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
-                    <span>Resubmitting...</span>
+                    <span>{t.app_detail_resubmitting || 'Resubmitting...'}</span>
                   </>
                 ) : (
-                  <span>Confirm & Resubmit</span>
+                  <span>{t.app_detail_confirm_resubmit || 'Confirm & Resubmit'}</span>
                 )}
               </button>
             </div>

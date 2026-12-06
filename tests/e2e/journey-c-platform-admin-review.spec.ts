@@ -127,19 +127,22 @@ test.describe('Browser Journey C — Platform Admin Application Review & Approva
     await page.locator('input[maxlength="6"]').fill(totpCode);
     await page.getByRole('button', { name: /Verify & Continue/i }).click();
 
-    // 3. Land on Applications Workspace
-    await page.waitForURL('**/applications', { timeout: 15000 });
+    // 3. Land on Authenticated Overview Workspace
+    await page.waitForURL(`${PLATFORM_ADMIN_URL}/admin/lifecycle/overview`, { timeout: 15000 });
+
+    // 4. Open Applications Review Workspace
+    await page.goto(`${PLATFORM_ADMIN_URL}/applications`);
     await expect(page.locator(`text=${orgLegalName}`)).toBeVisible({ timeout: 15000 });
 
-    // 4. Open Application Review Workspace
+    // Open Application Details
     await page.goto(`${PLATFORM_ADMIN_URL}/applications/${applicationId}`);
     await expect(page.locator(`text=${orgLegalName}`).first()).toBeVisible({ timeout: 15000 });
 
     // Verify 4 documents are visible in the reviewer panel
-    await expect(page.getByText('REGISTRATION CERTIFICATE', { exact: true })).toBeVisible();
-    await expect(page.getByText('PAN CARD', { exact: true })).toBeVisible();
-    await expect(page.getByText('BYLAWS TRUST DEED', { exact: true })).toBeVisible();
-    await expect(page.getByText('ADDRESS PROOF', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Society \/ Trust Registration Certificate/i)).toBeVisible();
+    await expect(page.getByText(/NGO Entity PAN Card/i)).toBeVisible();
+    await expect(page.getByText(/Memorandum of Association \/ Trust Deed \/ Bylaws/i)).toBeVisible();
+    await expect(page.getByText(/Registered Office Address Proof/i)).toBeVisible();
 
     // 5. Test Correction Request Flow
     await page.getByRole('button', { name: /Request Corrections/i }).click();

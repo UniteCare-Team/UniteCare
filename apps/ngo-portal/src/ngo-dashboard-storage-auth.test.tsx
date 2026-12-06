@@ -18,6 +18,7 @@ import { apiClient } from '@/lib/api';
 import { LanguageProvider } from '@/context/LanguageContext';
 import LoginPage from '@/app/(auth)/login/page';
 import OverviewPage from '@/app/(workspace)/overview/page';
+import AchievementsPage from '@/app/(workspace)/achievements/page';
 import WorkspaceLayout from '@/app/(workspace)/layout';
 import ApplicationsListPage from '@/app/(applicant)/applications/page';
 import { Step5ComplianceDocuments } from '@/components/onboarding/Step5ComplianceDocuments';
@@ -456,7 +457,7 @@ describe('Master NGO Portal: Auth, Storage Recovery, Pending & Verified Individu
     }
   });
 
-  test('3. Verified NGO dashboard displays real DB counts (zero fake 4/2), verified date, and factual achievements', async () => {
+  test('3. Verified NGO dashboard displays real DB counts (zero fake 4/2), verified date, and dedicated Achievements page renders factual milestones', async () => {
     const verifiedDash = makeVerifiedDashboard();
     apiClient.getOrganizationDashboard = async () => verifiedDash;
 
@@ -484,9 +485,39 @@ describe('Master NGO Portal: Auth, Storage Recovery, Pending & Verified Individu
     await waitFor(() => {
       assert.ok(screen.getByTestId('verified-org-badge'));
       assert.ok(screen.getByTestId('verified-date-badge'));
-      // Real DB counts (1 admin, 0 pending invitations — NOT the old fake 4 and 2!)
+      // Real DB counts (1 admin, 3 pending requests = 3 join + 0 invitations)
       assert.equal(screen.getByTestId('metric-active-admins').textContent, '1');
-      assert.equal(screen.getByTestId('metric-pending-invitations').textContent, '0');
+      assert.equal(screen.getByTestId('metric-pending-invitations').textContent, '3');
+      // Removed overview sections are no longer rendered on /overview
+      assert.equal(screen.queryByTestId('overview-achievements-summary'), null);
+      assert.equal(screen.queryByTestId('metric-profile-completion'), null);
+      assert.equal(screen.queryByText(/Permitted Operational Modules/i), null);
+    });
+
+    cleanup();
+
+    render(
+      <LanguageProvider>
+        <AuthContext.Provider
+          value={{
+            session: makeSession(),
+            organization: makeOrg(),
+            dashboard: verifiedDash,
+            isLoading: false,
+            error: null,
+            isAuthenticated: true,
+            isApprovedNgoUser: true,
+            refreshOrganization: async () => {},
+            refreshSession: async () => {},
+            logout: async () => {},
+          }}
+        >
+          <AchievementsPage />
+        </AuthContext.Provider>
+      </LanguageProvider>
+    );
+
+    await waitFor(() => {
       assert.ok(screen.getByTestId('achievement-card-ngo_verified'));
       assert.ok(screen.getByTestId('achievement-card-headquarters_established'));
     });

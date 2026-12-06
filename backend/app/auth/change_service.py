@@ -48,6 +48,8 @@ PASSWORD_CHANGE_ALLOWED_ROLES: Final[frozenset[RoleCode]] = frozenset(
         RoleCode.BRANCH_ADMIN,
         RoleCode.DEPARTMENT_OPERATIONS_MANAGER,
         RoleCode.FINANCE_MANAGER,
+        RoleCode.NEEDS_OFFICER,
+        RoleCode.FIELD_COORDINATOR,
     }
 )
 

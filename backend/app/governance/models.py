@@ -653,7 +653,7 @@ class OrganizationMembershipRequest(Base):
             name="ck_membership_request_status_valid",
         ),
         CheckConstraint(
-            "requested_role IN ('ngo_hq_admin', 'branch_admin', 'department_operations_manager', 'finance_manager', 'volunteer')",
+            "requested_role IN ('ngo_hq_admin', 'branch_admin', 'department_operations_manager', 'finance_manager', 'needs_officer', 'field_coordinator', 'volunteer')",
             name="ck_membership_request_role_valid",
         ),
         Index("ix_org_membership_requests_org_id", "organization_id"),

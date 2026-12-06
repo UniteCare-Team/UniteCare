@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiClient, UniteCareApiClient } from './client';
+import { getTranslation, translations } from './i18n';
 import {
   ApiError,
   ForbiddenError,
@@ -690,4 +691,318 @@ test('ApiClient maps network failures to NetworkError and request timeouts to Ti
       return true;
     }
   );
+});
+
+test('ApiClient exposes separate admin document preview and download URLs', () => {
+  const client = new UniteCareApiClient({ baseUrl: '' });
+  const previewUrl = client.getAdminDocumentPreviewUrl('app-123', 'doc-456');
+  const downloadUrl = client.getAdminDocumentDownloadUrl('app-123', 'doc-456');
+
+  assert.equal(
+    previewUrl,
+    '/api/v1/onboarding/admin/applications/app-123/documents/doc-456/preview'
+  );
+  assert.equal(
+    downloadUrl,
+    '/api/v1/onboarding/admin/applications/app-123/documents/doc-456/download'
+  );
+  assert.notEqual(previewUrl, downloadUrl);
+  assert.equal(client.onboarding.getAdminDocumentPreviewUrl('app-123', 'doc-456'), previewUrl);
+});
+
+test('i18n getTranslation provides complete en, hi, bn dictionaries and safe English fallback', () => {
+  const en = getTranslation('en');
+  const hi = getTranslation('hi');
+  const bn = getTranslation('bn');
+
+  const enKeys = Object.keys(translations.en) as Array<keyof typeof translations.en>;
+  for (const key of enKeys) {
+    assert.ok(en[key] && en[key].length > 0, `Missing English key: ${String(key)}`);
+    assert.ok(hi[key] && hi[key].length > 0, `Missing Hindi key: ${String(key)}`);
+    assert.ok(bn[key] && bn[key].length > 0, `Missing Bengali key: ${String(key)}`);
+  }
+
+  // Spot check distinct translations across NGO workspace & Platform Admin
+  assert.notEqual(hi.nav_membership_requests, en.nav_membership_requests);
+  assert.notEqual(bn.nav_membership_requests, en.nav_membership_requests);
+  assert.notEqual(hi.admin_doc_inspect_btn, en.admin_doc_inspect_btn);
+  assert.notEqual(bn.admin_doc_inspect_btn, en.admin_doc_inspect_btn);
+
+  // Unknown locale safely falls back to English
+  const fallback = getTranslation('fr' as unknown as 'en');
+  assert.equal(fallback.nav_overview, en.nav_overview);
+});
+
+test('ApiClient needs namespace formats pool/active queries and sends collaboration mutations', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        items: [],
+        total: 0,
+        skip: 0,
+        limit: 20,
+        counts_by_status: { accepted: 0, in_progress: 0, completed: 0 },
+        capabilities: {
+          can_view_needs: true,
+          can_create_need: true,
+          can_request_collaboration: true,
+          can_update_collaboration: true,
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-needs',
+  });
+
+  await client.needs.listPool({ search: 'water', category: 'disaster_relief', urgency: 'critical', limit: 20 });
+  await client.needs.listActive({ status: 'in_progress', limit: 20 });
+  await client.needs.get('need-123');
+  await client.needs.requestCollaboration('need-123', {
+    proposed_contribution: 'Delivering 200L drinking water',
+  });
+  await client.needs.updateCollaboration('need-123', 'collab-456', {
+    status: 'in_progress',
+    progress_percent: 45,
+  });
+  await client.needs.reviewCollaboration('need-123', 'collab-456', {
+    decision: 'approve',
+    decision_reason: 'Verified capacity',
+  });
+
+  assert.equal(
+    calls[0].url,
+    'https://api.unitecare.test/api/v1/needs/pool?search=water&category=disaster_relief&urgency=critical&limit=20'
+  );
+  assert.equal(
+    calls[1].url,
+    'https://api.unitecare.test/api/v1/needs/active?status=in_progress&limit=20'
+  );
+  assert.equal(calls[2].url, 'https://api.unitecare.test/api/v1/needs/need-123');
+  assert.equal(calls[3].method, 'POST');
+  assert.equal(calls[3].url, 'https://api.unitecare.test/api/v1/needs/need-123/collaborations');
+  assert.equal(calls[4].method, 'PATCH');
+  assert.equal(
+    calls[4].url,
+    'https://api.unitecare.test/api/v1/needs/need-123/collaborations/collab-456'
+  );
+  assert.equal(calls[5].method, 'POST');
+  assert.equal(
+    calls[5].url,
+    'https://api.unitecare.test/api/v1/needs/need-123/collaborations/collab-456/review'
+  );
+});
+
+test('ApiClient needsOfficer namespace serializes filters, approvals, and attachment URLs cleanly', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(JSON.stringify({ items: [], total: 0, skip: 0, limit: 25 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  await client.needsOfficer.getOverview({ branch_id: 'branch-1' });
+  await client.needsOfficer.listSubmissions({ status: 'submitted', urgency: 'high', search: 'ward' });
+  await client.needsOfficer.decideApproval('need-99', { decision: 'approved' });
+  await client.needsOfficer.publishCollaborationRequest('cr-77');
+  const dlUrl = client.needsOfficer.getAttachmentDownloadUrl('sub-1', 'att-2', true);
+
+  assert.equal(
+    calls[0].url,
+    'https://api.unitecare.test/api/v1/needs-officer/overview?branch_id=branch-1'
+  );
+  assert.equal(
+    calls[1].url,
+    'https://api.unitecare.test/api/v1/needs-officer/submissions?status=submitted&urgency=high&search=ward'
+  );
+  assert.equal(calls[2].method, 'POST');
+  assert.equal(
+    calls[2].url,
+    'https://api.unitecare.test/api/v1/needs-officer/approvals/need-99/decision'
+  );
+  assert.equal(
+    calls[3].url,
+    'https://api.unitecare.test/api/v1/needs-officer/collaborations/cr-77/publish'
+  );
+  assert.equal(
+    dlUrl,
+    'https://api.unitecare.test/api/v1/needs-officer/submissions/sub-1/attachments/att-2/download?inline=true'
+  );
+});
+
+test('ApiClient auth OTP methods serialize mobile OTP request and web OTP login cleanly', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    if (String(input).endsWith('/auth/otp/request')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          message: 'If the phone number is eligible, an OTP has been sent.',
+          challenge_id: 'ch-otp-1',
+          resend_cooldown_seconds: 30,
+          expires_in_seconds: 300,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        user_id: 'user-vol-1',
+        auth_method: 'otp',
+        assurance_level: 'aal1',
+        mfa_verified: false,
+        is_restricted: false,
+        roles: ['volunteer'],
+        session: { session_id: 'sess-otp-1' },
+        access_token: null,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+  });
+
+  const reqRes = await client.auth.requestOtp({ phone: '+919876543210' });
+  assert.equal(reqRes.challenge_id, 'ch-otp-1');
+  assert.equal(calls[0].url, 'https://api.unitecare.test/api/v1/auth/otp/request');
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    phone: '+919876543210',
+    purpose: 'login',
+  });
+
+  const loginRes = await client.auth.loginWithOtp({
+    challenge_id: 'ch-otp-1',
+    otp_code: '481920',
+  });
+  assert.equal(loginRes.auth_method, 'otp');
+  assert.deepEqual(loginRes.roles, ['volunteer']);
+  assert.equal(calls[1].url, 'https://api.unitecare.test/api/v1/auth/otp/login');
+  assert.equal(calls[1].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[1].body || '{}'), {
+    challenge_id: 'ch-otp-1',
+    otp_code: '481920',
+    client_type: 'web',
+  });
+});
+
+test('ApiClient supports OTP registration, phone change, and logout-all endpoints for mobile', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method || 'GET', body: typeof init?.body === 'string' ? init.body : undefined });
+    if (url.endsWith('/api/v1/auth/otp/register')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          user_id: 'u-ind-1',
+          identifier_id: 'id-1',
+          phone: '+919876543210',
+          role_code: 'independent_social_worker',
+          scope_type: 'platform',
+          session: { session_id: 's-1' },
+          access_token: 'tok-android-1',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/api/v1/auth/otp/phone-change/request')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          message: 'OTP sent.',
+          challenge_id: 'ch-pc-1',
+          resend_cooldown_seconds: 30,
+          expires_in_seconds: 300,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/api/v1/auth/otp/phone-change/verify')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          identifier_id: 'id-2',
+          phone: '+919876543211',
+          is_primary: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/api/v1/auth/logout-all')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          message: 'All active sessions have been terminated.',
+          revoked_count: 2,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    bearerToken: 'tok-android-1',
+    fetchFn: mockFetch,
+  });
+
+  const reg = await client.auth.registerWithOtp({
+    challenge_id: 'ch-reg-1',
+    otp_code: '123456',
+    role_code: 'independent_social_worker',
+  });
+  assert.equal(reg.access_token, 'tok-android-1');
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    challenge_id: 'ch-reg-1',
+    otp_code: '123456',
+    role_code: 'independent_social_worker',
+    scope_type: 'platform',
+  });
+
+  const pcReq = await client.auth.requestPhoneChange({ new_phone: '+919876543211' });
+  assert.equal(pcReq.challenge_id, 'ch-pc-1');
+
+  const pcVer = await client.auth.verifyPhoneChange({
+    challenge_id: 'ch-pc-1',
+    otp_code: '654321',
+  });
+  assert.equal(pcVer.phone, '+919876543211');
+  assert.equal(pcVer.is_primary, true);
+
+  const loAll = await client.auth.logoutAll();
+  assert.equal(loAll.revoked_count, 2);
 });

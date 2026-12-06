@@ -172,7 +172,9 @@ class MockSMSDeliveryProvider:
         self.deliveries.append(record)
         return True
 
-    def send_text(self, phone: str, message: str, *, purpose: str = "notification") -> bool:
+    def send_text(
+        self, phone: str, message: str, *, purpose: str = "notification"
+    ) -> bool:
         """Record a non-OTP transactional SMS (e.g. volunteer invitation)."""
         if self.simulate_timeout:
             raise SMSDeliveryError("SMS provider timed out while delivering SMS.")
@@ -253,9 +255,13 @@ class MSG91SMSDeliveryProvider:
                 status_code = resp.status
         except TimeoutError as exc:
             logger.error("MSG91 OTP timeout for %s", _mask_phone_for_log(phone))
-            raise SMSDeliveryError("SMS provider timed out while delivering OTP.") from exc
+            raise SMSDeliveryError(
+                "SMS provider timed out while delivering OTP."
+            ) from exc
         except urllib.error.URLError as exc:
-            logger.error("MSG91 OTP transport failure for %s", _mask_phone_for_log(phone))
+            logger.error(
+                "MSG91 OTP transport failure for %s", _mask_phone_for_log(phone)
+            )
             raise SMSDeliveryError("SMS provider failed to deliver OTP.") from exc
 
         if status_code >= 400:
@@ -344,9 +350,13 @@ class Fast2SMSSMSDeliveryProvider:
                 status_code = resp.status
         except TimeoutError as exc:
             logger.error("Fast2SMS OTP timeout for %s", _mask_phone_for_log(phone))
-            raise SMSDeliveryError("SMS provider timed out while delivering OTP.") from exc
+            raise SMSDeliveryError(
+                "SMS provider timed out while delivering OTP."
+            ) from exc
         except urllib.error.URLError as exc:
-            logger.error("Fast2SMS OTP transport failure for %s", _mask_phone_for_log(phone))
+            logger.error(
+                "Fast2SMS OTP transport failure for %s", _mask_phone_for_log(phone)
+            )
             raise SMSDeliveryError("SMS provider failed to deliver OTP.") from exc
 
         if status_code >= 400:
@@ -413,7 +423,7 @@ class TwilioSMSDeliveryProvider:
             f"{self._account_sid}/Messages.json"
         )
         basic = base64.b64encode(
-            f"{self._account_sid}:{self._auth_token}".encode("utf-8")
+            f"{self._account_sid}:{self._auth_token}".encode()
         ).decode("ascii")
         req = urllib.request.Request(
             url,
@@ -429,9 +439,13 @@ class TwilioSMSDeliveryProvider:
                 status_code = resp.status
         except TimeoutError as exc:
             logger.error("Twilio OTP timeout for %s", _mask_phone_for_log(phone))
-            raise SMSDeliveryError("SMS provider timed out while delivering OTP.") from exc
+            raise SMSDeliveryError(
+                "SMS provider timed out while delivering OTP."
+            ) from exc
         except urllib.error.URLError as exc:
-            logger.error("Twilio OTP transport failure for %s", _mask_phone_for_log(phone))
+            logger.error(
+                "Twilio OTP transport failure for %s", _mask_phone_for_log(phone)
+            )
             raise SMSDeliveryError("SMS provider failed to deliver OTP.") from exc
 
         if status_code >= 400:
@@ -476,7 +490,9 @@ class AWSSNSSMSDeliveryProvider:
         try:
             import boto3
         except ImportError as exc:
-            raise SMSDeliveryError("boto3 is required for AWS SNS SMS delivery.") from exc
+            raise SMSDeliveryError(
+                "boto3 is required for AWS SNS SMS delivery."
+            ) from exc
 
         client_kwargs: dict[str, object] = {"region_name": self._region_name}
         if self._aws_access_key_id and self._aws_secret_access_key:
@@ -484,7 +500,10 @@ class AWSSNSSMSDeliveryProvider:
             client_kwargs["aws_secret_access_key"] = self._aws_secret_access_key
 
         attrs: dict[str, dict[str, str]] = {
-            "AWS.SNS.SMS.SMSType": {"DataType": "String", "StringValue": "Transactional"}
+            "AWS.SNS.SMS.SMSType": {
+                "DataType": "String",
+                "StringValue": "Transactional",
+            }
         }
         if self._sender_id:
             attrs["AWS.SNS.SMS.SenderID"] = {
@@ -529,7 +548,9 @@ def build_delivery_provider_from_settings(settings: Settings) -> SMSDeliveryProv
     if name == "msg91":
         return MSG91SMSDeliveryProvider(
             auth_key=settings.msg91_auth_key or "",
-            template_id=settings.msg91_template_id or settings.sms_dlt_template_id or "",
+            template_id=settings.msg91_template_id
+            or settings.sms_dlt_template_id
+            or "",
             sender_id=settings.sms_sender_id,
             timeout_seconds=settings.otp_delivery_timeout_seconds,
         )

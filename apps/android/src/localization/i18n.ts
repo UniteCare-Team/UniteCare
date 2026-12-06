@@ -1,409 +1,815 @@
 /**
- * Multilingual localization module for UniteCare Android Mobile App.
- * Supports English (en), Hindi (hi), and Bengali (bn).
+ * UniteCare Mobile Localization
+ * Multilingual support: English (en), Hindi (hi), Bengali (bn) with parameter interpolation.
+ * Every locale must define every key (enforced by Translations type and unit tests).
  */
 
-export type Locale = 'en' | 'hi' | 'bn';
+export type SupportedLocale = 'en' | 'hi' | 'bn';
 
-export interface TranslationDictionary {
-  // Entry & Category
-  appName: string;
-  appTitle: string;
-  resendIn: string;
-  sessionExpiredSubtitle: string;
-  entrySubtitle: string;
-  signInWithMobile: string;
-  createNewAccount: string;
-  noEmailPasswordNote: string;
-  selectCategoryTitle: string;
-  selectCategorySubtitle: string;
-  categoryVolunteerTitle: string;
-  categoryVolunteerDesc: string;
-  categoryIndependentTitle: string;
-  categoryIndependentDesc: string;
-  continueButton: string;
-  backButton: string;
+export const SUPPORTED_LOCALES: SupportedLocale[] = ['en', 'hi', 'bn'];
 
-  // Phone & OTP
-  loginTitle: string;
-  registerPhoneTitle: string;
-  phoneLabel: string;
-  countryCodeLabel: string;
-  phonePlaceholder: string;
-  requestOtpButton: string;
-  otpSentMessage: string;
-  verifyTitle: string;
-  verifySubtitle: string;
-  otpLabel: string;
-  verifyButton: string;
-  resendOtpButton: string;
-  resendCountdown: string;
-  changePhoneButton: string;
-  attemptsRemaining: string;
-  otpExpiredError: string;
-  invalidPhoneError: string;
-  networkError: string;
+const en = {
+  // Existing authentication prototype keys (preserved)
+  appName: 'UniteCare Field Mobile',
+  loginTitle: 'Welcome, Volunteer',
+  loginSubtitle: 'Sign in with your registered mobile phone number to coordinate field operations.',
+  phoneLabel: 'Mobile Phone Number',
+  phonePlaceholder: '+91 98765 43210',
+  requestOtpButton: 'Send Verification Code',
+  otpVerifyTitle: 'Enter Verification Code',
+  otpVerifySubtitle: 'We transmitted a 6-digit verification code via SMS to your phone.',
+  otpPlaceholder: '6-digit code',
+  verifyButton: 'Verify & Sign In',
+  resendIn: 'Resend code in {seconds}s',
+  resendNow: 'Resend Code',
+  invalidPhoneError: 'Please enter a valid E.164 phone number with country code (e.g. +91...).',
+  invalidOtpError: 'Verification code must be 6 digits.',
+  sessionExpiredTitle: 'Session Expired',
+  sessionExpiredSubtitle: 'Your secure session has timed out. Please sign in again to continue.',
+  reAuthenticateButton: 'Sign In Again',
 
-  // Government ID
-  govIdTitle: string;
-  govIdSubtitle: string;
-  govIdTypeLabel: string;
-  govIdMaskedAadhaar: string;
-  govIdPanCard: string;
-  govIdVoterId: string;
-  govIdDrivingLicense: string;
-  govIdPassport: string;
-  govIdOther: string;
-  govIdNumberLabel: string;
-  govIdFrontLabel: string;
-  govIdBackLabel: string;
-  govIdPrivacyNotice: string;
-  govIdUploadButton: string;
-  govIdUploading: string;
-  govIdUploadedStatus: string;
+  // Auth extensions
+  changePhone: 'Change phone number',
+  attemptsRemaining: 'Remaining attempts: {count}',
+  signInMode: 'Sign in',
+  registerIndependentMode: 'Register as independent reporter',
+  registerRoleLabel: 'Independent capability',
+  roleIndependentSocialWorker: 'Independent Social Worker',
+  roleFieldReporter: 'Field Reporter',
+  registerHint:
+    'Independent reporters are not NGO members. Volunteers must be approved by an NGO — sign in, then request NGO membership or accept your NGO invitation.',
+  registerButton: 'Verify & Register',
+  loading: 'Loading…',
+  retry: 'Retry',
+  cancel: 'Cancel',
+  confirm: 'Confirm',
+  save: 'Save',
+  close: 'Close',
+  back: 'Back',
+  signOut: 'Sign Out',
+  signOutAll: 'Sign out of all devices',
+  refresh: 'Refresh',
+  offlineNotice: 'Network unavailable. Saved drafts remain safe on this device.',
 
-  // Registration Details
-  detailsTitle: string;
-  fullNameLabel: string;
-  roleSelectLabel: string;
-  roleSocialWorker: string;
-  roleFieldReporter: string;
-  inviteCodeLabel: string;
-  inviteCodePlaceholder: string;
-  ngoOrgIdLabel: string;
-  skillsLabel: string;
-  languagesLabel: string;
-  availabilityLabel: string;
-  experienceLabel: string;
-  locationCityLabel: string;
-  locationStateLabel: string;
-  emergencyNameLabel: string;
-  emergencyPhoneLabel: string;
-  completeRegistrationButton: string;
+  // Account states
+  accountRestrictedTitle: 'Account Restricted',
+  accountRestrictedBody:
+    'Your account is under restricted standing. You can view your information, but submitting reports and other changes are blocked until an administrator restores access.',
+  accountBlockedTitle: 'Access Not Available',
+  accountBlockedBody: 'This account cannot sign in: {reason}',
+  pendingApprovalTitle: 'NGO Approval Pending',
+  pendingApprovalBody:
+    'Your volunteer membership request to {org} is awaiting review by an NGO administrator. Field tools unlock after approval.',
+  noCapabilityTitle: 'No Field Capability Yet',
+  noCapabilityBody:
+    'Your account does not yet hold an approved volunteer membership or an independent reporter capability.',
+  volunteerApprovalRequiredTitle: 'Volunteer Approval Required',
+  pathJoinNgo: 'Request to join an NGO as a volunteer',
+  pathAcceptInvitation: 'I have an NGO invitation',
+  pathRegisterIndependent: 'Register as an independent reporter',
 
-  // Pending Approval & Dashboard
-  pendingApprovalTitle: string;
-  pendingApprovalMessage: string;
-  memberCodeLabel: string;
-  statusLabel: string;
-  refreshStatusButton: string;
-  dashboardTitle: string;
-  logoutButton: string;
-  submissionsTitle: string;
-  newSubmissionButton: string;
-  submissionTitleLabel: string;
-  submissionDescLabel: string;
-  submitReportButton: string;
-  phoneChangeTitle: string;
-  newPhoneLabel: string;
-  updatePhoneButton: string;
+  // Capability switcher
+  capabilityVolunteer: 'NGO Volunteer',
+  capabilityIndependent: 'Independent Reporter',
+  switchCapability: 'Switch capability',
+  activeCapability: 'Active capability',
 
-  // Session Expired
-  sessionExpiredTitle: string;
-  sessionExpiredMessage: string;
-  reAuthenticateButton: string;
-}
+  // Tabs
+  tabHome: 'Home',
+  tabAssignments: 'Assignments',
+  tabReports: 'Reports',
+  tabActivity: 'Activity',
+  tabProfile: 'Profile',
+  tabReportNeed: 'Report a Need',
+  tabMyReports: 'My Reports',
+  tabOpportunities: 'Opportunities',
 
-const translations: Record<Locale, TranslationDictionary> = {
-  en: {
-    appName: 'UniteCare Field Mobile',
-    appTitle: 'UniteCare Field',
-    resendIn: 'Resend code in {seconds}s',
-    sessionExpiredSubtitle: 'Your session has expired. Please sign in again.',
-    entrySubtitle: 'Sign in or register using your mobile number and SMS OTP.',
-    signInWithMobile: 'Sign In with Mobile OTP',
-    createNewAccount: 'Create New Account',
-    noEmailPasswordNote: 'No email address or password required for Volunteers and Field Workers.',
-    selectCategoryTitle: 'Select Account Category',
-    selectCategorySubtitle: 'Choose how you participate on UniteCare.',
-    categoryVolunteerTitle: 'NGO Volunteer',
-    categoryVolunteerDesc: 'Join an NGO via invitation code or membership request. Requires Government ID and NGO approval.',
-    categoryIndependentTitle: 'Independent Field Worker / Reporter',
-    categoryIndependentDesc: 'Register independently as a Social Worker or Field Reporter without permanent NGO membership.',
-    continueButton: 'Continue',
-    backButton: 'Back',
+  // Home
+  homeGreeting: 'Hello, {name}',
+  homeNgoLine: '{org} · {branch}',
+  homeIndependentLine: 'Independent capability · not an NGO member',
+  summaryDrafts: 'Drafts',
+  summaryPendingSync: 'Pending sync',
+  summaryFailed: 'Needs retry',
+  summarySubmitted: 'Submitted',
+  summaryClarifications: 'Clarifications requested',
+  actionNewReport: 'New field report',
+  actionReportNeed: 'Report a community need',
+  actionableTitle: 'Needs your attention',
+  noActionableItems: 'Nothing needs your attention right now.',
+  assignmentsEmptyHome:
+    'No assignments yet. Assignment dispatch is not yet available from the backend, so none are shown.',
 
-    loginTitle: 'Sign In with Mobile',
-    registerPhoneTitle: 'Verify Your Mobile Number',
-    phoneLabel: 'Mobile Number',
-    countryCodeLabel: 'Country',
-    phonePlaceholder: '98765 43210',
-    requestOtpButton: 'Send OTP',
-    otpSentMessage: 'If your phone number is eligible, a 6-digit OTP has been sent via SMS.',
-    verifyTitle: 'Verify OTP',
-    verifySubtitle: 'Enter the 6-digit verification code sent to {phone}',
-    otpLabel: 'Verification Code',
-    verifyButton: 'Verify & Continue',
-    resendOtpButton: 'Resend OTP',
-    resendCountdown: 'Resend OTP in {seconds}s',
-    changePhoneButton: 'Change phone number',
-    attemptsRemaining: 'Remaining attempts: {count}',
-    otpExpiredError: 'This OTP has expired. Please request a new code.',
-    invalidPhoneError: 'Please enter a valid mobile number.',
-    networkError: 'Network error. Please check your connection and try again.',
+  // Assignments
+  assignmentsTitle: 'Assignments',
+  assignmentsUnavailableTitle: 'Assignment dispatch not yet available',
+  assignmentsUnavailableBody:
+    'The UniteCare backend does not yet expose volunteer assignment or shift APIs. No assignments are fabricated. Your NGO coordinators will be able to assign activities here once that service is released.',
+  ngoActiveNeedsTitle: 'Your NGO’s active commitments',
+  contributionStatus: 'Contribution status: {status}',
+  progressPercent: 'Progress: {percent}%',
+  updateProgress: 'Update progress',
+  progressNotes: 'Progress notes',
+  nextStatus: 'Next status',
+  progressSaved: 'Progress update saved.',
 
-    govIdTitle: 'Government ID Verification',
-    govIdSubtitle: 'Upload a valid government-issued ID. Documents are encrypted and strictly access-controlled.',
-    govIdTypeLabel: 'Document Type',
-    govIdMaskedAadhaar: 'Masked Aadhaar',
-    govIdPanCard: 'PAN Card',
-    govIdVoterId: 'Voter ID (EPIC)',
-    govIdDrivingLicense: 'Driving License',
-    govIdPassport: 'Passport',
-    govIdOther: 'Other Government ID',
-    govIdNumberLabel: 'Document Reference / Last 4 Digits (Optional)',
-    govIdFrontLabel: 'Front Side Image / PDF (Required)',
-    govIdBackLabel: 'Back Side Image / PDF (Optional)',
-    govIdPrivacyNotice: 'Your ID is encrypted with AES-256-GCM and is never publicly visible.',
-    govIdUploadButton: 'Upload & Continue',
-    govIdUploading: 'Encrypting and uploading...',
-    govIdUploadedStatus: 'Document uploaded — verification pending',
+  // Reports list
+  reportsTitle: 'Field Reports',
+  myReportsTitle: 'My Reports',
+  noReports: 'No reports yet. Create a draft — it is saved on this device until you choose to submit.',
+  stateDraft: 'Draft',
+  statePendingSync: 'Pending Sync',
+  stateSubmitted: 'Submitted',
+  stateFailed: 'Failed · Retry',
+  reportsLocalNote:
+    'This list shows reports created on this device. Status of submitted reports is refreshed from the backend.',
 
-    detailsTitle: 'Registration Details',
-    fullNameLabel: 'Full Name',
-    roleSelectLabel: 'Independent Worker Role',
-    roleSocialWorker: 'Independent Social Worker',
-    roleFieldReporter: 'Independent Field Reporter',
-    inviteCodeLabel: 'NGO Invitation Code (Optional)',
-    inviteCodePlaceholder: 'UC-INV-XXXXXXXX',
-    ngoOrgIdLabel: 'Or Request to Join NGO (Organization ID)',
-    skillsLabel: 'Skills (comma separated)',
-    languagesLabel: 'Languages (comma separated)',
-    availabilityLabel: 'Availability',
-    experienceLabel: 'Experience Summary',
-    locationCityLabel: 'City / District',
-    locationStateLabel: 'State',
-    emergencyNameLabel: 'Emergency Contact Name',
-    emergencyPhoneLabel: 'Emergency Contact Phone',
-    completeRegistrationButton: 'Complete Registration',
+  // Editor
+  editorNewVolunteer: 'New Field Report',
+  editorNewIndependent: 'Report a Community Need',
+  editorEdit: 'Edit Draft',
+  fieldTitle: 'Short title',
+  fieldDescription: 'What did you observe?',
+  fieldDescriptionHint: 'Describe the situation. Do not include beneficiary names, phone numbers, or ID numbers.',
+  fieldCategory: 'Need type / category',
+  fieldUrgency: 'Urgency',
+  fieldLocality: 'Locality / area',
+  fieldCity: 'City / town',
+  fieldDistrict: 'District',
+  fieldState: 'State / province',
+  fieldCountry: 'Country code',
+  fieldAddress: 'Landmark / address detail (private to NGO)',
+  fieldBranch: 'Reporting branch',
+  fieldPeople: 'Affected people (approx.)',
+  fieldFamilies: 'Affected families (approx.)',
+  fieldSource: 'Source of information',
+  fieldNotes: 'Additional notes',
+  fieldResources: 'Required resources',
+  resourceName: 'Item',
+  resourceQty: 'Qty',
+  resourceUnit: 'Unit',
+  addResource: 'Add resource',
+  remove: 'Remove',
+  fieldTimeframe: 'Timeframe (e.g. within 3 days)',
+  fieldDiscloseSource: 'Show my reporter type on the published need',
+  privacyVolunteer: 'Private to your NGO: this report is visible only to your NGO’s authorized Needs Officers.',
+  privacyIndependent:
+    'Independent reports are reviewed before anything becomes official. Your identity is hidden unless you choose to disclose your reporter type.',
+  piiWarningTitle: 'Possible personal information',
+  attachmentsTitle: 'Private evidence',
+  attachmentsHint: 'Files stay on this device and upload only when you confirm submission.',
+  attachCamera: 'Take photo',
+  attachLibrary: 'Choose photo',
+  attachDocument: 'Attach PDF',
+  attachmentCaption: 'Caption (optional)',
+  attachmentUploaded: 'Uploaded',
+  attachmentPending: 'Waiting for submission',
+  attachmentFailed: 'Upload failed',
+  attachmentsNotSupportedIndependent:
+    'Private evidence upload is not yet supported for independent reports by the backend.',
+  saveDraft: 'Save draft',
+  draftSaved: 'Draft saved on this device.',
+  reviewAndSubmit: 'Review & submit',
+  deleteDraft: 'Delete draft',
+  confirmDeleteDraft: 'Delete this local draft? This cannot be undone.',
+  validationTitle: 'Please fix the following',
 
-    pendingApprovalTitle: 'NGO Approval Pending',
-    pendingApprovalMessage: 'Your volunteer profile and documents have been submitted. An NGO administrator must approve your membership before active volunteer operations are enabled.',
-    memberCodeLabel: 'Member ID',
-    statusLabel: 'Status',
-    refreshStatusButton: 'Refresh Status',
-    dashboardTitle: 'Field Workspace',
-    logoutButton: 'Sign Out',
-    submissionsTitle: 'My Field Submissions',
-    newSubmissionButton: 'New Field Report',
-    submissionTitleLabel: 'Report Title',
-    submissionDescLabel: 'Details & Community Need',
-    submitReportButton: 'Submit for Review',
-    phoneChangeTitle: 'Update Mobile Number',
-    newPhoneLabel: 'New Mobile Number',
-    updatePhoneButton: 'Verify New Number',
+  // Submit confirmation
+  confirmSubmitTitle: 'Submit this report?',
+  confirmSubmitVolunteer:
+    'You are submitting “{title}” to {org}. It will be reviewed by your NGO’s Needs Officers. {count} private attachment(s) will upload now.',
+  confirmSubmitIndependent:
+    'You are submitting “{title}” as an independent report. It follows the independent review workflow before becoming official.',
+  confirmSubmitHuman: 'I confirm this information is accurate and anonymized.',
+  submitNow: 'Submit now',
+  submitting: 'Submitting…',
+  uncertainDeliveryTitle: 'Delivery could not be confirmed',
+  uncertainDeliveryBody:
+    'The last attempt timed out after sending. The report may already have been received. Resend only if you are sure it was not received.',
+  resendAnyway: 'Resend anyway',
+  submittedConfirmation: 'Submitted and confirmed by the server. Reference: {ref}',
 
-    sessionExpiredTitle: 'Session Expired',
-    sessionExpiredMessage: 'Your mobile session has expired for security reasons. Please sign in again.',
-    reAuthenticateButton: 'Sign In Again',
-  },
-  hi: {
-    appName: 'यूनाइटकेयर फील्ड मोबाइल',
-    appTitle: 'UniteCare फ़ील्ड',
-    resendIn: '{seconds}s में पुनः भेजें',
-    sessionExpiredSubtitle: 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।',
-    entrySubtitle: 'अपने मोबाइल नंबर और SMS OTP से साइन इन या पंजीकरण करें।',
-    signInWithMobile: 'मोबाइल OTP से साइन इन करें',
-    createNewAccount: 'नया खाता बनाएं',
-    noEmailPasswordNote: 'स्वयंसेवकों और फ़ील्ड वर्करों के लिए ईमेल या पासवर्ड की आवश्यकता नहीं है।',
-    selectCategoryTitle: 'खाता श्रेणी चुनें',
-    selectCategorySubtitle: 'चुनें कि आप UniteCare पर कैसे जुड़ना चाहते हैं।',
-    categoryVolunteerTitle: 'NGO स्वयंसेवक (Volunteer)',
-    categoryVolunteerDesc: 'आमंत्रण कोड या सदस्यता अनुरोध के माध्यम से NGO से जुड़ें। सरकारी ID और NGO स्वीकृति आवश्यक है।',
-    categoryIndependentTitle: 'स्वतंत्र फ़ील्ड वर्कर / रिपोर्टर',
-    categoryIndependentDesc: 'स्थायी NGO सदस्यता के बिना स्वतंत्र सामाजिक कार्यकर्ता या फ़ील्ड रिपोर्टर के रूप में पंजीकरण करें।',
-    continueButton: 'जारी रखें',
-    backButton: 'वापस',
+  // Detail
+  reportDetailTitle: 'Report Details',
+  backendStatus: 'Review status',
+  submittedAt: 'Submitted {date}',
+  referenceId: 'Reference',
+  reviewNotes: 'Reviewer notes',
+  clarificationRequested: 'Clarification requested',
+  respondClarification: 'Send clarification',
+  clarificationResponse: 'Your response',
+  clarificationSent: 'Clarification sent to your NGO.',
+  rejectionReason: 'Reason',
+  linkedNeed: 'Linked to need: {title}',
+  history: 'History',
+  liveStatusUnavailable: 'Live status unavailable: {reason}',
+  officialStatusNote: 'The lead NGO controls official Need status. Review and approval are performed by people, not automatically.',
 
-    loginTitle: 'मोबाइल से साइन इन करें',
-    registerPhoneTitle: 'अपना मोबाइल नंबर सत्यापित करें',
-    phoneLabel: 'मोबाइल नंबर',
-    countryCodeLabel: 'देश',
-    phonePlaceholder: '98765 43210',
-    requestOtpButton: 'OTP भेजें',
-    otpSentMessage: 'यदि आपका फ़ोन नंबर पात्र है, तो SMS द्वारा 6-अंकीय OTP भेजा गया है।',
-    verifyTitle: 'OTP सत्यापित करें',
-    verifySubtitle: '{phone} पर भेजा गया 6-अंकीय सत्यापन कोड दर्ज करें',
-    otpLabel: 'सत्यापन कोड',
-    verifyButton: 'सत्यापित करें और आगे बढ़ें',
-    resendOtpButton: 'OTP पुनः भेजें',
-    resendCountdown: '{seconds} सेकंड में OTP पुनः भेजें',
-    changePhoneButton: 'फ़ोन नंबर बदलें',
-    attemptsRemaining: 'शेष प्रयास: {count}',
-    otpExpiredError: 'यह OTP समाप्त हो गया है। कृपया नया कोड मांगें।',
-    invalidPhoneError: 'कृपया एक मान्य मोबाइल नंबर दर्ज करें।',
-    networkError: 'नेटवर्क त्रुटि। कृपया अपना कनेक्शन जांचें और पुनः प्रयास करें।',
+  submissionStatus_submitted: 'Received',
+  submissionStatus_under_review: 'Under review',
+  submissionStatus_clarification_required: 'Clarification required',
+  submissionStatus_processed: 'Processed',
+  submissionStatus_rejected: 'Not accepted',
+  submissionStatus_duplicate_linked: 'Linked as duplicate',
 
-    govIdTitle: 'सरकारी पहचान पत्र सत्यापन',
-    govIdSubtitle: 'एक मान्य सरकारी पहचान पत्र अपलोड करें। दस्तावेज़ एन्क्रिप्टेड और सुरक्षित हैं।',
-    govIdTypeLabel: 'दस्तावेज़ का प्रकार',
-    govIdMaskedAadhaar: 'मास्क्ड आधार',
-    govIdPanCard: 'पैन कार्ड (PAN)',
-    govIdVoterId: 'मतदाता पहचान पत्र (Voter ID)',
-    govIdDrivingLicense: 'ड्राइविंग लाइसेंस',
-    govIdPassport: 'पासपोर्ट',
-    govIdOther: 'अन्य सरकारी पहचान पत्र',
-    govIdNumberLabel: 'दस्तावेज़ संदर्भ / अंतिम 4 अंक (वैकल्पिक)',
-    govIdFrontLabel: 'आगे की छवि / PDF (आवश्यक)',
-    govIdBackLabel: 'पीछे की छवि / PDF (वैकल्पिक)',
-    govIdPrivacyNotice: 'आपका पहचान पत्र AES-256-GCM से एन्क्रिप्टेड है और सार्वजनिक रूप से कभी नहीं दिखता।',
-    govIdUploadButton: 'अपलोड करें और आगे बढ़ें',
-    govIdUploading: 'एन्क्रिप्ट और अपलोड हो रहा है...',
-    govIdUploadedStatus: 'दस्तावेज़ अपलोड हुआ — सत्यापन लंबित',
+  // Activity
+  activityTitle: 'Activity',
+  activityEmpty: 'No activity recorded yet. Activity appears after your reports are reviewed.',
+  activityNote: 'Activity is drawn from the review history of your submitted reports.',
 
-    detailsTitle: 'पंजीकरण विवरण',
-    fullNameLabel: 'पूरा नाम',
-    roleSelectLabel: 'स्वतंत्र कार्यकर्ता भूमिका',
-    roleSocialWorker: 'स्वतंत्र सामाजिक कार्यकर्ता',
-    roleFieldReporter: 'स्वतंत्र फ़ील्ड रिपोर्टर',
-    inviteCodeLabel: 'NGO आमंत्रण कोड (वैकल्पिक)',
-    inviteCodePlaceholder: 'UC-INV-XXXXXXXX',
-    ngoOrgIdLabel: 'या NGO से जुड़ने का अनुरोध करें (संगठन ID)',
-    skillsLabel: 'कौशल (अल्पविराम से अलग)',
-    languagesLabel: 'भाषाएँ (अल्पविराम से अलग)',
-    availabilityLabel: 'उपलब्धता',
-    experienceLabel: 'अनुभव सारांश',
-    locationCityLabel: 'शहर / जिला',
-    locationStateLabel: 'राज्य',
-    emergencyNameLabel: 'आपातकालीन संपर्क नाम',
-    emergencyPhoneLabel: 'आपातकालीन संपर्क फ़ोन',
-    completeRegistrationButton: 'पंजीकरण पूरा करें',
+  // Opportunities
+  opportunitiesTitle: 'Opportunities',
+  opportunitiesUnavailableTitle: 'Public needs not yet available to independent reporters',
+  opportunitiesUnavailableBody:
+    'The backend currently limits the Need Pool to verified NGO staff. Eligible public needs will appear here when an independent-access endpoint is released.',
+  opportunitiesEmpty: 'No eligible public needs right now.',
+  urgencyLabel: 'Urgency: {urgency}',
 
-    pendingApprovalTitle: 'NGO स्वीकृति लंबित है',
-    pendingApprovalMessage: 'आपका स्वयंसेवक प्रोफ़ाइल और दस्तावेज़ जमा कर दिए गए हैं। सक्रिय संचालन से पहले NGO व्यवस्थापक की स्वीकृति आवश्यक है।',
-    memberCodeLabel: 'सदस्य ID',
-    statusLabel: 'स्थिति',
-    refreshStatusButton: 'स्थिति रीफ़्रेश करें',
-    dashboardTitle: 'फ़ील्ड कार्यक्षेत्र',
-    logoutButton: 'साइन आउट',
-    submissionsTitle: 'मेरी फ़ील्ड रिपोर्ट',
-    newSubmissionButton: 'नई फ़ील्ड रिपोर्ट',
-    submissionTitleLabel: 'रिपोर्ट शीर्षक',
-    submissionDescLabel: 'विवरण और सामुदायिक आवश्यकता',
-    submitReportButton: 'समीक्षा के लिए जमा करें',
-    phoneChangeTitle: 'मोबाइल नंबर अपडेट करें',
-    newPhoneLabel: 'नया मोबाइल नंबर',
-    updatePhoneButton: 'नया नंबर सत्यापित करें',
+  // Profile
+  profileTitle: 'Profile',
+  accountSection: 'Account',
+  fullName: 'Name',
+  phone: 'Phone',
+  email: 'Email',
+  accountStatus: 'Account status',
+  roles: 'Approved capabilities',
+  membershipSection: 'NGO Membership',
+  ngoName: 'NGO',
+  ngoReference: 'NGO reference',
+  memberId: 'Member ID',
+  memberIdNotIssued: 'Not yet issued by backend',
+  homeBranch: 'Home branch',
+  membershipScope: 'Scope',
+  scopeOrgWide: 'Organization-wide',
+  scopeBranch: 'Branch',
+  noMembership: 'No approved NGO membership.',
+  membershipRequests: 'Membership requests',
+  requestStatus_pending: 'Pending review',
+  requestStatus_approved: 'Approved',
+  requestStatus_rejected: 'Rejected',
+  requestStatus_revoked: 'Revoked',
+  languageSection: 'Language',
+  updatePhone: 'Update phone number',
+  newPhone: 'New phone number',
+  sendCode: 'Send code',
+  phoneUpdated: 'Phone number updated.',
+  profileEditNote: 'Name and other profile details are managed by your NGO administrator; no self-service profile edit API exists yet.',
 
-    sessionExpiredTitle: 'सत्र समाप्त हो गया',
-    sessionExpiredMessage: 'सुरक्षा कारणों से आपका मोबाइल सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।',
-    reAuthenticateButton: 'पुनः साइन इन करें',
-  },
-  bn: {
-    appName: 'ইউনাইটকেয়ার ফিল্ড মোবাইল',
-    appTitle: 'UniteCare ফিল্ড',
-    resendIn: '{seconds} সেকেন্ডে পুনরায় পাঠান',
-    sessionExpiredSubtitle: 'আপনার সেশন শেষ হয়ে গেছে। অনুগ্রহ করে আবার সাইন ইন করুন।',
-    entrySubtitle: 'আপনার মোবাইল নম্বর এবং SMS OTP দিয়ে সাইন ইন বা নিবন্ধন করুন।',
-    signInWithMobile: 'মোবাইল OTP দিয়ে সাইন ইন করুন',
-    createNewAccount: 'নতুন অ্যাকাউন্ট তৈরি করুন',
-    noEmailPasswordNote: 'স্বেচ্ছাসেবক এবং ফিল্ড কর্মীদের জন্য কোনো ইমেল বা পাসওয়ার্ডের প্রয়োজন নেই।',
-    selectCategoryTitle: 'অ্যাকাউন্টের ধরন নির্বাচন করুন',
-    selectCategorySubtitle: 'আপনি UniteCare-এ কীভাবে যুক্ত হতে চান তা বেছে নিন।',
-    categoryVolunteerTitle: 'NGO স্বেচ্ছাসেবক (Volunteer)',
-    categoryVolunteerDesc: 'আমন্ত্রণ কোড বা সদস্যপদ অনুরোধের মাধ্যমে NGO-তে যোগ দিন। সরকারি পরিচয়পত্র এবং NGO অনুমোদন প্রয়োজন।',
-    categoryIndependentTitle: 'স্বাধীন ফিল্ড কর্মী / রিপোর্টার',
-    categoryIndependentDesc: 'স্থায়ী NGO সদস্যপদ ছাড়াই স্বাধীন সমাজকর্মী বা ফিল্ড রিপোর্টার হিসাবে নিবন্ধন করুন।',
-    continueButton: 'চালিয়ে যান',
-    backButton: 'ফিরে যান',
-
-    loginTitle: 'মোবাইল দিয়ে সাইন ইন করুন',
-    registerPhoneTitle: 'আপনার মোবাইল নম্বর যাচাই করুন',
-    phoneLabel: 'মোবাইল নম্বর',
-    countryCodeLabel: 'দেশ',
-    phonePlaceholder: '98765 43210',
-    requestOtpButton: 'OTP পাঠান',
-    otpSentMessage: 'আপনার ফোন নম্বর যোগ্য হলে SMS-এর মাধ্যমে ৬-সংখ্যার OTP পাঠানো হয়েছে।',
-    verifyTitle: 'OTP যাচাই করুন',
-    verifySubtitle: '{phone} নম্বরে পাঠানো ৬-সংখ্যার যাচাইকরণ কোডটি লিখুন',
-    otpLabel: 'যাচাইকরণ কোড',
-    verifyButton: 'যাচাই করুন এবং এগিয়ে যান',
-    resendOtpButton: 'পুনরায় OTP পাঠান',
-    resendCountdown: '{seconds} সেকেন্ড পর পুনরায় OTP পাঠান',
-    changePhoneButton: 'ফোন নম্বর পরিবর্তন করুন',
-    attemptsRemaining: 'অবশিষ্ট প্রচেষ্টা: {count}',
-    otpExpiredError: 'এই OTP-র মেয়াদ শেষ হয়েছে। অনুগ্রহ করে নতুন কোড অনুরোধ করুন।',
-    invalidPhoneError: 'অনুগ্রহ করে একটি বৈধ মোবাইল নম্বর লিখুন।',
-    networkError: 'নেটওয়ার্ক ত্রুটি। অনুগ্রহ করে সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।',
-
-    govIdTitle: 'সরকারি পরিচয়পত্র যাচাইকরণ',
-    govIdSubtitle: 'একটি বৈধ সরকারি পরিচয়পত্র আপলোড করুন। নথিগুলি এনক্রিপ্ট করা এবং সুরক্ষিত।',
-    govIdTypeLabel: 'নথির ধরন',
-    govIdMaskedAadhaar: 'মাস্কড আধার',
-    govIdPanCard: 'প্যান কার্ড (PAN)',
-    govIdVoterId: 'ভোটার আইডি (Voter ID)',
-    govIdDrivingLicense: 'ড্রাইভিং লাইসেন্স',
-    govIdPassport: 'পাসপোর্ট',
-    govIdOther: 'অন্যান্য সরকারি পরিচয়পত্র',
-    govIdNumberLabel: 'নথি নম্বর / শেষ ৪ সংখ্যা (ঐচ্ছিক)',
-    govIdFrontLabel: 'সামনের দিকের ছবি / PDF (আবশ্যক)',
-    govIdBackLabel: 'পিছনের দিকের ছবি / PDF (ঐচ্ছিক)',
-    govIdPrivacyNotice: 'আপনার পরিচয়পত্র AES-256-GCM দিয়ে এনক্রিপ্ট করা এবং কখনোই সর্বজনীনভাবে দৃশ্যমান নয়।',
-    govIdUploadButton: 'আপলোড করুন এবং এগিয়ে যান',
-    govIdUploading: 'এনক্রিপ্ট এবং আপলোড হচ্ছে...',
-    govIdUploadedStatus: 'নথি আপলোড হয়েছে — যাচাইকরণ অপেক্ষমাণ',
-
-    detailsTitle: 'নিবন্ধনের বিবরণ',
-    fullNameLabel: 'পূর্ণ নাম',
-    roleSelectLabel: 'স্বাধীন কর্মীর ভূমিকা',
-    roleSocialWorker: 'স্বাধীন সমাজকর্মী',
-    roleFieldReporter: 'স্বাধীন ফিল্ড রিপোর্টার',
-    inviteCodeLabel: 'NGO আমন্ত্রণ কোড (ঐচ্ছিক)',
-    inviteCodePlaceholder: 'UC-INV-XXXXXXXX',
-    ngoOrgIdLabel: 'অথবা NGO-তে যোগদানের অনুরোধ করুন (সংস্থা ID)',
-    skillsLabel: 'দক্ষতা (কমা দিয়ে আলাদা)',
-    languagesLabel: 'ভাষা (কমা দিয়ে আলাদা)',
-    availabilityLabel: 'প্রাপ্যতা',
-    experienceLabel: 'অভিজ্ঞতার সারাংশ',
-    locationCityLabel: 'শহর / জেলা',
-    locationStateLabel: 'রাজ্য',
-    emergencyNameLabel: 'জরুরি যোগাযোগের নাম',
-    emergencyPhoneLabel: 'জরুরি যোগাযোগের ফোন',
-    completeRegistrationButton: 'নিবন্ধন সম্পূর্ণ করুন',
-
-    pendingApprovalTitle: 'NGO অনুমোদন অপেক্ষমাণ',
-    pendingApprovalMessage: 'আপনার স্বেচ্ছাসেবক প্রোফাইল এবং নথি জমা দেওয়া হয়েছে। সক্রিয় কার্যক্রমের আগে NGO প্রশাসকের অনুমোদন প্রয়োজন।',
-    memberCodeLabel: 'সদস্য ID',
-    statusLabel: 'অবস্থা',
-    refreshStatusButton: 'অবস্থা রিফ্রেশ করুন',
-    dashboardTitle: 'ফিল্ড ওয়ার্কস্পেস',
-    logoutButton: 'সাইন আউট',
-    submissionsTitle: 'আমার ফিল্ড রিপোর্ট',
-    newSubmissionButton: 'নতুন ফিল্ড রিপোর্ট',
-    submissionTitleLabel: 'রিপোর্টের শিরোনাম',
-    submissionDescLabel: 'বিবরণ এবং প্রয়োজনীয়তা',
-    submitReportButton: 'পর্যালোচনার জন্য জমা দিন',
-    phoneChangeTitle: 'মোবাইল নম্বর আপডেট করুন',
-    newPhoneLabel: 'নতুন মোবাইল নম্বর',
-    updatePhoneButton: 'নতুন নম্বর যাচাই করুন',
-
-    sessionExpiredTitle: 'সেশন শেষ হয়ে গেছে',
-    sessionExpiredMessage: 'নিরাপত্তার কারণে আপনার মোবাইল সেশন শেষ হয়ে গেছে। অনুগ্রহ করে আবার সাইন ইন করুন।',
-    reAuthenticateButton: 'আবার সাইন ইন করুন',
-  },
+  // Join NGO / Invitation
+  joinNgoTitle: 'Join an NGO as Volunteer',
+  joinNgoBody: 'Choose one verified NGO. You can hold only one active primary NGO membership. The NGO decides your home branch on approval.',
+  searchNgos: 'Search NGOs',
+  selectedNgo: 'Selected NGO',
+  messageToNgo: 'Message to NGO (optional)',
+  requestEmailHint: 'An email address is required by the membership request API.',
+  submitRequest: 'Send request',
+  requestSent: 'Request sent. An NGO administrator will review it.',
+  invitationTitle: 'Accept NGO Invitation',
+  invitationToken: 'Invitation token',
+  checkInvitation: 'Check invitation',
+  acceptInvitation: 'Accept invitation',
+  invitationRole: 'Role: {role}',
+  invitationAccepted: 'Invitation accepted. Refreshing your membership…',
+  invitationInvalid: 'This invitation is expired or no longer valid.',
 };
 
-let currentLocale: Locale = 'en';
+export type TranslationKey = keyof typeof en;
+export type Translations = Record<TranslationKey, string>;
 
-export function setLocale(locale: Locale): void {
+const hi: Translations = {
+  appName: 'यूनाइटकेयर फील्ड मोबाइल',
+  loginTitle: 'स्वागत है, स्वयंसेवक',
+  loginSubtitle: 'फील्ड संचालन के लिए अपने पंजीकृत मोबाइल नंबर से साइन इन करें।',
+  phoneLabel: 'मोबाइल फ़ोन नंबर',
+  phonePlaceholder: '+91 98765 43210',
+  requestOtpButton: 'सत्यापन कोड भेजें',
+  otpVerifyTitle: 'सत्यापन कोड दर्ज करें',
+  otpVerifySubtitle: 'हमने आपके फ़ोन पर SMS द्वारा 6-अंकीय कोड भेजा है।',
+  otpPlaceholder: '6-अंकीय कोड',
+  verifyButton: 'सत्यापित करें और साइन इन करें',
+  resendIn: '{seconds}s में पुनः भेजें',
+  resendNow: 'कोड पुनः भेजें',
+  invalidPhoneError: 'कृपया देश कोड के साथ एक मान्य फ़ोन नंबर दर्ज करें (+91...)।',
+  invalidOtpError: 'सत्यापन कोड 6 अंकों का होना चाहिए।',
+  sessionExpiredTitle: 'सत्र समाप्त हो गया',
+  sessionExpiredSubtitle: 'आपका सुरक्षित सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।',
+  reAuthenticateButton: 'पुनः साइन इन करें',
+
+  changePhone: 'फ़ोन नंबर बदलें',
+  attemptsRemaining: 'शेष प्रयास: {count}',
+  signInMode: 'साइन इन',
+  registerIndependentMode: 'स्वतंत्र रिपोर्टर के रूप में पंजीकरण',
+  registerRoleLabel: 'स्वतंत्र क्षमता',
+  roleIndependentSocialWorker: 'स्वतंत्र सामाजिक कार्यकर्ता',
+  roleFieldReporter: 'फील्ड रिपोर्टर',
+  registerHint:
+    'स्वतंत्र रिपोर्टर NGO सदस्य नहीं होते। स्वयंसेवकों को NGO की स्वीकृति चाहिए — साइन इन करें, फिर NGO सदस्यता का अनुरोध करें या NGO आमंत्रण स्वीकार करें।',
+  registerButton: 'सत्यापित करें और पंजीकरण करें',
+  loading: 'लोड हो रहा है…',
+  retry: 'पुनः प्रयास करें',
+  cancel: 'रद्द करें',
+  confirm: 'पुष्टि करें',
+  save: 'सहेजें',
+  close: 'बंद करें',
+  back: 'वापस',
+  signOut: 'साइन आउट',
+  signOutAll: 'सभी डिवाइस से साइन आउट करें',
+  refresh: 'रीफ़्रेश करें',
+  offlineNotice: 'नेटवर्क उपलब्ध नहीं है। सहेजे गए ड्राफ़्ट इस डिवाइस पर सुरक्षित हैं।',
+
+  accountRestrictedTitle: 'खाता प्रतिबंधित',
+  accountRestrictedBody:
+    'आपका खाता प्रतिबंधित स्थिति में है। आप अपनी जानकारी देख सकते हैं, परंतु व्यवस्थापक द्वारा पहुँच बहाल होने तक रिपोर्ट जमा करना और अन्य बदलाव अवरुद्ध हैं।',
+  accountBlockedTitle: 'पहुँच उपलब्ध नहीं',
+  accountBlockedBody: 'यह खाता साइन इन नहीं कर सकता: {reason}',
+  pendingApprovalTitle: 'NGO स्वीकृति लंबित',
+  pendingApprovalBody:
+    '{org} को भेजा गया आपका स्वयंसेवक सदस्यता अनुरोध NGO व्यवस्थापक की समीक्षा की प्रतीक्षा में है। स्वीकृति के बाद फील्ड टूल खुलेंगे।',
+  noCapabilityTitle: 'अभी कोई फील्ड क्षमता नहीं',
+  noCapabilityBody: 'आपके खाते में अभी कोई स्वीकृत स्वयंसेवक सदस्यता या स्वतंत्र रिपोर्टर क्षमता नहीं है।',
+  volunteerApprovalRequiredTitle: 'स्वयंसेवक स्वीकृति आवश्यक',
+  pathJoinNgo: 'स्वयंसेवक के रूप में NGO से जुड़ने का अनुरोध करें',
+  pathAcceptInvitation: 'मेरे पास NGO आमंत्रण है',
+  pathRegisterIndependent: 'स्वतंत्र रिपोर्टर के रूप में पंजीकरण करें',
+
+  capabilityVolunteer: 'NGO स्वयंसेवक',
+  capabilityIndependent: 'स्वतंत्र रिपोर्टर',
+  switchCapability: 'क्षमता बदलें',
+  activeCapability: 'सक्रिय क्षमता',
+
+  tabHome: 'होम',
+  tabAssignments: 'कार्य',
+  tabReports: 'रिपोर्ट',
+  tabActivity: 'गतिविधि',
+  tabProfile: 'प्रोफ़ाइल',
+  tabReportNeed: 'ज़रूरत बताएं',
+  tabMyReports: 'मेरी रिपोर्ट',
+  tabOpportunities: 'अवसर',
+
+  homeGreeting: 'नमस्ते, {name}',
+  homeNgoLine: '{org} · {branch}',
+  homeIndependentLine: 'स्वतंत्र क्षमता · NGO सदस्य नहीं',
+  summaryDrafts: 'ड्राफ़्ट',
+  summaryPendingSync: 'सिंक लंबित',
+  summaryFailed: 'पुनः प्रयास आवश्यक',
+  summarySubmitted: 'जमा किया गया',
+  summaryClarifications: 'स्पष्टीकरण माँगा गया',
+  actionNewReport: 'नई फील्ड रिपोर्ट',
+  actionReportNeed: 'सामुदायिक ज़रूरत की रिपोर्ट करें',
+  actionableTitle: 'आपके ध्यान की ज़रूरत',
+  noActionableItems: 'अभी किसी चीज़ पर आपका ध्यान आवश्यक नहीं है।',
+  assignmentsEmptyHome: 'अभी कोई कार्य नहीं। बैकएंड से कार्य आवंटन अभी उपलब्ध नहीं है, इसलिए कुछ नहीं दिखाया गया।',
+
+  assignmentsTitle: 'कार्य',
+  assignmentsUnavailableTitle: 'कार्य आवंटन अभी उपलब्ध नहीं',
+  assignmentsUnavailableBody:
+    'यूनाइटकेयर बैकएंड अभी स्वयंसेवक कार्य या शिफ़्ट API प्रदान नहीं करता। कोई काल्पनिक कार्य नहीं दिखाया जाता। सेवा जारी होने पर आपके NGO समन्वयक यहाँ कार्य सौंप सकेंगे।',
+  ngoActiveNeedsTitle: 'आपके NGO की सक्रिय प्रतिबद्धताएँ',
+  contributionStatus: 'योगदान स्थिति: {status}',
+  progressPercent: 'प्रगति: {percent}%',
+  updateProgress: 'प्रगति अपडेट करें',
+  progressNotes: 'प्रगति टिप्पणी',
+  nextStatus: 'अगली स्थिति',
+  progressSaved: 'प्रगति अपडेट सहेजा गया।',
+
+  reportsTitle: 'फील्ड रिपोर्ट',
+  myReportsTitle: 'मेरी रिपोर्ट',
+  noReports: 'अभी कोई रिपोर्ट नहीं। ड्राफ़्ट बनाएं — जमा करने तक यह इसी डिवाइस पर सहेजा रहेगा।',
+  stateDraft: 'ड्राफ़्ट',
+  statePendingSync: 'सिंक लंबित',
+  stateSubmitted: 'जमा किया गया',
+  stateFailed: 'विफल · पुनः प्रयास',
+  reportsLocalNote: 'यह सूची इस डिवाइस पर बनी रिपोर्ट दिखाती है। जमा की गई रिपोर्ट की स्थिति बैकएंड से रीफ़्रेश होती है।',
+
+  editorNewVolunteer: 'नई फील्ड रिपोर्ट',
+  editorNewIndependent: 'सामुदायिक ज़रूरत की रिपोर्ट',
+  editorEdit: 'ड्राफ़्ट संपादित करें',
+  fieldTitle: 'संक्षिप्त शीर्षक',
+  fieldDescription: 'आपने क्या देखा?',
+  fieldDescriptionHint: 'स्थिति का वर्णन करें। लाभार्थियों के नाम, फ़ोन नंबर या पहचान संख्या न लिखें।',
+  fieldCategory: 'ज़रूरत का प्रकार / श्रेणी',
+  fieldUrgency: 'तात्कालिकता',
+  fieldLocality: 'इलाका / क्षेत्र',
+  fieldCity: 'शहर / कस्बा',
+  fieldDistrict: 'ज़िला',
+  fieldState: 'राज्य / प्रांत',
+  fieldCountry: 'देश कोड',
+  fieldAddress: 'लैंडमार्क / पता विवरण (केवल NGO के लिए)',
+  fieldBranch: 'रिपोर्टिंग शाखा',
+  fieldPeople: 'प्रभावित लोग (लगभग)',
+  fieldFamilies: 'प्रभावित परिवार (लगभग)',
+  fieldSource: 'जानकारी का स्रोत',
+  fieldNotes: 'अतिरिक्त टिप्पणी',
+  fieldResources: 'आवश्यक संसाधन',
+  resourceName: 'वस्तु',
+  resourceQty: 'मात्रा',
+  resourceUnit: 'इकाई',
+  addResource: 'संसाधन जोड़ें',
+  remove: 'हटाएं',
+  fieldTimeframe: 'समय-सीमा (जैसे 3 दिनों में)',
+  fieldDiscloseSource: 'प्रकाशित ज़रूरत पर मेरा रिपोर्टर प्रकार दिखाएं',
+  privacyVolunteer: 'आपके NGO तक निजी: यह रिपोर्ट केवल आपके NGO के अधिकृत नीड्स अधिकारियों को दिखती है।',
+  privacyIndependent:
+    'कुछ भी आधिकारिक होने से पहले स्वतंत्र रिपोर्ट की समीक्षा होती है। जब तक आप चुनें नहीं, आपकी पहचान छिपी रहती है।',
+  piiWarningTitle: 'संभावित व्यक्तिगत जानकारी',
+  attachmentsTitle: 'निजी साक्ष्य',
+  attachmentsHint: 'फ़ाइलें इसी डिवाइस पर रहती हैं और केवल जमा करने की पुष्टि पर अपलोड होती हैं।',
+  attachCamera: 'फ़ोटो लें',
+  attachLibrary: 'फ़ोटो चुनें',
+  attachDocument: 'PDF जोड़ें',
+  attachmentCaption: 'कैप्शन (वैकल्पिक)',
+  attachmentUploaded: 'अपलोड हो गया',
+  attachmentPending: 'जमा करने की प्रतीक्षा',
+  attachmentFailed: 'अपलोड विफल',
+  attachmentsNotSupportedIndependent: 'स्वतंत्र रिपोर्ट के लिए निजी साक्ष्य अपलोड अभी बैकएंड में समर्थित नहीं है।',
+  saveDraft: 'ड्राफ़्ट सहेजें',
+  draftSaved: 'ड्राफ़्ट इस डिवाइस पर सहेजा गया।',
+  reviewAndSubmit: 'समीक्षा करें और जमा करें',
+  deleteDraft: 'ड्राफ़्ट हटाएं',
+  confirmDeleteDraft: 'यह स्थानीय ड्राफ़्ट हटाएं? इसे पूर्ववत नहीं किया जा सकता।',
+  validationTitle: 'कृपया निम्न ठीक करें',
+
+  confirmSubmitTitle: 'यह रिपोर्ट जमा करें?',
+  confirmSubmitVolunteer:
+    'आप “{title}” {org} को जमा कर रहे हैं। आपके NGO के नीड्स अधिकारी इसकी समीक्षा करेंगे। {count} निजी अनुलग्नक अभी अपलोड होंगे।',
+  confirmSubmitIndependent:
+    'आप “{title}” स्वतंत्र रिपोर्ट के रूप में जमा कर रहे हैं। आधिकारिक बनने से पहले यह स्वतंत्र समीक्षा प्रक्रिया से गुज़रेगी।',
+  confirmSubmitHuman: 'मैं पुष्टि करता/करती हूँ कि यह जानकारी सही और गुमनाम है।',
+  submitNow: 'अभी जमा करें',
+  submitting: 'जमा हो रहा है…',
+  uncertainDeliveryTitle: 'प्राप्ति की पुष्टि नहीं हो सकी',
+  uncertainDeliveryBody:
+    'पिछला प्रयास भेजने के बाद समय-सीमा से बाहर हो गया। हो सकता है रिपोर्ट पहले ही मिल चुकी हो। केवल तभी दोबारा भेजें जब आपको यकीन हो कि वह नहीं मिली।',
+  resendAnyway: 'फिर भी भेजें',
+  submittedConfirmation: 'जमा हुआ और सर्वर द्वारा पुष्टि हुई। संदर्भ: {ref}',
+
+  reportDetailTitle: 'रिपोर्ट विवरण',
+  backendStatus: 'समीक्षा स्थिति',
+  submittedAt: '{date} को जमा किया',
+  referenceId: 'संदर्भ',
+  reviewNotes: 'समीक्षक टिप्पणी',
+  clarificationRequested: 'स्पष्टीकरण माँगा गया',
+  respondClarification: 'स्पष्टीकरण भेजें',
+  clarificationResponse: 'आपका उत्तर',
+  clarificationSent: 'स्पष्टीकरण आपके NGO को भेजा गया।',
+  rejectionReason: 'कारण',
+  linkedNeed: 'ज़रूरत से जुड़ा: {title}',
+  history: 'इतिहास',
+  liveStatusUnavailable: 'लाइव स्थिति उपलब्ध नहीं: {reason}',
+  officialStatusNote: 'आधिकारिक ज़रूरत स्थिति प्रमुख NGO नियंत्रित करता है। समीक्षा और स्वीकृति लोगों द्वारा होती है, स्वचालित रूप से नहीं।',
+
+  submissionStatus_submitted: 'प्राप्त',
+  submissionStatus_under_review: 'समीक्षाधीन',
+  submissionStatus_clarification_required: 'स्पष्टीकरण आवश्यक',
+  submissionStatus_processed: 'संसाधित',
+  submissionStatus_rejected: 'स्वीकार नहीं',
+  submissionStatus_duplicate_linked: 'डुप्लिकेट के रूप में जुड़ा',
+
+  activityTitle: 'गतिविधि',
+  activityEmpty: 'अभी कोई गतिविधि दर्ज नहीं। आपकी रिपोर्ट की समीक्षा के बाद गतिविधि दिखेगी।',
+  activityNote: 'गतिविधि आपकी जमा की गई रिपोर्ट के समीक्षा इतिहास से ली जाती है।',
+
+  opportunitiesTitle: 'अवसर',
+  opportunitiesUnavailableTitle: 'स्वतंत्र रिपोर्टरों के लिए सार्वजनिक ज़रूरतें अभी उपलब्ध नहीं',
+  opportunitiesUnavailableBody:
+    'बैकएंड अभी नीड पूल को सत्यापित NGO कर्मचारियों तक सीमित रखता है। स्वतंत्र-पहुँच एंडपॉइंट जारी होने पर पात्र सार्वजनिक ज़रूरतें यहाँ दिखेंगी।',
+  opportunitiesEmpty: 'अभी कोई पात्र सार्वजनिक ज़रूरत नहीं।',
+  urgencyLabel: 'तात्कालिकता: {urgency}',
+
+  profileTitle: 'प्रोफ़ाइल',
+  accountSection: 'खाता',
+  fullName: 'नाम',
+  phone: 'फ़ोन',
+  email: 'ईमेल',
+  accountStatus: 'खाता स्थिति',
+  roles: 'स्वीकृत क्षमताएँ',
+  membershipSection: 'NGO सदस्यता',
+  ngoName: 'NGO',
+  ngoReference: 'NGO संदर्भ',
+  memberId: 'सदस्य ID',
+  memberIdNotIssued: 'बैकएंड द्वारा अभी जारी नहीं',
+  homeBranch: 'मुख्य शाखा',
+  membershipScope: 'दायरा',
+  scopeOrgWide: 'पूरा संगठन',
+  scopeBranch: 'शाखा',
+  noMembership: 'कोई स्वीकृत NGO सदस्यता नहीं।',
+  membershipRequests: 'सदस्यता अनुरोध',
+  requestStatus_pending: 'समीक्षा लंबित',
+  requestStatus_approved: 'स्वीकृत',
+  requestStatus_rejected: 'अस्वीकृत',
+  requestStatus_revoked: 'रद्द',
+  languageSection: 'भाषा',
+  updatePhone: 'फ़ोन नंबर अपडेट करें',
+  newPhone: 'नया फ़ोन नंबर',
+  sendCode: 'कोड भेजें',
+  phoneUpdated: 'फ़ोन नंबर अपडेट हो गया।',
+  profileEditNote: 'नाम और अन्य प्रोफ़ाइल विवरण आपके NGO व्यवस्थापक द्वारा प्रबंधित होते हैं; स्वयं-सेवा प्रोफ़ाइल संपादन API अभी उपलब्ध नहीं है।',
+
+  joinNgoTitle: 'स्वयंसेवक के रूप में NGO से जुड़ें',
+  joinNgoBody: 'एक सत्यापित NGO चुनें। आपकी केवल एक सक्रिय प्राथमिक NGO सदस्यता हो सकती है। स्वीकृति पर NGO आपकी मुख्य शाखा तय करता है।',
+  searchNgos: 'NGO खोजें',
+  selectedNgo: 'चयनित NGO',
+  messageToNgo: 'NGO को संदेश (वैकल्पिक)',
+  requestEmailHint: 'सदस्यता अनुरोध API के लिए ईमेल पता आवश्यक है।',
+  submitRequest: 'अनुरोध भेजें',
+  requestSent: 'अनुरोध भेजा गया। NGO व्यवस्थापक इसकी समीक्षा करेंगे।',
+  invitationTitle: 'NGO आमंत्रण स्वीकार करें',
+  invitationToken: 'आमंत्रण टोकन',
+  checkInvitation: 'आमंत्रण जाँचें',
+  acceptInvitation: 'आमंत्रण स्वीकार करें',
+  invitationRole: 'भूमिका: {role}',
+  invitationAccepted: 'आमंत्रण स्वीकार किया गया। आपकी सदस्यता रीफ़्रेश हो रही है…',
+  invitationInvalid: 'यह आमंत्रण समाप्त हो चुका है या अब मान्य नहीं है।',
+};
+
+const bn: Translations = {
+  appName: 'ইউনাইটকেয়ার ফিল্ড মোবাইল',
+  loginTitle: 'স্বাগতম, স্বেচ্ছাসেবক',
+  loginSubtitle: 'কাজের সমন্বয় করতে আপনার নিবন্ধিত ফোন নম্বর দিয়ে লগইন করুন।',
+  phoneLabel: 'মোবাইল ফোন নম্বর',
+  phonePlaceholder: '+91 98765 43210',
+  requestOtpButton: 'যাচাইকরণ কোড পাঠান',
+  otpVerifyTitle: 'যাচাইকরণ কোড লিখুন',
+  otpVerifySubtitle: 'আমরা আপনার ফোনে SMS এর মাধ্যমে ৬-সংখ্যার কোড পাঠিয়েছি।',
+  otpPlaceholder: '৬-সংখ্যার কোড',
+  verifyButton: 'যাচাই করুন ও প্রবেশ করুন',
+  resendIn: '{seconds} সেকেন্ডে পুনরায় পাঠান',
+  resendNow: 'কোড পুনরায় পাঠান',
+  invalidPhoneError: 'দয়া করে সঠিক কান্ট্রি কোড সহ ফোন নম্বর দিন (+91...)।',
+  invalidOtpError: 'যাচাইকরণ কোড অবশ্যই ৬ সংখ্যার হতে হবে।',
+  sessionExpiredTitle: 'সেশন মেয়াদোত্তীর্ণ',
+  sessionExpiredSubtitle: 'আপনার নিরাপদ সেশনের সময় শেষ হয়েছে। চালিয়ে যেতে আবার সাইন ইন করুন।',
+  reAuthenticateButton: 'আবার সাইন ইন করুন',
+
+  changePhone: 'ফোন নম্বর পরিবর্তন করুন',
+  attemptsRemaining: 'বাকি প্রচেষ্টা: {count}',
+  signInMode: 'সাইন ইন',
+  registerIndependentMode: 'স্বাধীন রিপোর্টার হিসেবে নিবন্ধন',
+  registerRoleLabel: 'স্বাধীন সক্ষমতা',
+  roleIndependentSocialWorker: 'স্বাধীন সমাজকর্মী',
+  roleFieldReporter: 'ফিল্ড রিপোর্টার',
+  registerHint:
+    'স্বাধীন রিপোর্টাররা NGO সদস্য নন। স্বেচ্ছাসেবকদের NGO-র অনুমোদন প্রয়োজন — সাইন ইন করে NGO সদস্যপদের অনুরোধ করুন বা NGO আমন্ত্রণ গ্রহণ করুন।',
+  registerButton: 'যাচাই করুন ও নিবন্ধন করুন',
+  loading: 'লোড হচ্ছে…',
+  retry: 'আবার চেষ্টা করুন',
+  cancel: 'বাতিল',
+  confirm: 'নিশ্চিত করুন',
+  save: 'সংরক্ষণ',
+  close: 'বন্ধ করুন',
+  back: 'পিছনে',
+  signOut: 'সাইন আউট',
+  signOutAll: 'সব ডিভাইস থেকে সাইন আউট',
+  refresh: 'রিফ্রেশ',
+  offlineNotice: 'নেটওয়ার্ক নেই। সংরক্ষিত খসড়াগুলি এই ডিভাইসে নিরাপদ আছে।',
+
+  accountRestrictedTitle: 'অ্যাকাউন্ট সীমাবদ্ধ',
+  accountRestrictedBody:
+    'আপনার অ্যাকাউন্ট সীমাবদ্ধ অবস্থায় আছে। আপনি তথ্য দেখতে পারবেন, তবে প্রশাসক অ্যাক্সেস ফেরত না দেওয়া পর্যন্ত রিপোর্ট জমা ও অন্যান্য পরিবর্তন বন্ধ।',
+  accountBlockedTitle: 'অ্যাক্সেস উপলব্ধ নয়',
+  accountBlockedBody: 'এই অ্যাকাউন্ট সাইন ইন করতে পারবে না: {reason}',
+  pendingApprovalTitle: 'NGO অনুমোদন বাকি',
+  pendingApprovalBody:
+    '{org}-এ আপনার স্বেচ্ছাসেবক সদস্যপদের অনুরোধ NGO প্রশাসকের পর্যালোচনার অপেক্ষায়। অনুমোদনের পর ফিল্ড টুল খুলবে।',
+  noCapabilityTitle: 'এখনও কোনো ফিল্ড সক্ষমতা নেই',
+  noCapabilityBody: 'আপনার অ্যাকাউন্টে এখনও অনুমোদিত স্বেচ্ছাসেবক সদস্যপদ বা স্বাধীন রিপোর্টার সক্ষমতা নেই।',
+  volunteerApprovalRequiredTitle: 'স্বেচ্ছাসেবক অনুমোদন প্রয়োজন',
+  pathJoinNgo: 'স্বেচ্ছাসেবক হিসেবে NGO-তে যোগদানের অনুরোধ',
+  pathAcceptInvitation: 'আমার কাছে NGO আমন্ত্রণ আছে',
+  pathRegisterIndependent: 'স্বাধীন রিপোর্টার হিসেবে নিবন্ধন',
+
+  capabilityVolunteer: 'NGO স্বেচ্ছাসেবক',
+  capabilityIndependent: 'স্বাধীন রিপোর্টার',
+  switchCapability: 'সক্ষমতা পরিবর্তন',
+  activeCapability: 'সক্রিয় সক্ষমতা',
+
+  tabHome: 'হোম',
+  tabAssignments: 'দায়িত্ব',
+  tabReports: 'রিপোর্ট',
+  tabActivity: 'কার্যকলাপ',
+  tabProfile: 'প্রোফাইল',
+  tabReportNeed: 'প্রয়োজন জানান',
+  tabMyReports: 'আমার রিপোর্ট',
+  tabOpportunities: 'সুযোগ',
+
+  homeGreeting: 'নমস্কার, {name}',
+  homeNgoLine: '{org} · {branch}',
+  homeIndependentLine: 'স্বাধীন সক্ষমতা · NGO সদস্য নন',
+  summaryDrafts: 'খসড়া',
+  summaryPendingSync: 'সিঙ্ক বাকি',
+  summaryFailed: 'পুনরায় চেষ্টা দরকার',
+  summarySubmitted: 'জমা দেওয়া',
+  summaryClarifications: 'ব্যাখ্যা চাওয়া হয়েছে',
+  actionNewReport: 'নতুন ফিল্ড রিপোর্ট',
+  actionReportNeed: 'সামাজিক প্রয়োজন জানান',
+  actionableTitle: 'আপনার মনোযোগ প্রয়োজন',
+  noActionableItems: 'এখন কিছুতে আপনার মনোযোগ প্রয়োজন নেই।',
+  assignmentsEmptyHome: 'এখনও কোনো দায়িত্ব নেই। ব্যাকএন্ড থেকে দায়িত্ব বণ্টন এখনও উপলব্ধ নয়, তাই কিছু দেখানো হয়নি।',
+
+  assignmentsTitle: 'দায়িত্ব',
+  assignmentsUnavailableTitle: 'দায়িত্ব বণ্টন এখনও উপলব্ধ নয়',
+  assignmentsUnavailableBody:
+    'ইউনাইটকেয়ার ব্যাকএন্ড এখনও স্বেচ্ছাসেবক দায়িত্ব বা শিফট API দেয় না। কোনো কাল্পনিক দায়িত্ব দেখানো হয় না। পরিষেবা চালু হলে আপনার NGO সমন্বয়কারী এখানে দায়িত্ব দিতে পারবেন।',
+  ngoActiveNeedsTitle: 'আপনার NGO-র সক্রিয় প্রতিশ্রুতি',
+  contributionStatus: 'অবদানের অবস্থা: {status}',
+  progressPercent: 'অগ্রগতি: {percent}%',
+  updateProgress: 'অগ্রগতি আপডেট করুন',
+  progressNotes: 'অগ্রগতি নোট',
+  nextStatus: 'পরবর্তী অবস্থা',
+  progressSaved: 'অগ্রগতি আপডেট সংরক্ষিত।',
+
+  reportsTitle: 'ফিল্ড রিপোর্ট',
+  myReportsTitle: 'আমার রিপোর্ট',
+  noReports: 'এখনও কোনো রিপোর্ট নেই। খসড়া তৈরি করুন — জমা না দেওয়া পর্যন্ত এটি এই ডিভাইসে থাকবে।',
+  stateDraft: 'খসড়া',
+  statePendingSync: 'সিঙ্ক বাকি',
+  stateSubmitted: 'জমা দেওয়া',
+  stateFailed: 'ব্যর্থ · আবার চেষ্টা',
+  reportsLocalNote: 'এই তালিকায় এই ডিভাইসে তৈরি রিপোর্ট দেখানো হয়। জমা দেওয়া রিপোর্টের অবস্থা ব্যাকএন্ড থেকে রিফ্রেশ হয়।',
+
+  editorNewVolunteer: 'নতুন ফিল্ড রিপোর্ট',
+  editorNewIndependent: 'সামাজিক প্রয়োজনের রিপোর্ট',
+  editorEdit: 'খসড়া সম্পাদনা',
+  fieldTitle: 'সংক্ষিপ্ত শিরোনাম',
+  fieldDescription: 'আপনি কী দেখেছেন?',
+  fieldDescriptionHint: 'পরিস্থিতি বর্ণনা করুন। উপকারভোগীর নাম, ফোন নম্বর বা পরিচয় নম্বর লিখবেন না।',
+  fieldCategory: 'প্রয়োজনের ধরন / বিভাগ',
+  fieldUrgency: 'জরুরিতা',
+  fieldLocality: 'এলাকা',
+  fieldCity: 'শহর / নগর',
+  fieldDistrict: 'জেলা',
+  fieldState: 'রাজ্য / প্রদেশ',
+  fieldCountry: 'দেশের কোড',
+  fieldAddress: 'ল্যান্ডমার্ক / ঠিকানার বিবরণ (শুধু NGO-র জন্য)',
+  fieldBranch: 'রিপোর্টিং শাখা',
+  fieldPeople: 'ক্ষতিগ্রস্ত মানুষ (আনুমানিক)',
+  fieldFamilies: 'ক্ষতিগ্রস্ত পরিবার (আনুমানিক)',
+  fieldSource: 'তথ্যের উৎস',
+  fieldNotes: 'অতিরিক্ত নোট',
+  fieldResources: 'প্রয়োজনীয় সম্পদ',
+  resourceName: 'জিনিস',
+  resourceQty: 'পরিমাণ',
+  resourceUnit: 'একক',
+  addResource: 'সম্পদ যোগ করুন',
+  remove: 'সরান',
+  fieldTimeframe: 'সময়সীমা (যেমন ৩ দিনের মধ্যে)',
+  fieldDiscloseSource: 'প্রকাশিত প্রয়োজনে আমার রিপোর্টারের ধরন দেখান',
+  privacyVolunteer: 'আপনার NGO-র জন্য গোপন: এই রিপোর্ট শুধু আপনার NGO-র অনুমোদিত নিডস অফিসাররা দেখতে পান।',
+  privacyIndependent:
+    'কিছু সরকারি হওয়ার আগে স্বাধীন রিপোর্ট পর্যালোচনা করা হয়। আপনি না চাইলে আপনার পরিচয় গোপন থাকে।',
+  piiWarningTitle: 'সম্ভাব্য ব্যক্তিগত তথ্য',
+  attachmentsTitle: 'গোপন প্রমাণ',
+  attachmentsHint: 'ফাইল এই ডিভাইসে থাকে এবং জমা নিশ্চিত করলেই আপলোড হয়।',
+  attachCamera: 'ছবি তুলুন',
+  attachLibrary: 'ছবি বাছুন',
+  attachDocument: 'PDF যুক্ত করুন',
+  attachmentCaption: 'ক্যাপশন (ঐচ্ছিক)',
+  attachmentUploaded: 'আপলোড হয়েছে',
+  attachmentPending: 'জমার অপেক্ষায়',
+  attachmentFailed: 'আপলোড ব্যর্থ',
+  attachmentsNotSupportedIndependent: 'স্বাধীন রিপোর্টের জন্য গোপন প্রমাণ আপলোড এখনও ব্যাকএন্ডে সমর্থিত নয়।',
+  saveDraft: 'খসড়া সংরক্ষণ',
+  draftSaved: 'খসড়া এই ডিভাইসে সংরক্ষিত।',
+  reviewAndSubmit: 'পর্যালোচনা ও জমা',
+  deleteDraft: 'খসড়া মুছুন',
+  confirmDeleteDraft: 'এই স্থানীয় খসড়া মুছবেন? এটি ফেরানো যাবে না।',
+  validationTitle: 'অনুগ্রহ করে নিচেরগুলি ঠিক করুন',
+
+  confirmSubmitTitle: 'এই রিপোর্ট জমা দেবেন?',
+  confirmSubmitVolunteer:
+    'আপনি “{title}” {org}-এ জমা দিচ্ছেন। আপনার NGO-র নিডস অফিসাররা এটি পর্যালোচনা করবেন। {count}টি গোপন সংযুক্তি এখন আপলোড হবে।',
+  confirmSubmitIndependent:
+    'আপনি “{title}” স্বাধীন রিপোর্ট হিসেবে জমা দিচ্ছেন। সরকারি হওয়ার আগে এটি স্বাধীন পর্যালোচনা প্রক্রিয়া অনুসরণ করবে।',
+  confirmSubmitHuman: 'আমি নিশ্চিত করছি এই তথ্য সঠিক এবং পরিচয়-গোপন।',
+  submitNow: 'এখন জমা দিন',
+  submitting: 'জমা হচ্ছে…',
+  uncertainDeliveryTitle: 'পৌঁছানো নিশ্চিত করা যায়নি',
+  uncertainDeliveryBody:
+    'শেষ প্রচেষ্টা পাঠানোর পর সময় শেষ হয়ে গেছে। রিপোর্টটি হয়তো ইতিমধ্যে পৌঁছেছে। নিশ্চিত হলে তবেই আবার পাঠান।',
+  resendAnyway: 'তবুও পাঠান',
+  submittedConfirmation: 'জমা হয়েছে এবং সার্ভার নিশ্চিত করেছে। রেফারেন্স: {ref}',
+
+  reportDetailTitle: 'রিপোর্টের বিবরণ',
+  backendStatus: 'পর্যালোচনার অবস্থা',
+  submittedAt: '{date} তারিখে জমা',
+  referenceId: 'রেফারেন্স',
+  reviewNotes: 'পর্যালোচকের নোট',
+  clarificationRequested: 'ব্যাখ্যা চাওয়া হয়েছে',
+  respondClarification: 'ব্যাখ্যা পাঠান',
+  clarificationResponse: 'আপনার উত্তর',
+  clarificationSent: 'ব্যাখ্যা আপনার NGO-কে পাঠানো হয়েছে।',
+  rejectionReason: 'কারণ',
+  linkedNeed: 'প্রয়োজনের সাথে যুক্ত: {title}',
+  history: 'ইতিহাস',
+  liveStatusUnavailable: 'লাইভ অবস্থা উপলব্ধ নয়: {reason}',
+  officialStatusNote: 'সরকারি প্রয়োজনের অবস্থা প্রধান NGO নিয়ন্ত্রণ করে। পর্যালোচনা ও অনুমোদন মানুষ করেন, স্বয়ংক্রিয়ভাবে নয়।',
+
+  submissionStatus_submitted: 'গৃহীত',
+  submissionStatus_under_review: 'পর্যালোচনাধীন',
+  submissionStatus_clarification_required: 'ব্যাখ্যা প্রয়োজন',
+  submissionStatus_processed: 'প্রক্রিয়াকৃত',
+  submissionStatus_rejected: 'গৃহীত হয়নি',
+  submissionStatus_duplicate_linked: 'ডুপ্লিকেট হিসেবে যুক্ত',
+
+  activityTitle: 'কার্যকলাপ',
+  activityEmpty: 'এখনও কোনো কার্যকলাপ নেই। রিপোর্ট পর্যালোচনার পর কার্যকলাপ দেখা যাবে।',
+  activityNote: 'কার্যকলাপ আপনার জমা দেওয়া রিপোর্টের পর্যালোচনার ইতিহাস থেকে নেওয়া।',
+
+  opportunitiesTitle: 'সুযোগ',
+  opportunitiesUnavailableTitle: 'স্বাধীন রিপোর্টারদের জন্য পাবলিক প্রয়োজন এখনও উপলব্ধ নয়',
+  opportunitiesUnavailableBody:
+    'ব্যাকএন্ড এখন নিড পুল শুধু যাচাইকৃত NGO কর্মীদের জন্য সীমিত রাখে। স্বাধীন-অ্যাক্সেস এন্ডপয়েন্ট চালু হলে যোগ্য পাবলিক প্রয়োজন এখানে দেখা যাবে।',
+  opportunitiesEmpty: 'এখন কোনো যোগ্য পাবলিক প্রয়োজন নেই।',
+  urgencyLabel: 'জরুরিতা: {urgency}',
+
+  profileTitle: 'প্রোফাইল',
+  accountSection: 'অ্যাকাউন্ট',
+  fullName: 'নাম',
+  phone: 'ফোন',
+  email: 'ইমেল',
+  accountStatus: 'অ্যাকাউন্টের অবস্থা',
+  roles: 'অনুমোদিত সক্ষমতা',
+  membershipSection: 'NGO সদস্যপদ',
+  ngoName: 'NGO',
+  ngoReference: 'NGO রেফারেন্স',
+  memberId: 'সদস্য ID',
+  memberIdNotIssued: 'ব্যাকএন্ড এখনও জারি করেনি',
+  homeBranch: 'মূল শাখা',
+  membershipScope: 'পরিধি',
+  scopeOrgWide: 'সম্পূর্ণ সংস্থা',
+  scopeBranch: 'শাখা',
+  noMembership: 'কোনো অনুমোদিত NGO সদস্যপদ নেই।',
+  membershipRequests: 'সদস্যপদের অনুরোধ',
+  requestStatus_pending: 'পর্যালোচনা বাকি',
+  requestStatus_approved: 'অনুমোদিত',
+  requestStatus_rejected: 'প্রত্যাখ্যাত',
+  requestStatus_revoked: 'প্রত্যাহৃত',
+  languageSection: 'ভাষা',
+  updatePhone: 'ফোন নম্বর আপডেট',
+  newPhone: 'নতুন ফোন নম্বর',
+  sendCode: 'কোড পাঠান',
+  phoneUpdated: 'ফোন নম্বর আপডেট হয়েছে।',
+  profileEditNote: 'নাম ও অন্যান্য প্রোফাইল বিবরণ আপনার NGO প্রশাসক পরিচালনা করেন; স্ব-পরিষেবা প্রোফাইল সম্পাদনার API এখনও নেই।',
+
+  joinNgoTitle: 'স্বেচ্ছাসেবক হিসেবে NGO-তে যোগ দিন',
+  joinNgoBody: 'একটি যাচাইকৃত NGO বাছুন। আপনার শুধু একটি সক্রিয় প্রাথমিক NGO সদস্যপদ থাকতে পারে। অনুমোদনের সময় NGO আপনার মূল শাখা ঠিক করে।',
+  searchNgos: 'NGO খুঁজুন',
+  selectedNgo: 'নির্বাচিত NGO',
+  messageToNgo: 'NGO-কে বার্তা (ঐচ্ছিক)',
+  requestEmailHint: 'সদস্যপদ অনুরোধ API-র জন্য ইমেল ঠিকানা প্রয়োজন।',
+  submitRequest: 'অনুরোধ পাঠান',
+  requestSent: 'অনুরোধ পাঠানো হয়েছে। একজন NGO প্রশাসক এটি পর্যালোচনা করবেন।',
+  invitationTitle: 'NGO আমন্ত্রণ গ্রহণ',
+  invitationToken: 'আমন্ত্রণ টোকেন',
+  checkInvitation: 'আমন্ত্রণ যাচাই',
+  acceptInvitation: 'আমন্ত্রণ গ্রহণ',
+  invitationRole: 'ভূমিকা: {role}',
+  invitationAccepted: 'আমন্ত্রণ গৃহীত। আপনার সদস্যপদ রিফ্রেশ হচ্ছে…',
+  invitationInvalid: 'এই আমন্ত্রণের মেয়াদ শেষ বা আর বৈধ নয়।',
+};
+
+export const translations: Record<SupportedLocale, Translations> = { en, hi, bn };
+
+let currentLocale: SupportedLocale = 'en';
+const listeners = new Set<(locale: SupportedLocale) => void>();
+
+export function setLocale(locale: SupportedLocale): void {
   currentLocale = locale;
+  listeners.forEach((fn) => fn(locale));
 }
 
-export function getLocale(): Locale {
+export function getLocale(): SupportedLocale {
   return currentLocale;
 }
 
-export function t(
-  key: keyof TranslationDictionary,
-  params?: Record<string, string | number>
-): string {
-  const dict = translations[currentLocale] || translations.en;
-  let text = dict[key] || translations.en[key] || key;
+export function subscribeLocale(fn: (locale: SupportedLocale) => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
 
+export function t(key: TranslationKey, params?: Record<string, string | number>): string {
+  let text = translations[currentLocale][key] || translations.en[key] || String(key);
   if (params) {
-    for (const [paramKey, paramValue] of Object.entries(params)) {
-      text = text.replace(`{${paramKey}}`, String(paramValue));
-    }
+    Object.entries(params).forEach(([k, v]) => {
+      text = text.split(`{${k}}`).join(String(v));
+    });
   }
   return text;
 }
+
+/** Translate a dynamic key with prefix (e.g. backend status), falling back to a humanized value. */
+export function tDynamic(prefix: string, value: string): string {
+  const key = `${prefix}${value}` as TranslationKey;
+  if (key in translations.en) {
+    return t(key);
+  }
+  return value.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export const LOCALE_LABELS: Record<SupportedLocale, string> = {
+  en: 'English',
+  hi: 'हिन्दी',
+  bn: 'বাংলা',
+};
