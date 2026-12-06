@@ -25,25 +25,35 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Verify required backend URL and Android signing secrets
+      - name: Verify required backend URL, signing secrets, and public release token
         env:
           BACKEND_API_URL: ${{ vars.BACKEND_API_URL }}
+          ANDROID_RELEASE_REPO: ${{ vars.ANDROID_RELEASE_REPO }}
+          ANDROID_RELEASES_TOKEN: ${{ secrets.ANDROID_RELEASES_TOKEN }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           missing=0
-          for name in BACKEND_API_URL ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          for name in BACKEND_API_URL ANDROID_RELEASES_TOKEN ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing required GitHub repository variable/secret: ${name}"
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then
-            echo "Configure BACKEND_API_URL (repo variable) and the 4 Android release signing secrets. See docs/ANDROID-RELEASE-GUIDE.md."
+            echo "Configure BACKEND_API_URL (repo variable), ANDROID_RELEASES_TOKEN (scoped to UniteCare-Team/unitecare-releases), and the 4 Android release signing secrets. See docs/ANDROID-RELEASE-GUIDE.md."
             exit 1
           fi
+          RELEASE_REPO="${ANDROID_RELEASE_REPO:-UniteCare-Team/unitecare-releases}"
+          case "$RELEASE_REPO" in
+            */*) ;;
+            *)
+              echo "::error::ANDROID_RELEASE_REPO must be in owner/repo format (got: ${RELEASE_REPO})."
+              exit 1
+              ;;
+          esac
           case "$BACKEND_API_URL" in
             https://*) ;;
             *)
@@ -108,13 +118,15 @@ jobs:
             const fs = require("fs");
             const gradlePath = "android/app/build.gradle";
             let content = fs.readFileSync(gradlePath, "utf8");
-            const releaseBlock = `
-        release {
-            storeFile file(System.getenv("UNITECARE_KEYSTORE_PATH"))
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-        }`;
+            const releaseBlock = [
+              "",
+              "        release {",
+              "            storeFile file(System.getenv(\"UNITECARE_KEYSTORE_PATH\"))",
+              "            storePassword System.getenv(\"ANDROID_KEYSTORE_PASSWORD\")",
+              "            keyAlias System.getenv(\"ANDROID_KEY_ALIAS\")",
+              "            keyPassword System.getenv(\"ANDROID_KEY_PASSWORD\")",
+              "        }",
+            ].join("\n");
             if (!content.includes("signingConfigs {")) {
               throw new Error("Could not find signingConfigs block in android/app/build.gradle");
             }
@@ -176,34 +188,58 @@ jobs:
           echo "size_mb=${SIZE_MB}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
 
-      - name: Publish GitHub Release with signed APK
+      - name: Publish GitHub Release with signed APK to public release repository
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.ANDROID_RELEASES_TOKEN }}
+          ANDROID_RELEASE_REPO: ${{ vars.ANDROID_RELEASE_REPO }}
           TAG: ${{ steps.meta.outputs.tag }}
           APP_VERSION: ${{ steps.meta.outputs.version }}
           SIZE_MB: ${{ steps.meta.outputs.size_mb }}
           SHA256: ${{ steps.meta.outputs.sha256 }}
         run: |
+          RELEASE_REPO="${ANDROID_RELEASE_REPO:-UniteCare-Team/unitecare-releases}"
+          LATEST_APK_URL="https://github.com/${RELEASE_REPO}/releases/latest/download/unitecare-android.apk"
           NOTES="Official signed Android release for UniteCare Field (\`org.unitecare.mobile\`).
 
           - **Version:** ${APP_VERSION}
           - **APK Size:** ${SIZE_MB} MB
           - **SHA-256:** \`${SHA256}\`
+          - **Stable Latest Download URL:** ${LATEST_APK_URL}
           - **Public Download Page:** https://unitecare-ngo-portal.hardj1824.workers.dev/download"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" -R "$RELEASE_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               apps/android/dist/unitecare-android.apk \
               apps/android/dist/unitecare-android.apk.sha256 \
+              -R "$RELEASE_REPO" \
               --clobber
-            gh release edit "$TAG" --title "UniteCare Field Android ${TAG}" --notes "$NOTES"
+            gh release edit "$TAG" -R "$RELEASE_REPO" --title "UniteCare Field Android ${TAG}" --notes "$NOTES" --latest
           else
             gh release create "$TAG" \
               apps/android/dist/unitecare-android.apk \
               apps/android/dist/unitecare-android.apk.sha256 \
+              -R "$RELEASE_REPO" \
+              --target main \
               --title "UniteCare Field Android ${TAG}" \
-              --notes "$NOTES"
+              --notes "$NOTES" \
+              --latest
           fi
+
+      - name: Verify anonymous public APK and checksum download
+        env:
+          ANDROID_RELEASE_REPO: ${{ vars.ANDROID_RELEASE_REPO }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          RELEASE_REPO="${ANDROID_RELEASE_REPO:-UniteCare-Team/unitecare-releases}"
+          APK_URL="https://github.com/${RELEASE_REPO}/releases/download/${TAG}/unitecare-android.apk"
+          SHA_URL="https://github.com/${RELEASE_REPO}/releases/download/${TAG}/unitecare-android.apk.sha256"
+          LATEST_URL="https://github.com/${RELEASE_REPO}/releases/latest/download/unitecare-android.apk"
+          echo "Verifying anonymous download of ${APK_URL}..."
+          curl -fsSLI --max-time 30 "$APK_URL" | head -n 5
+          echo "Verifying anonymous download of ${SHA_URL}..."
+          curl -fsSL --max-time 30 "$SHA_URL"
+          echo "Verifying stable latest URL ${LATEST_URL}..."
+          curl -fsSLI --max-time 30 "$LATEST_URL" | head -n 5
 
       - name: Remove ephemeral keystore
         if: always()
