@@ -3,28 +3,43 @@ import assert from 'node:assert/strict';
 import {
   extractVersionFromTag,
   formatApkSize,
+  GITHUB_LATEST_APK_STABLE_URL,
+  GITHUB_LATEST_RELEASE_API_URL,
+  GITHUB_REPO_NAME,
   parseAndroidReleasePayload,
 } from './android-release';
 import { isPublicRoute } from './route-policy';
+
+test('Android Release Resolver: targets dedicated public release repository', () => {
+  assert.equal(GITHUB_REPO_NAME, 'unitecare-releases');
+  assert.equal(
+    GITHUB_LATEST_RELEASE_API_URL,
+    'https://api.github.com/repos/UniteCare-Team/unitecare-releases/releases/latest'
+  );
+  assert.equal(
+    GITHUB_LATEST_APK_STABLE_URL,
+    'https://github.com/UniteCare-Team/unitecare-releases/releases/latest/download/unitecare-android.apk'
+  );
+});
 
 test('Android Release Resolver: parses valid GitHub Release APK and checksum metadata', () => {
   const result = parseAndroidReleasePayload({
     tag_name: 'android-v1.0.0',
     name: 'UniteCare Field Android v1.0.0',
     published_at: '2026-12-05T19:00:00Z',
-    html_url: 'https://github.com/UniteCare-Team/UniteCare/releases/tag/android-v1.0.0',
+    html_url: 'https://github.com/UniteCare-Team/unitecare-releases/releases/tag/android-v1.0.0',
     assets: [
       {
         name: 'unitecare-android.apk',
         size: 38 * 1024 * 1024,
         browser_download_url:
-          'https://github.com/UniteCare-Team/UniteCare/releases/download/android-v1.0.0/unitecare-android.apk',
+          'https://github.com/UniteCare-Team/unitecare-releases/releases/download/android-v1.0.0/unitecare-android.apk',
       },
       {
         name: 'unitecare-android.apk.sha256',
         size: 86,
         browser_download_url:
-          'https://github.com/UniteCare-Team/UniteCare/releases/download/android-v1.0.0/unitecare-android.apk.sha256',
+          'https://github.com/UniteCare-Team/unitecare-releases/releases/download/android-v1.0.0/unitecare-android.apk.sha256',
       },
     ],
   });

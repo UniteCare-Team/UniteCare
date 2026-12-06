@@ -1,12 +1,14 @@
 /**
  * Public Android APK Release Metadata Resolver
  *
- * Fetches the latest published Android APK release from GitHub Releases
- * (UniteCare-Team/UniteCare) without inventing placeholder URLs or fake builds.
+ * Fetches the latest published Android APK release from the dedicated public
+ * GitHub Releases repository (UniteCare-Team/unitecare-releases) so anonymous
+ * Android users can download signed APKs while UniteCare-Team/UniteCare stays
+ * private. Never invents placeholder URLs or fake builds.
  */
 
 export const GITHUB_REPO_OWNER = 'UniteCare-Team';
-export const GITHUB_REPO_NAME = 'UniteCare';
+export const GITHUB_REPO_NAME = 'unitecare-releases';
 export const ANDROID_APPLICATION_ID = 'org.unitecare.mobile';
 export const EXPECTED_APK_ASSET_NAME = 'unitecare-android.apk';
 
@@ -14,6 +16,8 @@ export const GITHUB_LATEST_RELEASE_API_URL =
   `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`;
 export const GITHUB_RELEASES_PAGE_URL =
   `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
+export const GITHUB_LATEST_APK_STABLE_URL =
+  `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest/download/${EXPECTED_APK_ASSET_NAME}`;
 
 export interface GitHubReleaseAsset {
   name: string;
