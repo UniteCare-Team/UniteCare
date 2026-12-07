@@ -363,9 +363,9 @@ def _derive_group_operational_summary(
         if c_enum not in ordered_cats:
             ordered_cats.append(c_enum)
         u_enum = NeedUrgency(s.urgency or NeedUrgency.MEDIUM.value)
-        if _URGENCY_SEVERITY_WEIGHT.get(
-            u_enum.value, 0
-        ) > _URGENCY_SEVERITY_WEIGHT.get(highest_urg.value, 0):
+        if _URGENCY_SEVERITY_WEIGHT.get(u_enum.value, 0) > _URGENCY_SEVERITY_WEIGHT.get(
+            highest_urg.value, 0
+        ):
             highest_urg = u_enum
         sub_score, _, _ = _compute_triage_priority(s)
         max_score = max(max_score, sub_score)
@@ -3024,9 +3024,7 @@ class NeedsOfficerService:
                 key=lambda item: (
                     -_URGENCY_SEVERITY_WEIGHT.get(item.highest_urgency.value, 0),
                     -item.priority_score,
-                    -(
-                        item.latest_submission_at or item.updated_at
-                    ).timestamp(),
+                    -(item.latest_submission_at or item.updated_at).timestamp(),
                 )
             )
         elif sort_by == "report_count":
@@ -4014,9 +4012,7 @@ class NeedsOfficerService:
             loc_snippet = ", ".join(
                 p for p in [sub.locality, sub.city] if p and p.strip()
             )
-            summary_lines.append(
-                f"- {sub.title.strip()} ({loc_snippet}): {clean_desc}"
-            )
+            summary_lines.append(f"- {sub.title.strip()} ({loc_snippet}): {clean_desc}")
 
             # Extract operational quantities conservatively from verified/structured items without summing conflicts
             domain_data = _parse_domain_verification_data(sub.domain_verification_data)
@@ -4165,7 +4161,9 @@ class NeedsOfficerService:
             problem_summary=problem_summary,
             category=dominant_cat,
             urgency=highest_urg,
-            locality=(group.locality if group and group.locality else primary_sub.locality),
+            locality=(
+                group.locality if group and group.locality else primary_sub.locality
+            ),
             city=primary_sub.city,
             district=primary_sub.district,
             state_province=primary_sub.state_province,

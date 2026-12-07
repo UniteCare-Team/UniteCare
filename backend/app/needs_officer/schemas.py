@@ -389,9 +389,7 @@ class FieldSubmissionListItem(BaseModel):
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
     duplicate_of_submission_id: UUID | None = None
-    assessment_groups: list[LinkedAssessmentGroupSummary] = Field(
-        default_factory=list
-    )
+    assessment_groups: list[LinkedAssessmentGroupSummary] = Field(default_factory=list)
     submitted_at: datetime
     updated_at: datetime
 
@@ -741,7 +739,9 @@ class NeedDraftAiAssistResponse(BaseModel):
     country_code: str = "IN"
     recommended_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
     evidence_summary: str
-    source_report_references: list[AiSourceReportReference] = Field(default_factory=list)
+    source_report_references: list[AiSourceReportReference] = Field(
+        default_factory=list
+    )
     uncertain_fields: list[str] = Field(default_factory=list)
     verification_warnings: list[str] = Field(default_factory=list)
     ai_provenance: dict[str, Any] = Field(default_factory=dict)

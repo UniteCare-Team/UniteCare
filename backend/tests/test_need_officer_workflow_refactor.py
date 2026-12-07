@@ -97,7 +97,9 @@ def _create_other_org_officer_headers(
 
 
 def test_groups_priority_sorting_category_filtering_and_duplicate_counts(
-    client: TestClient, db_session: Session, test_settings: Settings  # noqa: F811
+    client: TestClient,  # noqa: F811
+    db_session: Session,  # noqa: F811
+    test_settings: Settings,  # noqa: F811
 ) -> None:
     """Assessment Groups sort Critical-first, filter by category, and track duplicate state accurately."""
     _, hq, officer_headers, vol_headers, _ = _setup_org_and_officer(
@@ -225,7 +227,9 @@ def test_groups_priority_sorting_category_filtering_and_duplicate_counts(
 
 
 def test_ai_assist_non_pii_warnings_permissions_and_approval_handoff(
-    client: TestClient, db_session: Session, test_settings: Settings  # noqa: F811
+    client: TestClient,  # noqa: F811
+    db_session: Session,  # noqa: F811
+    test_settings: Settings,  # noqa: F811
 ) -> None:
     """AI Assist synthesizes non-PII data, flags unverified conflicts, logs audit, and allows edit -> approve."""
     _, hq, officer_headers, vol_headers, _admin_headers = _setup_org_and_officer(
@@ -314,17 +318,24 @@ def test_ai_assist_non_pii_warnings_permissions_and_approval_handoff(
     assert payload["category"] == "food_and_nutrition"
     assert payload["urgency"] == "critical"
     assert len(payload["recommended_resources"]) >= 1
-    assert any("Conflicting" in w or "not been verified" in w for w in payload["verification_warnings"])
+    assert any(
+        "Conflicting" in w or "not been verified" in w
+        for w in payload["verification_warnings"]
+    )
     assert "urgency" in payload["uncertain_fields"]
     assert payload["ai_provenance"]["pii_excluded"] is True
     assert len(payload["source_report_references"]) == 2
 
     # Verify draft.ai_assisted audit entry recorded
-    audit_rows = db_session.execute(
-        select(NeedsOfficerAuditLog).where(
-            NeedsOfficerAuditLog.action == "draft.ai_assisted"
+    audit_rows = (
+        db_session.execute(
+            select(NeedsOfficerAuditLog).where(
+                NeedsOfficerAuditLog.action == "draft.ai_assisted"
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(audit_rows) == 1
     assert audit_rows[0].entity_id == UUID(group["id"])
 
