@@ -258,7 +258,7 @@ export default function AdminSystemAndStorageHealthPage() {
                 </span>
                 {storageHealth.encrypted_upload_compatible === false && (
                   <span className="text-[11px] text-amber-700 font-medium mt-1 block">
-                    Warning: Bucket MIME allowlist excludes encrypted uploads (application/octet-stream)
+                    Warning: Bucket MIME allowlist excludes required PDF/PNG/JPEG formats
                   </span>
                 )}
               </div>

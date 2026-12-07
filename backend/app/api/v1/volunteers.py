@@ -24,6 +24,10 @@ from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
 from app.members.schemas import MemberSummaryResponse
 from app.members.service import IdempotencyService, MemberDomainError
+from app.onboarding.document_validation import (
+    DocumentValidationError,
+    sanitize_document_filename,
+)
 from app.onboarding.supabase_storage import StorageProviderError
 from app.volunteers.schemas import (
     BackgroundCheckUpdateRequest,
@@ -149,7 +153,7 @@ def create_volunteer_application(
         )
         db.commit()
         return resp_model
-    except StorageProviderError:
+    except StorageProviderError, DocumentValidationError:
         db.rollback()
         raise
     except MemberDomainError as exc:
@@ -242,7 +246,7 @@ def update_volunteer_application(
         )
         db.commit()
         return VolunteerApplicationDetailResponse(**data)
-    except StorageProviderError:
+    except StorageProviderError, DocumentValidationError:
         db.rollback()
         raise
     except MemberDomainError as exc:
@@ -304,7 +308,7 @@ def upload_volunteer_application_document(
         )
         db.commit()
         return VolunteerApplicationDocumentResponse(**data)
-    except StorageProviderError:
+    except StorageProviderError, DocumentValidationError:
         db.rollback()
         raise
     except MemberDomainError as exc:
@@ -332,13 +336,14 @@ def download_volunteer_application_document(
             principal=principal,
             tracking_token=tracking_token,
         )
+        safe_name = sanitize_document_filename(file_name)
         return Response(
             content=content,
             media_type=mime_type,
             headers={
                 "Cache-Control": "no-store, no-cache, must-revalidate",
                 "X-Content-Type-Options": "nosniff",
-                "Content-Disposition": f'inline; filename="{file_name}"',
+                "Content-Disposition": f'inline; filename="{safe_name}"',
             },
         )
     except MemberDomainError as exc:
@@ -526,7 +531,7 @@ def review_ngo_volunteer_application(
         )
         db.commit()
         return VolunteerApplicationDetailResponse(**data)
-    except StorageProviderError:
+    except StorageProviderError, DocumentValidationError:
         db.rollback()
         raise
     except MemberDomainError as exc:
@@ -557,7 +562,7 @@ def update_volunteer_background_check(
         )
         db.commit()
         return VolunteerApplicationDetailResponse(**data)
-    except StorageProviderError:
+    except StorageProviderError, DocumentValidationError:
         db.rollback()
         raise
     except MemberDomainError as exc:

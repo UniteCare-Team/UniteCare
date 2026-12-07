@@ -40,8 +40,8 @@ class GovernmentIDUploadRequest(BaseModel):
     document_type: GovernmentIDType
     document_number: str | None = Field(default=None, max_length=64)
     front_file_name: str = Field(..., min_length=1, max_length=255)
-    front_mime_type: str = Field(..., min_length=3, max_length=128)
-    front_content_base64: str = Field(..., min_length=4)
+    front_mime_type: str | None = Field(default=None, max_length=128)
+    front_content_base64: str = Field(...)
     back_file_name: str | None = Field(default=None, max_length=255)
     back_mime_type: str | None = Field(default=None, max_length=128)
     back_content_base64: str | None = None

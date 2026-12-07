@@ -63,7 +63,7 @@ The deployment workflow supplies `BACKEND_API_URL` during build/deploy. Do not a
 
 - Bucket: existing private bucket **Unite Care Documents** (set `SUPABASE_STORAGE_BUCKET` to its exact internal Bucket ID from Supabase Storage → Buckets).
 - Public bucket: **disabled** (`public = false`).
-- Allowed MIME types: include `application/pdf`, `image/png`, `image/jpeg`, and **`application/octet-stream`** (for AES-256-GCM encrypted government ID uploads).
+- Allowed MIME types: `application/pdf`, `image/png`, and `image/jpeg` (upload limit at least 10 MB).
 - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `GOV_ID_ENCRYPTION_SECRET` are configured on Render only.
 - The service-role key must never be exposed to the browser or Android app.
 

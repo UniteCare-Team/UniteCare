@@ -293,7 +293,7 @@ export default function ApplicationDetailPage({
         document_type: docType,
         file_name: fileName,
         file_content_base64: base64Data,
-        mime_type: mimeType || 'application/pdf',
+        mime_type: mimeType || 'application/octet-stream',
         replace_existing: true,
       });
 
@@ -351,7 +351,12 @@ export default function ApplicationDetailPage({
         reader.readAsDataURL(file);
       });
 
-      await executeDocumentUpload(docType, file.name, file.type || 'application/pdf', base64Data);
+      await executeDocumentUpload(
+        docType,
+        file.name,
+        file.type || 'application/octet-stream',
+        base64Data
+      );
     } catch (err: any) {
       setDocUploadError(getSafeUserErrorMessage(err, 'Failed to read replacement document.'));
     } finally {

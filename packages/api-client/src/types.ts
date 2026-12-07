@@ -2398,7 +2398,7 @@ export interface InlineGovIDInput {
   document_type: GovernmentIDType;
   document_number?: string | null;
   front_file_name: string;
-  front_mime_type: string;
+  front_mime_type?: string | null;
   front_content_base64: string;
   back_file_name?: string | null;
   back_mime_type?: string | null;
@@ -2409,7 +2409,7 @@ export interface InlineSupportingDocumentInput {
   category: VolunteerDocumentCategory;
   title?: string | null;
   file_name: string;
-  mime_type: string;
+  mime_type?: string | null;
   content_base64: string;
 }
 

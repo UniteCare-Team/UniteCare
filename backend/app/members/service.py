@@ -566,7 +566,7 @@ class MemberService:
         document_number: str | None,
         front_bytes: bytes,
         front_filename: str,
-        front_mime_type: str,
+        front_mime_type: str | None,
         back_bytes: bytes | None = None,
         back_filename: str | None = None,
         back_mime_type: str | None = None,
@@ -579,7 +579,7 @@ class MemberService:
             mime_type=front_mime_type,
         )
         back_meta: dict[str, object] | None = None
-        if back_bytes is not None and back_filename and back_mime_type:
+        if back_bytes is not None and back_filename:
             try:
                 back_meta = self._gov_id_store.save_encrypted(
                     user_id=user_id,

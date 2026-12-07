@@ -26,7 +26,7 @@ In the existing Supabase project:
 1. Open **Storage → Buckets**.
 2. Locate the existing private bucket titled **Unite Care Documents** and copy its **exact internal Bucket ID** (display name and internal ID may differ; do not create a duplicate bucket unless explicitly instructed).
 3. Keep **Public bucket** disabled (`public = false`).
-4. Set a restrictive upload limit and allowed MIME types consistent with the application: include `application/pdf`, `image/png`, `image/jpeg`, and **`application/octet-stream`** (required for AES-256-GCM encrypted government ID / KYC blobs).
+4. Set an upload limit of at least 10 MB and allowed MIME types consistent with the application: `application/pdf`, `image/png`, and `image/jpeg` (server-side validation checks magic bytes and encrypts volunteer/KYC payloads before upload).
 5. Open **Project Settings → API** (or the current API keys page) and obtain the Project API URL (`https://<project-ref>.supabase.co`) and service-role/secret key (`sb_secret_...` or legacy `service_role` JWT).
 6. Store these privately for the Render backend only:
    - `SUPABASE_URL`
