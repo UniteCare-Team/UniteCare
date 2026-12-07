@@ -735,7 +735,7 @@ function RegisterWizardContent() {
       document_type: type,
       file_name: file.name,
       file_content_base64: base64,
-      mime_type: file.type || 'application/pdf',
+      mime_type: file.type || 'application/octet-stream',
       replace_existing: true,
     });
 

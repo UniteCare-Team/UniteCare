@@ -71,7 +71,7 @@ services:
       # Supabase private document storage (service-role key is backend-only).
       # Set SUPABASE_STORAGE_BUCKET to the exact internal Bucket ID of the existing
       # private "Unite Care Documents" bucket (confirm in Supabase Storage -> Buckets;
-      # allow application/octet-stream for encrypted volunteer/KYC documents).
+      # keep public disabled and allow PDF/PNG/JPEG up to at least 10 MB).
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY

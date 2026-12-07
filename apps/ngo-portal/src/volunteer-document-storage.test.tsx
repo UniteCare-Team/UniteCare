@@ -37,7 +37,8 @@ describe('Volunteer private document upload & retry safety', () => {
     const { container } = render(<Harness />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     assert.ok(input);
-    assert.equal(input.accept, 'image/jpeg,image/png,application/pdf');
+    assert.equal(input.accept, 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png');
+    assert.match(container.textContent || '', /Max 10 MB/i);
 
     // Reject WebP (unsupported by backend document store)
     const webp = new window.File(['webp-bytes'], 'id.webp', { type: 'image/webp' });
@@ -48,14 +49,64 @@ describe('Volunteer private document upload & retry safety', () => {
       assert.equal(screen.getByTestId('doc-status').textContent, 'none');
     });
 
-    // Accept valid PNG and preserve state
-    const png = new window.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'aadhaar.png', {
+    // Reject spoofed extension (PNG bytes uploaded as .pdf)
+    const spoofed = new window.File(
+      [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      'spoofed.pdf',
+      { type: 'application/pdf' }
+    );
+    fireEvent.change(input, { target: { files: [spoofed] } });
+
+    await waitFor(() => {
+      assert.match(container.textContent || '', /extension does not match/i);
+      assert.equal(screen.getByTestId('doc-status').textContent, 'none');
+    });
+
+    // Reject invalid signature (script text inside .png)
+    const invalidSig = new window.File(['<script>alert(1)</script>'], 'xss.png', {
       type: 'image/png',
     });
-    fireEvent.change(input, { target: { files: [png] } });
+    fireEvent.change(input, { target: { files: [invalidSig] } });
+
+    await waitFor(() => {
+      assert.match(container.textContent || '', /Invalid or corrupted file signature/i);
+      assert.equal(screen.getByTestId('doc-status').textContent, 'none');
+    });
+
+    // Accept missing MIME type when magic bytes and extension match PNG
+    const missingMimePng = new window.File(
+      [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      'aadhaar.png',
+      { type: '' }
+    );
+    fireEvent.change(input, { target: { files: [missingMimePng] } });
 
     await waitFor(() => {
       assert.equal(screen.getByTestId('doc-status').textContent, 'aadhaar.png');
+    });
+
+    // Accept generic application/octet-stream MIME type on valid JPEG and normalize cleanly
+    const genericJpeg = new window.File(
+      [new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])],
+      'pan.jpg',
+      { type: 'application/octet-stream' }
+    );
+    fireEvent.change(input, { target: { files: [genericJpeg] } });
+
+    await waitFor(() => {
+      assert.equal(screen.getByTestId('doc-status').textContent, 'pan.jpg');
+    });
+
+    // Accept valid JPEG alias (image/pjpeg)
+    const aliasJpeg = new window.File(
+      [new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])],
+      'voter.jpeg',
+      { type: 'image/pjpeg' }
+    );
+    fireEvent.change(input, { target: { files: [aliasJpeg] } });
+
+    await waitFor(() => {
+      assert.equal(screen.getByTestId('doc-status').textContent, 'voter.jpeg');
     });
   });
 

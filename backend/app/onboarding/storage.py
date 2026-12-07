@@ -13,30 +13,25 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.core.config import Settings, get_settings
+from app.onboarding.document_validation import (
+    ALLOWED_CANONICAL_MIMES,
+    ALLOWED_DOCUMENT_EXTENSIONS,
+    EXTENSION_TO_CANONICAL_MIME,
+    MAX_DOCUMENT_FILE_SIZE_BYTES,
+    DocumentValidationError,
+    inspect_and_validate_document,
+)
 
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg"}
-ALLOWED_MIME_TYPES = {
-    "application/pdf",
-    "image/png",
-    "image/jpeg",
-}
+ALLOWED_EXTENSIONS = ALLOWED_DOCUMENT_EXTENSIONS
+ALLOWED_MIME_TYPES = ALLOWED_CANONICAL_MIMES
 EXTENSION_TO_ALLOWED_MIMES: dict[str, set[str]] = {
-    ".pdf": {"application/pdf"},
-    ".png": {"image/png"},
-    ".jpg": {"image/jpeg"},
-    ".jpeg": {"image/jpeg"},
+    ext: {mime} for ext, mime in EXTENSION_TO_CANONICAL_MIME.items()
 }
-EXTENSION_TO_CANONICAL_MIME: dict[str, str] = {
-    ".pdf": "application/pdf",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-}
-MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_FILE_SIZE_BYTES  # 10 MB
 
 
-class StorageValidationError(ValueError):
-    """Raised when file validation fails."""
+class StorageValidationError(DocumentValidationError):
+    """Raised when file validation or path sanitization fails."""
 
 
 class BaseFileStorage(ABC):
@@ -55,50 +50,15 @@ class BaseFileStorage(ABC):
     def validate_file(
         self, filename: str, content: bytes, mime_type: str | None = None
     ) -> None:
-        """Validate file size, extension, MIME type, and magic bytes."""
-        if not content:
-            raise StorageValidationError("File content cannot be empty.")
-
-        if len(content) > MAX_FILE_SIZE_BYTES:
-            raise StorageValidationError(
-                f"File size ({len(content)} bytes) exceeds maximum permitted limit "
-                f"of {MAX_FILE_SIZE_BYTES} bytes (10MB)."
-            )
-
-        ext = Path(filename).suffix.lower()
-        if ext not in ALLOWED_EXTENSIONS:
-            raise StorageValidationError(
-                f"File extension '{ext}' is not permitted. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}."
-            )
-
-        if mime_type:
-            normalized_mime = mime_type.split(";")[0].strip().lower()
-            if normalized_mime not in ALLOWED_MIME_TYPES:
-                raise StorageValidationError(
-                    f"MIME type '{mime_type}' is not permitted. Allowed: {', '.join(sorted(ALLOWED_MIME_TYPES))}."
-                )
-            if normalized_mime not in EXTENSION_TO_ALLOWED_MIMES[ext]:
-                raise StorageValidationError(
-                    f"MIME type '{normalized_mime}' does not match file extension '{ext}'."
-                )
-
-        # Magic bytes validation
-        if ext == ".pdf" and not content.startswith(b"%PDF-"):
-            raise StorageValidationError(
-                "Invalid PDF document content: header signature missing."
-            )
-        if ext == ".png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise StorageValidationError(
-                "Invalid PNG image content: header signature missing."
-            )
-        if ext in (".jpg", ".jpeg") and not (
-            content.startswith(b"\xff\xd8\xff")
-            or b"JFIF" in content[:32]
-            or b"Exif" in content[:32]
-        ):
-            raise StorageValidationError(
-                "Invalid JPEG image content: header signature missing."
-            )
+        """Validate file size, extension, MIME type (including aliases/generic), and magic bytes."""
+        inspect_and_validate_document(
+            filename=filename,
+            file_content=content,
+            mime_type=mime_type,
+            max_size_bytes=MAX_FILE_SIZE_BYTES,
+            error_cls=StorageValidationError,
+            subject_label="Document",
+        )
 
     @abstractmethod
     def save_file(
@@ -177,15 +137,17 @@ class LocalDiskFileStorage(BaseFileStorage):
         mime_type: str | None = None,
     ) -> tuple[str, str, int]:
         """Save file bytes privately; returns (storage_path, checksum_sha256, file_size_bytes)."""
-        self.validate_file(filename, file_content, mime_type=mime_type)
-
-        # Compute SHA-256
-        hasher = hashlib.sha256()
-        hasher.update(file_content)
-        checksum = hasher.hexdigest()
-
-        # Sanitize extension and create unguessable path
-        ext = Path(filename).suffix.lower()
+        # Validate using canonical inspected metadata (handles missing/empty extensions cleanly)
+        validated = inspect_and_validate_document(
+            filename=filename,
+            file_content=file_content,
+            mime_type=mime_type,
+            max_size_bytes=MAX_FILE_SIZE_BYTES,
+            error_cls=StorageValidationError,
+            subject_label="Document",
+        )
+        checksum = validated.checksum_sha256
+        ext = validated.extension
         file_id = uuid4()
         app_dir = self._base_dir / str(application_id)
         app_dir.mkdir(parents=True, exist_ok=True)

@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 from app.core.config import Settings, get_settings
 from app.onboarding.storage import (
     EXTENSION_TO_CANONICAL_MIME,
+    MAX_FILE_SIZE_BYTES,
     BaseFileStorage,
     StorageValidationError,
 )
@@ -428,8 +429,8 @@ class SupabaseFileStorage(BaseFileStorage):
                 f"Supabase Storage rejected MIME type (HTTP {exc.code}).",
                 http_status=415,
                 user_message=(
-                    "The private storage bucket rejected this document upload format. "
-                    "Please contact a UniteCare administrator."
+                    "The private storage bucket rejected the document format. "
+                    "Please upload a valid PDF, PNG, or JPEG file (max 10 MB) or contact a UniteCare administrator."
                 ),
                 diagnostic_reason="bucket_mime_type_rejected",
                 upstream_status=exc.code,
@@ -760,21 +761,44 @@ class SupabaseFileStorage(BaseFileStorage):
                 payload = {}
             is_public = bool(payload.get("public", True))
             allowed_mimes = payload.get("allowed_mime_types")
+            file_size_limit = payload.get("file_size_limit")
             if isinstance(allowed_mimes, list) and len(allowed_mimes) > 0:
                 normalized_mimes = {
                     str(m).strip().lower() for m in allowed_mimes if isinstance(m, str)
                 }
-                encrypted_ok = "application/octet-stream" in normalized_mimes
+                has_pdf = (
+                    "*/*" in normalized_mimes or "application/pdf" in normalized_mimes
+                )
+                has_png = (
+                    "*/*" in normalized_mimes
+                    or "image/*" in normalized_mimes
+                    or "image/png" in normalized_mimes
+                )
+                has_jpeg = (
+                    "*/*" in normalized_mimes
+                    or "image/*" in normalized_mimes
+                    or "image/jpeg" in normalized_mimes
+                )
+                encrypted_ok = has_pdf and has_png and has_jpeg
             else:
                 encrypted_ok = True
+
+            size_limit_too_small = (
+                isinstance(file_size_limit, (int, float))
+                and 0 < file_size_limit < MAX_FILE_SIZE_BYTES
+            )
 
             if is_public:
                 rec_action = f"Disable Public access on bucket '{self._bucket}' in Supabase Storage immediately."
             elif not encrypted_ok:
                 rec_action = (
-                    f"Bucket '{self._bucket}' restricts allowed MIME types without 'application/octet-stream'. "
-                    "Add 'application/octet-stream' (or clear the bucket MIME allowlist) in Supabase Storage so "
-                    "AES-256-GCM encrypted volunteer and KYC uploads can succeed alongside server-side magic-byte checks."
+                    f"Bucket '{self._bucket}' restricts allowed MIME types without covering all required formats. "
+                    "Ensure 'application/pdf', 'image/jpeg', and 'image/png' are permitted in Supabase Storage."
+                )
+            elif size_limit_too_small:
+                rec_action = (
+                    f"Bucket '{self._bucket}' enforces a file size limit below 10 MB. "
+                    "Increase the bucket upload limit in Supabase Storage to at least 10 MB."
                 )
             else:
                 rec_action = None

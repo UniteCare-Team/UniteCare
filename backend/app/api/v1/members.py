@@ -255,13 +255,18 @@ def upload_my_government_id(
     service: Annotated[MemberService, Depends(get_member_service)],
     db: Annotated[Session, Depends(get_db)],
 ) -> GovernmentIDMetadataResponse:
-    try:
-        front_bytes = base64.b64decode(payload.front_content_base64, validate=True)
-        back_bytes = (
-            base64.b64decode(payload.back_content_base64, validate=True)
-            if payload.back_content_base64
-            else None
+    raw_front_b64 = (payload.front_content_base64 or "").strip()
+    if not raw_front_b64:
+        raise GovernmentIDStorageError(
+            "Government ID document file cannot be empty. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.",
+            error_code="DOCUMENT_MISSING_FILE",
+            http_status=400,
+            diagnostic_reason="missing_or_empty_file",
         )
+    try:
+        front_bytes = base64.b64decode(raw_front_b64, validate=True)
+        back_b64 = (payload.back_content_base64 or "").strip()
+        back_bytes = base64.b64decode(back_b64, validate=True) if back_b64 else None
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -282,14 +287,9 @@ def upload_my_government_id(
         )
         db.commit()
         return GovernmentIDMetadataResponse(**data)
-    except StorageProviderError:
+    except StorageProviderError, GovernmentIDStorageError:
         db.rollback()
         raise
-    except GovernmentIDStorageError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        ) from exc
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)

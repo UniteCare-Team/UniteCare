@@ -17,6 +17,7 @@ from phonenumbers import NumberParseException
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import redact_sensitive_data
+from app.onboarding.document_validation import DocumentValidationError
 from app.onboarding.supabase_storage import StorageProviderError
 
 logger = logging.getLogger("unitecare.exceptions")
@@ -327,6 +328,28 @@ async def storage_provider_exception_handler(
     )
 
 
+async def document_validation_exception_handler(
+    request: Request,
+    exc: DocumentValidationError,
+) -> JSONResponse:
+    """Return a structured, user-safe response for document format/size/signature errors."""
+    logger.warning(
+        "Document validation failed on %s %s: code=%s diagnostic=%s",
+        request.method,
+        request.url.path,
+        exc.error_code,
+        exc.diagnostic_reason,
+    )
+    return JSONResponse(
+        status_code=exc.http_status,
+        content={
+            "detail": exc.user_message,
+            "error_code": exc.error_code,
+        },
+        headers={"X-UniteCare-Error-Code": exc.error_code},
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register centralized exception handlers on the FastAPI application.
 
@@ -340,5 +363,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(
+        DocumentValidationError, document_validation_exception_handler
+    )
     app.add_exception_handler(StorageProviderError, storage_provider_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)

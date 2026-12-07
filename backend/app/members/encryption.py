@@ -20,16 +20,23 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.core.config import Settings, get_settings
+from app.onboarding.document_validation import (
+    ALLOWED_CANONICAL_MIMES,
+    ALLOWED_DOCUMENT_EXTENSIONS,
+    MAX_DOCUMENT_FILE_SIZE_BYTES,
+    DocumentValidationError,
+    inspect_and_validate_document,
+)
 from app.onboarding.supabase_storage import StorageProviderError, SupabaseFileStorage
 
-ALLOWED_GOV_ID_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg"}
-ALLOWED_GOV_ID_MIMES = {"application/pdf", "image/png", "image/jpeg"}
-MAX_GOV_ID_FILE_SIZE = 5 * 1024 * 1024  # 5 MB per side
+ALLOWED_GOV_ID_EXTENSIONS = ALLOWED_DOCUMENT_EXTENSIONS
+ALLOWED_GOV_ID_MIMES = ALLOWED_CANONICAL_MIMES
+MAX_GOV_ID_FILE_SIZE = MAX_DOCUMENT_FILE_SIZE_BYTES  # 10 MB
 NONCE_LENGTH = 12
 
 
-class GovernmentIDStorageError(ValueError):
-    """Raised when a government ID file fails validation, encryption, or storage."""
+class GovernmentIDStorageError(DocumentValidationError):
+    """Raised when a government ID or supporting document fails validation, encryption, or storage."""
 
 
 def derive_gov_id_key(settings: Settings | None = None) -> tuple[str, bytes]:
@@ -84,46 +91,22 @@ def hash_document_number(
 
 
 def validate_gov_id_file(
-    file_content: bytes, filename: str, mime_type: str
+    file_content: bytes, filename: str | None, mime_type: str | None
 ) -> tuple[str, str]:
     """Validate size, extension, MIME, and magic bytes before encryption.
 
     Returns:
         Tuple of (normalized_extension, sha256_hex_of_plaintext).
     """
-    if not file_content:
-        raise GovernmentIDStorageError("Government ID document file cannot be empty.")
-    if len(file_content) > MAX_GOV_ID_FILE_SIZE:
-        raise GovernmentIDStorageError(
-            f"Government ID document exceeds maximum allowed size of {MAX_GOV_ID_FILE_SIZE // (1024 * 1024)} MB."
-        )
-
-    ext = Path(filename or "").suffix.lower()
-    if ext not in ALLOWED_GOV_ID_EXTENSIONS:
-        raise GovernmentIDStorageError(
-            f"Unsupported document format '{ext}'. Allowed formats: PDF, PNG, JPG, JPEG."
-        )
-    if mime_type not in ALLOWED_GOV_ID_MIMES:
-        raise GovernmentIDStorageError(
-            f"Unsupported MIME type '{mime_type}'. Allowed types: PDF, PNG, JPEG."
-        )
-
-    # Magic-byte header verification before encryption
-    if ext == ".pdf" and not file_content.startswith(b"%PDF"):
-        raise GovernmentIDStorageError(
-            "Invalid PDF document content: header signature missing."
-        )
-    if ext == ".png" and not file_content.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise GovernmentIDStorageError(
-            "Invalid PNG image content: header signature missing."
-        )
-    if ext in {".jpg", ".jpeg"} and not file_content.startswith(b"\xff\xd8\xff"):
-        raise GovernmentIDStorageError(
-            "Invalid JPEG image content: header signature missing."
-        )
-
-    checksum = hashlib.sha256(file_content).hexdigest()
-    return ext, checksum
+    validated = inspect_and_validate_document(
+        filename=filename,
+        file_content=file_content,
+        mime_type=mime_type,
+        max_size_bytes=MAX_GOV_ID_FILE_SIZE,
+        error_cls=GovernmentIDStorageError,
+        subject_label="Document",
+    )
+    return validated.extension, validated.checksum_sha256
 
 
 def encrypt_gov_id_bytes(
@@ -192,11 +175,24 @@ class PrivateGovernmentIDStore:
         *,
         user_id: uuid.UUID,
         file_content: bytes,
-        filename: str,
-        mime_type: str,
+        filename: str | None,
+        mime_type: str | None,
     ) -> dict[str, object]:
-        """Validate, encrypt with AES-256-GCM, and store privately."""
-        _ext, checksum = validate_gov_id_file(file_content, filename, mime_type)
+        """Validate plaintext bytes, encrypt with AES-256-GCM, and store privately.
+
+        Uploads the encrypted `.enc` payload to Supabase Storage using the
+        validated canonical document MIME type (`application/pdf`, `image/png`,
+        or `image/jpeg`) so private buckets restricting MIME types strictly to
+        PDF/PNG/JPEG accept the encrypted object without weakening encryption.
+        """
+        validated = inspect_and_validate_document(
+            filename=filename,
+            file_content=file_content,
+            mime_type=mime_type,
+            max_size_bytes=MAX_GOV_ID_FILE_SIZE,
+            error_cls=GovernmentIDStorageError,
+            subject_label="Document",
+        )
         aad = f"gov-id:{user_id}".encode()
         key_id, encrypted_blob = encrypt_gov_id_bytes(
             file_content, aad=aad, settings=self._settings
@@ -208,7 +204,7 @@ class PrivateGovernmentIDStore:
             storage.save_raw_bytes(
                 storage_path=f"identity-kyc/{storage_key}",
                 file_content=encrypted_blob,
-                content_type="application/octet-stream",
+                content_type=validated.canonical_mime,
             )
         else:
             target_path = self._resolve_safe_path(storage_key)
@@ -217,9 +213,10 @@ class PrivateGovernmentIDStore:
 
         return {
             "storage_key": storage_key,
-            "mime_type": mime_type,
-            "file_size": len(file_content),
-            "checksum_sha256": checksum,
+            "safe_filename": validated.safe_filename,
+            "mime_type": validated.canonical_mime,
+            "file_size": validated.size_bytes,
+            "checksum_sha256": validated.checksum_sha256,
             "encryption_key_id": key_id,
         }
 

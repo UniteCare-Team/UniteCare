@@ -24,13 +24,81 @@ export interface LocalUploadedDocument {
   label?: string;
 }
 
-const ALLOWED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'application/pdf',
+const MIME_ALIAS_TO_CANONICAL: Record<string, string> = {
+  'application/pdf': 'application/pdf',
+  'application/x-pdf': 'application/pdf',
+  'image/jpeg': 'image/jpeg',
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/png': 'image/png',
+  'image/x-png': 'image/png',
+};
+
+const GENERIC_BROWSER_MIMES = new Set([
+  '',
+  'application/octet-stream',
+  'binary/octet-stream',
+  'application/x-unknown',
+  'unknown/unknown',
 ]);
 
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_EXTENSIONS = new Set(['.pdf', '.png', '.jpg', '.jpeg']);
+
+const EXT_TO_CANONICAL_MIME: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+};
+
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+function getLowerExtension(fileName: string): string {
+  const leaf = fileName.split(/[\\/]/).pop() || '';
+  const dot = leaf.lastIndexOf('.');
+  return dot > 0 ? leaf.slice(dot).toLowerCase() : '';
+}
+
+function detectFormatFromBase64(base64: string): 'application/pdf' | 'image/png' | 'image/jpeg' | null {
+  try {
+    const clean = base64.slice(0, 32);
+    if (!clean) return null;
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    if (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    ) {
+      return 'application/pdf';
+    }
+    if (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    ) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -180,7 +248,7 @@ export function DocumentUploadPreview({
   required = false,
   value,
   onChange,
-  accept = 'image/jpeg,image/png,application/pdf',
+  accept = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png',
 }: DocumentUploadPreviewProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -193,13 +261,33 @@ export function DocumentUploadPreview({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      setError('Unsupported file format. Please upload a JPEG, PNG, or PDF file.');
+    if (file.size === 0) {
+      setError('Document file cannot be empty. Please upload a PDF, PNG, or JPEG file (max 10 MB).');
       if (inputRef.current) inputRef.current.value = '';
       return;
     }
+
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setError('File exceeds the 5 MB maximum size limit.');
+      setError('File exceeds the 10 MB maximum size limit. Accepted formats: PDF, PNG, JPEG.');
+      if (inputRef.current) inputRef.current.value = '';
+      return;
+    }
+
+    const rawMime = (file.type || '').split(';')[0].trim().toLowerCase();
+    const isGenericOrMissingMime = GENERIC_BROWSER_MIMES.has(rawMime);
+    const declaredCanonicalMime = isGenericOrMissingMime
+      ? null
+      : MIME_ALIAS_TO_CANONICAL[rawMime] || null;
+
+    if (!isGenericOrMissingMime && !declaredCanonicalMime) {
+      setError('Unsupported file format. Please upload a JPEG, PNG, or PDF file (max 10 MB).');
+      if (inputRef.current) inputRef.current.value = '';
+      return;
+    }
+
+    const ext = getLowerExtension(file.name);
+    if (ext && !ALLOWED_EXTENSIONS.has(ext)) {
+      setError('Unsupported file format. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.');
       if (inputRef.current) inputRef.current.value = '';
       return;
     }
@@ -214,17 +302,44 @@ export function DocumentUploadPreview({
       }
     };
     reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+      const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = rawDataUrl.includes(',') ? rawDataUrl.split(',')[1] : '';
+      const detectedMime = detectFormatFromBase64(base64);
+
+      if (!detectedMime) {
+        setReading(false);
+        setUploadProgress(0);
+        setError('Invalid or corrupted file signature. Please upload a valid PDF, PNG, or JPEG file (max 10 MB).');
+        if (inputRef.current) inputRef.current.value = '';
+        return;
+      }
+
+      if (ext && EXT_TO_CANONICAL_MIME[ext] !== detectedMime) {
+        setReading(false);
+        setUploadProgress(0);
+        setError('File extension does not match the actual file content. Accepted formats: PDF, PNG, JPEG (max 10 MB).');
+        if (inputRef.current) inputRef.current.value = '';
+        return;
+      }
+
+      if (declaredCanonicalMime && declaredCanonicalMime !== detectedMime) {
+        setReading(false);
+        setUploadProgress(0);
+        setError('Declared file type does not match actual document content. Accepted formats: PDF, PNG, JPEG (max 10 MB).');
+        if (inputRef.current) inputRef.current.value = '';
+        return;
+      }
+
+      const canonicalDataUrl = `data:${detectedMime};base64,${base64}`;
       setUploadProgress(100);
       setReading(false);
       onChange({
         id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         fileName: file.name,
-        mimeType: file.type,
+        mimeType: detectedMime,
         sizeBytes: file.size,
         base64Content: base64,
-        dataUrl,
+        dataUrl: canonicalDataUrl,
         label,
       });
     };
@@ -251,7 +366,7 @@ export function DocumentUploadPreview({
         <label className="text-xs font-semibold text-slate-800">
           {label} {required && <span className="text-rose-600">*</span>}
         </label>
-        <span className="text-[11px] text-slate-500">JPG, PNG or PDF • Max 5 MB</span>
+        <span className="text-[11px] text-slate-500">JPG, PNG or PDF • Max 10 MB</span>
       </div>
       {helperText && <p className="text-xs text-slate-500">{helperText}</p>}
 

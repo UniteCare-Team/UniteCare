@@ -487,29 +487,35 @@ class VolunteerOnboardingService:
         application: VolunteerApplication,
         doc_input: InlineSupportingDocumentInput,
     ) -> VolunteerApplicationDocument:
+        raw_b64 = (doc_input.content_base64 or "").strip()
+        if not raw_b64:
+            raise GovernmentIDStorageError(
+                "Supporting document file cannot be empty. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.",
+                error_code="DOCUMENT_MISSING_FILE",
+                http_status=400,
+                diagnostic_reason="missing_or_empty_file",
+            )
         try:
-            raw_bytes = base64.b64decode(doc_input.content_base64, validate=True)
+            raw_bytes = base64.b64decode(raw_b64, validate=True)
         except Exception as exc:
             raise MemberValidationError(
                 f"Invalid base64 encoding for document '{doc_input.file_name}'."
             ) from exc
 
-        try:
-            saved = self._doc_store.save_encrypted(
-                user_id=application.user_id,
-                file_content=raw_bytes,
-                filename=doc_input.file_name,
-                mime_type=doc_input.mime_type,
-            )
-        except GovernmentIDStorageError as exc:
-            raise MemberValidationError(str(exc)) from exc
+        saved = self._doc_store.save_encrypted(
+            user_id=application.user_id,
+            file_content=raw_bytes,
+            filename=doc_input.file_name,
+            mime_type=doc_input.mime_type,
+        )
 
+        safe_name = str(saved["safe_filename"])
         doc = VolunteerApplicationDocument(
             application_id=application.id,
             user_id=application.user_id,
             category=doc_input.category.value,
-            title=doc_input.title.strip() if doc_input.title else doc_input.file_name,
-            file_name=doc_input.file_name,
+            title=doc_input.title.strip() if doc_input.title else safe_name,
+            file_name=safe_name,
             mime_type=str(saved["mime_type"]),
             file_size_bytes=int(saved["file_size"]),  # type: ignore[arg-type]
             checksum_sha256=str(saved["checksum_sha256"]),
@@ -833,42 +839,42 @@ class VolunteerOnboardingService:
         gov_id_doc_id: UUID | None = None
         uploaded_storage_keys: list[str] = []
         if payload.government_id is not None:
-            try:
-                front_bytes = base64.b64decode(
-                    payload.government_id.front_content_base64, validate=True
+            raw_front_b64 = (payload.government_id.front_content_base64 or "").strip()
+            if not raw_front_b64:
+                raise GovernmentIDStorageError(
+                    "Government ID document file cannot be empty. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.",
+                    error_code="DOCUMENT_MISSING_FILE",
+                    http_status=400,
+                    diagnostic_reason="missing_or_empty_file",
                 )
+            try:
+                front_bytes = base64.b64decode(raw_front_b64, validate=True)
+                back_b64 = (payload.government_id.back_content_base64 or "").strip()
                 back_bytes = (
-                    base64.b64decode(
-                        payload.government_id.back_content_base64, validate=True
-                    )
-                    if payload.government_id.back_content_base64
-                    else None
+                    base64.b64decode(back_b64, validate=True) if back_b64 else None
                 )
             except Exception as exc:
                 raise MemberValidationError(
                     "Invalid base64 encoding for government ID document."
                 ) from exc
-            try:
-                gov_meta = self._member_service.upload_government_id(
-                    user_id=user.id,
-                    document_type=payload.government_id.document_type,
-                    document_number=payload.government_id.document_number,
-                    front_bytes=front_bytes,
-                    front_filename=payload.government_id.front_file_name,
-                    front_mime_type=payload.government_id.front_mime_type,
-                    back_bytes=back_bytes,
-                    back_filename=payload.government_id.back_file_name,
-                    back_mime_type=payload.government_id.back_mime_type,
-                    ip_address=ip_address,
-                )
-                gov_id_doc_id = gov_meta["id"]
-                gov_doc = self._session.get(GovernmentIDDocument, gov_id_doc_id)
-                if gov_doc is not None:
-                    uploaded_storage_keys.append(gov_doc.front_storage_key)
-                    if gov_doc.back_storage_key:
-                        uploaded_storage_keys.append(gov_doc.back_storage_key)
-            except GovernmentIDStorageError as exc:
-                raise MemberValidationError(str(exc)) from exc
+            gov_meta = self._member_service.upload_government_id(
+                user_id=user.id,
+                document_type=payload.government_id.document_type,
+                document_number=payload.government_id.document_number,
+                front_bytes=front_bytes,
+                front_filename=payload.government_id.front_file_name,
+                front_mime_type=payload.government_id.front_mime_type,
+                back_bytes=back_bytes,
+                back_filename=payload.government_id.back_file_name,
+                back_mime_type=payload.government_id.back_mime_type,
+                ip_address=ip_address,
+            )
+            gov_id_doc_id = gov_meta["id"]
+            gov_doc = self._session.get(GovernmentIDDocument, gov_id_doc_id)
+            if gov_doc is not None:
+                uploaded_storage_keys.append(gov_doc.front_storage_key)
+                if gov_doc.back_storage_key:
+                    uploaded_storage_keys.append(gov_doc.back_storage_key)
 
         raw_tracking_token = f"UC-TRK-{secrets.token_urlsafe(24)}"
         now = _utcnow()
@@ -1242,34 +1248,35 @@ class VolunteerOnboardingService:
             ]
 
         if payload.government_id is not None:
+            raw_front_b64 = (payload.government_id.front_content_base64 or "").strip()
+            if not raw_front_b64:
+                raise GovernmentIDStorageError(
+                    "Government ID document file cannot be empty. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.",
+                    error_code="DOCUMENT_MISSING_FILE",
+                    http_status=400,
+                    diagnostic_reason="missing_or_empty_file",
+                )
             try:
-                front_bytes = base64.b64decode(
-                    payload.government_id.front_content_base64, validate=True
-                )
+                front_bytes = base64.b64decode(raw_front_b64, validate=True)
+                back_b64 = (payload.government_id.back_content_base64 or "").strip()
                 back_bytes = (
-                    base64.b64decode(
-                        payload.government_id.back_content_base64, validate=True
-                    )
-                    if payload.government_id.back_content_base64
-                    else None
+                    base64.b64decode(back_b64, validate=True) if back_b64 else None
                 )
-                gov_meta = self._member_service.upload_government_id(
-                    user_id=app.user_id,
-                    document_type=payload.government_id.document_type,
-                    document_number=payload.government_id.document_number,
-                    front_bytes=front_bytes,
-                    front_filename=payload.government_id.front_file_name,
-                    front_mime_type=payload.government_id.front_mime_type,
-                    back_bytes=back_bytes,
-                    back_filename=payload.government_id.back_file_name,
-                    back_mime_type=payload.government_id.back_mime_type,
-                    ip_address=ip_address,
-                )
-                app.government_id_document_id = gov_meta["id"]
-            except GovernmentIDStorageError as exc:
-                raise MemberValidationError(str(exc)) from exc
             except (ValueError, TypeError) as exc:
                 raise MemberValidationError(str(exc)) from exc
+            gov_meta = self._member_service.upload_government_id(
+                user_id=app.user_id,
+                document_type=payload.government_id.document_type,
+                document_number=payload.government_id.document_number,
+                front_bytes=front_bytes,
+                front_filename=payload.government_id.front_file_name,
+                front_mime_type=payload.government_id.front_mime_type,
+                back_bytes=back_bytes,
+                back_filename=payload.government_id.back_file_name,
+                back_mime_type=payload.government_id.back_mime_type,
+                ip_address=ip_address,
+            )
+            app.government_id_document_id = gov_meta["id"]
 
         if payload.resubmit:
             prev_status = app.status

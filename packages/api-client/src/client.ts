@@ -682,7 +682,14 @@ export class ApiClient {
         case 400: {
           const msg =
             extractedDetail || 'Please check the entered information and try again.';
-          throw new ValidationError(msg, msg, validationItems, raw, response.status);
+          throw new ValidationError(
+            msg,
+            msg,
+            validationItems,
+            raw,
+            response.status,
+            resolvedErrorCode as any
+          );
         }
         case 429: {
           const msg = extractedDetail || RATE_LIMIT_MESSAGE;

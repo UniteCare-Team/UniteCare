@@ -1037,3 +1037,39 @@ test('ApiClient volunteers.createApplication forwards optional Idempotency-Key h
   await client.volunteers.createApplication({} as any);
   assert.equal(capturedHeaders[1]['Idempotency-Key'], undefined);
 });
+
+test('ApiClient preserves structured 413/415/422 document validation codes on ValidationError', async () => {
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('too-large')) {
+      return new Response(
+        JSON.stringify({
+          detail: 'File size exceeds maximum permitted limit of 10 MB.',
+          error_code: 'DOCUMENT_TOO_LARGE',
+        }),
+        { status: 413, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        detail: "File extension '.pdf' does not match PNG content.",
+        error_code: 'DOCUMENT_EXTENSION_CONTENT_MISMATCH',
+      }),
+      { status: 422, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+  });
+
+  await assert.rejects(
+    () => client.request('/volunteers/too-large', 'POST', {}),
+    (err: any) => err.status === 413 && err.code === 'DOCUMENT_TOO_LARGE'
+  );
+  await assert.rejects(
+    () => client.request('/volunteers/mismatch', 'POST', {}),
+    (err: any) => err.status === 422 && err.code === 'DOCUMENT_EXTENSION_CONTENT_MISMATCH'
+  );
+});

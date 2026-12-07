@@ -74,6 +74,7 @@ from app.volunteers.models import (
     VolunteerApplicationDocument,
 )
 
+JPEG_VALID = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01" + b"\x00" * 32
 PNG_VALID = b"\x89PNG\r\n\x1a\n" + b"\x00" * 48
 PDF_VALID = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
 
@@ -746,6 +747,7 @@ def test_partial_upload_failure_rolls_back_earlier_uploaded_objects(
 def test_encrypted_volunteer_document_upload_download_isolation_and_idempotent_retry(
     monkeypatch, db_and_settings
 ):
+    # Real-world "Unite Care Documents" restricts allowed_mime_types strictly to PDF/PNG/JPEG
     fake_supabase = FakeSupabaseBackend(
         bucket_id="Unite Care Documents",
         bucket_public=False,
@@ -753,7 +755,6 @@ def test_encrypted_volunteer_document_upload_download_isolation_and_idempotent_r
             "application/pdf",
             "image/png",
             "image/jpeg",
-            "application/octet-stream",
         ],
     )
     monkeypatch.setattr(
@@ -763,9 +764,12 @@ def test_encrypted_volunteer_document_upload_download_isolation_and_idempotent_r
 
     client: TestClient = db_and_settings["build_client"](db_and_settings["settings"])
     payload = _volunteer_payload(db_and_settings["org_id"], phone_suffix="4001")
+    payload["government_id"]["back_file_name"] = "aadhaar_back.jpg"
+    payload["government_id"]["back_mime_type"] = "image/jpeg"
+    payload["government_id"]["back_content_base64"] = _b64(JPEG_VALID)
     idem_key = f"vol-submit-{uuid4()}"
 
-    # First submission succeeds and encrypts Gov ID blobs before storing in existing bucket
+    # First submission succeeds and encrypts Gov ID & PDF blobs using canonical MIME in existing bucket
     first = client.post(
         "/api/v1/volunteers/applications",
         json=payload,
@@ -776,18 +780,23 @@ def test_encrypted_volunteer_document_upload_download_isolation_and_idempotent_r
     app_id = created["id"]
     application_code = created["application_code"]
 
-    # Confirm 3 encrypted objects stored inside "Unite Care Documents": front gov ID, back gov ID, + supporting doc
+    # Confirm 3 encrypted objects stored inside "Unite Care Documents": front PNG, back JPG, + supporting PDF
     assert len(fake_supabase.objects) == 3
+    uploaded_content_types = []
     for b, p in fake_supabase.objects:
         assert b == "Unite Care Documents"
         assert p.startswith("identity-kyc/")
         ciphertext, content_type = fake_supabase.objects[(b, p)]
-        assert content_type == "application/octet-stream"
-        # Plaintext PNG / PDF headers must NOT appear unencrypted in Supabase bucket!
+        uploaded_content_types.append(content_type)
+        assert content_type in {"image/png", "image/jpeg", "application/pdf"}
+        # Plaintext PNG / JPEG / PDF headers must NOT appear unencrypted in Supabase bucket!
         assert not ciphertext.startswith(PNG_VALID[:8])
         assert PNG_VALID not in ciphertext
-        assert not ciphertext.startswith(PDF_VALID[:4])
+        assert not ciphertext.startswith(JPEG_VALID[:3])
+        assert JPEG_VALID not in ciphertext
+        assert not ciphertext.startswith(PDF_VALID[:5])
         assert PDF_VALID not in ciphertext
+    assert set(uploaded_content_types) == {"image/png", "image/jpeg", "application/pdf"}
 
     # Ensure no public URL was ever exposed in response payload
     assert "/object/public/" not in first.text
@@ -840,7 +849,7 @@ def test_platform_admin_storage_health_diagnostics_reports_privacy_and_mime_comp
 ):
     client: TestClient = db_and_settings["build_client"](db_and_settings["settings"])
 
-    # Case 1: Healthy private bucket with application/octet-stream allowed
+    # Case 1: Healthy private bucket restricting strictly to PDF/PNG/JPEG (no application/octet-stream)
     healthy_backend = FakeSupabaseBackend(
         bucket_id="Unite Care Documents",
         bucket_public=False,
@@ -848,7 +857,6 @@ def test_platform_admin_storage_health_diagnostics_reports_privacy_and_mime_comp
             "application/pdf",
             "image/png",
             "image/jpeg",
-            "application/octet-stream",
         ],
     )
     monkeypatch.setattr(
@@ -867,13 +875,14 @@ def test_platform_admin_storage_health_diagnostics_reports_privacy_and_mime_comp
     assert ok_data["bucket_is_private"] is True
     assert ok_data["access_verified"] is True
     assert ok_data["encrypted_upload_compatible"] is True
+    assert ok_data["recommended_action"] is None
     assert "sb_secret_test_value" not in ok_res.text
 
-    # Case 2: Bucket allows images/PDFs but omits application/octet-stream (breaks encrypted Gov IDs)
+    # Case 2: Bucket omits image/png from allowed_mime_types -> warns administrator
     restricted_backend = FakeSupabaseBackend(
         bucket_id="Unite Care Documents",
         bucket_public=False,
-        allowed_mime_types=["application/pdf", "image/png", "image/jpeg"],
+        allowed_mime_types=["application/pdf", "image/jpeg"],
     )
     monkeypatch.setattr(
         "app.onboarding.supabase_storage.urlopen",
@@ -889,7 +898,7 @@ def test_platform_admin_storage_health_diagnostics_reports_privacy_and_mime_comp
     assert mime_data["bucket_is_private"] is True
     assert mime_data["encrypted_upload_compatible"] is False
     assert mime_data["diagnostic_code"] == "STORAGE_HEALTHY"
-    assert "application/octet-stream" in (mime_data["recommended_action"] or "")
+    assert "image/png" in (mime_data["recommended_action"] or "")
     assert "Unite Care Documents" in (mime_data["recommended_action"] or "")
 
     # Case 3: Public bucket warns administrator immediately
@@ -910,3 +919,195 @@ def test_platform_admin_storage_health_diagnostics_reports_privacy_and_mime_comp
     pub_data = pub_res.json()
     assert pub_data["bucket_is_private"] is False
     assert "public" in (pub_data["recommended_action"] or "").lower()
+
+
+@pytest.mark.parametrize(
+    ("label", "filename", "mime_type", "content", "expected_canonical_mime"),
+    [
+        ("pdf_canonical", "id.pdf", "application/pdf", PDF_VALID, "application/pdf"),
+        ("jpeg_jpg_alias", "photo.JPG", "image/jpg", JPEG_VALID, "image/jpeg"),
+        ("jpeg_pjpeg_alias", "photo.jpeg", "image/pjpeg", JPEG_VALID, "image/jpeg"),
+        ("png_xpng_alias", "../../scan.png", "image/x-png", PNG_VALID, "image/png"),
+        ("missing_mime_pdf", "doc.pdf", "", PDF_VALID, "application/pdf"),
+        ("null_mime_png", "doc.png", None, PNG_VALID, "image/png"),
+        (
+            "generic_octet_stream_jpeg",
+            "camera.jpg",
+            "application/octet-stream",
+            JPEG_VALID,
+            "image/jpeg",
+        ),
+        (
+            "six_mb_pdf_within_10mb_limit",
+            "large_valid.pdf",
+            "application/pdf",
+            PDF_VALID + (b"0" * (6 * 1024 * 1024)),
+            "application/pdf",
+        ),
+    ],
+)
+def test_volunteer_document_accepts_valid_formats_aliases_missing_and_generic_mimes_up_to_10mb(
+    monkeypatch,
+    db_and_settings,
+    label: str,
+    filename: str,
+    mime_type: str | None,
+    content: bytes,
+    expected_canonical_mime: str,
+):
+    fake_supabase = FakeSupabaseBackend(
+        bucket_id="Unite Care Documents",
+        bucket_public=False,
+        allowed_mime_types=["application/pdf", "image/png", "image/jpeg"],
+    )
+    monkeypatch.setattr(
+        "app.onboarding.supabase_storage.urlopen",
+        fake_supabase.handler,
+    )
+
+    client: TestClient = db_and_settings["build_client"](db_and_settings["settings"])
+    suffix = str(4100 + abs(hash(label)) % 5000)
+    payload = _volunteer_payload(db_and_settings["org_id"], phone_suffix=suffix)
+    payload["government_id"]["back_file_name"] = None
+    payload["government_id"]["back_mime_type"] = None
+    payload["government_id"]["back_content_base64"] = None
+    payload["government_id"]["front_file_name"] = filename
+    payload["government_id"]["front_mime_type"] = mime_type
+    payload["government_id"]["front_content_base64"] = _b64(content)
+
+    res = client.post("/api/v1/volunteers/applications", json=payload)
+    assert res.status_code == 201, f"{label}: {res.text}"
+
+    app_id = res.json()["application"]["id"]
+    detail = client.get(
+        f"/api/v1/organizations/{db_and_settings['org_id']}/volunteers/applications/{app_id}",
+        headers=db_and_settings["ngo_admin_headers"],
+    )
+    assert detail.status_code == 200
+    assert (
+        detail.json()["government_id_metadata"]["front_mime_type"]
+        == expected_canonical_mime
+    )
+    # Uploaded encrypted objects used canonical PDF/PNG/JPEG MIME
+    for _cipher, ctype in fake_supabase.objects.values():
+        assert ctype in {"application/pdf", "image/png", "image/jpeg"}
+
+
+@pytest.mark.parametrize(
+    (
+        "label",
+        "filename",
+        "mime_type",
+        "b64_content",
+        "expected_status",
+        "expected_code",
+    ),
+    [
+        (
+            "unsupported_webp_format",
+            "avatar.webp",
+            "image/webp",
+            _b64(b"RIFF\x00\x00\x00\x00WEBP"),
+            415,
+            "DOCUMENT_UNSUPPORTED_FORMAT",
+        ),
+        (
+            "unsupported_svg_mime",
+            "card.svg",
+            "image/svg+xml",
+            _b64(b"<svg></svg>"),
+            415,
+            "DOCUMENT_UNSUPPORTED_FORMAT",
+        ),
+        (
+            "spoofed_extension_png_as_pdf",
+            "spoofed.pdf",
+            "application/pdf",
+            _b64(PNG_VALID),
+            422,
+            "DOCUMENT_EXTENSION_CONTENT_MISMATCH",
+        ),
+        (
+            "mime_mismatch_pdf_declared_as_png",
+            "doc.pdf",
+            "image/png",
+            _b64(PDF_VALID),
+            422,
+            "DOCUMENT_EXTENSION_CONTENT_MISMATCH",
+        ),
+        (
+            "invalid_signature_script_named_png",
+            "xss.png",
+            "image/png",
+            _b64(b"<script>alert(1)</script>"),
+            422,
+            "DOCUMENT_INVALID_SIGNATURE",
+        ),
+        (
+            "invalid_signature_text_named_pdf",
+            "broken.pdf",
+            "application/pdf",
+            _b64(b"NOT A REAL PDF FILE"),
+            422,
+            "DOCUMENT_INVALID_SIGNATURE",
+        ),
+        (
+            "empty_missing_file",
+            "empty.pdf",
+            "application/pdf",
+            "",
+            400,
+            "DOCUMENT_MISSING_FILE",
+        ),
+        (
+            "exceeds_10mb_size_limit",
+            "oversized.pdf",
+            "application/pdf",
+            _b64(PDF_VALID + (b"0" * (10 * 1024 * 1024 + 1))),
+            413,
+            "DOCUMENT_TOO_LARGE",
+        ),
+    ],
+)
+def test_volunteer_document_validation_rejects_unsafe_inputs_with_clear_codes_and_no_partial_writes(
+    monkeypatch,
+    db_and_settings,
+    label: str,
+    filename: str,
+    mime_type: str,
+    b64_content: str,
+    expected_status: int,
+    expected_code: str,
+):
+    fake_supabase = FakeSupabaseBackend(
+        bucket_id="Unite Care Documents",
+        bucket_public=False,
+        allowed_mime_types=["application/pdf", "image/png", "image/jpeg"],
+    )
+    monkeypatch.setattr(
+        "app.onboarding.supabase_storage.urlopen",
+        fake_supabase.handler,
+    )
+
+    client: TestClient = db_and_settings["build_client"](db_and_settings["settings"])
+    payload = _volunteer_payload(db_and_settings["org_id"], phone_suffix="5099")
+    payload["supporting_documents"] = []
+    payload["government_id"]["back_file_name"] = None
+    payload["government_id"]["back_mime_type"] = None
+    payload["government_id"]["back_content_base64"] = None
+    payload["government_id"]["front_file_name"] = filename
+    payload["government_id"]["front_mime_type"] = mime_type
+    payload["government_id"]["front_content_base64"] = b64_content
+
+    res = client.post("/api/v1/volunteers/applications", json=payload)
+    assert res.status_code == expected_status, f"{label}: {res.text}"
+    assert res.headers.get("X-UniteCare-Error-Code") == expected_code
+    body = res.json()
+    assert body["error_code"] == expected_code
+    assert "10 MB" in body["detail"]
+    assert "PDF" in body["detail"]
+    # Rejected before touching Supabase or persisting application rows
+    assert fake_supabase.upload_calls == 0
+    with db_and_settings["SessionLocal"]() as db:
+        assert db.scalars(select(VolunteerApplication)).all() == []
+        assert db.scalars(select(GovernmentIDDocument)).all() == []

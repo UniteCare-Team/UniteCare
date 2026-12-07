@@ -21,6 +21,11 @@ export type ApiErrorCode =
   | 'DOCUMENT_STORAGE_BUCKET_NOT_FOUND'
   | 'DOCUMENT_STORAGE_VALIDATION_ERROR'
   | 'DOCUMENT_METADATA_PERSISTENCE_FAILED'
+  | 'DOCUMENT_MISSING_FILE'
+  | 'DOCUMENT_TOO_LARGE'
+  | 'DOCUMENT_UNSUPPORTED_FORMAT'
+  | 'DOCUMENT_EXTENSION_CONTENT_MISMATCH'
+  | 'DOCUMENT_INVALID_SIGNATURE'
   | 'NETWORK_ERROR'
   | 'TIMEOUT';
 
@@ -145,10 +150,11 @@ export class ValidationError extends ApiError {
     detail?: string,
     errors?: unknown[],
     raw?: unknown,
-    status = 422
+    status = 422,
+    code: ApiErrorCode = 'VALIDATION_ERROR'
   ) {
     super(status, message, detail ?? message, raw, {
-      code: 'VALIDATION_ERROR',
+      code,
       retryable: false,
     });
     this.name = 'ValidationError';
