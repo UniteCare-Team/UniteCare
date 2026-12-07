@@ -1937,6 +1937,8 @@ export interface MemberAuditLogDTO {
 
 export interface VolunteerInvitationCreateRequest {
   phone: string;
+  email?: string | null;
+  invitee_name?: string | null;
   branch_id?: string | null;
   intended_role?: string;
   message?: string | null;
@@ -1951,6 +1953,8 @@ export interface VolunteerInvitationDTO {
   branch_id?: string | null;
   branch_name?: string | null;
   invitee_phone: string;
+  invitee_email?: string | null;
+  invitee_name?: string | null;
   existing_user_id?: string | null;
   is_existing_user: boolean;
   intended_role: string;
@@ -1958,6 +1962,8 @@ export interface VolunteerInvitationDTO {
   message?: string | null;
   delivery_channel: string;
   delivery_status: string;
+  resend_count?: number;
+  last_resent_at?: string | null;
   status: VolunteerInvitationStatus;
   invited_by_user_id: string;
   expires_at: string;
@@ -2021,4 +2027,446 @@ export interface RecoveryAuthorizeResponse {
   user_id: string;
   recovery_token: string;
   expires_at: string;
+}
+
+// ============================================================================
+// Complete Volunteer Onboarding, Applications, Direct Registration & Consents
+// ============================================================================
+
+export type VolunteerApplicationStatus =
+  | 'draft'
+  | 'submitted'
+  | 'under_review'
+  | 'additional_info_requested'
+  | 'resubmitted'
+  | 'approved'
+  | 'rejected'
+  | 'withdrawn';
+
+export type BackgroundCheckStatus =
+  | 'not_required'
+  | 'not_started'
+  | 'pending'
+  | 'submitted'
+  | 'under_review'
+  | 'verified'
+  | 'rejected'
+  | 'expired';
+
+export type VolunteerOccupation =
+  | 'student'
+  | 'employed'
+  | 'self_employed'
+  | 'unemployed'
+  | 'retired'
+  | 'other';
+
+export type VolunteerDocumentCategory =
+  | 'qualification'
+  | 'background_check'
+  | 'guardian_consent'
+  | 'other';
+
+export type VolunteerConsentType =
+  | 'volunteer_declaration'
+  | 'accuracy_declaration'
+  | 'privacy_data_consent'
+  | 'document_processing_consent'
+  | 'ngo_volunteer_terms'
+  | 'guardian_consent';
+
+export interface UserProfileDTO {
+  user_id: string;
+  full_name?: string | null;
+  phone?: string | null;
+  account_status: string;
+  member_code?: string | null;
+  account_category?: 'volunteer' | 'independent_worker' | null;
+  roles: string[];
+  skills: string[];
+  languages: string[];
+  availability?: string | null;
+  experience_summary?: string | null;
+  location_city?: string | null;
+  location_state?: string | null;
+  location_postal_code?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  government_id?: GovernmentIDMetadataDTO | null;
+  memberships: MemberSummaryDTO[];
+}
+
+export interface EligibleVolunteerBranchDTO {
+  id: string;
+  name: string;
+  city?: string | null;
+  state_province?: string | null;
+  is_headquarters: boolean;
+}
+
+export interface EligibleVolunteerNgoDTO {
+  id: string;
+  name: string;
+  display_name?: string | null;
+  description?: string | null;
+  category: string;
+  city?: string | null;
+  state_province?: string | null;
+  operating_areas?: string | null;
+  branches: EligibleVolunteerBranchDTO[];
+}
+
+export interface VolunteerOnboardingConfigDTO {
+  default_state: string;
+  default_country: string;
+  west_bengal_districts: string[];
+  areas_of_interest: string[];
+  skills: string[];
+  occupations: VolunteerOccupation[];
+  availability_days: string[];
+  availability_time_slots: string[];
+  consent_version: string;
+  safeguarding_policy: {
+    adult_minimum_age: number;
+    minor_minimum_age: number;
+    guardian_consent_required_under_18: boolean;
+    note: string;
+  };
+}
+
+export interface VolunteerQualificationEntry {
+  title: string;
+  institution?: string | null;
+  year?: string | null;
+  details?: string | null;
+}
+
+export interface VolunteerExperienceEntry {
+  organization_name?: string | null;
+  duration?: string | null;
+  role?: string | null;
+  responsibilities?: string | null;
+  description?: string | null;
+}
+
+export interface VolunteerConsentInput {
+  consent_type: VolunteerConsentType;
+  agreement_version: string;
+  accepted: boolean;
+}
+
+export interface InlineGovIDInput {
+  document_type: GovernmentIDType;
+  document_number?: string | null;
+  front_file_name: string;
+  front_mime_type: string;
+  front_content_base64: string;
+  back_file_name?: string | null;
+  back_mime_type?: string | null;
+  back_content_base64?: string | null;
+}
+
+export interface InlineSupportingDocumentInput {
+  category: VolunteerDocumentCategory;
+  title?: string | null;
+  file_name: string;
+  mime_type: string;
+  content_base64: string;
+}
+
+export interface VolunteerApplicationCreateRequest {
+  organization_id: string;
+  branch_id?: string | null;
+  full_name: string;
+  date_of_birth: string;
+  gender?: string | null;
+  primary_phone: string;
+  whatsapp_same_as_primary: boolean;
+  whatsapp_phone?: string | null;
+  email: string;
+  address_line: string;
+  city_locality: string;
+  district: string;
+  state: string;
+  pin_code: string;
+  country: string;
+  emergency_contact_name: string;
+  emergency_contact_relationship: string;
+  emergency_contact_phone: string;
+  emergency_contact_alternate?: string | null;
+  availability_days: string[];
+  availability_time_slots: string[];
+  preferred_hours_per_week?: number | null;
+  availability_notes?: string | null;
+  areas_of_interest: string[];
+  skills: string[];
+  qualifications: VolunteerQualificationEntry[];
+  occupation: VolunteerOccupation;
+  occupation_details?: string | null;
+  has_prior_experience: boolean;
+  experience_entries: VolunteerExperienceEntry[];
+  government_id?: InlineGovIDInput | null;
+  supporting_documents?: InlineSupportingDocumentInput[];
+  medical_safety_notes?: string | null;
+  medical_info_consent_given?: boolean;
+  guardian_name?: string | null;
+  guardian_relationship?: string | null;
+  guardian_phone?: string | null;
+  guardian_email?: string | null;
+  consents: VolunteerConsentInput[];
+  save_as_draft?: boolean;
+}
+
+export interface VolunteerApplicationUpdateRequest {
+  branch_id?: string | null;
+  full_name?: string;
+  gender?: string | null;
+  whatsapp_same_as_primary?: boolean;
+  whatsapp_phone?: string | null;
+  email?: string;
+  address_line?: string;
+  city_locality?: string;
+  district?: string;
+  state?: string;
+  pin_code?: string;
+  country?: string;
+  emergency_contact_name?: string;
+  emergency_contact_relationship?: string;
+  emergency_contact_phone?: string;
+  emergency_contact_alternate?: string | null;
+  availability_days?: string[];
+  availability_time_slots?: string[];
+  preferred_hours_per_week?: number | null;
+  availability_notes?: string | null;
+  areas_of_interest?: string[];
+  skills?: string[];
+  qualifications?: VolunteerQualificationEntry[];
+  occupation?: VolunteerOccupation;
+  occupation_details?: string | null;
+  has_prior_experience?: boolean;
+  experience_entries?: VolunteerExperienceEntry[];
+  medical_safety_notes?: string | null;
+  medical_info_consent_given?: boolean;
+  guardian_name?: string | null;
+  guardian_relationship?: string | null;
+  guardian_phone?: string | null;
+  guardian_email?: string | null;
+  government_id?: InlineGovIDInput | null;
+  resubmit?: boolean;
+  resubmission_note?: string | null;
+}
+
+export interface VolunteerApplicationDocumentDTO {
+  id: string;
+  application_id: string;
+  category: VolunteerDocumentCategory;
+  title?: string | null;
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  is_encrypted: boolean;
+  verification_status: string;
+  created_at: string;
+}
+
+export interface VolunteerConsentDTO {
+  id: string;
+  consent_type: VolunteerConsentType;
+  agreement_version: string;
+  accepted: boolean;
+  accepted_at: string;
+}
+
+export interface VolunteerApplicationEventDTO {
+  id: string;
+  event_type: string;
+  from_status?: string | null;
+  to_status?: string | null;
+  reason?: string | null;
+  actor_user_id?: string | null;
+  created_at: string;
+}
+
+export interface VolunteerApplicationSummaryDTO {
+  id: string;
+  application_code: string;
+  user_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  full_name: string;
+  calculated_age: number;
+  is_minor: boolean;
+  primary_phone: string;
+  email: string;
+  city_locality: string;
+  district: string;
+  state: string;
+  occupation: VolunteerOccupation;
+  areas_of_interest: string[];
+  skills: string[];
+  status: VolunteerApplicationStatus;
+  background_check_status: BackgroundCheckStatus;
+  gov_id_status?: GovernmentIDVerificationStatus | null;
+  additional_info_request_reason?: string | null;
+  rejection_reason?: string | null;
+  approved_membership_id?: string | null;
+  member_code?: string | null;
+  membership_status?: MembershipStatus | null;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VolunteerApplicationDetailDTO extends VolunteerApplicationSummaryDTO {
+  date_of_birth: string;
+  gender?: string | null;
+  whatsapp_same_as_primary: boolean;
+  whatsapp_phone: string;
+  address_line: string;
+  pin_code: string;
+  country: string;
+  emergency_contact_name: string;
+  emergency_contact_relationship: string;
+  emergency_contact_phone: string;
+  emergency_contact_alternate?: string | null;
+  availability_days: string[];
+  availability_time_slots: string[];
+  preferred_hours_per_week?: number | null;
+  availability_notes?: string | null;
+  qualifications: VolunteerQualificationEntry[];
+  occupation_details?: string | null;
+  has_prior_experience: boolean;
+  experience_entries: VolunteerExperienceEntry[];
+  government_id_document_id?: string | null;
+  government_id_metadata?: GovernmentIDMetadataDTO | null;
+  background_check_notes?: string | null;
+  background_check_updated_at?: string | null;
+  medical_safety_notes?: string | null;
+  medical_info_consent_given: boolean;
+  guardian_name?: string | null;
+  guardian_relationship?: string | null;
+  guardian_phone?: string | null;
+  guardian_email?: string | null;
+  internal_review_notes?: string | null;
+  documents: VolunteerApplicationDocumentDTO[];
+  consents: VolunteerConsentDTO[];
+  events: VolunteerApplicationEventDTO[];
+}
+
+export interface VolunteerApplicationCreateResponse {
+  application: VolunteerApplicationSummaryDTO;
+  tracking_token: string;
+  existing_account_reused: boolean;
+}
+
+export interface VolunteerApplicationTrackResponse {
+  id: string;
+  application_code: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  full_name: string;
+  status: VolunteerApplicationStatus;
+  background_check_status: BackgroundCheckStatus;
+  additional_info_request_reason?: string | null;
+  rejection_reason?: string | null;
+  member_code?: string | null;
+  membership_status?: MembershipStatus | null;
+  submitted_at?: string | null;
+  reviewed_at?: string | null;
+  can_edit_and_resubmit: boolean;
+  can_withdraw: boolean;
+  tracking_token?: string | null;
+  events: VolunteerApplicationEventDTO[];
+}
+
+export interface VolunteerApplicationListResponse {
+  items: VolunteerApplicationSummaryDTO[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface VolunteerDashboardSummaryDTO {
+  organization_id: string;
+  active_volunteers: number;
+  pending_applications: number;
+  under_review_applications: number;
+  additional_info_requested: number;
+  pending_invitations: number;
+  volunteers_requiring_verification: number;
+  recent_activity: Array<{
+    id: string;
+    action: string;
+    target_user_id: string;
+    branch_id?: string | null;
+    details?: Record<string, unknown> | null;
+    created_at: string;
+  }>;
+}
+
+export interface DirectRegisterVolunteerRequest {
+  full_name: string;
+  phone: string;
+  email?: string | null;
+  branch_id?: string | null;
+  skills?: string[];
+  areas_of_interest?: string[];
+  availability?: string | null;
+  location_city?: string | null;
+  location_state?: string | null;
+  location_postal_code?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+  notes?: string | null;
+}
+
+export interface DirectRegisterVolunteerResponse {
+  membership_id: string;
+  member_code: string;
+  user_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  full_name: string;
+  phone: string;
+  status: MembershipStatus;
+  phone_verified: boolean;
+  existing_account_reused: boolean;
+  notification_sent: boolean;
+  message: string;
+}
+
+export interface VolunteerInvitationPublicLookupDTO {
+  invite_code: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  intended_role: string;
+  status: VolunteerInvitationStatus;
+  invitee_phone_masked: string;
+  invitee_name?: string | null;
+  is_existing_user: boolean;
+  expires_at: string;
+  is_valid: boolean;
+  message?: string | null;
+}
+
+export interface VolunteerInvitationAcceptResponse {
+  membership_id: string;
+  member_code: string;
+  user_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  status: MembershipStatus;
+  existing_account_reused: boolean;
+  message: string;
 }

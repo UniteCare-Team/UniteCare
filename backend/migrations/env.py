@@ -19,7 +19,8 @@ import app.needs.models
 import app.needs_officer.models
 import app.onboarding.models
 import app.organizations.models
-import app.sessions.models  # noqa: F401 - Register session models in Base.metadata
+import app.sessions.models
+import app.volunteers.models  # noqa: F401 - Register volunteer onboarding models in Base.metadata
 from app.core.config import get_settings
 from app.database.base import Base
 from app.database.engine import DatabaseUnavailableError, normalize_database_url

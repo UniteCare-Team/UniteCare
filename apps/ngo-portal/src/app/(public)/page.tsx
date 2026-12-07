@@ -157,21 +157,87 @@ export default function PublicWelcomePage() {
                 : t.public_home_subtitle}
             </p>
 
-            {/* Action Buttons */}
-            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-4">
+            {/* Action Buttons — Clear 3-Path Entry */}
+            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3.5">
               <Link
                 href="/register"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm sm:text-base shadow-xl shadow-teal-950/50 hover:shadow-teal-900/40 transition-all duration-200 group"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm sm:text-base shadow-xl shadow-teal-950/50 hover:shadow-teal-900/40 transition-all duration-200 group"
               >
-                <span>{locale === 'en' ? 'Apply as a New NGO' : t.public_register_cta}</span>
+                <Building2 className="w-4 h-4" />
+                <span>{locale === 'en' ? 'Apply as NGO' : t.public_register_cta}</span>
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              </Link>
+              <Link
+                href="/volunteer/apply"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm sm:text-base shadow-xl shadow-emerald-950/50 transition-all duration-200 group"
+              >
+                <Users className="w-4 h-4" />
+                <span>Apply as Volunteer</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
               </Link>
               <Link
                 href="/login"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-sm sm:text-base transition-colors"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-4 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-sm sm:text-base transition-colors"
               >
-                <span>{locale === 'en' ? 'Sign In to NGO Workspace' : t.public_login_cta}</span>
+                <span>{locale === 'en' ? 'Existing User Sign In' : t.public_login_cta}</span>
               </Link>
+            </div>
+
+            {/* Distinct Journey Cards */}
+            <div className="pt-8 grid grid-cols-1 md:grid-cols-3 gap-4 text-left">
+              <Link
+                href="/register"
+                className="rounded-2xl bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 hover:border-teal-500/60 p-5 transition-all"
+              >
+                <div className="flex items-center gap-2 text-teal-400 text-xs font-bold uppercase tracking-wider mb-1.5">
+                  <Building2 className="w-4 h-4" />
+                  <span>Organizations</span>
+                </div>
+                <h2 className="text-base font-bold text-white">Apply as an NGO</h2>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  Register your non-profit organization with statutory documents (PAN, Registration Certificate, 12A/80G) for Platform Admin verification.
+                </p>
+              </Link>
+
+              <Link
+                href="/volunteer/apply"
+                className="rounded-2xl bg-slate-800/70 hover:bg-slate-800 border border-slate-700/80 hover:border-emerald-500/60 p-5 transition-all"
+              >
+                <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-1.5">
+                  <Users className="w-4 h-4" />
+                  <span>Volunteers</span>
+                </div>
+                <h2 className="text-base font-bold text-white">Apply as a Volunteer</h2>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  Select a verified NGO in West Bengal or across India, submit your volunteer profile &amp; ID documents without creating a password, and sign in on Android with OTP once approved.
+                </p>
+              </Link>
+
+              <div className="rounded-2xl bg-slate-800/70 border border-slate-700/80 p-5 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center gap-2 text-sky-400 text-xs font-bold uppercase tracking-wider mb-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Existing Members &amp; Applicants</span>
+                  </div>
+                  <h2 className="text-base font-bold text-white">Sign In or Track Status</h2>
+                  <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                    Access your NGO workspace, track a submitted volunteer application, or accept a volunteer invitation code.
+                  </p>
+                </div>
+                <div className="pt-3 flex flex-wrap gap-2 text-xs font-semibold">
+                  <Link href="/login" className="text-sky-300 hover:text-sky-200 underline">
+                    Sign In
+                  </Link>
+                  <span className="text-slate-600">•</span>
+                  <Link href="/volunteer/status" className="text-emerald-300 hover:text-emerald-200 underline">
+                    Track Volunteer Status
+                  </Link>
+                  <span className="text-slate-600">•</span>
+                  <Link href="/volunteer/invite" className="text-teal-300 hover:text-teal-200 underline">
+                    Accept Invite
+                  </Link>
+                </div>
+              </div>
             </div>
 
             {/* Trust Highlights */}

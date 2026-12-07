@@ -193,6 +193,30 @@ class DatabaseVolunteerEligibilityProvider:
             ):
                 return True
 
+        if inspector.has_table("organization_memberships"):
+            from app.members.enums import MembershipStatus
+            from app.members.models import OrganizationMembership
+
+            mem_stmt = (
+                select(OrganizationMembership.id)
+                .where(OrganizationMembership.organization_id == organization_id)
+                .where(OrganizationMembership.user_id == user_id)
+                .where(OrganizationMembership.role_code == RoleCode.VOLUNTEER.value)
+                .where(OrganizationMembership.status == MembershipStatus.ACTIVE.value)
+            )
+            if branch_id is not None:
+                mem_stmt = mem_stmt.where(
+                    or_(
+                        OrganizationMembership.branch_id.is_(None),
+                        OrganizationMembership.branch_id == branch_id,
+                    )
+                )
+            if (
+                self._session.execute(mem_stmt.limit(1)).scalar_one_or_none()
+                is not None
+            ):
+                return True
+
         return False
 
     def verify_active_membership(

@@ -55,6 +55,7 @@ from app.identity.enums import (
 )
 from app.identity.exceptions import (
     DuplicateIdentifierError,
+    DuplicateRoleGrantError,
     InvalidIdentifierError,
 )
 from app.identity.models import UserAccount, UserIdentifier
@@ -269,9 +270,36 @@ class OTPService:
                 require_verified=True,
             )
             if lookup is None:
-                # Anti-enumeration: generate challenge record to maintain timing consistency,
-                # but flag as ineligible to suppress SMS transmission
-                account_eligible = False
+                # Also allow OTP login for volunteers pre-registered by an NGO admin or
+                # approved via public application whose phone verification is pending.
+                unverified_lookup = self._identity_service.find_user_by_identifier(
+                    IdentifierType.PHONE,
+                    normalized_phone,
+                    require_verified=False,
+                )
+                if unverified_lookup is not None:
+                    cand_user, cand_ident = unverified_lookup
+                    from app.members.enums import MembershipStatus
+                    from app.members.models import OrganizationMembership
+
+                    pending_mem = self._session.execute(
+                        select(OrganizationMembership).where(
+                            OrganizationMembership.user_id == cand_user.id,
+                            OrganizationMembership.status
+                            == MembershipStatus.REGISTRATION_PENDING.value,
+                        )
+                    ).scalar_one_or_none()
+                    if pending_mem is not None:
+                        user_match, identifier_match = cand_user, cand_ident
+                        self._identity_service.ensure_account_can_authenticate(
+                            user_match
+                        )
+                    else:
+                        account_eligible = False
+                else:
+                    # Anti-enumeration: generate challenge record to maintain timing consistency,
+                    # but flag as ineligible to suppress SMS transmission
+                    account_eligible = False
             else:
                 user_match, identifier_match = lookup
                 self._identity_service.ensure_account_can_authenticate(user_match)
@@ -499,6 +527,76 @@ class OTPService:
             challenge.phone,
             require_verified=True,
         )
+        if lookup is None:
+            # Check if this is a pre-registered / approved volunteer completing first OTP phone verification
+            unverified_lookup = self._identity_service.find_user_by_identifier(
+                IdentifierType.PHONE,
+                challenge.phone,
+                require_verified=False,
+            )
+            if unverified_lookup is not None:
+                cand_user, cand_ident = unverified_lookup
+                from app.members.enums import MembershipStatus
+                from app.members.models import OrganizationMembership
+
+                pending_mem = self._session.execute(
+                    select(OrganizationMembership).where(
+                        OrganizationMembership.user_id == cand_user.id,
+                        OrganizationMembership.status
+                        == MembershipStatus.REGISTRATION_PENDING.value,
+                    )
+                ).scalar_one_or_none()
+                if pending_mem is not None:
+                    self._identity_service.ensure_account_can_authenticate(cand_user)
+                    self._identity_service.verify_identifier(
+                        cand_ident.id, make_primary=True
+                    )
+                    # Activate pre-approved membership while respecting single-active-primary-NGO policy
+                    other_active = self._session.execute(
+                        select(OrganizationMembership).where(
+                            OrganizationMembership.user_id == cand_user.id,
+                            OrganizationMembership.role_code
+                            == RoleCode.VOLUNTEER.value,
+                            OrganizationMembership.status
+                            == MembershipStatus.ACTIVE.value,
+                            OrganizationMembership.is_primary_ngo.is_(True),
+                            OrganizationMembership.organization_id
+                            != pending_mem.organization_id,
+                        )
+                    ).scalar_one_or_none()
+                    if other_active is None:
+                        pending_mem.status = MembershipStatus.ACTIVE.value
+                        if pending_mem.joined_at is None:
+                            pending_mem.joined_at = _utcnow()
+                        pending_mem.status_changed_at = _utcnow()
+                        scope_type = (
+                            ScopeType.BRANCH
+                            if pending_mem.branch_id
+                            else ScopeType.ORGANIZATION
+                        )
+                        scope_id = pending_mem.branch_id or pending_mem.organization_id
+                        try:
+                            self._identity_service.grant_role(
+                                user_id=cand_user.id,
+                                role_code=RoleCode.VOLUNTEER,
+                                scope_type=scope_type,
+                                scope_id=scope_id,
+                            )
+                        except DuplicateRoleGrantError:
+                            pass
+                        if scope_type == ScopeType.BRANCH:
+                            try:
+                                self._identity_service.grant_role(
+                                    user_id=cand_user.id,
+                                    role_code=RoleCode.VOLUNTEER,
+                                    scope_type=ScopeType.ORGANIZATION,
+                                    scope_id=pending_mem.organization_id,
+                                )
+                            except DuplicateRoleGrantError:
+                                pass
+                        self._session.flush()
+                    lookup = (cand_user, cand_ident)
+
         if lookup is None:
             raise InvalidOTPError(
                 "No eligible account matches this phone challenge.", 0

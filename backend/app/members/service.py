@@ -807,6 +807,8 @@ class MemberService:
             "branch_id": inv.branch_id,
             "branch_name": branch.name if branch else None,
             "invitee_phone": inv.invitee_phone,
+            "invitee_email": inv.invitee_email,
+            "invitee_name": inv.invitee_name,
             "existing_user_id": inv.existing_user_id,
             "is_existing_user": inv.existing_user_id is not None,
             "intended_role": inv.intended_role,
@@ -814,6 +816,8 @@ class MemberService:
             "message": inv.message,
             "delivery_channel": inv.delivery_channel,
             "delivery_status": inv.delivery_status,
+            "resend_count": inv.resend_count or 0,
+            "last_resent_at": inv.last_resent_at,
             "status": inv.status,
             "invited_by_user_id": inv.invited_by_user_id,
             "expires_at": inv.expires_at,
@@ -828,6 +832,8 @@ class MemberService:
         principal: AuthenticatedPrincipal,
         organization_id: UUID,
         raw_phone: str,
+        email: str | None = None,
+        invitee_name: str | None = None,
         branch_id: UUID | None = None,
         intended_role: str = "volunteer",
         message: str | None = None,
@@ -892,6 +898,10 @@ class MemberService:
             organization_id=organization_id,
             branch_id=branch_id,
             invitee_phone=normalized_phone,
+            invitee_email=email.strip().lower() if email and email.strip() else None,
+            invitee_name=invitee_name.strip()
+            if invitee_name and invitee_name.strip()
+            else None,
             existing_user_id=existing_user_id,
             intended_role=intended_role,
             invite_code=invite_code,
@@ -1016,9 +1026,22 @@ class MemberService:
                 f"Cannot resend invitation with status '{inv.status}'."
             )
 
+        now = _utcnow()
+        last_resent = _as_utc(inv.last_resent_at)
+        if last_resent is not None and (now - last_resent).total_seconds() < 60:
+            raise MemberValidationError(
+                "Please wait at least 60 seconds before resending this invitation."
+            )
+        if (inv.resend_count or 0) >= 5:
+            raise MemberValidationError(
+                "Maximum invitation resend limit (5) reached. Please revoke and issue a new invitation."
+            )
+
         inv.status = VolunteerInvitationStatus.PENDING.value
-        inv.expires_at = _utcnow() + timedelta(days=7)
+        inv.expires_at = now + timedelta(days=7)
         inv.delivery_status = "resent"
+        inv.resend_count = (inv.resend_count or 0) + 1
+        inv.last_resent_at = now
         self._session.flush()
         return self._serialize_invitation(inv)
 
@@ -1592,15 +1615,22 @@ class MemberService:
         )
         target_scope_id = mem.branch_id or mem.organization_id
 
+        scope_filters = [
+            (UserRoleGrant.scope_type == ScopeType.ORGANIZATION.value)
+            & (UserRoleGrant.scope_id == mem.organization_id)
+        ]
+        if mem.branch_id is not None:
+            scope_filters.append(
+                (UserRoleGrant.scope_type == ScopeType.BRANCH.value)
+                & (UserRoleGrant.scope_id == mem.branch_id)
+            )
+
         existing_grants = (
             self._session.execute(
                 select(UserRoleGrant).where(
                     UserRoleGrant.user_id == mem.user_id,
                     UserRoleGrant.revoked_at.is_(None),
-                    or_(
-                        UserRoleGrant.scope_id == mem.organization_id,
-                        UserRoleGrant.scope_id == mem.branch_id,
-                    ),
+                    or_(*scope_filters),
                 )
             )
             .scalars()

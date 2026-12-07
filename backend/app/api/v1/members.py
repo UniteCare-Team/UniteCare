@@ -552,6 +552,8 @@ def create_volunteer_invitation(
             principal=principal,
             organization_id=organization_id,
             raw_phone=payload.phone,
+            email=payload.email,
+            invitee_name=payload.invitee_name,
             branch_id=payload.branch_id,
             intended_role=payload.intended_role,
             message=payload.message,

@@ -107,7 +107,11 @@ def test_alembic_revision_chain_is_linear_and_clean() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0013_mobile_otp_members_kyc_and_idempotency"]
+    assert heads == ["0014_volunteer_onboarding_applications"]
+
+    rev_0014 = script.get_revision("0014_volunteer_onboarding_applications")
+    assert rev_0014 is not None
+    assert rev_0014.down_revision == "0013_mobile_otp_members_kyc_and_idempotency"
 
     rev_0013 = script.get_revision("0013_mobile_otp_members_kyc_and_idempotency")
     assert rev_0013 is not None

@@ -92,6 +92,14 @@ export default function PublicLayout({
               ))}
             </div>
 
+            {/* Secondary CTA: Apply as Volunteer */}
+            <Link
+              href="/volunteer/apply"
+              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
+            >
+              <span>Apply as Volunteer</span>
+            </Link>
+
             {/* Secondary CTA: Sign In */}
             <Link
               href="/login"
@@ -182,6 +190,21 @@ export default function PublicLayout({
                 <li>
                   <Link href="/register" className="hover:text-white transition-colors text-teal-400 font-medium">
                     Apply as a New NGO
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/volunteer/apply" className="hover:text-white transition-colors text-emerald-400 font-medium">
+                    Apply as a Volunteer
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/volunteer/status" className="hover:text-white transition-colors">
+                    Track Volunteer Application
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/volunteer/invite" className="hover:text-white transition-colors">
+                    Accept Volunteer Invitation
                   </Link>
                 </li>
                 <li>

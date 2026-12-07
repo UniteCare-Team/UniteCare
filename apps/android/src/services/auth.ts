@@ -408,11 +408,19 @@ export class MobileAuthService {
       }
     }
 
+    // Fetch authoritative canonical member profile (member_code, memberships, skills) & pending invitations
+    const [userProfile, pendingInvitations] = await Promise.all([
+      this.api.members.getMyProfile().catch(() => null),
+      this.api.members.listMyInvitations().catch(() => []),
+    ]);
+
     const resolved = resolveUserCapabilities({
       session: sessionMeta,
       officerContext,
       dashboard,
       membershipRequests,
+      userProfile,
+      pendingInvitations,
       loginHintRestricted: detectedRestricted,
       loginHintRoles: hints?.roles,
     });
@@ -522,6 +530,24 @@ export class MobileAuthService {
       throw new Error('Please enter a valid invitation token.');
     }
     return this.api.invitations.accept(cleaned);
+  }
+
+  /**
+   * Path B / Route C: redeem a phone-bound volunteer invitation code on the authenticated account.
+   */
+  async redeemVolunteerInvitation(inviteCode: string) {
+    const cleaned = inviteCode.trim().toUpperCase();
+    if (!cleaned) {
+      throw new Error('Please enter a valid volunteer invitation code.');
+    }
+    return this.api.members.redeemMyInvitation(cleaned);
+  }
+
+  /**
+   * Formally resign from an active primary NGO membership (preserving history & independent roles).
+   */
+  async resignMembership(membershipId: string, reason: string) {
+    return this.api.volunteers.resignMembership(membershipId, reason);
   }
 
   async logout(): Promise<void> {

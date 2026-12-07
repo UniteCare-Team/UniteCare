@@ -29,6 +29,10 @@ export function PendingApprovalGateScreen() {
   if (!user) return null;
 
   const pendingReq = user.membership.latestPendingRequest;
+  const pendingInvite = user.membership.pendingInvitations[0] ?? null;
+  const isEnded =
+    user.membership.membershipStatus === 'deactivated' ||
+    user.membership.membershipStatus === 'removed';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -58,6 +62,18 @@ export function PendingApprovalGateScreen() {
             message={t('pendingApprovalBody', {
               org: pendingReq.organization_display_name || pendingReq.organization_name || 'NGO',
             })}
+          />
+        ) : pendingInvite ? (
+          <AlertBanner
+            tone="info"
+            title="Volunteer Invitation Pending"
+            message={`You have a pending volunteer invitation (${pendingInvite.invite_code}) from ${pendingInvite.organization_name || 'an NGO'}. Accept it below to begin onboarding.`}
+          />
+        ) : isEnded ? (
+          <AlertBanner
+            tone="warning"
+            title="NGO Membership Ended"
+            message="Your previous NGO volunteer membership has ended. You can join another verified NGO or accept an invitation below."
           />
         ) : (
           <AlertBanner

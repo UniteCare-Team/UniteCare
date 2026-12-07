@@ -126,6 +126,8 @@ class VolunteerInvitationCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     phone: str = Field(..., description="E.164 mobile number with '+' prefix.")
+    email: str | None = Field(default=None, max_length=320)
+    invitee_name: str | None = Field(default=None, max_length=255)
     branch_id: UUID | None = None
     intended_role: str = Field(default="volunteer")
     message: str | None = Field(default=None, max_length=1000)
@@ -140,6 +142,8 @@ class VolunteerInvitationResponse(BaseModel):
     branch_id: UUID | None = None
     branch_name: str | None = None
     invitee_phone: str
+    invitee_email: str | None = None
+    invitee_name: str | None = None
     existing_user_id: UUID | None = None
     is_existing_user: bool = False
     intended_role: str
@@ -147,6 +151,8 @@ class VolunteerInvitationResponse(BaseModel):
     message: str | None = None
     delivery_channel: str
     delivery_status: str
+    resend_count: int = 0
+    last_resent_at: datetime | None = None
     status: VolunteerInvitationStatus
     invited_by_user_id: UUID
     expires_at: datetime

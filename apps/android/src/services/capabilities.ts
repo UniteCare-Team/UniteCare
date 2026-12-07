@@ -11,11 +11,14 @@
  */
 
 import type {
+  MemberSummaryDTO,
   MembershipRequestDTO,
   NgoDashboardResponse,
   OfficerBranchOption,
   OfficerContextResponse,
   SessionMetadata,
+  UserProfileDTO,
+  VolunteerInvitationDTO,
 } from '@unitecare/api-client';
 
 export type MobileCapability = 'volunteer' | 'independent';
@@ -67,8 +70,14 @@ export interface ResolvedMembershipInfo {
   latestPendingRequest: MembershipRequestDTO | null;
   latestApprovedRequest: MembershipRequestDTO | null;
   latestRejectedRequest: MembershipRequestDTO | null;
-  /** Backend does not yet issue a separate NGO Member ID field; expose honest status */
+  /** Authoritative backend-generated NGO Member ID (e.g. UC-MEM-XXXXXXXX) */
   backendMemberId: string | null;
+  activeMembershipId: string | null;
+  membershipStatus: string | null;
+  memberships: MemberSummaryDTO[];
+  pendingInvitations: VolunteerInvitationDTO[];
+  volunteerSkills: string[];
+  volunteerAvailability: string | null;
 }
 
 export interface ResolvedUserCapabilities {
@@ -97,6 +106,8 @@ export interface CapabilityResolutionInput {
   officerContext: OfficerContextResponse;
   dashboard: NgoDashboardResponse | null;
   membershipRequests: MembershipRequestDTO[];
+  userProfile?: UserProfileDTO | null;
+  pendingInvitations?: VolunteerInvitationDTO[];
   loginHintRestricted?: boolean;
   loginHintRoles?: string[];
 }
@@ -120,6 +131,8 @@ export function resolveUserCapabilities(
     officerContext,
     dashboard,
     membershipRequests,
+    userProfile = null,
+    pendingInvitations = [],
     loginHintRestricted = false,
     loginHintRoles = [],
   } = input;
@@ -127,11 +140,29 @@ export function resolveUserCapabilities(
   const roleSet = new Set<string>([
     ...(officerContext.roles ?? []),
     ...(dashboard?.user?.roles ?? []),
+    ...(userProfile?.roles ?? []),
     ...loginHintRoles,
   ]);
   const roles = Array.from(roleSet).sort();
 
-  const rawAccountStatus = dashboard?.user?.account_status ?? (loginHintRestricted ? 'restricted' : 'active');
+  const profileMemberships = userProfile?.memberships ?? [];
+  const activeMembership =
+    profileMemberships.find((m) => m.status === 'active') ?? null;
+  const pendingMembership =
+    profileMemberships.find((m) =>
+      ['pending_approval', 'membership_requested', 'registration_pending', 'invited'].includes(
+        m.status
+      )
+    ) ?? null;
+  const endedMembership =
+    profileMemberships.find((m) =>
+      ['deactivated', 'removed', 'suspended'].includes(m.status)
+    ) ?? null;
+
+  const rawAccountStatus =
+    userProfile?.account_status ??
+    dashboard?.user?.account_status ??
+    (loginHintRestricted ? 'restricted' : 'active');
   const isRestricted =
     loginHintRestricted ||
     rawAccountStatus === 'restricted' ||
@@ -140,9 +171,16 @@ export function resolveUserCapabilities(
       !officerContext.can_submit_field_report &&
       roles.some((r) => NGO_FIELD_ROLES.has(r)));
 
+  const resolvedOrgId =
+    activeMembership?.organization_id ??
+    officerContext.organization_id ??
+    dashboard?.organization?.id ??
+    null;
+
   const hasActiveVerifiedNgo =
-    Boolean(officerContext.organization_id) &&
-    roles.some((r) => NGO_FIELD_ROLES.has(r));
+    Boolean(activeMembership) ||
+    (Boolean(officerContext.organization_id) &&
+      roles.some((r) => NGO_FIELD_ROLES.has(r)));
 
   const hasIndependentRole = roles.some((r) => INDEPENDENT_ROLES.has(r));
 
@@ -169,7 +207,7 @@ export function resolveUserCapabilities(
     standing = 'restricted';
   } else if (availableCapabilities.length > 0) {
     standing = 'active';
-  } else if (latestPendingRequest) {
+  } else if (latestPendingRequest || pendingMembership || pendingInvitations.length > 0) {
     standing = 'pending_ngo_approval';
   } else {
     standing = 'no_mobile_capability';
@@ -200,6 +238,7 @@ export function resolveUserCapabilities(
     availableCapabilities.length > 0 ? availableCapabilities[0] : null;
 
   const fullName =
+    (userProfile?.full_name && userProfile.full_name.trim() ? userProfile.full_name : null) ??
     (dashboard?.user?.full_name && dashboard.user.full_name !== 'NGO Account'
       ? dashboard.user.full_name
       : null) ??
@@ -209,11 +248,24 @@ export function resolveUserCapabilities(
     officerContext.user_full_name ??
     'UniteCare Member';
 
+  const resolvedBranch: OfficerBranchOption | null =
+    homeBranch ??
+    (activeMembership?.branch_id
+      ? {
+          id: activeMembership.branch_id,
+          name: activeMembership.branch_name || 'Assigned Branch',
+          branch_code: '',
+          city: '',
+          state_province: '',
+          is_headquarters: false,
+        }
+      : null);
+
   return {
     userId: session.user_id || officerContext.user_id,
     fullName,
     email: officerContext.user_email ?? dashboard?.user?.email ?? null,
-    phone: officerContext.user_phone ?? dashboard?.user?.phone ?? null,
+    phone: userProfile?.phone ?? officerContext.user_phone ?? dashboard?.user?.phone ?? null,
     accountStatus: isRestricted ? 'restricted' : rawAccountStatus,
     isRestricted,
     standing,
@@ -226,8 +278,9 @@ export function resolveUserCapabilities(
     canViewNeedsPool,
     canAccessOfficerSubmissionsList,
     membership: {
-      organizationId: officerContext.organization_id ?? dashboard?.organization?.id ?? null,
+      organizationId: resolvedOrgId,
       organizationName:
+        activeMembership?.organization_name ??
         officerContext.organization_name ??
         dashboard?.organization?.display_name ??
         dashboard?.organization?.name ??
@@ -240,14 +293,28 @@ export function resolveUserCapabilities(
       organizationState:
         officerContext.organization_state ?? dashboard?.organization?.state_province ?? null,
       isOrgWideScope: officerContext.is_org_wide_scope,
-      homeBranch,
+      homeBranch: resolvedBranch,
       accessibleBranches,
-      primaryActorRole: officerContext.primary_actor_role,
+      primaryActorRole: activeMembership?.role_code ?? officerContext.primary_actor_role,
       membershipRequests: sortedRequests,
       latestPendingRequest,
       latestApprovedRequest,
       latestRejectedRequest,
-      backendMemberId: null,
+      backendMemberId:
+        activeMembership?.member_code ??
+        pendingMembership?.member_code ??
+        userProfile?.member_code ??
+        null,
+      activeMembershipId: activeMembership?.id ?? null,
+      membershipStatus:
+        activeMembership?.status ??
+        pendingMembership?.status ??
+        endedMembership?.status ??
+        null,
+      memberships: profileMemberships,
+      pendingInvitations,
+      volunteerSkills: userProfile?.skills ?? [],
+      volunteerAvailability: userProfile?.availability ?? null,
     },
     session,
     dashboard,

@@ -144,6 +144,8 @@ class VolunteerInvitation(Base):
         Uuid, ForeignKey("organization_branches.id", ondelete="SET NULL"), nullable=True
     )
     invitee_phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    invitee_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    invitee_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     existing_user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -158,6 +160,10 @@ class VolunteerInvitation(Base):
     )
     delivery_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="pending"
+    )
+    resend_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_resent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=VolunteerInvitationStatus.PENDING.value
