@@ -6,10 +6,13 @@ import type {
   ContactTargetRole,
   DuplicateReviewState,
   FieldSubmissionStatus,
+  GroupOrigin,
+  MatchingStatus,
   NeedCategory,
   NeedUrgency,
   NeedWorkflowStatus,
   OfficerCollaborationRequestStatus,
+  SimilarityConfidenceBand,
   SubmissionVerificationState,
   WorkflowStage,
 } from '@unitecare/api-client';
@@ -33,17 +36,55 @@ export const SUBMISSION_STATUS_STYLES: Record<FieldSubmissionStatus, string> = {
 };
 
 export const GROUP_STATUS_LABELS: Record<AssessmentGroupStatus, string> = {
+  suggested: 'Suggested Cluster',
   open: 'Open',
   in_review: 'In Review',
+  finalized: 'Finalized',
   draft_created: 'Draft Created',
   closed: 'Closed',
 };
 
 export const GROUP_STATUS_STYLES: Record<AssessmentGroupStatus, string> = {
+  suggested: 'bg-amber-50 text-amber-900 border-amber-200',
   open: 'bg-sky-50 text-sky-800 border-sky-200',
   in_review: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  finalized: 'bg-teal-50 text-teal-900 border-teal-300',
   draft_created: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   closed: 'bg-slate-100 text-slate-700 border-slate-300',
+};
+
+export const GROUP_ORIGIN_LABELS: Record<GroupOrigin, string> = {
+  system_suggested: 'Auto-Suggested Cluster',
+  officer_reviewed: 'Officer Reviewed',
+  officer_created: 'Officer Created',
+};
+
+export const MATCHING_STATUS_LABELS: Record<MatchingStatus, string> = {
+  pending: 'Matching Queued',
+  processing: 'Matching in Progress',
+  completed: 'Matches Updated',
+  failed: 'Matching Retry Needed',
+  stale: 'Re-matching Pending',
+};
+
+export const MATCHING_STATUS_STYLES: Record<MatchingStatus, string> = {
+  pending: 'bg-slate-100 text-slate-700 border-slate-300',
+  processing: 'bg-sky-50 text-sky-800 border-sky-200',
+  completed: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  failed: 'bg-rose-50 text-rose-800 border-rose-200',
+  stale: 'bg-amber-50 text-amber-800 border-amber-200',
+};
+
+export const CONFIDENCE_BAND_LABELS: Record<SimilarityConfidenceBand, string> = {
+  high_similarity: 'High Similarity',
+  possible_relationship: 'Possible Relationship',
+  low_similarity: 'Low Similarity',
+};
+
+export const CONFIDENCE_BAND_STYLES: Record<SimilarityConfidenceBand, string> = {
+  high_similarity: 'bg-amber-100 text-amber-950 border-amber-300',
+  possible_relationship: 'bg-sky-50 text-sky-800 border-sky-200',
+  low_similarity: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
 export const WORKFLOW_STATUS_LABELS: Record<NeedWorkflowStatus, string> = {

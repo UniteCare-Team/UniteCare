@@ -10,6 +10,7 @@ import {
   selectAuthorizedCapability,
 } from '../services/capabilities';
 import {
+  buildVolunteerSubmissionPayload,
   detectPotentialBeneficiaryPii,
   OfflineReportStore,
 } from '../services/offlineReports';
@@ -187,8 +188,8 @@ test('OfflineReportStore: requires human confirmation, preserves drafts on netwo
     if (url.endsWith('/api/v1/needs-officer/submissions') && method === 'POST') {
       parentPostCalls += 1;
       const body = JSON.parse(String(init?.body));
-      // Ensure strict schema compliance: no unexpected 'category' key sent to FieldSubmissionCreateRequest
-      assert.equal('category' in body, false);
+      // Verify category & new agreed form fields are sent cleanly to FieldSubmissionCreateRequest
+      assert.equal(body.category, 'disaster_relief');
       assert.ok(String(body.additional_notes).includes('[Need Category: Disaster Relief]'));
       return new Response(
         JSON.stringify({
@@ -306,6 +307,60 @@ test('OfflineReportStore: requires human confirmation, preserves drafts on netwo
 
   // Verify user isolation: user-2 cannot see user-1's drafts
   assert.equal((await store.listReports('user-2')).length, 0);
+});
+
+test('OfflineReportStore: preserves all 8 agreed form sections and AI intake provenance across save/resume and payload build', async () => {
+  const storage = new MemoryKeyValueStorage();
+  const store = new OfflineReportStore(storage);
+
+  const saved = await store.saveDraft('user-8sec', {
+    track: 'volunteer_field_submission',
+    title: 'Insulin shortage near Park Circus Clinic',
+    description: '14 elderly diabetic patients require insulin vials and strips.',
+    category: 'healthcare',
+    urgency: 'critical',
+    locality: 'Park Circus',
+    pinCode: '700017',
+    wardOrGp: 'Ward 64',
+    landmark: 'Park Circus Clinic Gate 2',
+    addressLine: 'Near Park Circus 7-Point Crossing',
+    city: 'Kolkata',
+    district: 'Kolkata',
+    stateProvince: 'West Bengal',
+    countryCode: 'IN',
+    beneficiaryContactName: 'Clinic Coordinator',
+    beneficiaryContactPhone: '+919830011223',
+    beneficiaryContactEmail: 'clinic@example.org',
+    affectedFamiliesCount: 14,
+    affectedPeopleCount: 22,
+    beneficiaryFamilyInfo: 'Elderly diabetic residents in low-income lane',
+    additionalFeedback: 'Best visited between 9 AM and 12 PM',
+    intakeProvenance: {
+      extraction_mode: 'deterministic_text_parser',
+      volunteer_reviewed: true,
+    },
+  });
+
+  // Reload from persistent storage to verify offline resume
+  const restored = await store.getReport('user-8sec', saved.localId);
+  assert.ok(restored);
+  assert.equal(restored.pinCode, '700017');
+  assert.equal(restored.wardOrGp, 'Ward 64');
+  assert.equal(restored.landmark, 'Park Circus Clinic Gate 2');
+  assert.equal(restored.beneficiaryContactPhone, '+919830011223');
+  assert.equal(restored.beneficiaryFamilyInfo, 'Elderly diabetic residents in low-income lane');
+  assert.equal(restored.additionalFeedback, 'Best visited between 9 AM and 12 PM');
+
+  const payload = buildVolunteerSubmissionPayload(restored);
+  assert.equal(payload.pin_code, '700017');
+  assert.equal(payload.ward_or_gp, 'Ward 64');
+  assert.equal(payload.landmark, 'Park Circus Clinic Gate 2');
+  assert.equal(payload.category, 'healthcare');
+  assert.equal(payload.beneficiary_contact_name, 'Clinic Coordinator');
+  assert.equal(payload.beneficiary_contact_phone, '+919830011223');
+  assert.equal(payload.beneficiary_family_info, 'Elderly diabetic residents in low-income lane');
+  assert.equal(payload.additional_feedback, 'Best visited between 9 AM and 12 PM');
+  assert.equal(payload.intake_provenance?.volunteer_reviewed, true);
 });
 
 test('OfflineReportStore: guards uncertain timeout retries against blind duplication and validates PII/attachments', async () => {

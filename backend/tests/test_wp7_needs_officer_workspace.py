@@ -1115,6 +1115,6 @@ def test_alembic_0012_upgrade_downgrade_reupgrade_postgresql(
             assert tbl in tables_reup
         with engine.connect() as conn:
             ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            assert ver == "0015_needs_officer_workspace_upgrade"
+            assert ver == "0016_unified_similarity_and_intake"
     finally:
         engine.dispose()

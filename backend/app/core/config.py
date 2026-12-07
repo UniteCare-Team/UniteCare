@@ -394,6 +394,55 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Continuous Similarity Matching & Optional Zero-Cost AI Configuration
+    similarity_time_window_days: int = Field(default=30, ge=1, le=365)
+    similarity_weight_location: float = Field(default=0.35, ge=0.0, le=1.0)
+    similarity_weight_landmark: float = Field(default=0.25, ge=0.0, le=1.0)
+    similarity_weight_keywords: float = Field(default=0.25, ge=0.0, le=1.0)
+    similarity_weight_semantic: float = Field(default=0.15, ge=0.0, le=1.0)
+    similarity_high_threshold: float = Field(default=0.68, ge=0.1, le=1.0)
+    similarity_possible_threshold: float = Field(default=0.42, ge=0.05, le=0.95)
+    similarity_max_candidates: int = Field(default=100, ge=10, le=500)
+    similarity_background_reconcile_seconds: int = Field(default=60, ge=10, le=3600)
+    similarity_stale_job_minutes: int = Field(default=10, ge=1, le=120)
+
+    # Optional Zero-Cost AI / Semantic / OCR Provider Settings (server-side only)
+    ai_provider: str = Field(
+        default="local",
+        validation_alias=AliasChoices("UNITECARE_AI_PROVIDER", "AI_PROVIDER"),
+    )
+    ai_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("UNITECARE_AI_MODEL", "AI_MODEL"),
+    )
+    ai_embedding_model: str = Field(
+        default="gemini-embedding-001",
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_EMBEDDING_MODEL", "AI_EMBEDDING_MODEL"
+        ),
+    )
+    ai_embedding_output_dimensionality: int = Field(
+        default=768,
+        ge=128,
+        le=3072,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_EMBEDDING_DIM", "AI_EMBEDDING_OUTPUT_DIMENSIONALITY"
+        ),
+    )
+    semantic_matching_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_SEMANTIC_MATCHING_ENABLED", "SEMANTIC_MATCHING_ENABLED"
+        ),
+    )
+    gemini_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GEMINI_API_KEY", "UNITECARE_GEMINI_API_KEY"),
+        repr=False,
+        exclude=True,
+    )
+    ai_request_timeout_seconds: float = Field(default=8.0, ge=1.0, le=30.0)
+
     @model_validator(mode="after")
     def validate_test_token_disclosure(self) -> Settings:
         """Ensure test token disclosure can NEVER be enabled in staging or production."""

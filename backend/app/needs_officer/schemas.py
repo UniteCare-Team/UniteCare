@@ -28,9 +28,13 @@ from app.needs_officer.enums import (
     ContactTargetRole,
     DuplicateReviewState,
     FieldSubmissionStatus,
+    GroupOrigin,
     GroupSubmissionRelation,
+    MatchingStatus,
     NeedApprovalDecision,
     NeedSourceLinkType,
+    SimilarityConfidenceBand,
+    SimilarityDecisionState,
     SubmissionVerificationState,
     WorkflowStage,
 )
@@ -169,6 +173,9 @@ class FieldSubmissionCreateRequest(BaseOfficerSchema):
     description: str = Field(..., min_length=10, max_length=5000)
     branch_id: UUID | None = None
     locality: str | None = Field(default=None, max_length=150)
+    pin_code: str | None = Field(default=None, max_length=16)
+    ward_or_gp: str | None = Field(default=None, max_length=120)
+    landmark: str | None = Field(default=None, max_length=255)
     city: str = Field(..., min_length=2, max_length=100)
     district: str | None = Field(default=None, max_length=100)
     state_province: str = Field(..., min_length=2, max_length=100)
@@ -176,9 +183,11 @@ class FieldSubmissionCreateRequest(BaseOfficerSchema):
     address_line: str | None = Field(default=None, max_length=500)
     affected_people_count: int | None = Field(default=None, ge=0, le=1000000)
     affected_families_count: int | None = Field(default=None, ge=0, le=500000)
+    beneficiary_family_info: str | None = Field(default=None, max_length=2000)
     urgency: NeedUrgency = NeedUrgency.MEDIUM
     source_of_information: str | None = Field(default=None, max_length=255)
     additional_notes: str | None = Field(default=None, max_length=3000)
+    additional_feedback: str | None = Field(default=None, max_length=3000)
     submitter_membership_ref: str | None = Field(default=None, max_length=100)
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
@@ -186,6 +195,7 @@ class FieldSubmissionCreateRequest(BaseOfficerSchema):
     beneficiary_contact_name: str | None = Field(default=None, max_length=255)
     beneficiary_contact_phone: str | None = Field(default=None, max_length=32)
     beneficiary_contact_email: str | None = Field(default=None, max_length=320)
+    intake_provenance: dict[str, Any] | None = None
 
     @field_validator("title", "description", "city", "state_province")
     @classmethod
@@ -348,9 +358,97 @@ class WorkOrderSummaryResponse(BaseModel):
     collaborations_count: int = 0
 
 
+class SimilarityMatchItem(BaseModel):
+    id: UUID
+    source_submission_id: UUID
+    target_submission_id: UUID
+    other_submission_id: UUID
+    other_submission_title: str
+    other_submission_locality: str | None = None
+    other_submission_pin_code: str | None = None
+    other_submission_landmark: str | None = None
+    other_submission_category: NeedCategory = NeedCategory.OTHER
+    other_submission_urgency: NeedUrgency = NeedUrgency.MEDIUM
+    other_submission_status: FieldSubmissionStatus = FieldSubmissionStatus.SUBMITTED
+    other_submitted_at: datetime | None = None
+    target_group_id: UUID | None = None
+    similarity_score: float
+    confidence_band: SimilarityConfidenceBand
+    layer_scores: dict[str, Any] = Field(default_factory=dict)
+    explanations: list[str] = Field(default_factory=list)
+    conflicts: list[str] = Field(default_factory=list)
+    decision_state: SimilarityDecisionState = SimilarityDecisionState.SUGGESTED
+    decided_at: datetime | None = None
+    decision_notes: str | None = None
+
+
+class SimilarityMatchDecisionRequest(BaseOfficerSchema):
+    decision: SimilarityDecisionState
+    notes: str | None = Field(default=None, max_length=1500)
+
+
+class MatchingEngineStatusResponse(BaseModel):
+    queued_jobs: int = 0
+    running_jobs: int = 0
+    failed_jobs: int = 0
+    completed_jobs: int = 0
+    pending_submissions: int = 0
+    suggested_clusters_count: int = 0
+    finalized_group_alerts_count: int = 0
+    last_completed_at: datetime | None = None
+    semantic_matching_enabled: bool = False
+    ai_provider: str = "local"
+
+
+class MatchingReconcileResponse(BaseModel):
+    enqueued: int = 0
+    stale_reset: int = 0
+    processed: int = 0
+    succeeded: int = 0
+    failed: int = 0
+
+
+class SubmissionIntakeExtractRequest(BaseOfficerSchema):
+    raw_text: str | None = Field(default=None, max_length=20000)
+    file_name: str | None = Field(default=None, max_length=255)
+    mime_type: str | None = Field(default=None, max_length=120)
+    file_content_base64: str | None = None
+
+
+class SubmissionIntakeExtractResponse(BaseModel):
+    extracted_text: str = ""
+    suggested_fields: dict[str, Any] = Field(default_factory=dict)
+    field_confidence: dict[str, str] = Field(default_factory=dict)
+    uncertain_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    intake_provenance: dict[str, Any] = Field(default_factory=dict)
+
+
+class SubmissionCorrectionRequest(BaseOfficerSchema):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    description: str | None = Field(default=None, min_length=10, max_length=5000)
+    locality: str | None = Field(default=None, max_length=150)
+    pin_code: str | None = Field(default=None, max_length=16)
+    ward_or_gp: str | None = Field(default=None, max_length=120)
+    landmark: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, min_length=2, max_length=100)
+    district: str | None = Field(default=None, max_length=100)
+    state_province: str | None = Field(default=None, min_length=2, max_length=100)
+    category: NeedCategory | None = None
+    urgency: NeedUrgency | None = None
+    affected_people_count: int | None = Field(default=None, ge=0, le=1000000)
+    affected_families_count: int | None = Field(default=None, ge=0, le=500000)
+    beneficiary_family_info: str | None = Field(default=None, max_length=2000)
+    additional_feedback: str | None = Field(default=None, max_length=3000)
+    correction_reason: str = Field(..., min_length=3, max_length=1000)
+
+
 class LinkedAssessmentGroupSummary(BaseModel):
     id: UUID
     title: str
+    group_origin: GroupOrigin = GroupOrigin.OFFICER_CREATED
+    is_finalized: bool = False
 
 
 class FieldSubmissionListItem(BaseModel):
@@ -364,14 +462,21 @@ class FieldSubmissionListItem(BaseModel):
     branch_id: UUID | None = None
     branch_name: str | None = None
     locality: str | None = None
+    pin_code: str | None = None
+    ward_or_gp: str | None = None
+    landmark: str | None = None
     city: str
     district: str | None = None
     state_province: str
     affected_people_count: int | None = None
     affected_families_count: int | None = None
+    beneficiary_family_info: str | None = None
     urgency: NeedUrgency
     status: FieldSubmissionStatus
     category: NeedCategory = NeedCategory.OTHER
+    matching_status: MatchingStatus = MatchingStatus.PENDING
+    matching_updated_at: datetime | None = None
+    suggested_match_count: int = 0
     verification_state: SubmissionVerificationState = (
         SubmissionVerificationState.UNVERIFIED
     )
@@ -409,6 +514,7 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
     organization_name: str
     source_of_information: str | None = None
     additional_notes: str | None = None
+    additional_feedback: str | None = None
     review_notes: str | None = None
     clarification_request_notes: str | None = None
     clarification_response_notes: str | None = None
@@ -431,6 +537,9 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
         default_factory=list
     )
     duplicate_candidates: list[DuplicateCandidateItem] = Field(default_factory=list)
+    similarity_matches: list[SimilarityMatchItem] = Field(default_factory=list)
+    intake_provenance: dict[str, Any] | None = None
+    original_submission_snapshot: dict[str, Any] | None = None
     merged_duplicates: list[FieldSubmissionListItem] = Field(default_factory=list)
     linked_work_order: WorkOrderSummaryResponse | None = None
     work_order_readiness: WorkOrderReadinessResponse | None = None
@@ -561,6 +670,30 @@ class AssessmentGroupUpdateSubmissionRequest(BaseOfficerSchema):
     notes: str | None = Field(default=None, max_length=1000)
 
 
+class AssessmentGroupFinalizeRequest(BaseOfficerSchema):
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class AssessmentGroupSplitRequest(BaseOfficerSchema):
+    submission_ids: list[UUID] = Field(..., min_length=1)
+    new_group_title: str = Field(..., min_length=3, max_length=200)
+    new_group_locality: str | None = Field(default=None, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class AssessmentGroupMergeRequest(BaseOfficerSchema):
+    target_group_id: UUID
+    source_group_ids: list[UUID] = Field(..., min_length=1)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class AssessmentGroupMoveSubmissionRequest(BaseOfficerSchema):
+    submission_id: UUID
+    target_group_id: UUID
+    relation_type: GroupSubmissionRelation = GroupSubmissionRelation.SUPPORTING
+    notes: str | None = Field(default=None, max_length=1000)
+
+
 class GroupConflictValueItem(BaseModel):
     submission_id: UUID
     submission_title: str
@@ -585,10 +718,17 @@ class AssessmentGroupListItem(BaseModel):
     id: UUID
     title: str
     locality: str | None = None
+    primary_pin_code: str | None = None
+    primary_landmark: str | None = None
     branch_id: UUID | None = None
     branch_name: str | None = None
     status: AssessmentGroupStatus
+    group_origin: GroupOrigin = GroupOrigin.OFFICER_CREATED
+    is_finalized: bool = False
+    finalized_at: datetime | None = None
+    cluster_version: int = 1
     submission_count: int = 0
+    distinct_volunteer_count: int = 0
     primary_category: NeedCategory = NeedCategory.OTHER
     categories: list[NeedCategory] = Field(default_factory=list)
     highest_urgency: NeedUrgency = NeedUrgency.MEDIUM
@@ -599,6 +739,8 @@ class AssessmentGroupListItem(BaseModel):
     earliest_submission_at: datetime | None = None
     latest_submission_at: datetime | None = None
     has_conflicts: bool = False
+    similarity_summary: dict[str, Any] | None = None
+    finalized_alerts_count: int = 0
     linked_need_id: UUID | None = None
     linked_need_title: str | None = None
     linked_need_workflow_status: NeedWorkflowStatus | None = None
@@ -618,6 +760,7 @@ class AssessmentGroupDetailResponse(AssessmentGroupListItem):
     notes: str | None = None
     submissions: list[AssessmentGroupMemberSubmission] = Field(default_factory=list)
     conflicts: list[GroupConflictItem] = Field(default_factory=list)
+    finalized_group_alerts: list[SimilarityMatchItem] = Field(default_factory=list)
     audit_history: list[AuditLogItemResponse] = Field(default_factory=list)
 
 

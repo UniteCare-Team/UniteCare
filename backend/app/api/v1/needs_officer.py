@@ -7,7 +7,15 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -39,6 +47,7 @@ from app.needs_officer.exceptions import (
     NeedsOfficerRestrictedAccountError,
     NeedsOfficerValidationError,
 )
+from app.needs_officer.matching_worker import run_matching_job_in_background
 from app.needs_officer.schemas import (
     ApprovalDetailResponse,
     ApprovalQueueListResponse,
@@ -47,7 +56,11 @@ from app.needs_officer.schemas import (
     AssessmentGroupAddSubmissionRequest,
     AssessmentGroupCreateRequest,
     AssessmentGroupDetailResponse,
+    AssessmentGroupFinalizeRequest,
     AssessmentGroupListResponse,
+    AssessmentGroupMergeRequest,
+    AssessmentGroupMoveSubmissionRequest,
+    AssessmentGroupSplitRequest,
     AssessmentGroupUpdateRequest,
     AssessmentGroupUpdateSubmissionRequest,
     AttachmentMetadataResponse,
@@ -61,6 +74,8 @@ from app.needs_officer.schemas import (
     FieldSubmissionCreateRequest,
     FieldSubmissionDetailResponse,
     FieldSubmissionListResponse,
+    MatchingEngineStatusResponse,
+    MatchingReconcileResponse,
     NeedApprovalDecisionRequest,
     NeedDraftAiAssistRequest,
     NeedDraftAiAssistResponse,
@@ -72,12 +87,17 @@ from app.needs_officer.schemas import (
     NgoNeedApprovalPolicyUpdateRequest,
     OfficerContextResponse,
     OfficerOverviewResponse,
+    SimilarityMatchDecisionRequest,
+    SimilarityMatchItem,
     SubmissionClarificationRequest,
     SubmissionClarificationResponseInput,
     SubmissionClinicalReviewRequest,
     SubmissionContactLogCreateRequest,
+    SubmissionCorrectionRequest,
     SubmissionDuplicateRequest,
     SubmissionDuplicateReviewRequest,
+    SubmissionIntakeExtractRequest,
+    SubmissionIntakeExtractResponse,
     SubmissionLinkNeedRequest,
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
@@ -242,6 +262,7 @@ def list_field_submissions(
 )
 def create_field_submission(
     payload: FieldSubmissionCreateRequest,
+    background_tasks: BackgroundTasks,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
     db: Annotated[Session, Depends(get_db)],
@@ -249,6 +270,54 @@ def create_field_submission(
     try:
         res = service.create_field_submission(principal, payload)
         db.commit()
+        bind = db.get_bind()
+        for job_id in service.pending_matching_job_ids:
+            background_tasks.add_task(run_matching_job_in_background, job_id, bind)
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/intake/extract",
+    response_model=SubmissionIntakeExtractResponse,
+)
+def extract_submission_intake(
+    payload: SubmissionIntakeExtractRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+) -> SubmissionIntakeExtractResponse:
+    """AI/OCR-assisted document, image, or survey-notes extraction (server-side only)."""
+    try:
+        return service.extract_submission_intake(principal, payload)
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.patch(
+    "/submissions/{submission_id}/correct",
+    response_model=FieldSubmissionDetailResponse,
+)
+def correct_field_submission(
+    submission_id: UUID,
+    payload: SubmissionCorrectionRequest,
+    background_tasks: BackgroundTasks,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FieldSubmissionDetailResponse:
+    """Authorized correction of matching-relevant fields; preserves original snapshot and re-enqueues matching."""
+    try:
+        res = service.correct_field_submission(principal, submission_id, payload)
+        db.commit()
+        bind = db.get_bind()
+        for job_id in service.pending_matching_job_ids:
+            background_tasks.add_task(run_matching_job_in_background, job_id, bind)
         return res
     except Exception as exc:
         db.rollback()
@@ -504,6 +573,7 @@ def update_submission_review_notes(
 def update_submission_verification(
     submission_id: UUID,
     payload: SubmissionVerificationUpdateRequest,
+    background_tasks: BackgroundTasks,
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
     db: Annotated[Session, Depends(get_db)],
@@ -511,6 +581,9 @@ def update_submission_verification(
     try:
         res = service.update_submission_verification(principal, submission_id, payload)
         db.commit()
+        bind = db.get_bind()
+        for job_id in service.pending_matching_job_ids:
+            background_tasks.add_task(run_matching_job_in_background, job_id, bind)
         return res
     except Exception as exc:
         db.rollback()
@@ -764,6 +837,169 @@ def remove_submission_from_group(
 ) -> AssessmentGroupDetailResponse:
     try:
         res = service.remove_submission_from_group(principal, group_id, submission_id)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/{group_id}/finalize",
+    response_model=AssessmentGroupDetailResponse,
+)
+def finalize_assessment_group(
+    group_id: UUID,
+    payload: AssessmentGroupFinalizeRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssessmentGroupDetailResponse:
+    try:
+        res = service.finalize_assessment_group(principal, group_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/{group_id}/split",
+    response_model=AssessmentGroupDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def split_assessment_group(
+    group_id: UUID,
+    payload: AssessmentGroupSplitRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssessmentGroupDetailResponse:
+    try:
+        res = service.split_assessment_group(principal, group_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/merge",
+    response_model=AssessmentGroupDetailResponse,
+)
+def merge_assessment_groups(
+    payload: AssessmentGroupMergeRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssessmentGroupDetailResponse:
+    try:
+        res = service.merge_assessment_groups(principal, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/{group_id}/move-submission",
+    response_model=AssessmentGroupDetailResponse,
+)
+def move_submission_between_groups(
+    group_id: UUID,
+    payload: AssessmentGroupMoveSubmissionRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssessmentGroupDetailResponse:
+    try:
+        res = service.move_submission_between_groups(principal, group_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/{group_id}/generate-draft",
+    response_model=NeedDraftDetailResponse,
+)
+def generate_draft_from_finalized_group(
+    group_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> NeedDraftDetailResponse:
+    """Create (or idempotently return) exactly one AI-assisted Need Draft for a finalized group."""
+    try:
+        res = service.generate_draft_from_finalized_group(principal, group_id)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/matches/{match_id}/decision",
+    response_model=SimilarityMatchItem,
+)
+def decide_similarity_match(
+    match_id: UUID,
+    payload: SimilarityMatchDecisionRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SimilarityMatchItem:
+    try:
+        res = service.decide_similarity_match(principal, match_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.get("/matching/status", response_model=MatchingEngineStatusResponse)
+def get_matching_status(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    branch_id: Annotated[UUID | None, Query()] = None,
+) -> MatchingEngineStatusResponse:
+    try:
+        return service.get_matching_status(principal, branch_id=branch_id)
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post("/matching/reconcile", response_model=MatchingReconcileResponse)
+def reconcile_matching_jobs(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MatchingReconcileResponse:
+    try:
+        res = service.reconcile_matching_jobs(principal)
         db.commit()
         return res
     except Exception as exc:

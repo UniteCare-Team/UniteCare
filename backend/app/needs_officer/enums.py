@@ -26,10 +26,57 @@ class AttachmentKind(StrEnum):
 class AssessmentGroupStatus(StrEnum):
     """Lifecycle status of an officer-controlled Assessment Group."""
 
+    SUGGESTED = "suggested"
     OPEN = "open"
     IN_REVIEW = "in_review"
+    FINALIZED = "finalized"
     DRAFT_CREATED = "draft_created"
     CLOSED = "closed"
+
+
+class GroupOrigin(StrEnum):
+    """Distinguishes machine-suggested clusters from officer-reviewed/created groups."""
+
+    SYSTEM_SUGGESTED = "system_suggested"
+    OFFICER_REVIEWED = "officer_reviewed"
+    OFFICER_CREATED = "officer_created"
+
+
+class MatchingStatus(StrEnum):
+    """Background similarity matching status for a Field Submission."""
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    STALE = "stale"
+
+
+class SimilarityConfidenceBand(StrEnum):
+    """Qualitative similarity confidence classification (avoids misleading false precision)."""
+
+    HIGH_SIMILARITY = "high_similarity"
+    POSSIBLE_RELATIONSHIP = "possible_relationship"
+    LOW_SIMILARITY = "low_similarity"
+
+
+class SimilarityDecisionState(StrEnum):
+    """Officer decision on a machine-generated similarity relationship."""
+
+    SUGGESTED = "suggested"
+    CONFIRMED_SAME_NEED = "confirmed_same_need"
+    RELATED_BUT_SEPARATE = "related_but_separate"
+    REJECTED = "rejected"
+    CONFIRMED_DUPLICATE = "confirmed_duplicate"
+
+
+class MatchingJobStatus(StrEnum):
+    """Execution status of a PostgreSQL-backed similarity matching background job."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
 
 
 class GroupSubmissionRelation(StrEnum):

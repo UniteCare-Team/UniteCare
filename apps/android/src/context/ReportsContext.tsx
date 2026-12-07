@@ -12,6 +12,10 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import type {
+  SubmissionIntakeExtractInput,
+  SubmissionIntakeExtractResponse,
+} from '@unitecare/api-client';
 import {
   OfflineReportStore,
   type LocalFieldReportRecord,
@@ -44,6 +48,9 @@ export interface ReportsContextValue {
       affected_families_count?: number | null;
     }
   ) => Promise<LocalFieldReportRecord>;
+  extractIntake: (
+    payload: SubmissionIntakeExtractInput
+  ) => Promise<SubmissionIntakeExtractResponse>;
 }
 
 const ReportsContext = createContext<ReportsContextValue | null>(null);
@@ -210,6 +217,21 @@ export function ReportsProvider({ storage, children }: ReportsProviderProps) {
     [authService.api, handleApiError, reload, store, userId]
   );
 
+  const extractIntake = useCallback(
+    async (
+      payload: SubmissionIntakeExtractInput
+    ): Promise<SubmissionIntakeExtractResponse> => {
+      if (!userId) throw new Error('Sign in required to extract intake notes or documents.');
+      try {
+        return await authService.api.needsOfficer.extractIntake(payload);
+      } catch (err) {
+        handleApiError(err);
+        throw err;
+      }
+    },
+    [authService.api, handleApiError, userId]
+  );
+
   return (
     <ReportsContext.Provider
       value={{
@@ -223,6 +245,7 @@ export function ReportsProvider({ storage, children }: ReportsProviderProps) {
         refreshReport,
         refreshAllSubmitted,
         respondClarification,
+        extractIntake,
       }}
     >
       {children}
