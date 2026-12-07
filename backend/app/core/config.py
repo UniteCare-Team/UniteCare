@@ -265,6 +265,19 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
+    # TextBee (Android SMS gateway)
+    textbee_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("UNITECARE_TEXTBEE_API_KEY", "TEXTBEE_API_KEY"),
+        repr=False,
+        exclude=True,
+    )
+    textbee_device_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_TEXTBEE_DEVICE_ID", "TEXTBEE_DEVICE_ID"
+        ),
+    )
 
     # Government ID Encryption Key (AES-256-GCM at rest)
     gov_id_encryption_secret: str | None = Field(
@@ -537,6 +550,14 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"Production configuration error: Real OTP delivery provider required in production, "
                     f"got '{self.otp_delivery_provider}'."
+                )
+
+            if self.otp_delivery_provider.strip().lower() == "textbee" and not (
+                self.textbee_api_key and self.textbee_api_key.strip()
+            ):
+                raise ValueError(
+                    "Production configuration error: TEXTBEE_API_KEY must be configured "
+                    "when OTP_DELIVERY_PROVIDER is set to 'textbee'."
                 )
 
         return self
