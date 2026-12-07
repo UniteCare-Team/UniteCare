@@ -94,6 +94,7 @@ jobs:
       - name: Run API Client and Android validation checks
         run: |
           pnpm --filter @unitecare/api-client test
+          pnpm --filter @unitecare/android verify:react-compat
           pnpm --filter @unitecare/android typecheck
           pnpm --filter @unitecare/android test
 
