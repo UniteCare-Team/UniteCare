@@ -86,6 +86,8 @@ import type {
   NeedCollaborationDTO,
   NeedCreateInput,
   NeedDetailResponse,
+  NeedDraftAiAssistRequest,
+  NeedDraftAiAssistResponse,
   NeedDraftCreateInput,
   NeedDraftDetail,
   NeedDraftListResponse,
@@ -1177,6 +1179,9 @@ export class ApiClient {
     // Assessment Groups
     listGroups: async (query?: {
       status?: AssessmentGroupStatus | string;
+      category?: NeedCategory | string;
+      urgency?: NeedUrgency | string;
+      sort_by?: 'priority' | 'updated_at' | 'report_count';
       branch_id?: string;
       search?: string;
       skip?: number;
@@ -1294,6 +1299,16 @@ export class ApiClient {
 
     submitDraft: async (needId: string): Promise<NeedDraftDetail> => {
       return this.request<NeedDraftDetail>(`/needs-officer/drafts/${needId}/submit`, 'POST');
+    },
+
+    assistDraftWithAi: async (
+      payload: NeedDraftAiAssistRequest
+    ): Promise<NeedDraftAiAssistResponse> => {
+      return this.request<NeedDraftAiAssistResponse>(
+        '/needs-officer/drafts/assist',
+        'POST',
+        payload
+      );
     },
 
     // Approval Queue & Policy

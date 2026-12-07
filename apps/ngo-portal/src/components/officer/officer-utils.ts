@@ -271,3 +271,44 @@ export function isSafePdfPreview(mimeType?: string | null): boolean {
   if (!mimeType) return false;
   return mimeType.toLowerCase().split(';')[0].trim() === 'application/pdf';
 }
+
+export const URGENCY_RANK: Record<NeedUrgency, number> = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+export interface GroupDomainTab {
+  value: string;
+  label: string;
+}
+
+export const BASE_GROUP_DOMAIN_TABS: GroupDomainTab[] = [
+  { value: '', label: 'All Groups' },
+  { value: 'food_and_nutrition', label: 'Food' },
+  { value: 'healthcare', label: 'Medical' },
+];
+
+/**
+ * Build extensible category tabs starting with All Groups, Food, and Medical,
+ * automatically appending any additional domains present in active groups or catalog.
+ */
+export function buildGroupDomainTabs(
+  presentCategories: NeedCategory[] = [],
+  catalogCategories: { category: NeedCategory; label: string }[] = []
+): GroupDomainTab[] {
+  const tabs: GroupDomainTab[] = [...BASE_GROUP_DOMAIN_TABS];
+  const seen = new Set(tabs.map((t) => t.value));
+  const labelByCat = new Map(catalogCategories.map((c) => [c.category, c.label]));
+
+  for (const cat of presentCategories) {
+    if (!cat || seen.has(cat)) continue;
+    seen.add(cat);
+    tabs.push({
+      value: cat,
+      label: labelByCat.get(cat) || CATEGORY_LABELS[cat] || cat.replace(/_/g, ' '),
+    });
+  }
+  return tabs;
+}

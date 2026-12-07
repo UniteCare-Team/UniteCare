@@ -321,7 +321,7 @@ describe('WP7 Needs Officer Workspace Frontend', () => {
     assert.equal(isWorkspaceRoute('/officer/approvals'), true);
   });
 
-  test('Sidebar shows exact 7 officer sections + My Profile + Logout for Needs Officer and hides workspace for unauthorized NGO Admin', () => {
+  test('Sidebar shows exact 6 primary officer sections + My Profile + Logout for Needs Officer and hides Collaboration Requests & unauthorized items', () => {
     const { unmount } = render(
       <Wrapper pathname="/officer/overview" roles={['needs_officer']} officerEnabled={true}>
         <Sidebar />
@@ -334,7 +334,7 @@ describe('WP7 Needs Officer Workspace Frontend', () => {
     assert.ok(screen.getByTestId('sidebar-link-officer-drafts'));
     assert.ok(screen.getByTestId('sidebar-link-officer-approvals'));
     assert.ok(screen.getByTestId('sidebar-link-officer-approved'));
-    assert.ok(screen.getByTestId('sidebar-link-officer-collaborations'));
+    assert.equal(screen.queryByTestId('sidebar-link-officer-collaborations'), null);
     assert.ok(screen.getByTestId('sidebar-link-officer-profile'));
     assert.ok(screen.getByTestId('sidebar-officer-logout'));
     // Dedicated Needs Officer must NOT see NGO Admin governance items
@@ -508,6 +508,7 @@ describe('WP7 Needs Officer Workspace Frontend', () => {
       assert.ok(screen.getByText('Ward 4 Water Shortage'));
     });
 
+    fireEvent.click(screen.getByTestId('submissions-toggle-filters-btn'));
     fireEvent.change(screen.getByTestId('submissions-status-filter'), {
       target: { value: 'clarification_required' },
     });

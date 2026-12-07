@@ -7,10 +7,13 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Layers,
   Loader2,
+  Lock,
   Paperclip,
   Plus,
   Search,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
@@ -51,6 +54,9 @@ function OfficerSubmissionsContent() {
   const [dateTo, setDateTo] = useState<string>('');
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+  const [showFilters, setShowFilters] = useState<boolean>(
+    Boolean(searchParams?.get('status'))
+  );
 
   // Create Submission Modal (allows authorized NGO staff to log ground submissions)
   const [createOpen, setCreateOpen] = useState(false);
@@ -155,35 +161,52 @@ function OfficerSubmissionsContent() {
     }
   };
 
-  const hasFilters = Boolean(statusFilter || urgencyFilter || dateFrom || dateTo || debouncedSearch);
+  const hasFilters = Boolean(
+    statusFilter || urgencyFilter || categoryFilter || dateFrom || dateTo || debouncedSearch
+  );
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Field Submissions</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-bold text-slate-900">Field Submissions</h1>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700">
+              <Lock className="w-3 h-3" /> Read-Only Source Record
+            </span>
+          </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Private ground reports submitted by your NGO&apos;s own volunteers and field workers.
+            Permanent log of original volunteer and field worker reports (duplicates are always
+            preserved alongside source evidence).
           </p>
         </div>
-        {context?.can_submit_field_report && (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            data-testid="open-create-submission-btn"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs self-start"
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <Link
+            href="/officer/groups"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Record Field Submission</span>
-          </button>
-        )}
+            <Layers className="w-3.5 h-3.5 text-teal-600" />
+            <span>Assessment Groups</span>
+          </Link>
+          {context?.can_submit_field_report && (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              data-testid="open-create-submission-btn"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Record Field Submission</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Filters */}
+      {/* Compact Search + Optional Filter Panel */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <div className="relative lg:col-span-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -195,79 +218,98 @@ function OfficerSubmissionsContent() {
               className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
             />
           </div>
-          <select
-            aria-label="Filter by status"
-            data-testid="submissions-status-filter"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
-          >
-            <option value="">All Statuses</option>
-            {(Object.keys(SUBMISSION_STATUS_LABELS) as FieldSubmissionStatus[]).map((st) => (
-              <option key={st} value={st}>
-                {SUBMISSION_STATUS_LABELS[st]}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by urgency"
-            data-testid="submissions-urgency-filter"
-            value={urgencyFilter}
-            onChange={(e) => setUrgencyFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
-          >
-            <option value="">All Urgencies</option>
-            {(Object.keys(URGENCY_LABELS) as NeedUrgency[]).map((u) => (
-              <option key={u} value={u}>
-                {URGENCY_LABELS[u]}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by domain"
-            data-testid="submissions-category-filter"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
-          >
-            <option value="">All Domains</option>
-            <option value="food_and_nutrition">Food &amp; Nutrition</option>
-            <option value="healthcare">Healthcare &amp; Medical</option>
-            <option value="disaster_relief">Disaster Relief</option>
-            <option value="other">Other</option>
-          </select>
-          <div className="flex items-center gap-1.5">
-            <input
-              type="date"
-              aria-label="From date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
-            />
-            <input
-              type="date"
-              aria-label="To date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
-            />
-          </div>
-        </div>
-        {hasFilters && (
-          <div className="flex justify-end">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setStatusFilter('');
-                setUrgencyFilter('');
-                setDateFrom('');
-                setDateTo('');
-                setSearchInput('');
-              }}
-              className="text-[11px] font-semibold text-teal-700 hover:underline"
+              onClick={() => setShowFilters((v) => !v)}
+              data-testid="submissions-toggle-filters-btn"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                showFilters || statusFilter || urgencyFilter || categoryFilter || dateFrom || dateTo
+                  ? 'bg-teal-50 border-teal-300 text-teal-900'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              Clear filters
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filters</span>
             </button>
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('');
+                  setUrgencyFilter('');
+                  setCategoryFilter('');
+                  setDateFrom('');
+                  setDateTo('');
+                  setSearchInput('');
+                }}
+                className="text-[11px] font-semibold text-teal-700 hover:underline px-1"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showFilters && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5 border-t border-slate-100">
+            <select
+              aria-label="Filter by status"
+              data-testid="submissions-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">All Statuses</option>
+              {(Object.keys(SUBMISSION_STATUS_LABELS) as FieldSubmissionStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {SUBMISSION_STATUS_LABELS[st]}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by urgency"
+              data-testid="submissions-urgency-filter"
+              value={urgencyFilter}
+              onChange={(e) => setUrgencyFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">All Urgencies</option>
+              {(Object.keys(URGENCY_LABELS) as NeedUrgency[]).map((u) => (
+                <option key={u} value={u}>
+                  {URGENCY_LABELS[u]}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by domain"
+              data-testid="submissions-category-filter"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+            >
+              <option value="">All Domains</option>
+              <option value="food_and_nutrition">Food &amp; Nutrition</option>
+              <option value="healthcare">Healthcare &amp; Medical</option>
+              <option value="disaster_relief">Disaster Relief</option>
+              <option value="other">Other</option>
+            </select>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                aria-label="From date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+              />
+              <input
+                type="date"
+                aria-label="To date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-300"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -318,8 +360,9 @@ function OfficerSubmissionsContent() {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                   <th className="py-2.5 px-4">Submission</th>
-                  <th className="py-2.5 px-3">Submitter</th>
+                  <th className="py-2.5 px-3">Source Reporter</th>
                   <th className="py-2.5 px-3">Branch &amp; Locality</th>
+                  <th className="py-2.5 px-3">Assessment Group</th>
                   <th className="py-2.5 px-3">Urgency</th>
                   <th className="py-2.5 px-3">Date</th>
                   <th className="py-2.5 px-3">Status</th>
@@ -359,6 +402,25 @@ function OfficerSubmissionsContent() {
                       <p className="text-[11px] text-slate-500">
                         {[item.locality, item.district || item.city].filter(Boolean).join(', ')}
                       </p>
+                    </td>
+                    <td className="py-3 px-3">
+                      {item.assessment_groups && item.assessment_groups.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {item.assessment_groups.map((grp) => (
+                            <Link
+                              key={grp.id}
+                              href={`/officer/groups/${grp.id}`}
+                              data-testid={`submission-group-link-${grp.id}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-medium hover:bg-teal-100"
+                            >
+                              <Layers className="w-3 h-3 shrink-0" />
+                              <span className="truncate max-w-[140px]">{grp.title}</span>
+                            </Link>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Ungrouped</span>
+                      )}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <span

@@ -18,7 +18,7 @@ import { LanguageProvider } from '@/context/LanguageContext';
 import { AuthContext } from '@/lib/auth-context';
 import { OfficerWorkspaceContext } from '@/lib/officer-context';
 import { apiClient } from '@/lib/api';
-import OfficerOverviewPage from '@/app/(workspace)/officer/overview/page';
+import { NeedsCommandWorkspace } from '@/components/officer/NeedsCommandWorkspace';
 
 const mockRouter = {
   push: () => {},
@@ -353,7 +353,7 @@ describe('Needs Officer Upgraded Three-Pane Command Workspace', () => {
       };
     };
 
-    renderWithWorkspace(<OfficerOverviewPage />);
+    renderWithWorkspace(<NeedsCommandWorkspace />);
 
     // Verify 3 panes mount & AI governance banner renders
     await waitFor(() => {
@@ -370,8 +370,8 @@ describe('Needs Officer Upgraded Three-Pane Command Workspace', () => {
       );
     });
 
-    // Click Food & Nutrition quick filter pill
-    fireEvent.click(screen.getByTestId('quick-filter-food'));
+    // Click Food & Nutrition domain pill inside triage pane
+    fireEvent.click(screen.getByTestId('queue-domain-pill-food_and_nutrition'));
     await waitFor(() => {
       assert.equal(lastCategoryFilter, 'food_and_nutrition');
     });
