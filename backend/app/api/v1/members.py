@@ -51,6 +51,7 @@ from app.members.service import (
     MemberDomainError,
     MemberService,
 )
+from app.onboarding.document_validation import CANONICAL_MIME_TO_DEFAULT_EXTENSION
 from app.onboarding.supabase_storage import StorageProviderError
 
 router = APIRouter()
@@ -349,6 +350,7 @@ def download_member_gov_id_file(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     service: Annotated[MemberService, Depends(get_member_service)],
     db: Annotated[Session, Depends(get_db)],
+    download: Annotated[bool, Query()] = False,
 ) -> Response:
     try:
         content, mime_type = service.download_member_government_id_file(
@@ -360,19 +362,23 @@ def download_member_gov_id_file(
             ip_address=_client_ip(request),
         )
         db.commit()
+        ext = CANONICAL_MIME_TO_DEFAULT_EXTENSION.get(mime_type, "")
+        disposition = "attachment" if download else "inline"
+        safe_side = "back" if side == "back" else "front"
         return Response(
             content=content,
             media_type=mime_type,
             headers={
-                "Cache-Control": "no-store, no-cache, must-revalidate",
+                "Content-Disposition": f'{disposition}; filename="government-id-{safe_side}{ext}"',
+                "Cache-Control": "no-store, no-cache, must-revalidate, private",
+                "Pragma": "no-cache",
                 "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox; default-src 'none'",
             },
         )
-    except GovernmentIDStorageError as exc:
+    except StorageProviderError, GovernmentIDStorageError:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-        ) from exc
+        raise
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)

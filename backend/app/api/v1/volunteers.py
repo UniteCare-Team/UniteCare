@@ -18,17 +18,22 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_principal, get_optional_principal
 from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
-from app.members.schemas import MemberSummaryResponse
+from app.members.encryption import GovernmentIDStorageError
+from app.members.schemas import (
+    GovernmentIDMetadataResponse,
+    GovernmentIDReviewRequest,
+    MemberSummaryResponse,
+)
 from app.members.service import IdempotencyService, MemberDomainError
 from app.onboarding.document_validation import (
     DocumentValidationError,
     sanitize_document_filename,
 )
 from app.onboarding.supabase_storage import StorageProviderError
+from app.sessions.dependencies import get_current_principal, get_optional_principal
 from app.volunteers.schemas import (
     BackgroundCheckUpdateRequest,
     DirectRegisterVolunteerRequest,
@@ -69,6 +74,28 @@ def _client_ip(request: Request) -> str | None:
 
 def _raise_http(exc: MemberDomainError) -> None:
     raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+def _build_private_document_response(
+    *,
+    content: bytes,
+    mime_type: str,
+    file_name: str,
+    download: bool = False,
+) -> Response:
+    safe_name = sanitize_document_filename(file_name)
+    disposition = "attachment" if download else "inline"
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, private",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+        },
+    )
 
 
 # ----------------------------------------------------------------------
@@ -323,12 +350,27 @@ def upload_volunteer_application_document(
 def download_volunteer_application_document(
     application_id: UUID,
     document_id: UUID,
+    request: Request,
     service: Annotated[VolunteerOnboardingService, Depends(get_volunteer_service)],
     principal: Annotated[
         AuthenticatedPrincipal | None, Depends(get_optional_principal)
     ] = None,
     tracking_token: Annotated[str | None, Header(alias="X-Tracking-Token")] = None,
+    download: Annotated[bool, Query()] = False,
 ) -> Response:
+    has_session_credential = bool(
+        (request.headers.get("Authorization") or "")
+        .strip()
+        .lower()
+        .startswith("bearer ")
+        or request.cookies.get("uc_session")
+    )
+    if principal is None and has_session_credential and not tracking_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired or invalid. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     try:
         content, mime_type, file_name = service.download_application_document(
             application_id=application_id,
@@ -336,16 +378,14 @@ def download_volunteer_application_document(
             principal=principal,
             tracking_token=tracking_token,
         )
-        safe_name = sanitize_document_filename(file_name)
-        return Response(
+        return _build_private_document_response(
             content=content,
-            media_type=mime_type,
-            headers={
-                "Cache-Control": "no-store, no-cache, must-revalidate",
-                "X-Content-Type-Options": "nosniff",
-                "Content-Disposition": f'inline; filename="{safe_name}"',
-            },
+            mime_type=mime_type,
+            file_name=file_name,
+            download=download,
         )
+    except StorageProviderError, GovernmentIDStorageError, DocumentValidationError:
+        raise
     except MemberDomainError as exc:
         _raise_http(exc)
 
@@ -502,6 +542,104 @@ def get_ngo_volunteer_application_detail(
             application_id=application_id,
         )
         return VolunteerApplicationDetailResponse(**data)
+    except MemberDomainError as exc:
+        _raise_http(exc)
+
+
+@router.get(
+    "/organizations/{organization_id}/volunteers/applications/{application_id}/government-id/file/{side}",
+    summary="Stream decrypted volunteer application Government ID front/back for authorized NGO/branch reviewer",
+)
+def download_org_volunteer_application_gov_id(
+    organization_id: UUID,
+    application_id: UUID,
+    side: str,
+    request: Request,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[VolunteerOnboardingService, Depends(get_volunteer_service)],
+    db: Annotated[Session, Depends(get_db)],
+    download: Annotated[bool, Query()] = False,
+) -> Response:
+    try:
+        content, mime_type, file_name = service.download_org_application_government_id(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
+            side=side,
+            ip_address=_client_ip(request),
+        )
+        db.commit()
+        return _build_private_document_response(
+            content=content,
+            mime_type=mime_type,
+            file_name=file_name,
+            download=download,
+        )
+    except StorageProviderError, GovernmentIDStorageError, DocumentValidationError:
+        db.rollback()
+        raise
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.post(
+    "/organizations/{organization_id}/volunteers/applications/{application_id}/government-id/review",
+    response_model=GovernmentIDMetadataResponse,
+    summary="Human reviewer verification decision for a volunteer application's Government ID",
+)
+def review_org_volunteer_application_gov_id(
+    organization_id: UUID,
+    application_id: UUID,
+    payload: GovernmentIDReviewRequest,
+    request: Request,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[VolunteerOnboardingService, Depends(get_volunteer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> GovernmentIDMetadataResponse:
+    try:
+        data = service.review_org_application_government_id(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
+            decision=payload.decision,
+            notes=payload.notes,
+            ip_address=_client_ip(request),
+        )
+        db.commit()
+        return GovernmentIDMetadataResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.get(
+    "/organizations/{organization_id}/volunteers/applications/{application_id}/documents/{document_id}/file",
+    summary="Stream decrypted supporting document for a volunteer application to authorized NGO/branch reviewer",
+)
+def download_org_volunteer_application_document(
+    organization_id: UUID,
+    application_id: UUID,
+    document_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[VolunteerOnboardingService, Depends(get_volunteer_service)],
+    download: Annotated[bool, Query()] = False,
+) -> Response:
+    try:
+        content, mime_type, file_name = service.download_org_application_document(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
+            document_id=document_id,
+        )
+        return _build_private_document_response(
+            content=content,
+            mime_type=mime_type,
+            file_name=file_name,
+            download=download,
+        )
+    except StorageProviderError, GovernmentIDStorageError, DocumentValidationError:
+        raise
     except MemberDomainError as exc:
         _raise_http(exc)
 

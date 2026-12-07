@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   Branch,
   FieldSubmissionDTO,
@@ -12,10 +12,15 @@ import type {
   VolunteerDashboardSummaryDTO,
   VolunteerInvitationDTO,
 } from '@unitecare/api-client';
+import { getSafeUserErrorMessage } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { InviteVolunteerDialog } from '@/components/InviteVolunteerDialog';
 import { AddVolunteerDialog } from '@/components/volunteers/AddVolunteerDialog';
+import {
+  DocumentPreviewModal,
+  resolveSafePreviewFormat,
+} from '@/components/volunteers/DocumentUploadPreview';
 import { VolunteerApplicationsTab } from '@/components/volunteers/VolunteerApplicationsTab';
 
 type ActiveTab = 'directory' | 'applications' | 'requests' | 'invitations' | 'submissions';
@@ -65,6 +70,40 @@ export default function MembersManagementPage() {
   const [memberAudit, setMemberAudit] = useState<MemberAuditLogDTO[]>([]);
   const [memberGovId, setMemberGovId] = useState<GovernmentIDMetadataDTO | null>(null);
   const [recoveryTokenOutput, setRecoveryTokenOutput] = useState<string | null>(null);
+  const [memberGovPreview, setMemberGovPreview] = useState<{
+    open: boolean;
+    side: 'front' | 'back';
+    fileName: string;
+    mimeType: string;
+    url: string | null;
+    loading: boolean;
+    error: string | null;
+  }>({
+    open: false,
+    side: 'front',
+    fileName: '',
+    mimeType: '',
+    url: null,
+    loading: false,
+    error: null,
+  });
+  const memberPreviewUrlRef = useRef<string | null>(null);
+
+  const closeMemberGovPreview = useCallback(() => {
+    if (memberPreviewUrlRef.current) {
+      URL.revokeObjectURL(memberPreviewUrlRef.current);
+      memberPreviewUrlRef.current = null;
+    }
+    setMemberGovPreview((s) => ({ ...s, open: false, url: null, error: null }));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (memberPreviewUrlRef.current) {
+        URL.revokeObjectURL(memberPreviewUrlRef.current);
+      }
+    };
+  }, []);
 
   // Request approval inline selections
   const [reqBranchMap, setReqBranchMap] = useState<Record<string, string>>({});
@@ -170,6 +209,60 @@ export default function MembersManagementPage() {
       await loadAll();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to update branch.');
+    }
+  };
+
+  const openMemberGovIdPreview = async (side: 'front' | 'back') => {
+    if (!orgId || !selectedMember || !memberGovId) return;
+    if (memberPreviewUrlRef.current) {
+      URL.revokeObjectURL(memberPreviewUrlRef.current);
+      memberPreviewUrlRef.current = null;
+    }
+    const rawMime =
+      side === 'front' ? memberGovId.front_mime_type : memberGovId.back_mime_type || 'image/jpeg';
+    const fileName = `GovID-${memberGovId.document_type}-${side}`;
+    setMemberGovPreview({
+      open: true,
+      side,
+      fileName,
+      mimeType: rawMime,
+      url: null,
+      loading: true,
+      error: null,
+    });
+    try {
+      const res = await apiClient.members.fetchMemberGovIdFile(
+        orgId,
+        selectedMember.user_id,
+        memberGovId.id,
+        side
+      );
+      const resolvedName = res.fileName || fileName;
+      const { resolvedMime } = resolveSafePreviewFormat(
+        res.contentType || res.blob.type || rawMime,
+        resolvedName
+      );
+      const typedBlob =
+        res.blob.type === resolvedMime
+          ? res.blob
+          : new Blob([res.blob], { type: resolvedMime });
+      const objUrl = URL.createObjectURL(typedBlob);
+      memberPreviewUrlRef.current = objUrl;
+      setMemberGovPreview({
+        open: true,
+        side,
+        fileName: resolvedName,
+        mimeType: resolvedMime,
+        url: objUrl,
+        loading: false,
+        error: null,
+      });
+    } catch (err: unknown) {
+      setMemberGovPreview((s) => ({
+        ...s,
+        loading: false,
+        error: getSafeUserErrorMessage(err, 'Unable to decrypt Government ID document.'),
+      }));
     }
   };
 
@@ -829,7 +922,23 @@ export default function MembersManagementPage() {
                     <span className="font-mono">{memberGovId.document_number_masked || '—'}</span> ·
                     Status: <strong className="uppercase">{memberGovId.verification_status}</strong>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openMemberGovIdPreview('front')}
+                      className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white font-semibold"
+                    >
+                      Preview Front
+                    </button>
+                    {memberGovId.has_back_side && (
+                      <button
+                        type="button"
+                        onClick={() => void openMemberGovIdPreview('back')}
+                        className="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-700 text-white font-semibold"
+                      >
+                        Preview Back
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleGovIdDecision('approved')}
@@ -1027,6 +1136,17 @@ export default function MembersManagementPage() {
           />
         </>
       )}
+
+      <DocumentPreviewModal
+        isOpen={memberGovPreview.open}
+        onClose={closeMemberGovPreview}
+        fileName={memberGovPreview.fileName}
+        mimeType={memberGovPreview.mimeType}
+        previewUrl={memberGovPreview.url}
+        isLoading={memberGovPreview.loading}
+        error={memberGovPreview.error}
+        onRetry={() => void openMemberGovIdPreview(memberGovPreview.side)}
+      />
     </div>
   );
 }

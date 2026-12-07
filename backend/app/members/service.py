@@ -22,7 +22,12 @@ from app.core.config import Settings, get_settings
 from app.governance.enums import MembershipRequestStatus
 from app.governance.models import OrganizationMembershipRequest
 from app.identity.contracts import AuthenticatedPrincipal, ScopeContext
-from app.identity.enums import IdentifierType, RoleCode, ScopeType
+from app.identity.enums import (
+    AuthAssuranceLevel,
+    IdentifierType,
+    RoleCode,
+    ScopeType,
+)
 from app.identity.models import UserAccount, UserIdentifier, UserRoleGrant
 from app.identity.normalizers import normalize_phone
 from app.identity.service import IdentityService
@@ -53,7 +58,10 @@ from app.members.models import (
     VolunteerInvitation,
     WorkerProfile,
 )
+from app.onboarding.document_validation import detect_document_format_from_bytes
 from app.organizations.models import Organization, OrganizationBranch
+from app.volunteers.enums import VolunteerApplicationStatus
+from app.volunteers.models import VolunteerApplication
 
 HQ_ROLES = {
     RoleCode.PLATFORM_ADMIN.value,
@@ -317,6 +325,11 @@ class MemberService:
         self, principal: AuthenticatedPrincipal, organization_id: UUID
     ) -> tuple[bool, set[UUID]]:
         """Return (is_hq_or_platform_admin, authorized_branch_ids) for actor in organization."""
+        if not principal.is_active:
+            raise MemberForbiddenError(
+                "Account is not active and cannot perform administrative actions."
+            )
+
         grants = (
             self._session.execute(
                 select(UserRoleGrant).where(
@@ -331,7 +344,12 @@ class MemberService:
         is_hq = False
         branch_ids: set[UUID] = set()
         for grant in grants:
-            if grant.role_code == RoleCode.PLATFORM_ADMIN.value:
+            if (
+                grant.role_code == RoleCode.PLATFORM_ADMIN.value
+                and grant.scope_type == ScopeType.PLATFORM.value
+                and principal.assurance_level == AuthAssuranceLevel.AAL2
+                and principal.mfa_verified
+            ):
                 return True, set()
             if (
                 grant.role_code
@@ -632,8 +650,9 @@ class MemberService:
         principal: AuthenticatedPrincipal,
         organization_id: UUID,
         target_user_id: UUID,
+        document_id: UUID | None = None,
     ) -> None:
-        """Strictly verify NGO reviewer has membership/request relationship with target user.
+        """Strictly verify NGO reviewer has membership/request/volunteer-application relationship with target user.
 
         Independent workers who only selected an NGO for a report CANNOT have their
         Gov ID accessed by that NGO.
@@ -657,18 +676,44 @@ class MemberService:
             .first()
         )
 
-        if membership is None and req is None:
+        vol_stmt = select(VolunteerApplication).where(
+            VolunteerApplication.organization_id == organization_id,
+            VolunteerApplication.user_id == target_user_id,
+            VolunteerApplication.status != VolunteerApplicationStatus.DRAFT.value,
+        )
+        if document_id is not None:
+            vol_stmt = vol_stmt.where(
+                VolunteerApplication.government_id_document_id == document_id
+            )
+        vol_apps = self._session.execute(vol_stmt).scalars().all()
+
+        if membership is None and req is None and not vol_apps:
             raise MemberForbiddenError(
                 "Unauthorized: target user is not a member or applicant of this organization."
             )
 
         if not is_hq:
-            target_branch = (
-                membership.branch_id if membership else (req.branch_id if req else None)
+            allowed_via_membership = (
+                membership is not None
+                and membership.branch_id is not None
+                and membership.branch_id in branch_ids
             )
-            if target_branch is None or target_branch not in branch_ids:
+            allowed_via_request = (
+                req is not None
+                and req.branch_id is not None
+                and req.branch_id in branch_ids
+            )
+            allowed_via_volunteer_app = any(
+                va.branch_id is not None and va.branch_id in branch_ids
+                for va in vol_apps
+            )
+            if (
+                not allowed_via_membership
+                and not allowed_via_request
+                and not allowed_via_volunteer_app
+            ):
                 raise MemberForbiddenError(
-                    "Unauthorized: branch administrators may only review members in their assigned branch."
+                    "Unauthorized: branch administrators may only review members or applicants in their assigned branch."
                 )
 
     def get_member_government_id_metadata(
@@ -716,6 +761,7 @@ class MemberService:
             principal=principal,
             organization_id=organization_id,
             target_user_id=target_user_id,
+            document_id=document_id,
         )
         doc = self._session.get(GovernmentIDDocument, document_id)
         if doc is None or doc.user_id != target_user_id:
@@ -737,6 +783,8 @@ class MemberService:
         raw_bytes = self._gov_id_store.read_decrypted(
             user_id=target_user_id, storage_key=key
         )
+        detected = detect_document_format_from_bytes(raw_bytes)
+        canonical_mime = detected[1] if detected else mime
         self._session.add(
             GovernmentIDAccessLog(
                 document_id=doc.id,
@@ -747,7 +795,7 @@ class MemberService:
             )
         )
         self._session.flush()
-        return raw_bytes, mime
+        return raw_bytes, canonical_mime
 
     def review_member_government_id(
         self,

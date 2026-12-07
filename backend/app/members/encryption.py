@@ -25,6 +25,7 @@ from app.onboarding.document_validation import (
     ALLOWED_DOCUMENT_EXTENSIONS,
     MAX_DOCUMENT_FILE_SIZE_BYTES,
     DocumentValidationError,
+    detect_document_format_from_bytes,
     inspect_and_validate_document,
 )
 from app.onboarding.supabase_storage import StorageProviderError, SupabaseFileStorage
@@ -50,7 +51,10 @@ def derive_gov_id_key(settings: Settings | None = None) -> tuple[str, bytes]:
     if cfg.is_production or cfg.is_staging:
         if len(dedicated) < 32:
             raise GovernmentIDStorageError(
-                "GOV_ID_ENCRYPTION_SECRET (>= 32 characters) must be configured in staging/production."
+                "GOV_ID_ENCRYPTION_SECRET (>= 32 characters) must be configured in staging/production.",
+                error_code="DOCUMENT_ENCRYPTION_MISCONFIGURED",
+                http_status=503,
+                diagnostic_reason="missing_encryption_secret",
             )
         key_id = "v1-env"
         secret = dedicated
@@ -130,7 +134,12 @@ def decrypt_gov_id_bytes(
 ) -> bytes:
     """Decrypt AES-256-GCM encrypted government ID bytes."""
     if len(blob) <= NONCE_LENGTH:
-        raise GovernmentIDStorageError("Encrypted document payload is corrupted.")
+        raise GovernmentIDStorageError(
+            "Encrypted document payload is corrupted.",
+            error_code="DOCUMENT_DECRYPTION_FAILED",
+            http_status=422,
+            diagnostic_reason="corrupted_ciphertext_length",
+        )
     _, key = derive_gov_id_key(settings)
     nonce = blob[:NONCE_LENGTH]
     ciphertext = blob[NONCE_LENGTH:]
@@ -138,7 +147,10 @@ def decrypt_gov_id_bytes(
         return AESGCM(key).decrypt(nonce, ciphertext, aad)
     except Exception as exc:
         raise GovernmentIDStorageError(
-            "Failed to decrypt government ID document."
+            "Failed to decrypt government ID document.",
+            error_code="DOCUMENT_DECRYPTION_FAILED",
+            http_status=500,
+            diagnostic_reason="aes_gcm_decrypt_failed",
         ) from exc
 
 
@@ -221,23 +233,41 @@ class PrivateGovernmentIDStore:
         }
 
     def read_decrypted(self, *, user_id: uuid.UUID, storage_key: str) -> bytes:
-        """Read and decrypt a stored government ID document."""
+        """Read, decrypt, and validate a stored private document."""
         if self._backend == "supabase":
             storage = self._get_supabase_storage()
             try:
                 encrypted_blob = storage.read_file(f"identity-kyc/{storage_key}")
             except FileNotFoundError as exc:
                 raise GovernmentIDStorageError(
-                    "Government ID document file not found."
+                    "Document file not found in private storage.",
+                    error_code="DOCUMENT_NOT_FOUND",
+                    http_status=404,
+                    diagnostic_reason="object_not_found",
                 ) from exc
         else:
             target_path = self._resolve_safe_path(storage_key)
             if not target_path.exists():
-                raise GovernmentIDStorageError("Government ID document file not found.")
+                raise GovernmentIDStorageError(
+                    "Document file not found in private storage.",
+                    error_code="DOCUMENT_NOT_FOUND",
+                    http_status=404,
+                    diagnostic_reason="object_not_found",
+                )
             encrypted_blob = target_path.read_bytes()
 
         aad = f"gov-id:{user_id}".encode()
-        return decrypt_gov_id_bytes(encrypted_blob, aad=aad, settings=self._settings)
+        plaintext = decrypt_gov_id_bytes(
+            encrypted_blob, aad=aad, settings=self._settings
+        )
+        if detect_document_format_from_bytes(plaintext) is None:
+            raise GovernmentIDStorageError(
+                "Decrypted document content is invalid or not a supported format.",
+                error_code="DOCUMENT_CORRUPTED",
+                http_status=422,
+                diagnostic_reason="decrypted_invalid_format",
+            )
+        return plaintext
 
     def delete(self, storage_key: str) -> None:
         """Permanently delete a stored encrypted government ID document."""

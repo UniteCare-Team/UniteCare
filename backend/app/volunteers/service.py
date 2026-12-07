@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import secrets
 from datetime import UTC, date, datetime
 from typing import Any
@@ -31,11 +32,14 @@ from app.members.encryption import (
 )
 from app.members.enums import (
     AccountCategory,
+    GovernmentIDVerificationStatus,
+    GovIDAccessAction,
     MemberAuditAction,
     MembershipStatus,
     VolunteerInvitationStatus,
 )
 from app.members.models import (
+    GovernmentIDAccessLog,
     GovernmentIDDocument,
     MemberAuditLog,
     OrganizationMembership,
@@ -49,6 +53,10 @@ from app.members.service import (
     MemberValidationError,
     _as_utc,
     _generate_member_code,
+)
+from app.onboarding.document_validation import (
+    CANONICAL_MIME_TO_DEFAULT_EXTENSION,
+    detect_document_format_from_bytes,
 )
 from app.organizations.enums import (
     BranchOperationalStatus,
@@ -140,6 +148,8 @@ DEFAULT_SKILLS = [
     "Computer skills",
     "Community outreach",
 ]
+
+logger = logging.getLogger("unitecare.volunteers")
 
 
 def _utcnow() -> datetime:
@@ -1407,7 +1417,10 @@ class VolunteerOnboardingService:
             )
         ):
             authorized = True
-        elif principal is not None:
+        elif (
+            principal is not None
+            and app.status != VolunteerApplicationStatus.DRAFT.value
+        ):
             is_hq, branch_ids = self._member_service._get_actor_org_scope(
                 principal, app.organization_id
             )
@@ -1423,13 +1436,175 @@ class VolunteerOnboardingService:
         if doc is None or doc.application_id != app.id:
             raise MemberNotFoundError("Supporting document not found.")
 
-        try:
-            content = self._doc_store.read_decrypted(
-                user_id=doc.user_id, storage_key=doc.storage_key
+        content = self._doc_store.read_decrypted(
+            user_id=doc.user_id, storage_key=doc.storage_key
+        )
+        detected = detect_document_format_from_bytes(content)
+        canonical_mime = detected[1] if detected else doc.mime_type
+        logger.info(
+            "volunteer_supporting_document_accessed application_id=%s document_id=%s actor_user_id=%s via_tracking=%s",
+            str(app.id),
+            str(doc.id),
+            str(principal.user_id) if principal else "tracking_token",
+            bool(tracking_token and not principal),
+        )
+        return content, canonical_mime, doc.file_name
+
+    def _authorize_org_reviewer_for_application(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        application_id: UUID,
+    ) -> VolunteerApplication:
+        is_hq, branch_ids = self._member_service._get_actor_org_scope(
+            principal, organization_id
+        )
+        app = self._session.get(VolunteerApplication, application_id)
+        if (
+            app is None
+            or app.organization_id != organization_id
+            or app.status == VolunteerApplicationStatus.DRAFT.value
+        ):
+            raise MemberNotFoundError("Volunteer application not found.")
+        if not is_hq and (app.branch_id is None or app.branch_id not in branch_ids):
+            raise MemberForbiddenError(
+                "Branch administrators may only review applications for their assigned branch."
             )
-        except GovernmentIDStorageError as exc:
-            raise MemberNotFoundError(str(exc)) from exc
-        return content, doc.mime_type, doc.file_name
+        return app
+
+    def download_org_application_document(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        application_id: UUID,
+        document_id: UUID,
+    ) -> tuple[bytes, str, str]:
+        """Authorized decrypted supporting document retrieval scoped to NGO/branch reviewer."""
+        app = self._authorize_org_reviewer_for_application(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
+        )
+        doc = self._session.get(VolunteerApplicationDocument, document_id)
+        if doc is None or doc.application_id != app.id:
+            raise MemberNotFoundError("Supporting document not found.")
+
+        content = self._doc_store.read_decrypted(
+            user_id=doc.user_id, storage_key=doc.storage_key
+        )
+        detected = detect_document_format_from_bytes(content)
+        canonical_mime = detected[1] if detected else doc.mime_type
+        logger.info(
+            "org_volunteer_supporting_document_accessed org_id=%s application_id=%s document_id=%s actor_user_id=%s",
+            str(organization_id),
+            str(app.id),
+            str(doc.id),
+            str(principal.user_id),
+        )
+        return content, canonical_mime, doc.file_name
+
+    def download_org_application_government_id(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        application_id: UUID,
+        side: str,
+        ip_address: str | None = None,
+    ) -> tuple[bytes, str, str]:
+        """Authorized decrypted government ID front/back retrieval for NGO/branch reviewer."""
+        app = self._authorize_org_reviewer_for_application(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
+        )
+        if not app.government_id_document_id:
+            raise MemberNotFoundError(
+                "No government ID document is attached to this application."
+            )
+        doc = self._session.get(GovernmentIDDocument, app.government_id_document_id)
+        if doc is None or doc.user_id != app.user_id:
+            raise MemberNotFoundError("Government ID document not found.")
+
+        if side == "front":
+            key = doc.front_storage_key
+            mime = doc.front_mime_type
+            action = GovIDAccessAction.DOWNLOAD_FRONT
+        elif side == "back":
+            if not doc.back_storage_key or not doc.back_mime_type:
+                raise MemberNotFoundError("Back-side document was not uploaded.")
+            key = doc.back_storage_key
+            mime = doc.back_mime_type
+            action = GovIDAccessAction.DOWNLOAD_BACK
+        else:
+            raise MemberValidationError("Side must be 'front' or 'back'.")
+
+        content = self._doc_store.read_decrypted(user_id=doc.user_id, storage_key=key)
+        detected = detect_document_format_from_bytes(content)
+        canonical_mime = detected[1] if detected else mime
+        ext = (
+            detected[0]
+            if detected
+            else CANONICAL_MIME_TO_DEFAULT_EXTENSION.get(canonical_mime, "")
+        )
+        file_name = f"gov-id-{doc.document_type}-{side}{ext}"
+
+        self._session.add(
+            GovernmentIDAccessLog(
+                document_id=doc.id,
+                actor_user_id=principal.user_id,
+                action=action.value,
+                organization_id=organization_id,
+                ip_address=ip_address,
+            )
+        )
+        self._session.flush()
+        return content, canonical_mime, file_name
+
+    def review_org_application_government_id(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        application_id: UUID,
+        decision: GovernmentIDVerificationStatus,
+        notes: str | None = None,
+        ip_address: str | None = None,
+    ) -> dict[str, Any]:
+        """Record human reviewer verification decision on a volunteer application's Government ID."""
+        app = self._authorize_org_reviewer_for_application(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
+        )
+        if not app.government_id_document_id:
+            raise MemberNotFoundError(
+                "No government ID document is attached to this application."
+            )
+        doc = self._session.get(GovernmentIDDocument, app.government_id_document_id)
+        if doc is None or doc.user_id != app.user_id:
+            raise MemberNotFoundError("Government ID document not found.")
+
+        result = self._member_service.review_member_government_id(
+            principal=principal,
+            organization_id=organization_id,
+            target_user_id=app.user_id,
+            document_id=doc.id,
+            decision=decision,
+            notes=notes,
+            ip_address=ip_address,
+        )
+        self._record_event(
+            application=app,
+            event_type="government_id_reviewed",
+            actor_user_id=principal.user_id,
+            reason=notes,
+            metadata={"decision": decision.value, "document_id": str(doc.id)},
+        )
+        self._session.flush()
+        return result
 
     # ------------------------------------------------------------------
     # NGO Admin Volunteer Dashboard & Application Review
@@ -1607,16 +1782,11 @@ class VolunteerOnboardingService:
         organization_id: UUID,
         application_id: UUID,
     ) -> dict[str, Any]:
-        is_hq, branch_ids = self._member_service._get_actor_org_scope(
-            principal, organization_id
+        app = self._authorize_org_reviewer_for_application(
+            principal=principal,
+            organization_id=organization_id,
+            application_id=application_id,
         )
-        app = self._session.get(VolunteerApplication, application_id)
-        if app is None or app.organization_id != organization_id:
-            raise MemberNotFoundError("Volunteer application not found.")
-        if not is_hq and (app.branch_id is None or app.branch_id not in branch_ids):
-            raise MemberForbiddenError(
-                "Branch administrators may only review applications for their assigned branch."
-            )
         return self._serialize_detail(app, include_internal_notes=True)
 
     def update_background_check(
