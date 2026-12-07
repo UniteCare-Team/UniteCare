@@ -51,7 +51,6 @@ import { Step6ReviewSubmit } from '@/components/onboarding/Step6ReviewSubmit';
 type RegistrationEntryMode = 'join' | 'register-ngo';
 
 const JOIN_ROLE_OPTIONS = [
-  { value: 'volunteer', label: 'Volunteer / Field Member' },
   { value: 'needs_officer', label: 'Needs Officer' },
   { value: 'field_coordinator', label: 'Field Coordinator' },
   { value: 'branch_admin', label: 'Branch Administrator' },
@@ -87,7 +86,7 @@ function RegisterWizardContent() {
   const [joinPhone, setJoinPhone] = useState('+91 ');
   const [joinPassword, setJoinPassword] = useState('');
   const [joinConfirmPassword, setJoinConfirmPassword] = useState('');
-  const [joinRequestedRole, setJoinRequestedRole] = useState('volunteer');
+  const [joinRequestedRole, setJoinRequestedRole] = useState(JOIN_ROLE_OPTIONS[0].value);
   const [joinMessage, setJoinMessage] = useState('');
   const [isSubmittingJoin, setIsSubmittingJoin] = useState(false);
   const [isSigningOutJoin, setIsSigningOutJoin] = useState(false);
@@ -274,6 +273,10 @@ function RegisterWizardContent() {
     }
     if (!joinFullName.trim() || joinFullName.trim().length < 2) {
       setJoinError('Please enter your full name.');
+      return;
+    }
+    if (!joinRequestedRole || !JOIN_ROLE_OPTIONS.some((r) => r.value === joinRequestedRole)) {
+      setJoinError('Please select a valid requested role in the NGO.');
       return;
     }
 
@@ -1403,6 +1406,7 @@ function RegisterWizardContent() {
                 </label>
                 <select
                   aria-label="Requested Role in NGO"
+                  required
                   value={joinRequestedRole}
                   onChange={(e) => setJoinRequestedRole(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 text-slate-900"

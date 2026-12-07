@@ -339,4 +339,48 @@ describe('Needs Officer membership application UI (/register?mode=join)', () => 
     });
     assert.equal(capturedRole, 'needs_officer');
   });
+
+  test('5. Requested Role in NGO excludes Volunteer while preserving all other role options and required validation', async () => {
+    renderRegisterJoin({ isAuthenticated: false });
+
+    assert.ok(screen.getByRole('heading', { name: /Join or Register an NGO/i }));
+    assert.ok(screen.getByRole('heading', { name: /Apply to Join an Existing NGO/i }));
+
+    const roleSelect = screen.getByLabelText('Requested Role in NGO') as HTMLSelectElement;
+    assert.equal(roleSelect.required, true);
+
+    const options = Array.from(roleSelect.options).map((opt) => ({
+      value: opt.value,
+      label: opt.textContent?.trim(),
+    }));
+
+    assert.equal(
+      options.some(
+        (opt) => opt.value === 'volunteer' || /volunteer/i.test(opt.label || '')
+      ),
+      false,
+      'Volunteer must not be offered in Requested Role in NGO'
+    );
+
+    assert.deepEqual(options, [
+      { value: 'needs_officer', label: 'Needs Officer' },
+      { value: 'field_coordinator', label: 'Field Coordinator' },
+      { value: 'branch_admin', label: 'Branch Administrator' },
+      { value: 'department_operations_manager', label: 'Operations Manager' },
+      { value: 'finance_manager', label: 'Finance Manager' },
+      { value: 'ngo_hq_admin', label: 'HQ Administrator' },
+    ]);
+    assert.equal(roleSelect.value, 'needs_officer');
+
+    // Required-field validation still blocks submission when NGO is not selected
+    const form = roleSelect.closest('form') as HTMLFormElement;
+    fireEvent.submit(form);
+    await waitFor(() => {
+      assert.ok(screen.getByTestId('join-error-banner'));
+    });
+    assert.match(
+      screen.getByTestId('join-error-banner').textContent || '',
+      /Please select the NGO/i
+    );
+  });
 });
