@@ -1111,3 +1111,179 @@ def test_volunteer_document_validation_rejects_unsafe_inputs_with_clear_codes_an
     with db_and_settings["SessionLocal"]() as db:
         assert db.scalars(select(VolunteerApplication)).all() == []
         assert db.scalars(select(GovernmentIDDocument)).all() == []
+
+
+def test_working_ngo_upload_and_volunteer_encrypted_kyc_both_succeed_against_strict_bucket(
+    monkeypatch, db_and_settings
+):
+    """Both working NGO compliance save_file() and volunteer encrypted save_encrypted()
+    must succeed against a bucket restricted strictly to PDF/PNG/JPEG, including
+    extensionless valid uploads, while keeping volunteer KYC encrypted at rest.
+    """
+    from app.members.encryption import PrivateGovernmentIDStore
+
+    strict_bucket = FakeSupabaseBackend(
+        bucket_id="Unite Care Documents",
+        bucket_public=False,
+        allowed_mime_types=["application/pdf", "image/png", "image/jpeg"],
+    )
+    monkeypatch.setattr(
+        "app.onboarding.supabase_storage.urlopen",
+        strict_bucket.handler,
+    )
+
+    settings = db_and_settings["settings"]
+    storage = SupabaseFileStorage(settings)
+    ngo_path, _sha, size = storage.save_file(
+        PDF_VALID,
+        "compliance_no_ext",  # extensionless valid PDF must not raise KeyError
+        uuid4(),
+        mime_type="application/pdf",
+    )
+    assert ngo_path.startswith("applications/")
+    assert ngo_path.endswith(".pdf")
+    assert size == len(PDF_VALID)
+
+    user_id = uuid4()
+    kyc_store = PrivateGovernmentIDStore(settings)
+    saved_kyc = kyc_store.save_encrypted(
+        user_id=user_id,
+        file_content=PNG_VALID,
+        filename="aadhaar_front.png",
+        mime_type="",  # missing browser MIME resolved from magic bytes
+    )
+    assert saved_kyc["mime_type"] == "image/png"
+    key = str(saved_kyc["storage_key"])
+    cipher_bytes, uploaded_ctype = strict_bucket.objects[
+        ("Unite Care Documents", f"identity-kyc/{key}")
+    ]
+    assert uploaded_ctype == "image/png"
+    assert PNG_VALID not in cipher_bytes
+    assert kyc_store.read_decrypted(user_id=user_id, storage_key=key) == PNG_VALID
+
+
+def test_supabase_error_diagnostics_and_log_redaction(
+    monkeypatch, caplog, db_and_settings
+):
+    """Supabase HTTP rejections log HTTP status, content_type, error_code, and redacted path."""
+    import logging
+
+    from app.onboarding.supabase_storage import StorageObjectValidationError
+
+    bad_path_backend = FakeSupabaseBackend(
+        bucket_id="Unite Care Documents",
+        fail_on_upload_call=1,
+        fail_status=400,
+        fail_body={
+            "statusCode": "400",
+            "error": "InvalidKey",
+            "message": "Invalid key format",
+        },
+    )
+    monkeypatch.setattr(
+        "app.onboarding.supabase_storage.urlopen",
+        bad_path_backend.handler,
+    )
+
+    storage = SupabaseFileStorage(db_and_settings["settings"])
+    secret_user_id = str(uuid4())
+    with (
+        caplog.at_level(logging.ERROR, logger="unitecare.onboarding.storage"),
+        pytest.raises(StorageObjectValidationError) as exc_info,
+    ):
+        storage.save_raw_bytes(
+            storage_path=f"identity-kyc/{secret_user_id}/secretgovid.enc",
+            file_content=b"ciphertext",
+            content_type="image/png",
+        )
+    assert exc_info.value.diagnostic_reason == "invalid_storage_path"
+    assert exc_info.value.http_status == 400
+
+    log_text = " ".join(r.getMessage() for r in caplog.records)
+    assert "content_type=image/png" in log_text
+    assert "status=400" in log_text
+    assert "diagnostic=invalid_storage_path" in log_text
+    assert secret_user_id not in log_text
+    assert "sb_secret_test_value" not in log_text
+
+
+def test_replacement_gov_id_failure_preserves_existing_document_and_rolls_back_only_new_blob(
+    monkeypatch, db_and_settings
+):
+    """Failed Gov ID replacement must never delete an existing document or another user's blob."""
+    backend = FakeSupabaseBackend(
+        bucket_id="Unite Care Documents",
+        bucket_public=False,
+        allowed_mime_types=["application/pdf", "image/png", "image/jpeg"],
+    )
+    monkeypatch.setattr(
+        "app.onboarding.supabase_storage.urlopen",
+        backend.handler,
+    )
+
+    client: TestClient = db_and_settings["build_client"](db_and_settings["settings"])
+    payload = _volunteer_payload(db_and_settings["org_id"], phone_suffix="6777")
+    payload["save_as_draft"] = True
+    payload["supporting_documents"] = []
+    payload["government_id"]["back_file_name"] = None
+    payload["government_id"]["back_mime_type"] = None
+    payload["government_id"]["back_content_base64"] = None
+
+    create_res = client.post("/api/v1/volunteers/applications", json=payload)
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    app_id = created["application"]["id"]
+    tracking_token = created["tracking_token"]
+    initial_keys = set(backend.objects.keys())
+    assert len(initial_keys) == 1
+
+    # Next upload call (replacement front) succeeds, 3rd call (replacement back) fails 503
+    backend.fail_on_upload_call = 3
+    backend.fail_status = 503
+    backend.fail_body = {
+        "statusCode": "503",
+        "error": "ServiceUnavailable",
+        "message": "outage",
+    }
+
+    patch_res = client.patch(
+        f"/api/v1/volunteers/applications/{app_id}",
+        headers={"X-Tracking-Token": tracking_token},
+        json={
+            "government_id": {
+                "document_type": "masked_aadhaar",
+                "front_file_name": "new_front.png",
+                "front_mime_type": "image/png",
+                "front_content_base64": _b64(PNG_VALID),
+                "back_file_name": "new_back.png",
+                "back_mime_type": "image/png",
+                "back_content_base64": _b64(PNG_VALID),
+            }
+        },
+    )
+    assert patch_res.status_code == 503
+    # Original object preserved untouched; failed new front object rolled back
+    assert set(backend.objects.keys()) == initial_keys
+
+
+def test_storage_health_surfaces_render_git_commit_revision(
+    monkeypatch, db_and_settings
+):
+    backend = FakeSupabaseBackend(
+        bucket_id="Unite Care Documents",
+        bucket_public=False,
+        allowed_mime_types=["application/pdf", "image/png", "image/jpeg"],
+    )
+    monkeypatch.setattr(
+        "app.onboarding.supabase_storage.urlopen",
+        backend.handler,
+    )
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "df486c00356215a0e996bc042c94d8e99f8dd45e")
+
+    client: TestClient = db_and_settings["build_client"](db_and_settings["settings"])
+    res = client.get(
+        "/api/v1/onboarding/admin/storage/health",
+        headers=db_and_settings["platform_admin_headers"],
+    )
+    assert res.status_code == 200
+    assert res.json()["service_revision"] == "df486c003562"

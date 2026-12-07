@@ -697,6 +697,7 @@ class StorageHealthResponse(BaseModel):
     configured: bool
     key_format: str | None = None
     supabase_host: str | None = None
+    service_revision: str | None = None
     reachable: bool
     bucket_exists: bool | None = None
     bucket_is_private: bool | None = None

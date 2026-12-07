@@ -270,6 +270,11 @@ export default function AdminSystemAndStorageHealthPage() {
                 <span className="text-xs font-mono text-slate-800 mt-1 block truncate">
                   {storageHealth.supabase_host || "Local environment"}
                 </span>
+                {storageHealth.service_revision && (
+                  <span className="text-[11px] font-mono text-slate-500 mt-0.5 block truncate">
+                    Rev: {storageHealth.service_revision}
+                  </span>
+                )}
               </div>
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80">

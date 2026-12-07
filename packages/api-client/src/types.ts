@@ -824,6 +824,7 @@ export interface StorageHealthResponse {
   configured: boolean;
   key_format?: string | null;
   supabase_host?: string | null;
+  service_revision?: string | null;
   reachable: boolean;
   bucket_exists?: boolean | null;
   bucket_is_private?: boolean | null;
