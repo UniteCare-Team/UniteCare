@@ -45,21 +45,36 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
-from app.needs.enums import NeedUrgency
+from app.needs.enums import NeedCategory, NeedUrgency
 from app.needs_officer.enums import (
     AssessmentGroupStatus,
     AssistanceType,
     AttachmentKind,
     AuditEntityType,
+    ClinicalReviewStatus,
     CollaborationRequestStatus,
+    ContactChannel,
+    ContactOutcome,
+    ContactTargetRole,
+    DuplicateReviewState,
     FieldSubmissionStatus,
     GroupSubmissionRelation,
     NeedApprovalDecision,
     NeedSourceLinkType,
+    SubmissionVerificationState,
 )
 
 _URGENCY_VALUES = ", ".join(f"'{u.value}'" for u in NeedUrgency)
+_CATEGORY_VALUES = ", ".join(f"'{c.value}'" for c in NeedCategory)
 _SUBMISSION_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in FieldSubmissionStatus)
+_VERIFICATION_STATE_VALUES = ", ".join(
+    f"'{v.value}'" for v in SubmissionVerificationState
+)
+_DUPLICATE_REVIEW_VALUES = ", ".join(f"'{d.value}'" for d in DuplicateReviewState)
+_CLINICAL_REVIEW_VALUES = ", ".join(f"'{c.value}'" for c in ClinicalReviewStatus)
+_CONTACT_ROLE_VALUES = ", ".join(f"'{r.value}'" for r in ContactTargetRole)
+_CONTACT_CHANNEL_VALUES = ", ".join(f"'{c.value}'" for c in ContactChannel)
+_CONTACT_OUTCOME_VALUES = ", ".join(f"'{o.value}'" for o in ContactOutcome)
 _ATTACHMENT_KIND_VALUES = ", ".join(f"'{k.value}'" for k in AttachmentKind)
 _GROUP_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in AssessmentGroupStatus)
 _GROUP_REL_VALUES = ", ".join(f"'{r.value}'" for r in GroupSubmissionRelation)
@@ -156,6 +171,22 @@ class FieldSubmission(Base):
         CheckConstraint(
             f"urgency IN ({_URGENCY_VALUES})",
             name="ck_field_submissions_urgency_valid",
+        ),
+        CheckConstraint(
+            f"category IN ({_CATEGORY_VALUES})",
+            name="ck_field_submissions_category_valid",
+        ),
+        CheckConstraint(
+            f"verification_state IN ({_VERIFICATION_STATE_VALUES})",
+            name="ck_field_submissions_verification_state_valid",
+        ),
+        CheckConstraint(
+            f"duplicate_review_state IN ({_DUPLICATE_REVIEW_VALUES})",
+            name="ck_field_submissions_duplicate_review_valid",
+        ),
+        CheckConstraint(
+            f"clinical_review_status IN ({_CLINICAL_REVIEW_VALUES})",
+            name="ck_field_submissions_clinical_review_valid",
         ),
         CheckConstraint(
             "affected_people_count IS NULL OR affected_people_count >= 0",
@@ -270,6 +301,56 @@ class FieldSubmission(Base):
         JSON, nullable=True
     )
 
+    # Operational domain, verification, duplicate, clinical & private contact fields
+    category: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default=NeedCategory.OTHER.value,
+        server_default=text(f"'{NeedCategory.OTHER.value}'"),
+    )
+    verification_state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=SubmissionVerificationState.UNVERIFIED.value,
+        server_default=text(f"'{SubmissionVerificationState.UNVERIFIED.value}'"),
+    )
+    duplicate_review_state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=DuplicateReviewState.PENDING_REVIEW.value,
+        server_default=text(f"'{DuplicateReviewState.PENDING_REVIEW.value}'"),
+    )
+    clinical_review_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=ClinicalReviewStatus.NOT_REQUIRED.value,
+        server_default=text(f"'{ClinicalReviewStatus.NOT_REQUIRED.value}'"),
+    )
+    clinical_review_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    clinical_review_requested_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    clinical_review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clinical_reviewer_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    beneficiary_contact_name: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    beneficiary_contact_phone: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    beneficiary_contact_email: Mapped[str | None] = mapped_column(
+        String(320), nullable=True
+    )
+    domain_verification_data: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -292,6 +373,12 @@ class FieldSubmission(Base):
 
     attachments: Mapped[list[FieldSubmissionAttachment]] = relationship(
         "FieldSubmissionAttachment",
+        back_populates="submission",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    contact_verification_logs: Mapped[list[SubmissionVerificationLog]] = relationship(
+        "SubmissionVerificationLog",
         back_populates="submission",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -752,4 +839,65 @@ class NeedsOfficerAuditLog(Base):
         nullable=False,
         server_default=func.now(),
         default=_utcnow,
+    )
+
+
+class SubmissionVerificationLog(Base):
+    """Persisted beneficiary, reporter, and clinic contact verification log entry."""
+
+    __tablename__ = "submission_verification_logs"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"contact_target_role IN ({_CONTACT_ROLE_VALUES})",
+            name="ck_submission_verification_logs_role_valid",
+        ),
+        CheckConstraint(
+            f"contact_channel IN ({_CONTACT_CHANNEL_VALUES})",
+            name="ck_submission_verification_logs_channel_valid",
+        ),
+        CheckConstraint(
+            f"contact_outcome IN ({_CONTACT_OUTCOME_VALUES})",
+            name="ck_submission_verification_logs_outcome_valid",
+        ),
+        Index("ix_sub_verification_logs_submission", "submission_id", "created_at"),
+        Index("ix_sub_verification_logs_org", "organization_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    contact_target_role: Mapped[str] = mapped_column(String(64), nullable=False)
+    contact_channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    contact_outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    contacted_person_label: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    summary_notes: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    actor_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+
+    submission: Mapped[FieldSubmission] = relationship(
+        "FieldSubmission",
+        back_populates="contact_verification_logs",
     )

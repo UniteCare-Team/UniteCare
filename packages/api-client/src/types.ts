@@ -1341,6 +1341,35 @@ export type OfficerCollaborationRequestStatus =
 
 export type AssistanceType = 'resource' | 'skill' | 'manpower' | 'mixed';
 
+export type SubmissionVerificationState =
+  | 'unverified'
+  | 'in_progress'
+  | 'clarification_requested'
+  | 'verified'
+  | 'rejected';
+
+export type DuplicateReviewState = 'pending_review' | 'cleared' | 'merged' | 'kept_separate';
+
+export type ClinicalReviewStatus = 'not_required' | 'requested' | 'in_review' | 'completed';
+
+export type ContactTargetRole =
+  | 'beneficiary_representative'
+  | 'reporter_volunteer'
+  | 'local_clinic_hospital'
+  | 'community_leader'
+  | 'other';
+
+export type ContactChannel = 'phone_call' | 'in_person' | 'whatsapp_or_sms' | 'email' | 'other';
+
+export type ContactOutcome =
+  | 'verified'
+  | 'unanswered'
+  | 'callback_scheduled'
+  | 'discrepancy_found'
+  | 'unreachable';
+
+export type WorkflowStage = 'incoming_triage' | 'duplicate_review' | 'verification' | 'work_order';
+
 export interface OfficerBranchOption {
   id: string;
   name: string;
@@ -1414,6 +1443,14 @@ export interface OfficerOverviewCounts {
   drafts_in_progress: number;
   needs_awaiting_approval: number;
   submissions_requiring_clarification: number;
+  total_open_queue?: number;
+  food_nutrition_count?: number;
+  healthcare_medical_count?: number;
+  critical_high_count?: number;
+  duplicate_review_pending_count?: number;
+  clinical_review_requested_count?: number;
+  work_order_ready_count?: number;
+  approved_work_orders_count?: number;
 }
 
 export interface OfficerOverviewPriorityItem {
@@ -1453,6 +1490,120 @@ export interface SubmissionAttachmentMetadata {
   created_at: string;
 }
 
+export interface FoodVerificationDetails {
+  nutrition_type?: string | null;
+  beneficiaries_count?: number | null;
+  family_count?: number | null;
+  household_composition?: string | null;
+  urgency_window?: string | null;
+  food_items_needed: NeedResourceRequirement[];
+  dietary_restrictions?: string | null;
+  distribution_mode?: string | null;
+  storage_availability?: string | null;
+  distribution_notes?: string | null;
+}
+
+export interface MedicalVerificationDetails {
+  care_category?: string | null;
+  patient_group_summary?: string | null;
+  symptoms_or_condition_summary?: string | null;
+  prescriptions_verified: boolean;
+  specialist_needed?: string | null;
+  clinical_severity_band?: string | null;
+  clinic_or_hospital_preference?: string | null;
+  transport_needed: boolean;
+  estimated_cost_band?: string | null;
+  medical_items_needed: NeedResourceRequirement[];
+}
+
+export interface VerificationChecklistState {
+  admin_verified: boolean;
+  admin_verified_by?: string | null;
+  admin_verified_at?: string | null;
+  evidence_verified: boolean;
+  evidence_verified_by?: string | null;
+  evidence_verified_at?: string | null;
+  clinical_verified: boolean;
+  clinical_verified_by?: string | null;
+  clinical_verified_at?: string | null;
+  contact_verified: boolean;
+}
+
+export interface AiFieldDecision {
+  status: 'suggested' | 'accepted' | 'edited' | 'rejected';
+  human_value?: unknown;
+  decided_by_name?: string | null;
+  decided_at?: string | null;
+}
+
+export interface DomainVerificationData {
+  food_details?: FoodVerificationDetails | null;
+  medical_details?: MedicalVerificationDetails | null;
+  verification_gates: VerificationChecklistState;
+  ai_field_decisions: Record<string, AiFieldDecision>;
+}
+
+export interface ContactVerificationLogItem {
+  id: string;
+  submission_id: string;
+  contact_target_role: ContactTargetRole;
+  contact_channel: ContactChannel;
+  contact_outcome: ContactOutcome;
+  contacted_person_label?: string | null;
+  summary_notes: string;
+  actor_user_id: string;
+  actor_name: string;
+  actor_role?: string | null;
+  created_at: string;
+}
+
+export interface DuplicateCandidateItem {
+  id: string;
+  title: string;
+  status: FieldSubmissionStatus;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  locality?: string | null;
+  city: string;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  submitter_name: string;
+  submitter_role: string;
+  submitted_at: string;
+  match_reasons: string[];
+}
+
+export interface WorkOrderCheckItem {
+  code: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface WorkOrderReadinessResponse {
+  is_unlocked: boolean;
+  blocking_reasons: string[];
+  checks: WorkOrderCheckItem[];
+}
+
+export interface WorkOrderSummaryResponse {
+  need_id: string;
+  title: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  workflow_status: NeedWorkflowStatus;
+  operational_status: NeedStatus;
+  required_resources: NeedResourceRequirement[];
+  contributed_resources: NeedResourceRequirement[];
+  unmet_resources: NeedResourceRequirement[];
+  clinical_reference?: string | null;
+  dispatch_readiness_notes?: string | null;
+  allocation_plan?: string | null;
+  work_order_approved_at?: string | null;
+  work_order_approved_by_name?: string | null;
+  collaborations_count: number;
+}
+
 export interface FieldSubmissionListItem {
   id: string;
   title: string;
@@ -1471,7 +1622,19 @@ export interface FieldSubmissionListItem {
   affected_families_count?: number | null;
   urgency: NeedUrgency;
   status: FieldSubmissionStatus;
+  category?: NeedCategory;
+  verification_state?: SubmissionVerificationState;
+  duplicate_review_state?: DuplicateReviewState;
+  clinical_review_status?: ClinicalReviewStatus;
+  workflow_stage?: WorkflowStage;
+  triage_priority_score?: number;
+  triage_priority_label?: string;
+  triage_reasons?: string[];
   attachment_count: number;
+  geo_attachment_count?: number;
+  contact_log_count?: number;
+  potential_duplicate_count?: number;
+  beneficiary_alias?: string;
   is_follow_up: boolean;
   linked_need_id?: string | null;
   duplicate_of_submission_id?: string | null;
@@ -1505,9 +1668,78 @@ export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   reviewed_by_name?: string | null;
   reviewed_at?: string | null;
   ai_extraction_result?: Record<string, unknown> | null;
+  beneficiary_contact_name?: string | null;
+  beneficiary_contact_phone?: string | null;
+  beneficiary_contact_email?: string | null;
+  clinical_review_requested_at?: string | null;
+  clinical_review_notes?: string | null;
+  clinical_reviewer_name?: string | null;
+  domain_verification_data?: DomainVerificationData | null;
+  contact_verification_logs?: ContactVerificationLogItem[];
+  duplicate_candidates?: DuplicateCandidateItem[];
+  merged_duplicates?: FieldSubmissionListItem[];
+  linked_work_order?: WorkOrderSummaryResponse | null;
+  work_order_readiness?: WorkOrderReadinessResponse | null;
   attachments: SubmissionAttachmentMetadata[];
   assessment_group_ids: string[];
   audit_history: OfficerAuditLogItem[];
+}
+
+export interface SubmissionVerificationUpdateInput {
+  category?: NeedCategory | null;
+  urgency?: NeedUrgency | null;
+  verification_state?: SubmissionVerificationState | null;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  beneficiary_contact_name?: string | null;
+  beneficiary_contact_phone?: string | null;
+  beneficiary_contact_email?: string | null;
+  admin_verified?: boolean | null;
+  evidence_verified?: boolean | null;
+  contact_verified?: boolean | null;
+  food_details?: FoodVerificationDetails | null;
+  medical_details?: MedicalVerificationDetails | null;
+  ai_field_decisions?: Record<string, AiFieldDecision> | null;
+  verification_notes?: string | null;
+}
+
+export interface SubmissionContactLogCreateInput {
+  contact_target_role: ContactTargetRole;
+  contact_channel: ContactChannel;
+  contact_outcome: ContactOutcome;
+  contacted_person_label?: string | null;
+  summary_notes: string;
+}
+
+export interface SubmissionClinicalReviewInput {
+  action: 'request' | 'start_review' | 'complete';
+  notes?: string | null;
+  reviewer_name?: string | null;
+  clinical_verified?: boolean | null;
+}
+
+export interface SubmissionDuplicateReviewInput {
+  action: 'confirm_unique' | 'merge_into_primary' | 'keep_separate';
+  secondary_submission_ids?: string[];
+  primary_submission_id?: string | null;
+  reason: string;
+  reconcile_affected_people?: number | null;
+  reconcile_affected_families?: number | null;
+}
+
+export interface SubmissionWorkOrderApproveInput {
+  title?: string | null;
+  description?: string | null;
+  urgency?: NeedUrgency | null;
+  required_resources?: NeedResourceRequirement[];
+  contributed_resources?: NeedResourceRequirement[];
+  required_skills?: SkillRequirementInput[];
+  manpower_required?: boolean;
+  min_manpower_required?: number | null;
+  clinical_reference?: string | null;
+  allocation_plan?: string | null;
+  dispatch_readiness_notes?: string | null;
+  approval_reason?: string | null;
 }
 
 export interface FieldSubmissionCreateInput {
@@ -1528,6 +1760,10 @@ export interface FieldSubmissionCreateInput {
   submitter_membership_ref?: string | null;
   is_follow_up?: boolean;
   linked_need_id?: string | null;
+  category?: NeedCategory | null;
+  beneficiary_contact_name?: string | null;
+  beneficiary_contact_phone?: string | null;
+  beneficiary_contact_email?: string | null;
 }
 
 export interface SubmissionAttachmentUploadInput {

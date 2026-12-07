@@ -17,11 +17,20 @@ from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.identity.models import UserAccount
-from app.needs.enums import NeedUrgency, NeedVisibilityScope, NeedWorkflowStatus
+from app.needs.enums import (
+    NeedCategory,
+    NeedUrgency,
+    NeedVisibilityScope,
+    NeedWorkflowStatus,
+)
 from app.needs.models import CommunityNeed
 from app.needs_officer.enums import (
+    AttachmentKind,
     AuditEntityType,
+    ClinicalReviewStatus,
+    DuplicateReviewState,
     FieldSubmissionStatus,
+    SubmissionVerificationState,
 )
 from app.needs_officer.models import (
     AssessmentGroup,
@@ -33,6 +42,7 @@ from app.needs_officer.models import (
     NeedsOfficerAuditLog,
     NeedSourceSubmission,
     NgoNeedApprovalPolicy,
+    SubmissionVerificationLog,
 )
 from app.organizations.models import OrganizationBranch
 
@@ -94,6 +104,39 @@ class NeedsOfficerRepository:
         ).all()
         return {sid: int(cnt) for sid, cnt in rows}
 
+    def load_geo_attachment_counts(self, submission_ids: set[UUID]) -> dict[UUID, int]:
+        if not submission_ids:
+            return {}
+        rows = self._session.execute(
+            select(
+                FieldSubmissionAttachment.submission_id,
+                func.count(FieldSubmissionAttachment.id),
+            )
+            .where(
+                FieldSubmissionAttachment.submission_id.in_(submission_ids),
+                or_(
+                    FieldSubmissionAttachment.attachment_kind
+                    == AttachmentKind.GEO_TAGGED_PHOTOGRAPH.value,
+                    FieldSubmissionAttachment.geo_latitude.is_not(None),
+                ),
+            )
+            .group_by(FieldSubmissionAttachment.submission_id)
+        ).all()
+        return {sid: int(cnt) for sid, cnt in rows}
+
+    def load_contact_log_counts(self, submission_ids: set[UUID]) -> dict[UUID, int]:
+        if not submission_ids:
+            return {}
+        rows = self._session.execute(
+            select(
+                SubmissionVerificationLog.submission_id,
+                func.count(SubmissionVerificationLog.id),
+            )
+            .where(SubmissionVerificationLog.submission_id.in_(submission_ids))
+            .group_by(SubmissionVerificationLog.submission_id)
+        ).all()
+        return {sid: int(cnt) for sid, cnt in rows}
+
     # ------------------------------------------------------------------
     # Approval Policy
     # ------------------------------------------------------------------
@@ -136,25 +179,89 @@ class NeedsOfficerRepository:
                     "drafts_in_progress": 0,
                     "needs_awaiting_approval": 0,
                     "submissions_requiring_clarification": 0,
+                    "total_open_queue": 0,
+                    "food_nutrition_count": 0,
+                    "healthcare_medical_count": 0,
+                    "critical_high_count": 0,
+                    "duplicate_review_pending_count": 0,
+                    "clinical_review_requested_count": 0,
+                    "work_order_ready_count": 0,
+                    "approved_work_orders_count": 0,
                 }
             sub_filters.append(FieldSubmission.branch_id.in_(branch_list))
             need_filters.append(CommunityNeed.branch_id.in_(branch_list))
 
+        open_statuses = [
+            FieldSubmissionStatus.SUBMITTED.value,
+            FieldSubmissionStatus.UNDER_REVIEW.value,
+            FieldSubmissionStatus.CLARIFICATION_REQUIRED.value,
+        ]
+
         sub_rows = self._session.execute(
             select(FieldSubmission.status, func.count(FieldSubmission.id))
             .where(*sub_filters)
-            .where(
-                FieldSubmission.status.in_(
-                    [
-                        FieldSubmissionStatus.SUBMITTED.value,
-                        FieldSubmissionStatus.UNDER_REVIEW.value,
-                        FieldSubmissionStatus.CLARIFICATION_REQUIRED.value,
-                    ]
-                )
-            )
+            .where(FieldSubmission.status.in_(open_statuses))
             .group_by(FieldSubmission.status)
         ).all()
         sub_counts = {st: int(cnt) for st, cnt in sub_rows}
+
+        cat_rows = self._session.execute(
+            select(FieldSubmission.category, func.count(FieldSubmission.id))
+            .where(*sub_filters)
+            .where(FieldSubmission.status.in_(open_statuses))
+            .group_by(FieldSubmission.category)
+        ).all()
+        cat_counts = {cat: int(cnt) for cat, cnt in cat_rows}
+
+        critical_high_count = int(
+            self._session.execute(
+                select(func.count(FieldSubmission.id))
+                .where(*sub_filters)
+                .where(
+                    FieldSubmission.status.in_(open_statuses),
+                    FieldSubmission.urgency.in_(
+                        [NeedUrgency.CRITICAL.value, NeedUrgency.HIGH.value]
+                    ),
+                )
+            ).scalar_one()
+        )
+        dup_pending_count = int(
+            self._session.execute(
+                select(func.count(FieldSubmission.id))
+                .where(*sub_filters)
+                .where(
+                    FieldSubmission.status.in_(open_statuses),
+                    FieldSubmission.duplicate_review_state
+                    == DuplicateReviewState.PENDING_REVIEW.value,
+                )
+            ).scalar_one()
+        )
+        clinical_req_count = int(
+            self._session.execute(
+                select(func.count(FieldSubmission.id))
+                .where(*sub_filters)
+                .where(
+                    FieldSubmission.status.in_(open_statuses),
+                    FieldSubmission.clinical_review_status.in_(
+                        [
+                            ClinicalReviewStatus.REQUESTED.value,
+                            ClinicalReviewStatus.IN_REVIEW.value,
+                        ]
+                    ),
+                )
+            ).scalar_one()
+        )
+        work_order_ready_count = int(
+            self._session.execute(
+                select(func.count(FieldSubmission.id))
+                .where(*sub_filters)
+                .where(
+                    FieldSubmission.status.in_(open_statuses),
+                    FieldSubmission.verification_state
+                    == SubmissionVerificationState.VERIFIED.value,
+                )
+            ).scalar_one()
+        )
 
         need_rows = self._session.execute(
             select(CommunityNeed.workflow_status, func.count(CommunityNeed.id))
@@ -166,6 +273,7 @@ class NeedsOfficerRepository:
                         NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value,
                         NeedWorkflowStatus.PENDING_APPROVAL.value,
                         NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value,
+                        NeedWorkflowStatus.APPROVED.value,
                     ]
                 )
             )
@@ -173,19 +281,35 @@ class NeedsOfficerRepository:
         ).all()
         need_counts = {st: int(cnt) for st, cnt in need_rows}
 
+        awaiting_review = sub_counts.get(
+            FieldSubmissionStatus.SUBMITTED.value, 0
+        ) + sub_counts.get(FieldSubmissionStatus.UNDER_REVIEW.value, 0)
+        clarif_count = sub_counts.get(
+            FieldSubmissionStatus.CLARIFICATION_REQUIRED.value, 0
+        )
+
         return {
-            "new_submissions_awaiting_review": sub_counts.get(
-                FieldSubmissionStatus.SUBMITTED.value, 0
-            )
-            + sub_counts.get(FieldSubmissionStatus.UNDER_REVIEW.value, 0),
+            "new_submissions_awaiting_review": awaiting_review,
             "drafts_in_progress": need_counts.get(NeedWorkflowStatus.DRAFT.value, 0)
             + need_counts.get(NeedWorkflowStatus.RETURNED_FOR_CORRECTION.value, 0),
             "needs_awaiting_approval": need_counts.get(
                 NeedWorkflowStatus.PENDING_APPROVAL.value, 0
             )
             + need_counts.get(NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value, 0),
-            "submissions_requiring_clarification": sub_counts.get(
-                FieldSubmissionStatus.CLARIFICATION_REQUIRED.value, 0
+            "submissions_requiring_clarification": clarif_count,
+            "total_open_queue": awaiting_review + clarif_count,
+            "food_nutrition_count": cat_counts.get(
+                NeedCategory.FOOD_AND_NUTRITION.value, 0
+            ),
+            "healthcare_medical_count": cat_counts.get(
+                NeedCategory.HEALTHCARE.value, 0
+            ),
+            "critical_high_count": critical_high_count,
+            "duplicate_review_pending_count": dup_pending_count,
+            "clinical_review_requested_count": clinical_req_count,
+            "work_order_ready_count": work_order_ready_count,
+            "approved_work_orders_count": need_counts.get(
+                NeedWorkflowStatus.APPROVED.value, 0
             ),
         }
 
@@ -213,11 +337,15 @@ class NeedsOfficerRepository:
         allowed_branch_ids: frozenset[UUID] | None = None,
         status: str | None = None,
         urgency: str | None = None,
+        category: str | None = None,
+        verification_state: str | None = None,
+        duplicate_review_state: str | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         search: str | None = None,
         skip: int = 0,
         limit: int = 25,
+        order_mode: str = "urgency",
     ) -> tuple[Sequence[FieldSubmission], int]:
         filters = [FieldSubmission.organization_id == organization_id]
 
@@ -229,6 +357,14 @@ class NeedsOfficerRepository:
             filters.append(FieldSubmission.status == status)
         if urgency:
             filters.append(FieldSubmission.urgency == urgency)
+        if category:
+            filters.append(FieldSubmission.category == category)
+        if verification_state:
+            filters.append(FieldSubmission.verification_state == verification_state)
+        if duplicate_review_state:
+            filters.append(
+                FieldSubmission.duplicate_review_state == duplicate_review_state
+            )
         if date_from is not None:
             filters.append(FieldSubmission.submitted_at >= date_from)
         if date_to is not None:
@@ -257,11 +393,24 @@ class NeedsOfficerRepository:
                 select(func.count(FieldSubmission.id)).where(*filters)
             ).scalar_one()
         )
+        if order_mode == "updated_at":
+            order_clauses = (
+                desc(FieldSubmission.updated_at),
+                desc(FieldSubmission.submitted_at),
+            )
+        elif order_mode == "submitted_at":
+            order_clauses = (desc(FieldSubmission.submitted_at),)
+        else:
+            order_clauses = (
+                _SUBMISSION_URGENCY_ORDER,
+                desc(FieldSubmission.submitted_at),
+            )
+
         items = list(
             self._session.execute(
                 select(FieldSubmission)
                 .where(*filters)
-                .order_by(_SUBMISSION_URGENCY_ORDER, desc(FieldSubmission.submitted_at))
+                .order_by(*order_clauses)
                 .offset(skip)
                 .limit(limit)
             )
@@ -269,6 +418,65 @@ class NeedsOfficerRepository:
             .all()
         )
         return items, total
+
+    def add_contact_log(
+        self, entry: SubmissionVerificationLog
+    ) -> SubmissionVerificationLog:
+        self._session.add(entry)
+        self._session.flush()
+        return entry
+
+    def list_contact_logs(self, submission_id: UUID) -> list[SubmissionVerificationLog]:
+        return list(
+            self._session.execute(
+                select(SubmissionVerificationLog)
+                .where(SubmissionVerificationLog.submission_id == submission_id)
+                .order_by(desc(SubmissionVerificationLog.created_at))
+            )
+            .scalars()
+            .all()
+        )
+
+    def list_org_submissions_for_duplicate_scan(
+        self,
+        *,
+        organization_id: UUID,
+        allowed_branch_ids: frozenset[UUID] | None = None,
+        limit: int = 80,
+    ) -> list[FieldSubmission]:
+        filters = [
+            FieldSubmission.organization_id == organization_id,
+            FieldSubmission.status != FieldSubmissionStatus.REJECTED.value,
+        ]
+        if allowed_branch_ids is not None:
+            if not allowed_branch_ids:
+                return []
+            filters.append(FieldSubmission.branch_id.in_(list(allowed_branch_ids)))
+        return list(
+            self._session.execute(
+                select(FieldSubmission)
+                .where(*filters)
+                .order_by(desc(FieldSubmission.submitted_at))
+                .limit(limit)
+            )
+            .scalars()
+            .all()
+        )
+
+    def list_merged_duplicates_for_submission(
+        self, primary_submission_id: UUID
+    ) -> list[FieldSubmission]:
+        return list(
+            self._session.execute(
+                select(FieldSubmission)
+                .where(
+                    FieldSubmission.duplicate_of_submission_id == primary_submission_id
+                )
+                .order_by(desc(FieldSubmission.submitted_at))
+            )
+            .scalars()
+            .all()
+        )
 
     def add_attachment(
         self, attachment: FieldSubmissionAttachment

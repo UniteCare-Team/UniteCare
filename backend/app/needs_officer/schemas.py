@@ -21,11 +21,18 @@ from app.needs_officer.enums import (
     AssistanceType,
     AttachmentKind,
     AuditEntityType,
+    ClinicalReviewStatus,
     CollaborationRequestStatus,
+    ContactChannel,
+    ContactOutcome,
+    ContactTargetRole,
+    DuplicateReviewState,
     FieldSubmissionStatus,
     GroupSubmissionRelation,
     NeedApprovalDecision,
     NeedSourceLinkType,
+    SubmissionVerificationState,
+    WorkflowStage,
 )
 
 
@@ -124,6 +131,14 @@ class OverviewCountsResponse(BaseModel):
     drafts_in_progress: int = 0
     needs_awaiting_approval: int = 0
     submissions_requiring_clarification: int = 0
+    total_open_queue: int = 0
+    food_nutrition_count: int = 0
+    healthcare_medical_count: int = 0
+    critical_high_count: int = 0
+    duplicate_review_pending_count: int = 0
+    clinical_review_requested_count: int = 0
+    work_order_ready_count: int = 0
+    approved_work_orders_count: int = 0
 
 
 class OverviewPriorityItem(BaseModel):
@@ -167,6 +182,10 @@ class FieldSubmissionCreateRequest(BaseOfficerSchema):
     submitter_membership_ref: str | None = Field(default=None, max_length=100)
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
+    category: NeedCategory | None = None
+    beneficiary_contact_name: str | None = Field(default=None, max_length=255)
+    beneficiary_contact_phone: str | None = Field(default=None, max_length=32)
+    beneficiary_contact_email: str | None = Field(default=None, max_length=320)
 
     @field_validator("title", "description", "city", "state_province")
     @classmethod
@@ -213,6 +232,122 @@ class AttachmentMetadataResponse(BaseModel):
     created_at: datetime
 
 
+class FoodVerificationDetails(BaseModel):
+    nutrition_type: str | None = Field(default=None, max_length=120)
+    beneficiaries_count: int | None = Field(default=None, ge=0, le=1000000)
+    family_count: int | None = Field(default=None, ge=0, le=500000)
+    household_composition: str | None = Field(default=None, max_length=500)
+    urgency_window: str | None = Field(default=None, max_length=120)
+    food_items_needed: list[ResourceRequirementSchema] = Field(default_factory=list)
+    dietary_restrictions: str | None = Field(default=None, max_length=500)
+    distribution_mode: str | None = Field(default=None, max_length=64)
+    storage_availability: str | None = Field(default=None, max_length=255)
+    distribution_notes: str | None = Field(default=None, max_length=2000)
+
+
+class MedicalVerificationDetails(BaseModel):
+    care_category: str | None = Field(default=None, max_length=64)
+    patient_group_summary: str | None = Field(default=None, max_length=255)
+    symptoms_or_condition_summary: str | None = Field(default=None, max_length=1000)
+    prescriptions_verified: bool = False
+    specialist_needed: str | None = Field(default=None, max_length=200)
+    clinical_severity_band: str | None = Field(default=None, max_length=64)
+    clinic_or_hospital_preference: str | None = Field(default=None, max_length=255)
+    transport_needed: bool = False
+    estimated_cost_band: str | None = Field(default=None, max_length=120)
+    medical_items_needed: list[ResourceRequirementSchema] = Field(default_factory=list)
+
+
+class VerificationChecklistState(BaseModel):
+    admin_verified: bool = False
+    admin_verified_by: str | None = None
+    admin_verified_at: datetime | None = None
+    evidence_verified: bool = False
+    evidence_verified_by: str | None = None
+    evidence_verified_at: datetime | None = None
+    clinical_verified: bool = False
+    clinical_verified_by: str | None = None
+    clinical_verified_at: datetime | None = None
+    contact_verified: bool = False
+
+
+class AiFieldDecision(BaseModel):
+    status: Literal["suggested", "accepted", "edited", "rejected"]
+    human_value: Any = None
+    decided_by_name: str | None = None
+    decided_at: datetime | None = None
+
+
+class DomainVerificationData(BaseModel):
+    food_details: FoodVerificationDetails | None = None
+    medical_details: MedicalVerificationDetails | None = None
+    verification_gates: VerificationChecklistState = Field(
+        default_factory=VerificationChecklistState
+    )
+    ai_field_decisions: dict[str, AiFieldDecision] = Field(default_factory=dict)
+
+
+class ContactVerificationLogItem(BaseModel):
+    id: UUID
+    submission_id: UUID
+    contact_target_role: ContactTargetRole
+    contact_channel: ContactChannel
+    contact_outcome: ContactOutcome
+    contacted_person_label: str | None = None
+    summary_notes: str
+    actor_user_id: UUID
+    actor_name: str
+    actor_role: str | None = None
+    created_at: datetime
+
+
+class DuplicateCandidateItem(BaseModel):
+    id: UUID
+    title: str
+    status: FieldSubmissionStatus
+    category: NeedCategory
+    urgency: NeedUrgency
+    locality: str | None = None
+    city: str
+    affected_people_count: int | None = None
+    affected_families_count: int | None = None
+    submitter_name: str
+    submitter_role: str
+    submitted_at: datetime
+    match_reasons: list[str] = Field(default_factory=list)
+
+
+class WorkOrderCheckItem(BaseModel):
+    code: str
+    label: str
+    passed: bool
+    detail: str
+
+
+class WorkOrderReadinessResponse(BaseModel):
+    is_unlocked: bool
+    blocking_reasons: list[str] = Field(default_factory=list)
+    checks: list[WorkOrderCheckItem] = Field(default_factory=list)
+
+
+class WorkOrderSummaryResponse(BaseModel):
+    need_id: UUID
+    title: str
+    category: NeedCategory
+    urgency: NeedUrgency
+    workflow_status: NeedWorkflowStatus
+    operational_status: NeedStatus
+    required_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    contributed_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    unmet_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    clinical_reference: str | None = None
+    dispatch_readiness_notes: str | None = None
+    allocation_plan: str | None = None
+    work_order_approved_at: datetime | None = None
+    work_order_approved_by_name: str | None = None
+    collaborations_count: int = 0
+
+
 class FieldSubmissionListItem(BaseModel):
     id: UUID
     title: str
@@ -231,7 +366,21 @@ class FieldSubmissionListItem(BaseModel):
     affected_families_count: int | None = None
     urgency: NeedUrgency
     status: FieldSubmissionStatus
+    category: NeedCategory = NeedCategory.OTHER
+    verification_state: SubmissionVerificationState = (
+        SubmissionVerificationState.UNVERIFIED
+    )
+    duplicate_review_state: DuplicateReviewState = DuplicateReviewState.PENDING_REVIEW
+    clinical_review_status: ClinicalReviewStatus = ClinicalReviewStatus.NOT_REQUIRED
+    workflow_stage: WorkflowStage = WorkflowStage.INCOMING_TRIAGE
+    triage_priority_score: int = 0
+    triage_priority_label: str = "Standard"
+    triage_reasons: list[str] = Field(default_factory=list)
     attachment_count: int = 0
+    geo_attachment_count: int = 0
+    contact_log_count: int = 0
+    potential_duplicate_count: int = 0
+    beneficiary_alias: str = ""
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
     duplicate_of_submission_id: UUID | None = None
@@ -265,6 +414,20 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
     reviewed_by_name: str | None = None
     reviewed_at: datetime | None = None
     ai_extraction_result: dict[str, Any] | None = None
+    beneficiary_contact_name: str | None = None
+    beneficiary_contact_phone: str | None = None
+    beneficiary_contact_email: str | None = None
+    clinical_review_requested_at: datetime | None = None
+    clinical_review_notes: str | None = None
+    clinical_reviewer_name: str | None = None
+    domain_verification_data: DomainVerificationData | None = None
+    contact_verification_logs: list[ContactVerificationLogItem] = Field(
+        default_factory=list
+    )
+    duplicate_candidates: list[DuplicateCandidateItem] = Field(default_factory=list)
+    merged_duplicates: list[FieldSubmissionListItem] = Field(default_factory=list)
+    linked_work_order: WorkOrderSummaryResponse | None = None
+    work_order_readiness: WorkOrderReadinessResponse | None = None
     attachments: list[AttachmentMetadataResponse] = Field(default_factory=list)
     assessment_group_ids: list[UUID] = Field(default_factory=list)
     audit_history: list[AuditLogItemResponse] = Field(default_factory=list)
@@ -302,6 +465,63 @@ class SubmissionLinkNeedRequest(BaseOfficerSchema):
 
 class SubmissionReviewNotesUpdate(BaseOfficerSchema):
     review_notes: str = Field(..., max_length=3000)
+
+
+class SubmissionVerificationUpdateRequest(BaseOfficerSchema):
+    category: NeedCategory | None = None
+    urgency: NeedUrgency | None = None
+    verification_state: SubmissionVerificationState | None = None
+    affected_people_count: int | None = Field(default=None, ge=0, le=1000000)
+    affected_families_count: int | None = Field(default=None, ge=0, le=500000)
+    beneficiary_contact_name: str | None = Field(default=None, max_length=255)
+    beneficiary_contact_phone: str | None = Field(default=None, max_length=32)
+    beneficiary_contact_email: str | None = Field(default=None, max_length=320)
+    admin_verified: bool | None = None
+    evidence_verified: bool | None = None
+    contact_verified: bool | None = None
+    food_details: FoodVerificationDetails | None = None
+    medical_details: MedicalVerificationDetails | None = None
+    ai_field_decisions: dict[str, AiFieldDecision] | None = None
+    verification_notes: str | None = Field(default=None, max_length=2000)
+
+
+class SubmissionContactLogCreateRequest(BaseOfficerSchema):
+    contact_target_role: ContactTargetRole
+    contact_channel: ContactChannel
+    contact_outcome: ContactOutcome
+    contacted_person_label: str | None = Field(default=None, max_length=255)
+    summary_notes: str = Field(..., min_length=3, max_length=2000)
+
+
+class SubmissionClinicalReviewRequest(BaseOfficerSchema):
+    action: Literal["request", "start_review", "complete"]
+    notes: str | None = Field(default=None, max_length=2000)
+    reviewer_name: str | None = Field(default=None, max_length=255)
+    clinical_verified: bool | None = None
+
+
+class SubmissionDuplicateReviewRequest(BaseOfficerSchema):
+    action: Literal["confirm_unique", "merge_into_primary", "keep_separate"]
+    secondary_submission_ids: list[UUID] = Field(default_factory=list)
+    primary_submission_id: UUID | None = None
+    reason: str = Field(..., min_length=5, max_length=1500)
+    reconcile_affected_people: int | None = Field(default=None, ge=0, le=1000000)
+    reconcile_affected_families: int | None = Field(default=None, ge=0, le=500000)
+
+
+class SubmissionWorkOrderApproveRequest(BaseOfficerSchema):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    description: str | None = Field(default=None, min_length=10, max_length=5000)
+    urgency: NeedUrgency | None = None
+    required_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    contributed_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    required_skills: list[SkillRequirementSchema] = Field(default_factory=list)
+    manpower_required: bool = False
+    min_manpower_required: int | None = Field(default=None, ge=1, le=100000)
+    clinical_reference: str | None = Field(default=None, max_length=255)
+    allocation_plan: str | None = Field(default=None, max_length=2000)
+    dispatch_readiness_notes: str | None = Field(default=None, max_length=2000)
+    approval_reason: str | None = Field(default=None, max_length=1500)
 
 
 # =============================================================================

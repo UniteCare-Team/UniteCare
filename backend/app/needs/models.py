@@ -252,6 +252,8 @@ class CommunityNeed(Base):
     rejection_or_return_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Clean integration boundary for future WP7 AI extraction/generation (null in this phase)
     ai_provenance: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # Operational Food/Medical work order spec & allocation readiness metadata
+    work_order_data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(

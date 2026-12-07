@@ -302,7 +302,11 @@ def test_alembic_revision_chain_includes_0003() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0014_volunteer_onboarding_applications"]
+    assert heads == ["0015_needs_officer_workspace_upgrade"]
+
+    rev_0015 = script.get_revision("0015_needs_officer_workspace_upgrade")
+    assert rev_0015 is not None
+    assert rev_0015.down_revision == "0014_volunteer_onboarding_applications"
 
     rev_0014 = script.get_revision("0014_volunteer_onboarding_applications")
     assert rev_0014 is not None

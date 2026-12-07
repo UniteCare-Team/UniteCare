@@ -67,6 +67,7 @@ import type {
   FieldSubmissionCreateInput,
   FieldSubmissionDetail,
   FieldSubmissionListResponse,
+  DuplicateReviewState,
   FieldSubmissionStatus,
   FirstTimeNgoRegistrationRequest,
   GovernanceHistoryDTO,
@@ -130,6 +131,12 @@ import type {
   ResendInvitationResponse,
   SubmissionAttachmentMetadata,
   SubmissionAttachmentUploadInput,
+  SubmissionClinicalReviewInput,
+  SubmissionContactLogCreateInput,
+  SubmissionDuplicateReviewInput,
+  SubmissionVerificationState,
+  SubmissionVerificationUpdateInput,
+  SubmissionWorkOrderApproveInput,
   RevokeInvitationRequest,
   ReviewApproveRequest,
   ReviewRejectRequest,
@@ -789,6 +796,10 @@ export class ApiClient {
     listSubmissions: async (query?: {
       status?: FieldSubmissionStatus | string;
       urgency?: NeedUrgency | string;
+      category?: NeedCategory | string;
+      verification_state?: SubmissionVerificationState | string;
+      duplicate_review_state?: DuplicateReviewState | string;
+      sort_by?: 'triage_priority' | 'urgency' | 'submitted_at' | 'updated_at';
       branch_id?: string;
       date_from?: string;
       date_to?: string;
@@ -916,6 +927,61 @@ export class ApiClient {
       return this.request<FieldSubmissionDetail>(
         `/needs-officer/submissions/${submissionId}/notes`,
         'PATCH',
+        payload
+      );
+    },
+
+    updateSubmissionVerification: async (
+      submissionId: string,
+      payload: SubmissionVerificationUpdateInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/verification`,
+        'POST',
+        payload
+      );
+    },
+
+    addSubmissionContactLog: async (
+      submissionId: string,
+      payload: SubmissionContactLogCreateInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/contact-logs`,
+        'POST',
+        payload
+      );
+    },
+
+    updateSubmissionClinicalReview: async (
+      submissionId: string,
+      payload: SubmissionClinicalReviewInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/clinical-review`,
+        'POST',
+        payload
+      );
+    },
+
+    reviewSubmissionDuplicates: async (
+      submissionId: string,
+      payload: SubmissionDuplicateReviewInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/duplicate-review`,
+        'POST',
+        payload
+      );
+    },
+
+    approveSubmissionWorkOrder: async (
+      submissionId: string,
+      payload: SubmissionWorkOrderApproveInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/actions/approve-work-order`,
+        'POST',
         payload
       );
     },

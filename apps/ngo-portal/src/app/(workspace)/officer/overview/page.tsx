@@ -19,6 +19,7 @@ import {
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
 import { useOfficerWorkspace } from '@/lib/officer-context';
+import { NeedsCommandWorkspace } from '@/components/officer/NeedsCommandWorkspace';
 import {
   URGENCY_LABELS,
   URGENCY_STYLES,
@@ -207,6 +208,11 @@ export default function OfficerOverviewPage() {
               </p>
             </Link>
           </div>
+
+          <NeedsCommandWorkspace
+            counts={data.counts}
+            onFiltersApplyOverviewCounts={loadOverview}
+          />
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Priority Work List */}

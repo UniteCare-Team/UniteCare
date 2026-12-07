@@ -88,3 +88,70 @@ class AuditEntityType(StrEnum):
     COMMUNITY_NEED = "community_need"
     COLLABORATION_REQUEST = "collaboration_request"
     APPROVAL_POLICY = "approval_policy"
+
+
+class SubmissionVerificationState(StrEnum):
+    """Operational verification progress state for a Field Submission."""
+
+    UNVERIFIED = "unverified"
+    IN_PROGRESS = "in_progress"
+    CLARIFICATION_REQUESTED = "clarification_requested"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+
+
+class DuplicateReviewState(StrEnum):
+    """Human-reviewed duplicate triage state for a Field Submission."""
+
+    PENDING_REVIEW = "pending_review"
+    CLEARED = "cleared"
+    MERGED = "merged"
+    KEPT_SEPARATE = "kept_separate"
+
+
+class ClinicalReviewStatus(StrEnum):
+    """Escalation & review status when Healthcare & Medical submissions need clinical oversight."""
+
+    NOT_REQUIRED = "not_required"
+    REQUESTED = "requested"
+    IN_REVIEW = "in_review"
+    COMPLETED = "completed"
+
+
+class ContactTargetRole(StrEnum):
+    """Role of the contacted party during NGO verification."""
+
+    BENEFICIARY_REPRESENTATIVE = "beneficiary_representative"
+    REPORTER_VOLUNTEER = "reporter_volunteer"
+    LOCAL_CLINIC_HOSPITAL = "local_clinic_hospital"
+    COMMUNITY_LEADER = "community_leader"
+    OTHER = "other"
+
+
+class ContactChannel(StrEnum):
+    """Channel used for verification contact."""
+
+    PHONE_CALL = "phone_call"
+    IN_PERSON = "in_person"
+    WHATSAPP_OR_SMS = "whatsapp_or_sms"
+    EMAIL = "email"
+    OTHER = "other"
+
+
+class ContactOutcome(StrEnum):
+    """Recorded outcome of a verification contact attempt."""
+
+    VERIFIED = "verified"
+    UNANSWERED = "unanswered"
+    CALLBACK_SCHEDULED = "callback_scheduled"
+    DISCREPANCY_FOUND = "discrepancy_found"
+    UNREACHABLE = "unreachable"
+
+
+class WorkflowStage(StrEnum):
+    """Clear 4-stage operational workflow indicator for Needs Officers."""
+
+    INCOMING_TRIAGE = "incoming_triage"
+    DUPLICATE_REVIEW = "duplicate_review"
+    VERIFICATION = "verification"
+    WORK_ORDER = "work_order"
