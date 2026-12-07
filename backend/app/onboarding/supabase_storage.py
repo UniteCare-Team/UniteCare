@@ -357,7 +357,11 @@ class SupabaseFileStorage(BaseFileStorage):
         if SupabaseFileStorage._is_bucket_not_found(status_code, error_code, lower_msg):
             return False
         code_l = error_code.lower()
-        if "nosuchkey" in code_l or "object not found" in lower_msg:
+        if (
+            "nosuchkey" in code_l
+            or "object not found" in code_l
+            or "object not found" in lower_msg
+        ):
             return True
         if status_code == 404 and "not_found" in code_l:
             return True

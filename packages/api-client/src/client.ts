@@ -224,6 +224,12 @@ export interface ApiClientOptions {
   onDiagnostic?: (entry: SafeApiDiagnosticLog) => void;
 }
 
+export interface BinaryDocumentResponse {
+  blob: Blob;
+  contentType: string;
+  fileName: string | null;
+}
+
 export type ApiClientConfig = ApiClientOptions;
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -241,6 +247,27 @@ function defaultDiagnosticLogger(entry: SafeApiDiagnosticLog): void {
   if (typeof console !== 'undefined' && typeof console.warn === 'function') {
     console.warn('[UniteCare API]', JSON.stringify(entry));
   }
+}
+
+function extractFilenameFromHeader(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const utf8Match = disposition.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // Fall through to quoted match
+    }
+  }
+  const quotedMatch = disposition.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quotedMatch?.[1]) {
+    return quotedMatch[1].trim();
+  }
+  const bareMatch = disposition.match(/filename\s*=\s*([^;\r\n]+)/i);
+  if (bareMatch?.[1]) {
+    return bareMatch[1].trim();
+  }
+  return null;
 }
 
 function isCloudflareOrHtmlChallenge(
@@ -375,25 +402,10 @@ export class ApiClient {
     this.bearerToken = token;
   }
 
-  public async request<T>(
+  private buildUrl(
     path: string,
-    methodOrOptions: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | RequestInit = 'GET',
-    body?: unknown,
     params?: Record<string, string | number | boolean | undefined | null>
-  ): Promise<T> {
-    let method = 'GET';
-    let requestBody: unknown = undefined;
-    let customHeaders: HeadersInit | undefined = undefined;
-
-    if (typeof methodOrOptions === 'object' && methodOrOptions !== null) {
-      method = methodOrOptions.method || 'GET';
-      requestBody = methodOrOptions.body;
-      customHeaders = methodOrOptions.headers;
-    } else {
-      method = methodOrOptions;
-      requestBody = body !== undefined ? JSON.stringify(body) : undefined;
-    }
-
+  ): string {
     const cleanBase = this.baseUrl.replace(/\/+$/, '');
     let cleanPath = path.startsWith('/') ? path : `/${path}`;
 
@@ -417,29 +429,13 @@ export class ApiClient {
         url += (url.includes('?') ? '&' : '?') + qs;
       }
     }
+    return url;
+  }
 
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-    };
-
-    if (requestBody !== undefined && typeof requestBody === 'string') {
-      headers['Content-Type'] = 'application/json';
-    }
-
-    if (customHeaders) {
-      if (customHeaders instanceof Headers) {
-        customHeaders.forEach((val, key) => {
-          headers[key] = val;
-        });
-      } else if (Array.isArray(customHeaders)) {
-        for (const [key, val] of customHeaders) {
-          headers[key] = val;
-        }
-      } else {
-        Object.assign(headers, customHeaders);
-      }
-    }
-
+  private async applyAuthHeaders(
+    headers: Record<string, string>,
+    method: string
+  ): Promise<void> {
     if (this.bearerToken) {
       if (!headers['Authorization']) {
         headers['Authorization'] = `Bearer ${this.bearerToken}`;
@@ -467,11 +463,28 @@ export class ApiClient {
         }
       }
     }
+  }
 
+  private async executeFetch(
+    url: string,
+    init: RequestInit,
+    externalSignal?: AbortSignal
+  ): Promise<Response> {
     const controller =
       typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
+
+    const onExternalAbort = () => {
+      controller?.abort();
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller?.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
 
     if (controller && this.timeoutMs > 0) {
       timeoutId = setTimeout(() => {
@@ -480,23 +493,24 @@ export class ApiClient {
       }, this.timeoutMs);
     }
 
-    let response: Response;
+    const method = (init.method || 'GET').toUpperCase();
     try {
-      response = await this.fetch(url, {
-        method,
-        headers,
-        body: requestBody as BodyInit | null | undefined,
+      return await this.fetch(url, {
+        ...init,
         credentials: 'include',
         signal: controller?.signal,
       });
     } catch (err: unknown) {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
       const safePath = sanitizePathForLog(url);
+      if (externalSignal?.aborted) {
+        throw err;
+      }
       if (timedOut || (err instanceof Error && err.name === 'AbortError')) {
         this.onDiagnostic({
           event: 'api_timeout',
           code: 'TIMEOUT',
-          method: method.toUpperCase(),
+          method,
           path: safePath,
           timeoutMs: this.timeoutMs,
         });
@@ -508,13 +522,269 @@ export class ApiClient {
       this.onDiagnostic({
         event: 'api_network_error',
         code: 'NETWORK_ERROR',
-        method: method.toUpperCase(),
+        method,
         path: safePath,
       });
       throw new NetworkError(NETWORK_FAILURE_MESSAGE, { kind: 'network_error' });
     } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
     }
+  }
+
+  private throwHttpError(
+    response: Response,
+    method: string,
+    safePath: string,
+    raw: unknown
+  ): never {
+    const contentType = response.headers.get('content-type') || '';
+    const cfRay = response.headers.get('cf-ray') || undefined;
+    const { detail: extractedDetail, errorCode: bodyErrorCode, validationItems } =
+      extractSafeJsonDetail(raw);
+    const headerErrorCode = response.headers.get('x-unitecare-error-code')?.trim() || undefined;
+    const resolvedErrorCode = bodyErrorCode || headerErrorCode;
+
+    if (response.status >= 500) {
+      if (
+        resolvedErrorCode &&
+        SAFE_STRUCTURED_503_CODES.has(resolvedErrorCode) &&
+        extractedDetail
+      ) {
+        this.onDiagnostic({
+          event: 'api_server_error',
+          code: resolvedErrorCode,
+          method: method.toUpperCase(),
+          path: safePath,
+          status: response.status,
+          contentType,
+          cfRay,
+        });
+        throw new ServiceUnavailableError(
+          response.status,
+          extractedDetail,
+          {
+            kind: 'structured_service_unavailable',
+            errorCode: resolvedErrorCode,
+            status: response.status,
+            cfRay,
+          },
+          resolvedErrorCode as StructuredStorageErrorCode
+        );
+      }
+
+      this.onDiagnostic({
+        event: 'api_server_error',
+        code: 'SERVICE_UNAVAILABLE',
+        method: method.toUpperCase(),
+        path: safePath,
+        status: response.status,
+        contentType,
+        cfRay,
+      });
+      throw new ServiceUnavailableError(response.status, SERVICE_UNAVAILABLE_MESSAGE, {
+        kind: 'server_error',
+        status: response.status,
+        cfRay,
+      });
+    }
+
+    switch (response.status) {
+      case 401: {
+        const msg = extractedDetail || 'Authentication required.';
+        throw new UnauthorizedError(msg, msg, raw);
+      }
+      case 403: {
+        const msg = extractedDetail || 'Access denied.';
+        throw new ForbiddenError(msg, msg, raw, 'FORBIDDEN');
+      }
+      case 404: {
+        const msg = extractedDetail || 'Resource not found.';
+        throw new NotFoundError(msg, msg, raw);
+      }
+      case 409: {
+        const msg = extractedDetail || 'Resource conflict.';
+        throw new ConflictError(msg, msg, raw);
+      }
+      case 422:
+      case 415:
+      case 413:
+      case 400: {
+        const msg =
+          extractedDetail || 'Please check the entered information and try again.';
+        throw new ValidationError(
+          msg,
+          msg,
+          validationItems,
+          raw,
+          response.status,
+          resolvedErrorCode as any
+        );
+      }
+      case 429: {
+        const msg = extractedDetail || RATE_LIMIT_MESSAGE;
+        throw new RateLimitError(msg, msg, raw);
+      }
+      default: {
+        const msg = extractedDetail || SERVICE_UNAVAILABLE_MESSAGE;
+        throw new ApiError(response.status, msg, msg, raw);
+      }
+    }
+  }
+
+  public async fetchBinary(
+    path: string,
+    options?: {
+      params?: Record<string, string | number | boolean | undefined | null>;
+      headers?: Record<string, string>;
+      signal?: AbortSignal;
+    }
+  ): Promise<BinaryDocumentResponse> {
+    const url = this.buildUrl(path, options?.params);
+    const headers: Record<string, string> = {
+      Accept: 'application/pdf,image/png,image/jpeg,application/octet-stream,*/*',
+      ...(options?.headers ?? {}),
+    };
+    await this.applyAuthHeaders(headers, 'GET');
+
+    const response = await this.executeFetch(
+      url,
+      { method: 'GET', headers },
+      options?.signal
+    );
+
+    const contentType = response.headers.get('content-type') || '';
+    const cfMitigated = (response.headers.get('cf-mitigated') || '').toLowerCase();
+    const cfRay = response.headers.get('cf-ray') || undefined;
+    const safePath = sanitizePathForLog(url);
+
+    if (!response.ok) {
+      let text = '';
+      try {
+        text = await response.text();
+      } catch {
+        text = '';
+      }
+      if (isCloudflareOrHtmlChallenge(contentType, cfMitigated, text)) {
+        this.onDiagnostic({
+          event: 'api_upstream_challenge',
+          code: 'UPSTREAM_CHALLENGE',
+          method: 'GET',
+          path: safePath,
+          status: response.status,
+          contentType,
+          cfRay,
+        });
+        throw new UpstreamChallengeError(response.status, SERVICE_UNAVAILABLE_MESSAGE, {
+          kind: 'upstream_challenge',
+          status: response.status,
+          contentType,
+          cfRay,
+        });
+      }
+      let raw: unknown = null;
+      const trimmed = text.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          raw = JSON.parse(trimmed);
+        } catch {
+          raw = null;
+        }
+      }
+      this.throwHttpError(response, 'GET', safePath, raw);
+    }
+
+    if (
+      cfMitigated.includes('challenge') ||
+      contentType.toLowerCase().includes('text/html') ||
+      contentType.toLowerCase().includes('application/xhtml')
+    ) {
+      this.onDiagnostic({
+        event: 'api_upstream_challenge',
+        code: 'UPSTREAM_CHALLENGE',
+        method: 'GET',
+        path: safePath,
+        status: response.status,
+        contentType,
+        cfRay,
+      });
+      throw new UpstreamChallengeError(response.status, SERVICE_UNAVAILABLE_MESSAGE, {
+        kind: 'upstream_challenge',
+        status: response.status,
+        contentType,
+        cfRay,
+      });
+    }
+
+    const blob = await response.blob();
+    if (!blob || blob.size === 0) {
+      throw new ServiceUnavailableError(
+        response.status,
+        SERVICE_UNAVAILABLE_MESSAGE,
+        { kind: 'unexpected_content_type', status: response.status, contentType, cfRay },
+        'INVALID_RESPONSE'
+      );
+    }
+
+    const normalizedType = (contentType.split(';')[0] || blob.type || 'application/octet-stream')
+      .trim()
+      .toLowerCase();
+    const fileName = extractFilenameFromHeader(response.headers.get('content-disposition'));
+    return { blob, contentType: normalizedType, fileName };
+  }
+
+  public async request<T>(
+    path: string,
+    methodOrOptions: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | RequestInit = 'GET',
+    body?: unknown,
+    params?: Record<string, string | number | boolean | undefined | null>
+  ): Promise<T> {
+    let method = 'GET';
+    let requestBody: unknown = undefined;
+    let customHeaders: HeadersInit | undefined = undefined;
+
+    if (typeof methodOrOptions === 'object' && methodOrOptions !== null) {
+      method = methodOrOptions.method || 'GET';
+      requestBody = methodOrOptions.body;
+      customHeaders = methodOrOptions.headers;
+    } else {
+      method = methodOrOptions;
+      requestBody = body !== undefined ? JSON.stringify(body) : undefined;
+    }
+
+    const url = this.buildUrl(path, params);
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+
+    if (requestBody !== undefined && typeof requestBody === 'string') {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    if (customHeaders) {
+      if (customHeaders instanceof Headers) {
+        customHeaders.forEach((val, key) => {
+          headers[key] = val;
+        });
+      } else if (Array.isArray(customHeaders)) {
+        for (const [key, val] of customHeaders) {
+          headers[key] = val;
+        }
+      } else {
+        Object.assign(headers, customHeaders);
+      }
+    }
+
+    await this.applyAuthHeaders(headers, method);
+
+    const response = await this.executeFetch(url, {
+      method,
+      headers,
+      body: requestBody as BodyInit | null | undefined,
+    });
 
     if (response.status === 204) {
       return undefined as unknown as T;
@@ -610,96 +880,7 @@ export class ApiClient {
     }
 
     if (!response.ok) {
-      const { detail: extractedDetail, errorCode: bodyErrorCode, validationItems } =
-        extractSafeJsonDetail(raw);
-      const headerErrorCode = response.headers.get('x-unitecare-error-code')?.trim() || undefined;
-      const resolvedErrorCode = bodyErrorCode || headerErrorCode;
-
-      if (response.status >= 500) {
-        if (
-          resolvedErrorCode &&
-          SAFE_STRUCTURED_503_CODES.has(resolvedErrorCode) &&
-          extractedDetail
-        ) {
-          this.onDiagnostic({
-            event: 'api_server_error',
-            code: resolvedErrorCode,
-            method: method.toUpperCase(),
-            path: safePath,
-            status: response.status,
-            contentType,
-            cfRay,
-          });
-          throw new ServiceUnavailableError(
-            response.status,
-            extractedDetail,
-            {
-              kind: 'structured_service_unavailable',
-              errorCode: resolvedErrorCode,
-              status: response.status,
-              cfRay,
-            },
-            resolvedErrorCode as StructuredStorageErrorCode
-          );
-        }
-
-        this.onDiagnostic({
-          event: 'api_server_error',
-          code: 'SERVICE_UNAVAILABLE',
-          method: method.toUpperCase(),
-          path: safePath,
-          status: response.status,
-          contentType,
-          cfRay,
-        });
-        throw new ServiceUnavailableError(response.status, SERVICE_UNAVAILABLE_MESSAGE, {
-          kind: 'server_error',
-          status: response.status,
-          cfRay,
-        });
-      }
-
-      switch (response.status) {
-        case 401: {
-          const msg = extractedDetail || 'Authentication required.';
-          throw new UnauthorizedError(msg, msg, raw);
-        }
-        case 403: {
-          const msg = extractedDetail || 'Access denied.';
-          throw new ForbiddenError(msg, msg, raw, 'FORBIDDEN');
-        }
-        case 404: {
-          const msg = extractedDetail || 'Resource not found.';
-          throw new NotFoundError(msg, msg, raw);
-        }
-        case 409: {
-          const msg = extractedDetail || 'Resource conflict.';
-          throw new ConflictError(msg, msg, raw);
-        }
-        case 422:
-        case 415:
-        case 413:
-        case 400: {
-          const msg =
-            extractedDetail || 'Please check the entered information and try again.';
-          throw new ValidationError(
-            msg,
-            msg,
-            validationItems,
-            raw,
-            response.status,
-            resolvedErrorCode as any
-          );
-        }
-        case 429: {
-          const msg = extractedDetail || RATE_LIMIT_MESSAGE;
-          throw new RateLimitError(msg, msg, raw);
-        }
-        default: {
-          const msg = extractedDetail || SERVICE_UNAVAILABLE_MESSAGE;
-          throw new ApiError(response.status, msg, msg, raw);
-        }
-      }
+      this.throwHttpError(response, method, safePath, raw);
     }
 
     return (raw !== null ? raw : undefined) as T;
@@ -2713,11 +2894,29 @@ export class ApiClient {
       organizationId: string,
       userId: string,
       documentId: string,
-      side: 'front' | 'back'
+      side: 'front' | 'back',
+      download = false
     ): string => {
-      const cleanBase = this.baseUrl.replace(/\/+$/, '');
-      const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
-      return `${cleanBase}${prefix}/organizations/${organizationId}/members/${userId}/government-id/${documentId}/file/${side}`;
+      const qs = download ? '?download=true' : '';
+      return this.buildUrl(
+        `/organizations/${organizationId}/members/${userId}/government-id/${documentId}/file/${side}${qs}`
+      );
+    },
+
+    fetchMemberGovIdFile: (
+      organizationId: string,
+      userId: string,
+      documentId: string,
+      side: 'front' | 'back',
+      options?: { download?: boolean; signal?: AbortSignal }
+    ): Promise<BinaryDocumentResponse> => {
+      return this.fetchBinary(
+        `/organizations/${organizationId}/members/${userId}/government-id/${documentId}/file/${side}`,
+        {
+          params: options?.download ? { download: true } : undefined,
+          signal: options?.signal,
+        }
+      );
     },
   };
 
@@ -2841,10 +3040,92 @@ export class ApiClient {
       );
     },
 
-    getDocumentFileUrl: (applicationId: string, documentId: string): string => {
-      const cleanBase = this.baseUrl.replace(/\/+$/, '');
-      const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
-      return `${cleanBase}${prefix}/volunteers/applications/${applicationId}/documents/${documentId}/file`;
+    getDocumentFileUrl: (applicationId: string, documentId: string, download = false): string => {
+      const qs = download ? '?download=true' : '';
+      return this.buildUrl(`/volunteers/applications/${applicationId}/documents/${documentId}/file${qs}`);
+    },
+
+    fetchDocumentFile: (
+      applicationId: string,
+      documentId: string,
+      options?: { trackingToken?: string; download?: boolean; signal?: AbortSignal }
+    ): Promise<BinaryDocumentResponse> => {
+      return this.fetchBinary(
+        `/volunteers/applications/${applicationId}/documents/${documentId}/file`,
+        {
+          params: options?.download ? { download: true } : undefined,
+          headers: options?.trackingToken
+            ? { 'X-Tracking-Token': options.trackingToken }
+            : undefined,
+          signal: options?.signal,
+        }
+      );
+    },
+
+    getOrgGovIdFileUrl: (
+      organizationId: string,
+      applicationId: string,
+      side: 'front' | 'back',
+      download = false
+    ): string => {
+      const qs = download ? '?download=true' : '';
+      return this.buildUrl(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/government-id/file/${side}${qs}`
+      );
+    },
+
+    fetchOrgGovIdFile: (
+      organizationId: string,
+      applicationId: string,
+      side: 'front' | 'back',
+      options?: { download?: boolean; signal?: AbortSignal }
+    ): Promise<BinaryDocumentResponse> => {
+      return this.fetchBinary(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/government-id/file/${side}`,
+        {
+          params: options?.download ? { download: true } : undefined,
+          signal: options?.signal,
+        }
+      );
+    },
+
+    reviewOrgGovId: (
+      organizationId: string,
+      applicationId: string,
+      payload: GovernmentIDReviewRequest
+    ): Promise<GovernmentIDMetadataDTO> => {
+      return this.request<GovernmentIDMetadataDTO>(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/government-id/review`,
+        'POST',
+        payload
+      );
+    },
+
+    getOrgDocumentFileUrl: (
+      organizationId: string,
+      applicationId: string,
+      documentId: string,
+      download = false
+    ): string => {
+      const qs = download ? '?download=true' : '';
+      return this.buildUrl(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/documents/${documentId}/file${qs}`
+      );
+    },
+
+    fetchOrgDocumentFile: (
+      organizationId: string,
+      applicationId: string,
+      documentId: string,
+      options?: { download?: boolean; signal?: AbortSignal }
+    ): Promise<BinaryDocumentResponse> => {
+      return this.fetchBinary(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/documents/${documentId}/file`,
+        {
+          params: options?.download ? { download: true } : undefined,
+          signal: options?.signal,
+        }
+      );
     },
 
     lookupInvitation: (

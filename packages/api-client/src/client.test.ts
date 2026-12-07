@@ -1073,3 +1073,100 @@ test('ApiClient preserves structured 413/415/422 document validation codes on Va
     (err: any) => err.status === 422 && err.code === 'DOCUMENT_EXTENSION_CONTENT_MISMATCH'
   );
 });
+
+test('ApiClient fetchBinary forwards auth credentials, handles binary PDF/images, and classifies 401/403/404/HTML challenges', async () => {
+  const captured: Array<{ url: string; credentials?: RequestCredentials; auth?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const hdrs = (init?.headers || {}) as Record<string, string>;
+    captured.push({
+      url,
+      credentials: init?.credentials,
+      auth: hdrs['Authorization'],
+    });
+    if (url.includes('government-id/file/front')) {
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'Content-Disposition': 'inline; filename="gov-id-masked_aadhaar-front.png"',
+        },
+      });
+    }
+    if (url.includes('documents/doc-pdf/file')) {
+      return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'attachment; filename="cert.pdf"',
+        },
+      });
+    }
+    if (url.includes('expired')) {
+      return new Response(JSON.stringify({ detail: 'Session expired' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('forbidden')) {
+      return new Response(JSON.stringify({ detail: 'Access denied' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('missing')) {
+      return new Response(JSON.stringify({ detail: 'Document not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('<!doctype html><html><body>Challenge</body></html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    });
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    bearerToken: 'tok-ngo-admin',
+    fetchFn: mockFetch,
+  });
+
+  const front = await client.volunteers.fetchOrgGovIdFile('org-1', 'app-1', 'front');
+  assert.equal(front.contentType, 'image/png');
+  assert.equal(front.fileName, 'gov-id-masked_aadhaar-front.png');
+  assert.equal(front.blob.size, 4);
+  assert.equal(captured[0].credentials, 'include');
+  assert.equal(captured[0].auth, 'Bearer tok-ngo-admin');
+  assert.equal(
+    captured[0].url,
+    'https://api.unitecare.test/api/v1/organizations/org-1/volunteers/applications/app-1/government-id/file/front'
+  );
+
+  const pdf = await client.volunteers.fetchOrgDocumentFile('org-1', 'app-1', 'doc-pdf', {
+    download: true,
+  });
+  assert.equal(pdf.contentType, 'application/pdf');
+  assert.equal(pdf.fileName, 'cert.pdf');
+  assert.equal(
+    captured[1].url,
+    'https://api.unitecare.test/api/v1/organizations/org-1/volunteers/applications/app-1/documents/doc-pdf/file?download=true'
+  );
+
+  await assert.rejects(
+    () => client.fetchBinary('/organizations/org-1/expired'),
+    (err: any) => err instanceof UnauthorizedError && err.status === 401
+  );
+  await assert.rejects(
+    () => client.fetchBinary('/organizations/org-1/forbidden'),
+    (err: any) => err instanceof ForbiddenError && err.status === 403
+  );
+  await assert.rejects(
+    () => client.fetchBinary('/organizations/org-1/missing'),
+    (err: any) => err instanceof NotFoundError && err.status === 404
+  );
+  await assert.rejects(
+    () => client.fetchBinary('/organizations/org-1/challenge'),
+    (err: any) => err instanceof UpstreamChallengeError
+  );
+});
