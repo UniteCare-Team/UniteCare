@@ -1647,9 +1647,17 @@ def get_admin_storage_health(
             bucket=settings.supabase_storage_bucket or None,
             configured=False,
             reachable=False,
+            bucket_exists=False,
+            access_verified=False,
             status="misconfigured",
             diagnostic_code=exc.error_code,
             diagnostic_message=exc.user_message,
+            recommended_action=(
+                "Verify UNITECARE_DOCUMENT_STORAGE_BACKEND=supabase, SUPABASE_URL, "
+                "SUPABASE_SERVICE_ROLE_KEY (service_role JWT or sb_secret_), and set "
+                "SUPABASE_STORAGE_BUCKET to the exact internal Bucket ID for 'Unite Care Documents' "
+                "from your Supabase project (Storage -> Buckets)."
+            ),
         )
 
     if isinstance(storage, SupabaseFileStorage):
@@ -1662,6 +1670,9 @@ def get_admin_storage_health(
         reachable=True,
         bucket_exists=True,
         bucket_is_private=True,
+        access_verified=True,
+        encrypted_upload_compatible=True,
+        recommended_action=None,
         status="healthy",
         diagnostic_code="STORAGE_HEALTHY",
         diagnostic_message=(

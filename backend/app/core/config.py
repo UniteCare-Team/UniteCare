@@ -71,8 +71,8 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    supabase_storage_bucket: str = Field(
-        default="unitecare-documents",
+    supabase_storage_bucket: str | None = Field(
+        default=None,
         validation_alias=AliasChoices(
             "SUPABASE_STORAGE_BUCKET", "UNITECARE_SUPABASE_STORAGE_BUCKET"
         ),
@@ -438,7 +438,9 @@ class Settings(BaseSettings):
                 cleaned_key = cleaned_key[7:].strip()
             self.supabase_service_role_key = cleaned_key or None
         if isinstance(self.supabase_storage_bucket, str):
-            self.supabase_storage_bucket = _strip_quotes(self.supabase_storage_bucket)
+            self.supabase_storage_bucket = (
+                _strip_quotes(self.supabase_storage_bucket) or None
+            )
 
         backend = self.document_storage_backend.strip().lower()
         legacy_backend = self.storage_backend.strip().lower()
@@ -463,7 +465,11 @@ class Settings(BaseSettings):
                     "SUPABASE_SERVICE_ROLE_KEY is required for private server-side storage."
                 )
             if not self.supabase_storage_bucket:
-                raise ValueError("SUPABASE_STORAGE_BUCKET cannot be empty.")
+                raise ValueError(
+                    "SUPABASE_STORAGE_BUCKET is required for private Supabase storage and "
+                    "must match the exact internal bucket ID from Supabase Storage "
+                    "(e.g., the internal bucket ID for 'Unite Care Documents')."
+                )
         return self
 
     @model_validator(mode="after")

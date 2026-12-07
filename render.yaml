@@ -68,13 +68,18 @@ services:
         generateValue: true
       - key: UNITECARE_MFA_ENCRYPTION_KEYS
         sync: false
-      # Supabase private document storage (service-role key is backend-only)
+      # Supabase private document storage (service-role key is backend-only).
+      # Set SUPABASE_STORAGE_BUCKET to the exact internal Bucket ID of the existing
+      # private "Unite Care Documents" bucket (confirm in Supabase Storage -> Buckets;
+      # allow application/octet-stream for encrypted volunteer/KYC documents).
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
-        value: unitecare-documents
+        sync: false
+      - key: GOV_ID_ENCRYPTION_SECRET
+        sync: false
       # Notification and Identity Delivery Providers ($0 budget: console & unavailable)
       - key: UNITECARE_EMAIL_BACKEND
         value: console

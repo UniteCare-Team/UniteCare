@@ -202,6 +202,8 @@ export default function VolunteerApplyPage() {
   // UI Status
   const [stepError, setStepError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submissionIdempotencyKey, setSubmissionIdempotencyKey] = useState<string | null>(null);
+  const [canRetrySubmission, setCanRetrySubmission] = useState(false);
   const [submittedResult, setSubmittedResult] =
     useState<VolunteerApplicationCreateResponse | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -408,6 +410,14 @@ export default function VolunteerApplyPage() {
           accepted,
         }));
 
+      const retryKey =
+        submissionIdempotencyKey ??
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `vol-apply-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      setSubmissionIdempotencyKey(retryKey);
+      setCanRetrySubmission(false);
+
       const res = await apiClient.volunteers.createApplication({
         organization_id: selectedOrgId,
         branch_id: selectedBranchId || null,
@@ -462,11 +472,19 @@ export default function VolunteerApplyPage() {
         guardian_email: isMinor && guardianEmail.trim() ? guardianEmail.trim() : null,
         consents: consentPayload,
         save_as_draft: false,
-      });
+      }, retryKey);
 
       setSubmittedResult(res);
+      setSubmissionIdempotencyKey(null);
+      setCanRetrySubmission(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      const transientFailure = typeof status !== 'number' || status >= 500;
+      setCanRetrySubmission(transientFailure);
+      if (!transientFailure) {
+        setSubmissionIdempotencyKey(null);
+      }
       setStepError(
         getSafeUserErrorMessage(
           err,
@@ -619,10 +637,28 @@ export default function VolunteerApplyPage() {
         {stepError && (
           <div
             role="alert"
-            className="rounded-xl bg-rose-50 border border-rose-200 p-4 flex items-start gap-2.5 text-sm text-rose-800"
+            className="rounded-xl bg-rose-50 border border-rose-200 p-4 flex items-start justify-between gap-3 text-sm text-rose-800"
           >
-            <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
-            <span>{stepError}</span>
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
+              <div className="space-y-1">
+                <p>{stepError}</p>
+                {canRetrySubmission && (
+                  <p className="text-xs text-rose-700">
+                    Your entered details and selected documents are preserved. You can safely retry submission without creating a duplicate application.
+                  </p>
+                )}
+              </div>
+            </div>
+            {canRetrySubmission && step === 6 && (
+              <button
+                type="submit"
+                disabled={submitting}
+                className="shrink-0 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-60"
+              >
+                {submitting ? 'Retrying...' : 'Retry Submission'}
+              </button>
+            )}
           </div>
         )}
 

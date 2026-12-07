@@ -10,8 +10,9 @@ This matrix reflects the Cloudflare Workers + Render + Neon + Supabase Storage d
 | `MIGRATION_DATABASE_URL` | Neon direct PostgreSQL connection string (TLS) | Yes |
 | `UNITECARE_DOCUMENT_STORAGE_BACKEND` | `supabase` | No |
 | `SUPABASE_URL` | Supabase project URL | No |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key | **Yes — backend only** |
-| `SUPABASE_STORAGE_BUCKET` | `unitecare-documents` | No |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role/secret key (`sb_secret_...` or `service_role` JWT) | **Yes — backend only** |
+| `SUPABASE_STORAGE_BUCKET` | Exact internal Bucket ID for the existing `Unite Care Documents` private bucket (confirm in Supabase Storage → Buckets) | No (must match bucket ID) |
+| `GOV_ID_ENCRYPTION_SECRET` | High-entropy AES-256-GCM key for encrypting volunteer/member government IDs at rest | **Yes — backend only** |
 | `UNITECARE_CORS_ALLOWED_ORIGINS` | Exact Cloudflare Worker origins, comma-separated | No |
 | `UNITECARE_CSRF_TRUSTED_ORIGINS` | Same exact Worker origins | No |
 | `UNITECARE_MFA_ENCRYPTION_KEYS` | Deployment-specific JSON keyring | **Yes** |
@@ -60,10 +61,11 @@ The deployment workflow supplies `BACKEND_API_URL` during build/deploy. Do not a
 
 ## 5. Supabase Storage
 
-- Bucket: `unitecare-documents`.
-- Public bucket: **disabled**.
-- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured on Render only.
-- The service-role key must never be exposed to the browser.
+- Bucket: existing private bucket **Unite Care Documents** (set `SUPABASE_STORAGE_BUCKET` to its exact internal Bucket ID from Supabase Storage → Buckets).
+- Public bucket: **disabled** (`public = false`).
+- Allowed MIME types: include `application/pdf`, `image/png`, `image/jpeg`, and **`application/octet-stream`** (for AES-256-GCM encrypted government ID uploads).
+- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `GOV_ID_ENCRYPTION_SECRET` are configured on Render only.
+- The service-role key must never be exposed to the browser or Android app.
 
 ## 6. Secret handling
 

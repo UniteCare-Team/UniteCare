@@ -227,4 +227,75 @@ test('Storage health response diagnostic parser correctly assesses connectivity 
   });
   assert.equal(offline.isOperational, false);
   assert.equal(offline.badgeColor, 'red');
+
+  const mimeWarning = parseStorageStatus({
+    status: 'healthy',
+    provider: 'supabase',
+    bucket: 'Unite Care Documents',
+    reachable: true,
+    bucket_exists: true,
+    bucket_is_private: true,
+    diagnostic_code: 'STORAGE_HEALTHY',
+    diagnostic_message: "Private bucket 'Unite Care Documents' is reachable.",
+  });
+  assert.equal(mimeWarning.isOperational, true);
+  assert.equal(mimeWarning.badgeColor, 'green');
+});
+
+test('Platform Admin system health page surfaces bucket existence, access status, MIME compatibility, and admin action guidance', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const healthPage = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'admin', 'system', 'health', 'page.tsx'),
+    'utf8'
+  );
+  assert.ok(healthPage.includes('Bucket ID &amp; Existence'));
+  assert.ok(healthPage.includes('Backend Access Status'));
+  assert.ok(healthPage.includes('encrypted_upload_compatible'));
+  assert.ok(healthPage.includes('storage-recommended-action'));
+});
+
+test('Frontend workspaces contain zero Supabase service-role secrets or direct public bucket URLs', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const repoRoot = path.resolve(process.cwd(), '..', '..');
+  const scanRoots = [
+    path.join(repoRoot, 'apps', 'ngo-portal', 'src'),
+    path.join(repoRoot, 'apps', 'platform-admin', 'src'),
+    path.join(repoRoot, 'packages', 'api-client', 'src'),
+  ];
+
+  const walk = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...walk(full));
+      } else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name) && !entry.name.includes('.test.')) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+
+  for (const root of scanRoots) {
+    for (const file of walk(root)) {
+      const content = fs.readFileSync(file, 'utf8');
+      assert.equal(
+        content.includes('SUPABASE_SERVICE_ROLE_KEY'),
+        false,
+        `Service-role env name found in frontend source: ${file}`
+      );
+      assert.equal(
+        content.includes('sb_secret_'),
+        false,
+        `Supabase secret token prefix found in frontend source: ${file}`
+      );
+      assert.equal(
+        content.includes('/storage/v1/object/public/'),
+        false,
+        `Direct public bucket URL found in frontend source: ${file}`
+      );
+    }
+  }
 });

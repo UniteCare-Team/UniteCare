@@ -2737,12 +2737,16 @@ export class ApiClient {
     },
 
     createApplication: (
-      payload: VolunteerApplicationCreateRequest
+      payload: VolunteerApplicationCreateRequest,
+      idempotencyKey?: string
     ): Promise<VolunteerApplicationCreateResponse> => {
       return this.request<VolunteerApplicationCreateResponse>(
         '/volunteers/applications',
-        'POST',
-        payload
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+          headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+        }
       );
     },
 

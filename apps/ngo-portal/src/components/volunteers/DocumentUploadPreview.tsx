@@ -27,7 +27,6 @@ export interface LocalUploadedDocument {
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
-  'image/webp',
   'application/pdf',
 ]);
 
@@ -181,7 +180,7 @@ export function DocumentUploadPreview({
   required = false,
   value,
   onChange,
-  accept = 'image/jpeg,image/png,image/webp,application/pdf',
+  accept = 'image/jpeg,image/png,application/pdf',
 }: DocumentUploadPreviewProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -195,7 +194,7 @@ export function DocumentUploadPreview({
     if (!file) return;
 
     if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      setError('Unsupported file format. Please upload a JPEG, PNG, WebP, or PDF file.');
+      setError('Unsupported file format. Please upload a JPEG, PNG, or PDF file.');
       if (inputRef.current) inputRef.current.value = '';
       return;
     }
@@ -252,7 +251,7 @@ export function DocumentUploadPreview({
         <label className="text-xs font-semibold text-slate-800">
           {label} {required && <span className="text-rose-600">*</span>}
         </label>
-        <span className="text-[11px] text-slate-500">JPG, PNG, WebP or PDF • Max 5 MB</span>
+        <span className="text-[11px] text-slate-500">JPG, PNG or PDF • Max 5 MB</span>
       </div>
       {helperText && <p className="text-xs text-slate-500">{helperText}</p>}
 

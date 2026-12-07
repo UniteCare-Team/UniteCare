@@ -15,6 +15,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_principal, get_optional_principal
@@ -22,7 +23,8 @@ from app.core.config import Settings, get_settings
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
 from app.members.schemas import MemberSummaryResponse
-from app.members.service import MemberDomainError
+from app.members.service import IdempotencyService, MemberDomainError
+from app.onboarding.supabase_storage import StorageProviderError
 from app.volunteers.schemas import (
     BackgroundCheckUpdateRequest,
     DirectRegisterVolunteerRequest,
@@ -113,16 +115,43 @@ def create_volunteer_application(
     principal: Annotated[
         AuthenticatedPrincipal | None, Depends(get_optional_principal)
     ] = None,
-) -> VolunteerApplicationCreateResponse:
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> VolunteerApplicationCreateResponse | JSONResponse:
+    idem = IdempotencyService(db)
+    req_data = {
+        "organization_id": str(payload.organization_id),
+        "primary_phone": payload.primary_phone,
+        "email": payload.email,
+        "save_as_draft": payload.save_as_draft,
+    }
     try:
+        cached = idem.check(
+            idempotency_key=idempotency_key,
+            scope="volunteer_application_create",
+            request_payload=req_data,
+        )
+        if cached is not None:
+            return JSONResponse(status_code=cached[0], content=cached[1])
+
         result = service.create_volunteer_application(
             payload=payload,
             authenticated_user_id=principal.user_id if principal else None,
             ip_address=_client_ip(request),
             user_agent=request.headers.get("user-agent"),
         )
+        resp_model = VolunteerApplicationCreateResponse(**result)
+        idem.store(
+            idempotency_key=idempotency_key,
+            scope="volunteer_application_create",
+            request_payload=req_data,
+            response_status=status.HTTP_201_CREATED,
+            response_body=resp_model.model_dump(mode="json"),
+        )
         db.commit()
-        return VolunteerApplicationCreateResponse(**result)
+        return resp_model
+    except StorageProviderError:
+        db.rollback()
+        raise
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)
@@ -213,6 +242,9 @@ def update_volunteer_application(
         )
         db.commit()
         return VolunteerApplicationDetailResponse(**data)
+    except StorageProviderError:
+        db.rollback()
+        raise
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)
@@ -272,6 +304,9 @@ def upload_volunteer_application_document(
         )
         db.commit()
         return VolunteerApplicationDocumentResponse(**data)
+    except StorageProviderError:
+        db.rollback()
+        raise
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)
@@ -491,6 +526,9 @@ def review_ngo_volunteer_application(
         )
         db.commit()
         return VolunteerApplicationDetailResponse(**data)
+    except StorageProviderError:
+        db.rollback()
+        raise
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)
@@ -519,6 +557,9 @@ def update_volunteer_background_check(
         )
         db.commit()
         return VolunteerApplicationDetailResponse(**data)
+    except StorageProviderError:
+        db.rollback()
+        raise
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)

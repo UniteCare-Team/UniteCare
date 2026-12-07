@@ -1006,3 +1006,34 @@ test('ApiClient supports OTP registration, phone change, and logout-all endpoint
   const loAll = await client.auth.logoutAll();
   assert.equal(loAll.revoked_count, 2);
 });
+
+test('ApiClient volunteers.createApplication forwards optional Idempotency-Key header cleanly', async () => {
+  const capturedHeaders: Record<string, string>[] = [];
+  const mockFetch: typeof fetch = async (_input, init) => {
+    const hdrs = (init?.headers || {}) as Record<string, string>;
+    capturedHeaders.push(hdrs);
+    return new Response(
+      JSON.stringify({
+        status: 'ok',
+        application: {
+          id: 'app-vol-1',
+          application_code: 'VOL-2026-0001',
+          status: 'submitted',
+        },
+        message: 'Submitted',
+      }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+  });
+
+  await client.volunteers.createApplication({} as any, 'idem-vol-retry-001');
+  assert.equal(capturedHeaders[0]['Idempotency-Key'], 'idem-vol-retry-001');
+
+  await client.volunteers.createApplication({} as any);
+  assert.equal(capturedHeaders[1]['Idempotency-Key'], undefined);
+});

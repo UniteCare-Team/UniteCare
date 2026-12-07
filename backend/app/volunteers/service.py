@@ -831,6 +831,7 @@ class VolunteerOnboardingService:
 
         # Optional inline encrypted Government ID upload
         gov_id_doc_id: UUID | None = None
+        uploaded_storage_keys: list[str] = []
         if payload.government_id is not None:
             try:
                 front_bytes = base64.b64decode(
@@ -861,6 +862,11 @@ class VolunteerOnboardingService:
                     ip_address=ip_address,
                 )
                 gov_id_doc_id = gov_meta["id"]
+                gov_doc = self._session.get(GovernmentIDDocument, gov_id_doc_id)
+                if gov_doc is not None:
+                    uploaded_storage_keys.append(gov_doc.front_storage_key)
+                    if gov_doc.back_storage_key:
+                        uploaded_storage_keys.append(gov_doc.back_storage_key)
             except GovernmentIDStorageError as exc:
                 raise MemberValidationError(str(exc)) from exc
 
@@ -933,37 +939,48 @@ class VolunteerOnboardingService:
         self._session.add(application)
         self._session.flush()
 
-        # Persist supporting encrypted documents
-        for doc_in in payload.supporting_documents:
-            self._save_supporting_document(application=application, doc_input=doc_in)
-
-        # Persist versioned consent records
-        for c in payload.consents:
-            if c.accepted:
-                self._session.add(
-                    VolunteerConsentRecord(
-                        application_id=application.id,
-                        user_id=user.id,
-                        consent_type=c.consent_type.value,
-                        agreement_version=c.agreement_version,
-                        accepted=True,
-                        accepted_at=now,
-                        ip_address=ip_address,
-                        user_agent=user_agent[:512] if user_agent else None,
-                    )
+        # Persist supporting encrypted documents (clean up uploaded blobs on failure)
+        try:
+            for doc_in in payload.supporting_documents:
+                doc = self._save_supporting_document(
+                    application=application, doc_input=doc_in
                 )
+                uploaded_storage_keys.append(doc.storage_key)
 
-        self._record_event(
-            application=application,
-            event_type="application_saved_draft"
-            if payload.save_as_draft
-            else "application_submitted",
-            actor_user_id=user.id,
-            from_status=None,
-            to_status=initial_status,
-            metadata={"existing_account_reused": existing_reused, "is_minor": is_minor},
-        )
-        self._session.flush()
+            # Persist versioned consent records
+            for c in payload.consents:
+                if c.accepted:
+                    self._session.add(
+                        VolunteerConsentRecord(
+                            application_id=application.id,
+                            user_id=user.id,
+                            consent_type=c.consent_type.value,
+                            agreement_version=c.agreement_version,
+                            accepted=True,
+                            accepted_at=now,
+                            ip_address=ip_address,
+                            user_agent=user_agent[:512] if user_agent else None,
+                        )
+                    )
+
+            self._record_event(
+                application=application,
+                event_type="application_saved_draft"
+                if payload.save_as_draft
+                else "application_submitted",
+                actor_user_id=user.id,
+                from_status=None,
+                to_status=initial_status,
+                metadata={
+                    "existing_account_reused": existing_reused,
+                    "is_minor": is_minor,
+                },
+            )
+            self._session.flush()
+        except Exception:
+            for key in uploaded_storage_keys:
+                self._doc_store.delete(key)
+            raise
 
         if not payload.save_as_draft:
             self._notify_sms_best_effort(
@@ -1249,7 +1266,9 @@ class VolunteerOnboardingService:
                     ip_address=ip_address,
                 )
                 app.government_id_document_id = gov_meta["id"]
-            except Exception as exc:
+            except GovernmentIDStorageError as exc:
+                raise MemberValidationError(str(exc)) from exc
+            except (ValueError, TypeError) as exc:
                 raise MemberValidationError(str(exc)) from exc
 
         if payload.resubmit:
