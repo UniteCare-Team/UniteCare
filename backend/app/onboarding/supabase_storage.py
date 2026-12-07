@@ -203,10 +203,10 @@ class SupabaseFileStorage(BaseFileStorage):
         self._service_key = _normalize_supabase_key(
             self._settings.supabase_service_role_key
         )
-        self._bucket = self._settings.supabase_storage_bucket.strip()
+        self._bucket = (self._settings.supabase_storage_bucket or "").strip()
         if not self._bucket:
             raise StorageConfigurationError(
-                "Supabase Storage bucket name is not configured.",
+                "Supabase Storage bucket ID is not configured.",
                 diagnostic_reason="missing_supabase_bucket",
             )
 
@@ -428,8 +428,8 @@ class SupabaseFileStorage(BaseFileStorage):
                 f"Supabase Storage rejected MIME type (HTTP {exc.code}).",
                 http_status=415,
                 user_message=(
-                    "The document file type is not allowed by the private storage bucket. "
-                    "Allowed types are PDF, PNG, and JPG."
+                    "The private storage bucket rejected this document upload format. "
+                    "Please contact a UniteCare administrator."
                 ),
                 diagnostic_reason="bucket_mime_type_rejected",
                 upstream_status=exc.code,
@@ -600,6 +600,61 @@ class SupabaseFileStorage(BaseFileStorage):
         )
         return storage_path, checksum, len(file_content)
 
+    def save_raw_bytes(
+        self,
+        *,
+        storage_path: str,
+        file_content: bytes,
+        content_type: str = "application/octet-stream",
+        verify_exists: bool = True,
+    ) -> str:
+        """Store already-validated/encrypted bytes privately at the given object path."""
+        sanitized = self._sanitize_storage_path(storage_path)
+        self._request(
+            "POST",
+            self._object_url(sanitized),
+            file_content,
+            content_type,
+            extra_headers={
+                "x-upsert": "false",
+                "Cache-Control": "max-age=3600",
+            },
+            path_label=sanitized,
+        )
+        if verify_exists:
+            try:
+                verified = self.object_exists(sanitized)
+            except StorageProviderError:
+                try:
+                    self.delete_file(sanitized)
+                except StorageProviderError:
+                    pass
+                raise
+            if not verified:
+                try:
+                    self.delete_file(sanitized)
+                except StorageProviderError:
+                    pass
+                logger.error(
+                    "supabase_storage_post_upload_verification_failed host=%s bucket=%s path=%s",
+                    self._host,
+                    self._bucket,
+                    sanitized,
+                )
+                raise StorageUnavailableError(
+                    "Uploaded encrypted document could not be verified in private storage.",
+                    diagnostic_reason="post_upload_verification_missing",
+                )
+        logger.info(
+            "supabase_storage_encrypted_upload_verified host=%s bucket=%s key_format=%s path=%s size_bytes=%d",
+            self._host,
+            self._bucket,
+            self._key_format,
+            sanitized,
+            len(file_content),
+        )
+        return sanitized
+
     def read_file(self, storage_path: str) -> bytes:
         sanitized = self._sanitize_storage_path(storage_path)
         return self._request(
@@ -688,6 +743,9 @@ class SupabaseFileStorage(BaseFileStorage):
             "reachable": False,
             "bucket_exists": False,
             "bucket_is_private": None,
+            "access_verified": False,
+            "encrypted_upload_compatible": None,
+            "recommended_action": None,
             "file_size_limit": None,
             "allowed_mime_types": None,
         }
@@ -701,13 +759,36 @@ class SupabaseFileStorage(BaseFileStorage):
             if not isinstance(payload, dict):
                 payload = {}
             is_public = bool(payload.get("public", True))
+            allowed_mimes = payload.get("allowed_mime_types")
+            if isinstance(allowed_mimes, list) and len(allowed_mimes) > 0:
+                normalized_mimes = {
+                    str(m).strip().lower() for m in allowed_mimes if isinstance(m, str)
+                }
+                encrypted_ok = "application/octet-stream" in normalized_mimes
+            else:
+                encrypted_ok = True
+
+            if is_public:
+                rec_action = f"Disable Public access on bucket '{self._bucket}' in Supabase Storage immediately."
+            elif not encrypted_ok:
+                rec_action = (
+                    f"Bucket '{self._bucket}' restricts allowed MIME types without 'application/octet-stream'. "
+                    "Add 'application/octet-stream' (or clear the bucket MIME allowlist) in Supabase Storage so "
+                    "AES-256-GCM encrypted volunteer and KYC uploads can succeed alongside server-side magic-byte checks."
+                )
+            else:
+                rec_action = None
+
             base_info.update(
                 {
                     "reachable": True,
                     "bucket_exists": True,
                     "bucket_is_private": not is_public,
+                    "access_verified": True,
+                    "encrypted_upload_compatible": encrypted_ok,
+                    "recommended_action": rec_action,
                     "file_size_limit": payload.get("file_size_limit"),
-                    "allowed_mime_types": payload.get("allowed_mime_types"),
+                    "allowed_mime_types": allowed_mimes,
                     "status": "bucket_public_warning" if is_public else "healthy",
                     "diagnostic_code": (
                         "BUCKET_MUST_BE_PRIVATE" if is_public else "STORAGE_HEALTHY"
@@ -726,9 +807,15 @@ class SupabaseFileStorage(BaseFileStorage):
                 {
                     "reachable": True,
                     "bucket_exists": False,
+                    "access_verified": False,
                     "status": "bucket_not_found",
                     "diagnostic_code": exc.error_code,
                     "diagnostic_message": exc.user_message,
+                    "recommended_action": (
+                        f"Configured bucket ID '{self._bucket}' was not found on '{self._host}'. "
+                        "Confirm the exact internal Bucket ID for 'Unite Care Documents' in Supabase -> Storage -> Buckets, "
+                        "set SUPABASE_STORAGE_BUCKET to that exact ID, and confirm SUPABASE_URL targets that same project."
+                    ),
                 }
             )
             return base_info
@@ -736,9 +823,14 @@ class SupabaseFileStorage(BaseFileStorage):
             base_info.update(
                 {
                     "reachable": True,
+                    "access_verified": False,
                     "status": "auth_error",
                     "diagnostic_code": exc.error_code,
                     "diagnostic_message": exc.user_message,
+                    "recommended_action": (
+                        f"Confirm SUPABASE_SERVICE_ROLE_KEY belongs to '{self._host}' and is a backend "
+                        "service_role JWT or sb_secret_ key (never anon or publishable)."
+                    ),
                 }
             )
             return base_info
@@ -746,9 +838,14 @@ class SupabaseFileStorage(BaseFileStorage):
             base_info.update(
                 {
                     "reachable": True,
+                    "access_verified": False,
                     "status": "permission_denied",
                     "diagnostic_code": exc.error_code,
                     "diagnostic_message": exc.user_message,
+                    "recommended_action": (
+                        f"Check Supabase Storage permissions for bucket '{self._bucket}' so the backend service-role "
+                        "key can inspect, upload, and read private objects."
+                    ),
                 }
             )
             return base_info
@@ -756,9 +853,13 @@ class SupabaseFileStorage(BaseFileStorage):
             base_info.update(
                 {
                     "reachable": False,
+                    "access_verified": False,
                     "status": "unavailable",
                     "diagnostic_code": exc.error_code,
                     "diagnostic_message": exc.user_message,
+                    "recommended_action": (
+                        f"Verify network connectivity to '{self._host}' and confirm Supabase project status."
+                    ),
                 }
             )
             return base_info
@@ -766,9 +867,11 @@ class SupabaseFileStorage(BaseFileStorage):
             base_info.update(
                 {
                     "reachable": True,
+                    "access_verified": False,
                     "status": "unavailable",
                     "diagnostic_code": "DOCUMENT_STORAGE_UNAVAILABLE",
                     "diagnostic_message": "Received unexpected bucket metadata response from Supabase Storage.",
+                    "recommended_action": "Inspect Supabase Storage API response and bucket settings.",
                 }
             )
             return base_info

@@ -700,6 +700,9 @@ class StorageHealthResponse(BaseModel):
     reachable: bool
     bucket_exists: bool | None = None
     bucket_is_private: bool | None = None
+    access_verified: bool | None = None
+    encrypted_upload_compatible: bool | None = None
+    recommended_action: str | None = None
     file_size_limit: int | None = None
     allowed_mime_types: list[str] | None = None
     status: str

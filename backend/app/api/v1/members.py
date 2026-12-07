@@ -51,6 +51,7 @@ from app.members.service import (
     MemberDomainError,
     MemberService,
 )
+from app.onboarding.supabase_storage import StorageProviderError
 
 router = APIRouter()
 
@@ -281,6 +282,9 @@ def upload_my_government_id(
         )
         db.commit()
         return GovernmentIDMetadataResponse(**data)
+    except StorageProviderError:
+        db.rollback()
+        raise
     except GovernmentIDStorageError as exc:
         db.rollback()
         raise HTTPException(

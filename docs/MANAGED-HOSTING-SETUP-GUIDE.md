@@ -23,15 +23,16 @@ Both must use TLS. Do not paste either connection string into chat, screenshots,
 ## 2. Supabase private document bucket
 
 In the existing Supabase project:
-1. Open **Storage → Files**.
-2. Create or confirm the bucket named `unitecare-documents`.
-3. Keep **Public bucket** disabled.
-4. Set a restrictive upload limit and allowed MIME types consistent with the application. The current implementation validates PDF, PNG, JPEG/JPG files and enforces its own upload-size limit.
-5. Open **Project Settings → API** (or the current API keys page) and obtain the project URL and service-role/secret key.
+1. Open **Storage → Buckets**.
+2. Locate the existing private bucket titled **Unite Care Documents** and copy its **exact internal Bucket ID** (display name and internal ID may differ; do not create a duplicate bucket unless explicitly instructed).
+3. Keep **Public bucket** disabled (`public = false`).
+4. Set a restrictive upload limit and allowed MIME types consistent with the application: include `application/pdf`, `image/png`, `image/jpeg`, and **`application/octet-stream`** (required for AES-256-GCM encrypted government ID / KYC blobs).
+5. Open **Project Settings → API** (or the current API keys page) and obtain the Project API URL (`https://<project-ref>.supabase.co`) and service-role/secret key (`sb_secret_...` or legacy `service_role` JWT).
 6. Store these privately for the Render backend only:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
-   - `SUPABASE_STORAGE_BUCKET=unitecare-documents`
+   - `SUPABASE_STORAGE_BUCKET=<exact internal Bucket ID for Unite Care Documents>`
+   - `GOV_ID_ENCRYPTION_SECRET=<high-entropy secret for AES-256-GCM KYC encryption>`
 
 Never put the service-role key in frontend configuration, Cloudflare Worker variables, GitHub repository variables, or source code. Keep the bucket private.
 
@@ -49,8 +50,9 @@ Never put the service-role key in frontend configuration, Cloudflare Worker vari
 | `MIGRATION_DATABASE_URL` | Neon direct connection string |
 | `UNITECARE_DOCUMENT_STORAGE_BACKEND` | `supabase` |
 | `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key |
-| `SUPABASE_STORAGE_BUCKET` | `unitecare-documents` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role/secret key (`sb_secret_...` or `service_role` JWT) |
+| `SUPABASE_STORAGE_BUCKET` | Exact internal Bucket ID for existing `Unite Care Documents` bucket |
+| `GOV_ID_ENCRYPTION_SECRET` | High-entropy secret for AES-256-GCM government ID encryption |
 | `UNITECARE_CORS_ALLOWED_ORIGINS` | Exact deployed NGO Portal and Platform Admin Worker origins |
 | `UNITECARE_CSRF_TRUSTED_ORIGINS` | Same exact Worker origins |
 | `UNITECARE_MFA_ENCRYPTION_KEYS` | Secure JSON keyring generated for this deployment |

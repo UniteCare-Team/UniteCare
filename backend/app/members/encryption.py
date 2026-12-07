@@ -14,15 +14,13 @@ import hashlib
 import hmac
 import os
 import re
-import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
-from urllib.parse import quote
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.core.config import Settings, get_settings
+from app.onboarding.supabase_storage import StorageProviderError, SupabaseFileStorage
 
 ALLOWED_GOV_ID_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg"}
 ALLOWED_GOV_ID_MIMES = {"application/pdf", "image/png", "image/jpeg"}
@@ -186,31 +184,8 @@ class PrivateGovernmentIDStore:
             raise GovernmentIDStorageError("Invalid storage key path.")
         return full_path
 
-    def _supabase_headers(self) -> tuple[str, str, dict[str, str]]:
-        from app.onboarding.supabase_storage import (
-            _normalize_supabase_key,
-            classify_supabase_key,
-        )
-
-        if (
-            not self._settings.supabase_url
-            or not self._settings.supabase_service_role_key
-        ):
-            raise GovernmentIDStorageError(
-                "Supabase private storage credentials are not configured."
-            )
-        base_url = self._settings.supabase_url.rstrip("/")
-        bucket = self._settings.supabase_storage_bucket.strip()
-        service_key = _normalize_supabase_key(self._settings.supabase_service_role_key)
-        key_format, send_bearer = classify_supabase_key(service_key)
-        if key_format in {"invalid_publishable", "invalid_anon_jwt"}:
-            raise GovernmentIDStorageError(
-                "Supabase storage requires a backend service-role or sb_secret key."
-            )
-        headers: dict[str, str] = {"apikey": service_key}
-        if send_bearer:
-            headers["Authorization"] = f"Bearer {service_key}"
-        return base_url, bucket, headers
+    def _get_supabase_storage(self) -> SupabaseFileStorage:
+        return SupabaseFileStorage(settings=self._settings)
 
     def save_encrypted(
         self,
@@ -229,29 +204,12 @@ class PrivateGovernmentIDStore:
 
         storage_key = f"{user_id}/{uuid.uuid4().hex}.enc"
         if self._backend == "supabase":
-            base_url, bucket, headers = self._supabase_headers()
-            object_path = quote(f"identity-kyc/{storage_key}", safe="/")
-            url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{object_path}"
-            req = urllib.request.Request(
-                url,
-                data=encrypted_blob,
-                headers={
-                    **headers,
-                    "Content-Type": "application/octet-stream",
-                    "x-upsert": "false",
-                },
-                method="POST",
+            storage = self._get_supabase_storage()
+            storage.save_raw_bytes(
+                storage_path=f"identity-kyc/{storage_key}",
+                file_content=encrypted_blob,
+                content_type="application/octet-stream",
             )
-            try:
-                with urllib.request.urlopen(req, timeout=15.0) as resp:
-                    if resp.status >= 400:
-                        raise GovernmentIDStorageError(
-                            "Failed to store encrypted government ID in private bucket."
-                        )
-            except urllib.error.URLError as exc:
-                raise GovernmentIDStorageError(
-                    "Private document storage is temporarily unavailable."
-                ) from exc
         else:
             target_path = self._resolve_safe_path(storage_key)
             target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -268,16 +226,12 @@ class PrivateGovernmentIDStore:
     def read_decrypted(self, *, user_id: uuid.UUID, storage_key: str) -> bytes:
         """Read and decrypt a stored government ID document."""
         if self._backend == "supabase":
-            base_url, bucket, headers = self._supabase_headers()
-            object_path = quote(f"identity-kyc/{storage_key}", safe="/")
-            url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{object_path}"
-            req = urllib.request.Request(url, headers=headers, method="GET")
+            storage = self._get_supabase_storage()
             try:
-                with urllib.request.urlopen(req, timeout=15.0) as resp:
-                    encrypted_blob = resp.read()
-            except urllib.error.URLError as exc:
+                encrypted_blob = storage.read_file(f"identity-kyc/{storage_key}")
+            except FileNotFoundError as exc:
                 raise GovernmentIDStorageError(
-                    "Government ID document could not be retrieved from private storage."
+                    "Government ID document file not found."
                 ) from exc
         else:
             target_path = self._resolve_safe_path(storage_key)
@@ -291,14 +245,10 @@ class PrivateGovernmentIDStore:
     def delete(self, storage_key: str) -> None:
         """Permanently delete a stored encrypted government ID document."""
         if self._backend == "supabase":
-            base_url, bucket, headers = self._supabase_headers()
-            object_path = quote(f"identity-kyc/{storage_key}", safe="/")
-            url = f"{base_url}/storage/v1/object/{quote(bucket, safe='')}/{object_path}"
-            req = urllib.request.Request(url, headers=headers, method="DELETE")
             try:
-                with urllib.request.urlopen(req, timeout=15.0):
-                    pass
-            except urllib.error.URLError:
+                storage = self._get_supabase_storage()
+                storage.delete_file(f"identity-kyc/{storage_key}")
+            except StorageProviderError:
                 pass
         else:
             target_path = self._resolve_safe_path(storage_key)

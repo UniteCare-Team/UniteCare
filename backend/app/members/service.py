@@ -580,12 +580,16 @@ class MemberService:
         )
         back_meta: dict[str, object] | None = None
         if back_bytes is not None and back_filename and back_mime_type:
-            back_meta = self._gov_id_store.save_encrypted(
-                user_id=user_id,
-                file_content=back_bytes,
-                filename=back_filename,
-                mime_type=back_mime_type,
-            )
+            try:
+                back_meta = self._gov_id_store.save_encrypted(
+                    user_id=user_id,
+                    file_content=back_bytes,
+                    filename=back_filename,
+                    mime_type=back_mime_type,
+                )
+            except Exception:
+                self._gov_id_store.delete(str(front_meta["storage_key"]))
+                raise
 
         doc = GovernmentIDDocument(
             user_id=user_id,

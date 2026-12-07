@@ -827,6 +827,9 @@ export interface StorageHealthResponse {
   reachable: boolean;
   bucket_exists?: boolean | null;
   bucket_is_private?: boolean | null;
+  access_verified?: boolean | null;
+  encrypted_upload_compatible?: boolean | null;
+  recommended_action?: string | null;
   file_size_limit?: number | null;
   allowed_mime_types?: string[] | null;
   status: string;

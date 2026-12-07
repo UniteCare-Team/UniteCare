@@ -210,10 +210,17 @@ export default function AdminSystemAndStorageHealthPage() {
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80">
                 <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-                  Bucket Name
+                  Bucket ID &amp; Existence
                 </span>
                 <span className="text-xs font-mono font-bold text-slate-900 mt-1 block">
                   {storageHealth.bucket || "None configured"}
+                </span>
+                <span className="text-[11px] text-slate-600 mt-1 block">
+                  {storageHealth.bucket_exists === true
+                    ? "Bucket exists in Supabase Storage"
+                    : storageHealth.bucket_exists === false
+                    ? "Bucket not found or unreachable"
+                    : "Bucket existence unknown"}
                 </span>
               </div>
 
@@ -226,12 +233,34 @@ export default function AdminSystemAndStorageHealthPage() {
                     <span className="text-emerald-700 flex items-center gap-1">
                       <Lock className="w-3.5 h-3.5" /> Strictly Private (Secure)
                     </span>
-                  ) : (
+                  ) : storageHealth.bucket_is_private === false ? (
                     <span className="text-rose-700 flex items-center gap-1">
                       <AlertTriangle className="w-3.5 h-3.5" /> Public (Insecure!)
                     </span>
+                  ) : (
+                    <span className="text-slate-600">Unverified</span>
                   )}
                 </span>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                  Backend Access Status
+                </span>
+                <span className="text-xs font-semibold mt-1 block">
+                  {storageHealth.access_verified ? (
+                    <span className="text-emerald-700">Verified (Read / Write Ready)</span>
+                  ) : (
+                    <span className="text-rose-700">
+                      Not Verified ({storageHealth.status})
+                    </span>
+                  )}
+                </span>
+                {storageHealth.encrypted_upload_compatible === false && (
+                  <span className="text-[11px] text-amber-700 font-medium mt-1 block">
+                    Warning: Bucket MIME allowlist excludes encrypted uploads (application/octet-stream)
+                  </span>
+                )}
               </div>
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80">
@@ -261,6 +290,19 @@ export default function AdminSystemAndStorageHealthPage() {
                 </span>
               </div>
             </div>
+
+            {storageHealth.recommended_action && (
+              <div
+                data-testid="storage-recommended-action"
+                className="mx-5 mb-5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1"
+              >
+                <p className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Recommended Administrator Action</span>
+                </p>
+                <p className="leading-relaxed">{storageHealth.recommended_action}</p>
+              </div>
+            )}
 
             {/* Allowed MIME types */}
             {storageHealth.allowed_mime_types && storageHealth.allowed_mime_types.length > 0 && (
