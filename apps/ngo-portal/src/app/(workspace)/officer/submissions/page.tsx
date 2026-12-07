@@ -17,6 +17,7 @@ import {
   getSafeUserErrorMessage,
   type FieldSubmissionListItem,
   type FieldSubmissionStatus,
+  type NeedCategory,
   type NeedUrgency,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
@@ -45,6 +46,7 @@ function OfficerSubmissionsContent() {
     searchParams?.get('status') || ''
   );
   const [urgencyFilter, setUrgencyFilter] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('');
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
   const [searchInput, setSearchInput] = useState<string>('');
@@ -63,6 +65,7 @@ function OfficerSubmissionsContent() {
   const [newState, setNewState] = useState('');
   const [newAddress, setNewAddress] = useState('');
   const [newUrgency, setNewUrgency] = useState<NeedUrgency>('medium');
+  const [newCategory, setNewCategory] = useState<NeedCategory>('food_and_nutrition');
   const [newFamilies, setNewFamilies] = useState('');
   const [newPeople, setNewPeople] = useState('');
   const [newSourceInfo, setNewSourceInfo] = useState('');
@@ -77,7 +80,7 @@ function OfficerSubmissionsContent() {
 
   useEffect(() => {
     setPage(0);
-  }, [statusFilter, urgencyFilter, selectedBranchId, dateFrom, dateTo]);
+  }, [statusFilter, urgencyFilter, categoryFilter, selectedBranchId, dateFrom, dateTo]);
 
   const loadSubmissions = useCallback(async () => {
     setLoading(true);
@@ -86,6 +89,7 @@ function OfficerSubmissionsContent() {
       const res = await apiClient.needsOfficer.listSubmissions({
         status: statusFilter || undefined,
         urgency: urgencyFilter || undefined,
+        category: categoryFilter || undefined,
         branch_id: selectedBranchId || undefined,
         date_from: dateFrom ? `${dateFrom}T00:00:00Z` : undefined,
         date_to: dateTo ? `${dateTo}T23:59:59Z` : undefined,
@@ -102,7 +106,7 @@ function OfficerSubmissionsContent() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, urgencyFilter, selectedBranchId, dateFrom, dateTo, debouncedSearch, page]);
+  }, [statusFilter, urgencyFilter, categoryFilter, selectedBranchId, dateFrom, dateTo, debouncedSearch, page]);
 
   useEffect(() => {
     loadSubmissions();
@@ -127,6 +131,7 @@ function OfficerSubmissionsContent() {
         state_province: newState.trim(),
         address_line: newAddress.trim() || undefined,
         urgency: newUrgency,
+        category: newCategory,
         affected_families_count: newFamilies ? Number(newFamilies) : undefined,
         affected_people_count: newPeople ? Number(newPeople) : undefined,
         source_of_information: newSourceInfo.trim() || undefined,
@@ -217,6 +222,19 @@ function OfficerSubmissionsContent() {
                 {URGENCY_LABELS[u]}
               </option>
             ))}
+          </select>
+          <select
+            aria-label="Filter by domain"
+            data-testid="submissions-category-filter"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+          >
+            <option value="">All Domains</option>
+            <option value="food_and_nutrition">Food &amp; Nutrition</option>
+            <option value="healthcare">Healthcare &amp; Medical</option>
+            <option value="disaster_relief">Disaster Relief</option>
+            <option value="other">Other</option>
           </select>
           <div className="flex items-center gap-1.5">
             <input
@@ -452,7 +470,20 @@ function OfficerSubmissionsContent() {
                   className="w-full px-3 py-2 rounded-lg border border-slate-300"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Domain *</label>
+                  <select
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value as NeedCategory)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="food_and_nutrition">Food &amp; Nutrition</option>
+                    <option value="healthcare">Healthcare &amp; Medical</option>
+                    <option value="disaster_relief">Disaster Relief</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Urgency *</label>
                   <select

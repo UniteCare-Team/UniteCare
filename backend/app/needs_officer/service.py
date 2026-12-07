@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import logging
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -51,11 +53,15 @@ from app.needs_officer.enums import (
     AssistanceType,
     AttachmentKind,
     AuditEntityType,
+    ClinicalReviewStatus,
     CollaborationRequestStatus,
+    DuplicateReviewState,
     FieldSubmissionStatus,
     GroupSubmissionRelation,
     NeedApprovalDecision,
     NeedSourceLinkType,
+    SubmissionVerificationState,
+    WorkflowStage,
 )
 from app.needs_officer.exceptions import (
     NeedsOfficerAuthorizationError,
@@ -73,9 +79,11 @@ from app.needs_officer.models import (
     NeedsOfficerAuditLog,
     NeedSourceSubmission,
     NgoNeedApprovalPolicy,
+    SubmissionVerificationLog,
 )
 from app.needs_officer.repository import NeedsOfficerRepository
 from app.needs_officer.schemas import (
+    AiFieldDecision,
     ApprovalDetailResponse,
     ApprovalQueueItem,
     ApprovalQueueListResponse,
@@ -102,6 +110,9 @@ from app.needs_officer.schemas import (
     CollaborationRequestIssueInput,
     CollaborationRequestListItem,
     CollaborationRequestListResponse,
+    ContactVerificationLogItem,
+    DomainVerificationData,
+    DuplicateCandidateItem,
     FieldSubmissionCreateRequest,
     FieldSubmissionDetailResponse,
     FieldSubmissionListItem,
@@ -127,11 +138,19 @@ from app.needs_officer.schemas import (
     SourceSubmissionSummary,
     SubmissionClarificationRequest,
     SubmissionClarificationResponseInput,
+    SubmissionClinicalReviewRequest,
+    SubmissionContactLogCreateRequest,
     SubmissionDuplicateRequest,
+    SubmissionDuplicateReviewRequest,
     SubmissionLinkNeedRequest,
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
     SubmissionStartReviewRequest,
+    SubmissionVerificationUpdateRequest,
+    SubmissionWorkOrderApproveRequest,
+    WorkOrderCheckItem,
+    WorkOrderReadinessResponse,
+    WorkOrderSummaryResponse,
 )
 from app.onboarding.storage import BaseFileStorage, StorageValidationError
 from app.organizations.models import Organization
@@ -163,6 +182,241 @@ def _short_desc(text_val: str, max_len: int = 160) -> str:
     if len(cleaned) <= max_len:
         return cleaned
     return f"{cleaned[: max_len - 1].rstrip()}…"
+
+
+_FOOD_KEYWORDS = (
+    "food",
+    "ration",
+    "rice",
+    "dal",
+    "lentil",
+    "meal",
+    "nutrition",
+    "hunger",
+    "kitchen",
+    "flour",
+    "infant formula",
+)
+_MEDICAL_KEYWORDS = (
+    "medical",
+    "medicine",
+    "clinic",
+    "hospital",
+    "doctor",
+    "health",
+    "prescription",
+    "insulin",
+    "dialysis",
+    "ambulance",
+    "diagnostics",
+    "oxygen",
+)
+
+
+def _infer_submission_category(title: str, description: str) -> NeedCategory:
+    combined = f"{title} {description}".lower()
+    if any(kw in combined for kw in _MEDICAL_KEYWORDS):
+        return NeedCategory.HEALTHCARE
+    if any(kw in combined for kw in _FOOD_KEYWORDS):
+        return NeedCategory.FOOD_AND_NUTRITION
+    return NeedCategory.OTHER
+
+
+def _tokenize(text_val: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]{4,}", (text_val or "").lower())}
+
+
+def _beneficiary_alias(sub: FieldSubmission) -> str:
+    suffix = str(sub.id).split("-")[0].upper()
+    if sub.affected_families_count and sub.affected_families_count > 1:
+        return f"Community Group #{suffix} ({sub.affected_families_count} families)"
+    if sub.affected_people_count and sub.affected_people_count > 1:
+        return f"Beneficiary Group #{suffix} ({sub.affected_people_count} people)"
+    return f"Beneficiary Case #{suffix}"
+
+
+def _parse_domain_verification_data(
+    raw: dict[str, Any] | None,
+) -> DomainVerificationData:
+    if not raw:
+        return DomainVerificationData()
+    try:
+        return DomainVerificationData.model_validate(raw)
+    except ValidationError, ValueError, TypeError:
+        return DomainVerificationData()
+
+
+def _compute_triage_priority(
+    sub: FieldSubmission,
+    *,
+    now: datetime | None = None,
+) -> tuple[int, str, list[str]]:
+    """Compute operational triage priority combining urgency, actionability, scale, and wait time.
+
+    Never relies purely on submission timestamp and never auto-elevates all medical cases to Critical.
+    """
+    ref_now = now or _utcnow()
+    reasons: list[str] = []
+    urgency_val = sub.urgency
+    if urgency_val == NeedUrgency.CRITICAL.value:
+        score = 50
+        reasons.append("Critical urgency reported")
+    elif urgency_val == NeedUrgency.HIGH.value:
+        score = 30
+        reasons.append("High urgency reported")
+    elif urgency_val == NeedUrgency.MEDIUM.value:
+        score = 15
+    else:
+        score = 0
+
+    if sub.status in (
+        FieldSubmissionStatus.SUBMITTED.value,
+        FieldSubmissionStatus.UNDER_REVIEW.value,
+    ):
+        score += 20
+    elif sub.status == FieldSubmissionStatus.CLARIFICATION_REQUIRED.value:
+        score += 10
+        reasons.append("Awaiting clarification response")
+    else:
+        score -= 40
+
+    if sub.clinical_review_status in (
+        ClinicalReviewStatus.REQUESTED.value,
+        ClinicalReviewStatus.IN_REVIEW.value,
+    ):
+        score += 8
+        reasons.append("Clinical review pending")
+
+    people = sub.affected_people_count or 0
+    families = sub.affected_families_count or 0
+    if people >= 50 or families >= 15:
+        score += 12
+        reasons.append("Large affected household scale")
+    elif people >= 10 or families >= 3:
+        score += 6
+        reasons.append("Multi-household impact")
+
+    submitted_at = _ensure_utc(sub.submitted_at) or ref_now
+    hours_waiting = max(0.0, (ref_now - submitted_at).total_seconds() / 3600.0)
+    age_boost = min(10, int(hours_waiting // 4))
+    score += age_boost
+
+    if (
+        sub.verification_state == SubmissionVerificationState.VERIFIED.value
+        and sub.status != FieldSubmissionStatus.PROCESSED.value
+    ):
+        score += 6
+        reasons.append("Verified and ready for work order")
+
+    if score >= 65:
+        label = "Immediate"
+    elif score >= 45:
+        label = "High Priority"
+    elif score >= 25:
+        label = "Standard"
+    else:
+        label = "Routine"
+    return score, label, reasons
+
+
+def _compute_workflow_stage(sub: FieldSubmission) -> WorkflowStage:
+    if (
+        sub.status == FieldSubmissionStatus.PROCESSED.value
+        or sub.linked_need_id is not None
+        or sub.verification_state == SubmissionVerificationState.VERIFIED.value
+    ):
+        return WorkflowStage.WORK_ORDER
+    if (
+        sub.duplicate_review_state != DuplicateReviewState.PENDING_REVIEW.value
+        or sub.verification_state
+        in (
+            SubmissionVerificationState.IN_PROGRESS.value,
+            SubmissionVerificationState.CLARIFICATION_REQUESTED.value,
+            SubmissionVerificationState.REJECTED.value,
+        )
+        or sub.status == FieldSubmissionStatus.CLARIFICATION_REQUIRED.value
+    ):
+        return WorkflowStage.VERIFICATION
+    if sub.status in (
+        FieldSubmissionStatus.UNDER_REVIEW.value,
+        FieldSubmissionStatus.DUPLICATE_LINKED.value,
+    ):
+        return WorkflowStage.DUPLICATE_REVIEW
+    return WorkflowStage.INCOMING_TRIAGE
+
+
+def _find_duplicate_candidates_for_sub(
+    sub: FieldSubmission,
+    pool: list[FieldSubmission],
+    user_names: dict[UUID, str],
+) -> list[DuplicateCandidateItem]:
+    sub_tokens = _tokenize(f"{sub.title} {sub.description}")
+    sub_city = (sub.city or "").strip().lower()
+    sub_loc = (sub.locality or "").strip().lower()
+    sub_ts = _ensure_utc(sub.submitted_at) or _utcnow()
+
+    matches: list[DuplicateCandidateItem] = []
+    for cand in pool:
+        if cand.id == sub.id:
+            continue
+        if cand.duplicate_of_submission_id == sub.id:
+            continue
+        if cand.status == FieldSubmissionStatus.REJECTED.value:
+            continue
+
+        reasons: list[str] = []
+        cand_city = (cand.city or "").strip().lower()
+        cand_loc = (cand.locality or "").strip().lower()
+        cand_ts = _ensure_utc(cand.submitted_at) or _utcnow()
+
+        same_city = bool(sub_city and cand_city and sub_city == cand_city)
+        same_loc = bool(sub_loc and cand_loc and sub_loc == cand_loc)
+        same_cat = (
+            sub.category == cand.category and sub.category != NeedCategory.OTHER.value
+        )
+        within_window = (
+            abs((sub_ts - cand_ts).total_seconds())
+            <= timedelta(days=14).total_seconds()
+        )
+        shared_tokens = sub_tokens & _tokenize(f"{cand.title} {cand.description}")
+
+        if same_city and same_loc:
+            reasons.append(f"Same city & locality ({cand.locality or cand.city})")
+        elif same_city and same_cat and within_window:
+            reasons.append(f"Same domain & city within 14 days ({cand.city})")
+        elif same_city and len(shared_tokens) >= 2:
+            reasons.append(
+                f"Same city with overlapping terms ({', '.join(sorted(shared_tokens)[:3])})"
+            )
+
+        if not reasons:
+            continue
+
+        if same_cat and "Same domain" not in reasons[0]:
+            reasons.append(f"Same domain ({cand.category.replace('_', ' ').title()})")
+        if len(shared_tokens) >= 2 and "overlapping terms" not in reasons[0]:
+            reasons.append(f"Matching keywords: {', '.join(sorted(shared_tokens)[:3])}")
+
+        matches.append(
+            DuplicateCandidateItem(
+                id=cand.id,
+                title=cand.title,
+                status=FieldSubmissionStatus(cand.status),
+                category=NeedCategory(cand.category),
+                urgency=NeedUrgency(cand.urgency),
+                locality=cand.locality,
+                city=cand.city,
+                affected_people_count=cand.affected_people_count,
+                affected_families_count=cand.affected_families_count,
+                submitter_name=user_names.get(
+                    cand.submitted_by_user_id, "Field Worker"
+                ),
+                submitter_role=cand.submitter_role,
+                submitted_at=cand_ts,
+                match_reasons=reasons,
+            )
+        )
+    return matches[:10]
 
 
 class NeedsOfficerService:
@@ -410,7 +664,12 @@ class NeedsOfficerService:
         user_names: dict[UUID, str],
         branch_names: dict[UUID, str],
         att_counts: dict[UUID, int],
+        *,
+        geo_counts: dict[UUID, int] | None = None,
+        contact_counts: dict[UUID, int] | None = None,
+        dup_counts: dict[UUID, int] | None = None,
     ) -> FieldSubmissionListItem:
+        score, label, reasons = _compute_triage_priority(sub)
         return FieldSubmissionListItem(
             id=sub.id,
             title=sub.title,
@@ -429,7 +688,25 @@ class NeedsOfficerService:
             affected_families_count=sub.affected_families_count,
             urgency=NeedUrgency(sub.urgency),
             status=FieldSubmissionStatus(sub.status),
+            category=NeedCategory(sub.category or NeedCategory.OTHER.value),
+            verification_state=SubmissionVerificationState(
+                sub.verification_state or SubmissionVerificationState.UNVERIFIED.value
+            ),
+            duplicate_review_state=DuplicateReviewState(
+                sub.duplicate_review_state or DuplicateReviewState.PENDING_REVIEW.value
+            ),
+            clinical_review_status=ClinicalReviewStatus(
+                sub.clinical_review_status or ClinicalReviewStatus.NOT_REQUIRED.value
+            ),
+            workflow_stage=_compute_workflow_stage(sub),
+            triage_priority_score=score,
+            triage_priority_label=label,
+            triage_reasons=reasons,
             attachment_count=att_counts.get(sub.id, 0),
+            geo_attachment_count=(geo_counts or {}).get(sub.id, 0),
+            contact_log_count=(contact_counts or {}).get(sub.id, 0),
+            potential_duplicate_count=(dup_counts or {}).get(sub.id, 0),
+            beneficiary_alias=_beneficiary_alias(sub),
             is_follow_up=sub.is_follow_up,
             linked_need_id=sub.linked_need_id,
             duplicate_of_submission_id=sub.duplicate_of_submission_id,
@@ -716,6 +993,9 @@ class NeedsOfficerService:
                 entity_label="community need",
             )
 
+        resolved_category = payload.category or _infer_submission_category(
+            payload.title, payload.description
+        )
         submission = FieldSubmission(
             organization_id=ctx.organization_id,
             branch_id=branch_id,
@@ -733,6 +1013,25 @@ class NeedsOfficerService:
             affected_people_count=payload.affected_people_count,
             affected_families_count=payload.affected_families_count,
             urgency=payload.urgency.value,
+            category=resolved_category.value,
+            verification_state=SubmissionVerificationState.UNVERIFIED.value,
+            duplicate_review_state=DuplicateReviewState.PENDING_REVIEW.value,
+            clinical_review_status=ClinicalReviewStatus.NOT_REQUIRED.value,
+            beneficiary_contact_name=(
+                payload.beneficiary_contact_name.strip()
+                if payload.beneficiary_contact_name
+                else None
+            ),
+            beneficiary_contact_phone=(
+                payload.beneficiary_contact_phone.strip()
+                if payload.beneficiary_contact_phone
+                else None
+            ),
+            beneficiary_contact_email=(
+                payload.beneficiary_contact_email.strip().lower()
+                if payload.beneficiary_contact_email
+                else None
+            ),
             source_of_information=payload.source_of_information,
             additional_notes=payload.additional_notes,
             status=FieldSubmissionStatus.SUBMITTED.value,
@@ -774,6 +1073,10 @@ class NeedsOfficerService:
         *,
         status: FieldSubmissionStatus | None = None,
         urgency: NeedUrgency | None = None,
+        category: NeedCategory | None = None,
+        verification_state: SubmissionVerificationState | None = None,
+        duplicate_review_state: DuplicateReviewState | None = None,
+        sort_by: str = "triage_priority",
         branch_id: UUID | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
@@ -786,17 +1089,56 @@ class NeedsOfficerService:
         assert ctx.organization_id is not None
 
         branch_filter = resolve_branch_filter(ctx, branch_id)
-        items, total = self._repo.list_submissions(
-            organization_id=ctx.organization_id,
-            allowed_branch_ids=branch_filter,
-            status=status.value if status else None,
-            urgency=urgency.value if urgency else None,
-            date_from=date_from,
-            date_to=date_to,
-            search=search,
-            skip=skip,
-            limit=limit,
-        )
+        if sort_by == "triage_priority":
+            # Fetch up to 200 matching rows to sort accurately by operational triage score
+            all_items, total = self._repo.list_submissions(
+                organization_id=ctx.organization_id,
+                allowed_branch_ids=branch_filter,
+                status=status.value if status else None,
+                urgency=urgency.value if urgency else None,
+                category=category.value if category else None,
+                verification_state=(
+                    verification_state.value if verification_state else None
+                ),
+                duplicate_review_state=(
+                    duplicate_review_state.value if duplicate_review_state else None
+                ),
+                date_from=date_from,
+                date_to=date_to,
+                search=search,
+                skip=0,
+                limit=200,
+                order_mode="urgency",
+            )
+            now_ref = _utcnow()
+            ranked = sorted(
+                all_items,
+                key=lambda s: (
+                    -_compute_triage_priority(s, now=now_ref)[0],
+                    -(_ensure_utc(s.submitted_at) or now_ref).timestamp(),
+                ),
+            )
+            items = ranked[skip : skip + limit]
+        else:
+            items, total = self._repo.list_submissions(
+                organization_id=ctx.organization_id,
+                allowed_branch_ids=branch_filter,
+                status=status.value if status else None,
+                urgency=urgency.value if urgency else None,
+                category=category.value if category else None,
+                verification_state=(
+                    verification_state.value if verification_state else None
+                ),
+                duplicate_review_state=(
+                    duplicate_review_state.value if duplicate_review_state else None
+                ),
+                date_from=date_from,
+                date_to=date_to,
+                search=search,
+                skip=skip,
+                limit=limit,
+                order_mode=sort_by,
+            )
 
         sub_ids = {s.id for s in items}
         user_ids = {s.submitted_by_user_id for s in items}
@@ -805,11 +1147,29 @@ class NeedsOfficerService:
         user_names = self._repo.load_user_names(user_ids)
         branch_names = self._repo.load_branch_names(branch_ids)
         att_counts = self._repo.load_attachment_counts(sub_ids)
+        geo_counts = self._repo.load_geo_attachment_counts(sub_ids)
+        contact_counts = self._repo.load_contact_log_counts(sub_ids)
+
+        scan_pool = self._repo.list_org_submissions_for_duplicate_scan(
+            organization_id=ctx.organization_id,
+            allowed_branch_ids=branch_filter,
+            limit=80,
+        )
+        dup_counts: dict[UUID, int] = {
+            s.id: len(_find_duplicate_candidates_for_sub(s, scan_pool, user_names))
+            for s in items
+        }
 
         return FieldSubmissionListResponse(
             items=[
                 self._serialize_submission_list_item(
-                    s, user_names, branch_names, att_counts
+                    s,
+                    user_names,
+                    branch_names,
+                    att_counts,
+                    geo_counts=geo_counts,
+                    contact_counts=contact_counts,
+                    dup_counts=dup_counts,
                 )
                 for s in items
             ],
@@ -818,16 +1178,247 @@ class NeedsOfficerService:
             limit=limit,
         )
 
+    def _build_work_order_readiness(
+        self,
+        sub: FieldSubmission,
+        domain_data: DomainVerificationData,
+        contact_logs: list[SubmissionVerificationLog],
+    ) -> WorkOrderReadinessResponse:
+        gates = domain_data.verification_gates
+        blocking_reasons: list[str] = []
+        checks: list[WorkOrderCheckItem] = []
+
+        is_active = sub.status not in (
+            FieldSubmissionStatus.REJECTED.value,
+            FieldSubmissionStatus.DUPLICATE_LINKED.value,
+        )
+        checks.append(
+            WorkOrderCheckItem(
+                code="active_report",
+                label="Submission is active for fulfillment",
+                passed=is_active,
+                detail=(
+                    "Active report"
+                    if is_active
+                    else f"Blocked: submission is {sub.status.replace('_', ' ')}"
+                ),
+            )
+        )
+        if not is_active:
+            blocking_reasons.append(
+                f"Submission is currently {sub.status.replace('_', ' ')}."
+            )
+
+        dup_ok = sub.duplicate_review_state in (
+            DuplicateReviewState.CLEARED.value,
+            DuplicateReviewState.MERGED.value,
+            DuplicateReviewState.KEPT_SEPARATE.value,
+        )
+        checks.append(
+            WorkOrderCheckItem(
+                code="duplicate_reviewed",
+                label="Duplicate review completed",
+                passed=dup_ok,
+                detail=(
+                    f"Duplicate state: {sub.duplicate_review_state.replace('_', ' ')}"
+                    if dup_ok
+                    else "Confirm Unique, Merge duplicates, or Keep Separate before creating Work Order."
+                ),
+            )
+        )
+        if not dup_ok:
+            blocking_reasons.append(
+                "Duplicate review must be completed (Confirm Unique, Merge, or Keep Separate)."
+            )
+
+        admin_ok = bool(gates.admin_verified)
+        checks.append(
+            WorkOrderCheckItem(
+                code="admin_verified",
+                label="Administrative check verified",
+                passed=admin_ok,
+                detail=(
+                    f"Verified by {gates.admin_verified_by}"
+                    if admin_ok and gates.admin_verified_by
+                    else (
+                        "Verified"
+                        if admin_ok
+                        else "Confirm report details, NGO/branch scope, and human review of any AI suggestions."
+                    )
+                ),
+            )
+        )
+        if not admin_ok:
+            blocking_reasons.append("Administrative check has not been verified.")
+
+        evidence_ok = bool(gates.evidence_verified)
+        checks.append(
+            WorkOrderCheckItem(
+                code="evidence_verified",
+                label="Evidence & documentation reviewed",
+                passed=evidence_ok,
+                detail=(
+                    f"Verified by {gates.evidence_verified_by}"
+                    if evidence_ok and gates.evidence_verified_by
+                    else (
+                        "Reviewed"
+                        if evidence_ok
+                        else "Review uploaded documents/photos (or confirm field evidence sufficiency)."
+                    )
+                ),
+            )
+        )
+        if not evidence_ok:
+            blocking_reasons.append("Evidence review has not been confirmed.")
+
+        has_verified_log = any(
+            log.contact_outcome == "verified" for log in contact_logs
+        )
+        contact_ok = bool(
+            gates.contact_verified
+            or has_verified_log
+            or sub.clarification_response_notes
+        )
+        checks.append(
+            WorkOrderCheckItem(
+                code="contact_verified",
+                label="Beneficiary or field contact verified",
+                passed=contact_ok,
+                detail=(
+                    f"{len(contact_logs)} contact log(s) recorded"
+                    if contact_logs
+                    else (
+                        "Confirmed by clarification / officer"
+                        if contact_ok
+                        else "Log a verified contact call/visit or confirm contact verification."
+                    )
+                ),
+            )
+        )
+        if not contact_ok:
+            blocking_reasons.append(
+                "Beneficiary or reporter contact verification missing."
+            )
+
+        if sub.category == NeedCategory.HEALTHCARE.value:
+            clinical_pending = sub.clinical_review_status in (
+                ClinicalReviewStatus.REQUESTED.value,
+                ClinicalReviewStatus.IN_REVIEW.value,
+            )
+            clinical_ok = (
+                sub.clinical_review_status == ClinicalReviewStatus.COMPLETED.value
+                or (bool(gates.clinical_verified) and not clinical_pending)
+            )
+            if clinical_pending:
+                detail = "Awaiting external/doctor clinical review completion."
+            elif clinical_ok:
+                detail = (
+                    f"Clinical review completed ({sub.clinical_reviewer_name or 'clinician'})"
+                    if sub.clinical_review_status
+                    == ClinicalReviewStatus.COMPLETED.value
+                    else "Officer confirmed clinical triage readiness"
+                )
+            else:
+                detail = "Complete Request Clinical Review or confirm medical triage verification."
+            checks.append(
+                WorkOrderCheckItem(
+                    code="clinical_review",
+                    label="Medical & clinical verification",
+                    passed=clinical_ok,
+                    detail=detail,
+                )
+            )
+            if not clinical_ok:
+                blocking_reasons.append(detail)
+
+        return WorkOrderReadinessResponse(
+            is_unlocked=len(blocking_reasons) == 0,
+            blocking_reasons=blocking_reasons,
+            checks=checks,
+        )
+
+    def _build_work_order_summary(
+        self, need: CommunityNeed, ctx: NeedsOfficerActorContext
+    ) -> WorkOrderSummaryResponse:
+        wo_data = need.work_order_data or {}
+        req_res = [
+            ResourceRequirementSchema.model_validate(item)
+            for item in (need.required_resources or [])
+        ]
+        contrib_raw = wo_data.get("contributed_resources") or []
+        contrib_res = [
+            ResourceRequirementSchema.model_validate(item) for item in contrib_raw
+        ]
+        contrib_map: dict[tuple[str, str], float] = {}
+        for c in contrib_res:
+            key = (c.name.strip().lower(), c.unit.strip().lower())
+            contrib_map[key] = contrib_map.get(key, 0.0) + float(c.quantity)
+
+        unmet_res: list[ResourceRequirementSchema] = []
+        for req in req_res:
+            key = (req.name.strip().lower(), req.unit.strip().lower())
+            remaining = max(0.0, float(req.quantity) - contrib_map.get(key, 0.0))
+            if remaining > 0:
+                unmet_res.append(
+                    ResourceRequirementSchema(
+                        name=req.name, quantity=remaining, unit=req.unit
+                    )
+                )
+
+        approver_name: str | None = None
+        if need.approved_by_user_id:
+            approver_name = self._repo.load_user_names({need.approved_by_user_id}).get(
+                need.approved_by_user_id
+            )
+
+        collabs_count = len(need.collaborations or [])
+        return WorkOrderSummaryResponse(
+            need_id=need.id,
+            title=need.title,
+            category=NeedCategory(need.category),
+            urgency=NeedUrgency(need.urgency),
+            workflow_status=NeedWorkflowStatus(need.workflow_status),
+            operational_status=NeedStatus(need.status),
+            required_resources=req_res,
+            contributed_resources=contrib_res,
+            unmet_resources=unmet_res,
+            clinical_reference=wo_data.get("clinical_reference"),
+            dispatch_readiness_notes=wo_data.get("dispatch_readiness_notes"),
+            allocation_plan=wo_data.get("allocation_plan"),
+            work_order_approved_at=_ensure_utc(need.approved_at),
+            work_order_approved_by_name=approver_name,
+            collaborations_count=collabs_count,
+        )
+
     def _build_submission_detail(
         self, sub: FieldSubmission, ctx: NeedsOfficerActorContext
     ) -> FieldSubmissionDetailResponse:
+        contact_logs = self._repo.list_contact_logs(sub.id)
+        merged_dups = self._repo.list_merged_duplicates_for_submission(sub.id)
+        branch_filter = ctx.allowed_branch_ids
+        scan_pool = self._repo.list_org_submissions_for_duplicate_scan(
+            organization_id=sub.organization_id,
+            allowed_branch_ids=branch_filter,
+            limit=80,
+        )
+
         user_ids = {sub.submitted_by_user_id}
         if sub.reviewed_by_user_id:
             user_ids.add(sub.reviewed_by_user_id)
+        for lg in contact_logs:
+            user_ids.add(lg.actor_user_id)
+        for item in scan_pool:
+            user_ids.add(item.submitted_by_user_id)
+        for md in merged_dups:
+            user_ids.add(md.submitted_by_user_id)
+
         user_names = self._repo.load_user_names(user_ids)
-        branch_names = (
-            self._repo.load_branch_names({sub.branch_id}) if sub.branch_id else {}
-        )
+        branch_ids_set = {
+            bid
+            for bid in ([sub.branch_id] + [md.branch_id for md in merged_dups])
+            if bid is not None
+        }
+        branch_names = self._repo.load_branch_names(branch_ids_set)
         org = ctx.organization
         org_name = (org.display_name or org.name) if org else "Organization"
 
@@ -837,9 +1428,12 @@ class NeedsOfficerService:
             dup_title = orig.title if orig else None
 
         linked_need_title: str | None = None
+        linked_work_order: WorkOrderSummaryResponse | None = None
         if sub.linked_need_id:
             linked = self._repo.get_internal_need_by_id(sub.linked_need_id)
-            linked_need_title = linked.title if linked else None
+            if linked is not None:
+                linked_need_title = linked.title
+                linked_work_order = self._build_work_order_summary(linked, ctx)
 
         attachments = [
             self._serialize_attachment(att)
@@ -850,10 +1444,21 @@ class NeedsOfficerService:
                 ),
             )
         ]
+        geo_att_count = sum(
+            1
+            for att in attachments
+            if att.attachment_kind == AttachmentKind.GEO_TAGGED_PHOTOGRAPH
+            or att.geo_latitude is not None
+        )
         group_ids = self._repo.get_group_ids_for_submission(sub.id)
         audit_logs = self._repo.list_audit_logs_for_entity(
             AuditEntityType.FIELD_SUBMISSION, sub.id
         )
+
+        domain_data = _parse_domain_verification_data(sub.domain_verification_data)
+        dup_candidates = _find_duplicate_candidates_for_sub(sub, scan_pool, user_names)
+        readiness = self._build_work_order_readiness(sub, domain_data, contact_logs)
+        triage_score, triage_label, triage_reasons = _compute_triage_priority(sub)
 
         return FieldSubmissionDetailResponse(
             id=sub.id,
@@ -877,10 +1482,63 @@ class NeedsOfficerService:
             affected_people_count=sub.affected_people_count,
             affected_families_count=sub.affected_families_count,
             urgency=NeedUrgency(sub.urgency),
+            category=NeedCategory(sub.category or NeedCategory.OTHER.value),
+            verification_state=SubmissionVerificationState(
+                sub.verification_state or SubmissionVerificationState.UNVERIFIED.value
+            ),
+            duplicate_review_state=DuplicateReviewState(
+                sub.duplicate_review_state or DuplicateReviewState.PENDING_REVIEW.value
+            ),
+            clinical_review_status=ClinicalReviewStatus(
+                sub.clinical_review_status or ClinicalReviewStatus.NOT_REQUIRED.value
+            ),
+            workflow_stage=_compute_workflow_stage(sub),
+            triage_priority_score=triage_score,
+            triage_priority_label=triage_label,
+            triage_reasons=triage_reasons,
             source_of_information=sub.source_of_information,
             additional_notes=sub.additional_notes,
             status=FieldSubmissionStatus(sub.status),
             attachment_count=len(attachments),
+            geo_attachment_count=geo_att_count,
+            contact_log_count=len(contact_logs),
+            potential_duplicate_count=len(dup_candidates),
+            beneficiary_alias=_beneficiary_alias(sub),
+            beneficiary_contact_name=sub.beneficiary_contact_name,
+            beneficiary_contact_phone=sub.beneficiary_contact_phone,
+            beneficiary_contact_email=sub.beneficiary_contact_email,
+            clinical_review_requested_at=_ensure_utc(sub.clinical_review_requested_at),
+            clinical_review_notes=sub.clinical_review_notes,
+            clinical_reviewer_name=sub.clinical_reviewer_name,
+            domain_verification_data=domain_data,
+            contact_verification_logs=[
+                ContactVerificationLogItem(
+                    id=lg.id,
+                    submission_id=lg.submission_id,
+                    contact_target_role=lg.contact_target_role,
+                    contact_channel=lg.contact_channel,
+                    contact_outcome=lg.contact_outcome,
+                    contacted_person_label=lg.contacted_person_label,
+                    summary_notes=lg.summary_notes,
+                    actor_user_id=lg.actor_user_id,
+                    actor_name=user_names.get(lg.actor_user_id, "Officer"),
+                    actor_role=lg.actor_role,
+                    created_at=_ensure_utc(lg.created_at) or _utcnow(),
+                )
+                for lg in contact_logs
+            ],
+            duplicate_candidates=dup_candidates,
+            merged_duplicates=[
+                self._serialize_submission_list_item(
+                    md,
+                    user_names,
+                    branch_names,
+                    self._repo.load_attachment_counts({md.id}),
+                )
+                for md in merged_dups
+            ],
+            linked_work_order=linked_work_order,
+            work_order_readiness=readiness,
             is_follow_up=sub.is_follow_up,
             linked_need_id=sub.linked_need_id,
             linked_need_title=linked_need_title,
@@ -1079,6 +1737,8 @@ class NeedsOfficerService:
 
         prev = sub.status
         sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        if sub.verification_state == SubmissionVerificationState.UNVERIFIED.value:
+            sub.verification_state = SubmissionVerificationState.IN_PROGRESS.value
         sub.reviewed_by_user_id = principal.user_id
         sub.reviewed_at = _utcnow()
         if payload.review_notes is not None:
@@ -1126,6 +1786,9 @@ class NeedsOfficerService:
 
         prev = sub.status
         sub.status = FieldSubmissionStatus.CLARIFICATION_REQUIRED.value
+        sub.verification_state = (
+            SubmissionVerificationState.CLARIFICATION_REQUESTED.value
+        )
         sub.clarification_request_notes = payload.reason.strip()
         sub.reviewed_by_user_id = principal.user_id
         sub.reviewed_at = _utcnow()
@@ -1190,6 +1853,7 @@ class NeedsOfficerService:
         if payload.affected_families_count is not None:
             sub.affected_families_count = payload.affected_families_count
         sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        sub.verification_state = SubmissionVerificationState.IN_PROGRESS.value
         self._session.flush()
 
         self._record_audit(
@@ -1241,6 +1905,7 @@ class NeedsOfficerService:
 
         prev = sub.status
         sub.status = FieldSubmissionStatus.DUPLICATE_LINKED.value
+        sub.duplicate_review_state = DuplicateReviewState.MERGED.value
         sub.duplicate_of_submission_id = original.id
         sub.duplicate_reason = payload.reason.strip()
         sub.reviewed_by_user_id = principal.user_id
@@ -1285,6 +1950,7 @@ class NeedsOfficerService:
 
         prev = sub.status
         sub.status = FieldSubmissionStatus.REJECTED.value
+        sub.verification_state = SubmissionVerificationState.REJECTED.value
         sub.rejection_reason = payload.reason.strip()
         sub.reviewed_by_user_id = principal.user_id
         sub.reviewed_at = _utcnow()
@@ -1410,6 +2076,600 @@ class NeedsOfficerService:
             entity_id=sub.id,
             action="submission.review_notes_updated",
             branch_id=sub.branch_id,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def _load_submission_for_officer(
+        self, principal: AuthenticatedPrincipal, submission_id: UUID
+    ) -> tuple[NeedsOfficerActorContext, FieldSubmission]:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        sub = self._repo.get_submission_by_id(submission_id, load_attachments=True)
+        if sub is None:
+            raise NeedsOfficerNotFoundError("Field submission was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=sub.organization_id,
+            entity_branch_id=sub.branch_id,
+            entity_label="field submission",
+        )
+        return ctx, sub
+
+    def update_submission_verification(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionVerificationUpdateRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+        if sub.status == FieldSubmissionStatus.REJECTED.value:
+            raise NeedsOfficerConflictError(
+                "Rejected submissions cannot be verified without reopening."
+            )
+
+        actor_name = self._repo.load_user_names({principal.user_id}).get(
+            principal.user_id, "Officer"
+        )
+        now = _utcnow()
+        prev_ver = sub.verification_state
+
+        if payload.category is not None:
+            sub.category = payload.category.value
+        if payload.urgency is not None:
+            sub.urgency = payload.urgency.value
+        if payload.affected_people_count is not None:
+            sub.affected_people_count = payload.affected_people_count
+        if payload.affected_families_count is not None:
+            sub.affected_families_count = payload.affected_families_count
+        if payload.beneficiary_contact_name is not None:
+            sub.beneficiary_contact_name = (
+                payload.beneficiary_contact_name.strip() or None
+            )
+        if payload.beneficiary_contact_phone is not None:
+            sub.beneficiary_contact_phone = (
+                payload.beneficiary_contact_phone.strip() or None
+            )
+        if payload.beneficiary_contact_email is not None:
+            sub.beneficiary_contact_email = (
+                payload.beneficiary_contact_email.strip().lower() or None
+            )
+
+        domain_data = _parse_domain_verification_data(sub.domain_verification_data)
+        gates = domain_data.verification_gates
+
+        if payload.admin_verified is not None:
+            gates.admin_verified = payload.admin_verified
+            gates.admin_verified_by = actor_name if payload.admin_verified else None
+            gates.admin_verified_at = now if payload.admin_verified else None
+        if payload.evidence_verified is not None:
+            gates.evidence_verified = payload.evidence_verified
+            gates.evidence_verified_by = (
+                actor_name if payload.evidence_verified else None
+            )
+            gates.evidence_verified_at = now if payload.evidence_verified else None
+        if payload.contact_verified is not None:
+            gates.contact_verified = payload.contact_verified
+
+        if payload.food_details is not None:
+            domain_data.food_details = payload.food_details
+        if payload.medical_details is not None:
+            domain_data.medical_details = payload.medical_details
+        if payload.ai_field_decisions:
+            for k, dec in payload.ai_field_decisions.items():
+                domain_data.ai_field_decisions[k] = AiFieldDecision(
+                    status=dec.status,
+                    human_value=dec.human_value,
+                    decided_by_name=dec.decided_by_name or actor_name,
+                    decided_at=dec.decided_at or now,
+                )
+
+        sub.domain_verification_data = domain_data.model_dump(mode="json")
+
+        if payload.verification_state is not None:
+            sub.verification_state = payload.verification_state.value
+        elif sub.verification_state == SubmissionVerificationState.UNVERIFIED.value:
+            sub.verification_state = SubmissionVerificationState.IN_PROGRESS.value
+
+        # Auto-advance verification_state to verified only when all gates pass & human marks or all checks pass
+        contact_logs = self._repo.list_contact_logs(sub.id)
+        readiness = self._build_work_order_readiness(sub, domain_data, contact_logs)
+        if readiness.is_unlocked and payload.verification_state is None:
+            sub.verification_state = SubmissionVerificationState.VERIFIED.value
+
+        if sub.status == FieldSubmissionStatus.SUBMITTED.value:
+            sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        if (
+            payload.verification_notes is not None
+            and payload.verification_notes.strip()
+        ):
+            sub.review_notes = payload.verification_notes.strip()
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = now
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action=(
+                "submission.ai_suggestion_reviewed"
+                if payload.ai_field_decisions
+                else "submission.verification_updated"
+            ),
+            branch_id=sub.branch_id,
+            from_status=prev_ver,
+            to_status=sub.verification_state,
+            reason=payload.verification_notes,
+            details={
+                "category": sub.category,
+                "admin_verified": gates.admin_verified,
+                "evidence_verified": gates.evidence_verified,
+                "contact_verified": gates.contact_verified,
+            },
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def add_submission_contact_log(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionContactLogCreateRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+        assert ctx.organization_id is not None
+
+        entry = SubmissionVerificationLog(
+            submission_id=sub.id,
+            organization_id=ctx.organization_id,
+            contact_target_role=payload.contact_target_role.value,
+            contact_channel=payload.contact_channel.value,
+            contact_outcome=payload.contact_outcome.value,
+            contacted_person_label=(
+                payload.contacted_person_label.strip()
+                if payload.contacted_person_label
+                else None
+            ),
+            summary_notes=payload.summary_notes.strip(),
+            actor_user_id=principal.user_id,
+            actor_role=ctx.primary_actor_role,
+        )
+        self._repo.add_contact_log(entry)
+
+        if payload.contact_outcome.value == "verified":
+            domain_data = _parse_domain_verification_data(sub.domain_verification_data)
+            domain_data.verification_gates.contact_verified = True
+            sub.domain_verification_data = domain_data.model_dump(mode="json")
+        if sub.status == FieldSubmissionStatus.SUBMITTED.value:
+            sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        if sub.verification_state == SubmissionVerificationState.UNVERIFIED.value:
+            sub.verification_state = SubmissionVerificationState.IN_PROGRESS.value
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = _utcnow()
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.contact_verified",
+            branch_id=sub.branch_id,
+            reason=entry.summary_notes,
+            details={
+                "target_role": entry.contact_target_role,
+                "channel": entry.contact_channel,
+                "outcome": entry.contact_outcome,
+            },
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def update_submission_clinical_review(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionClinicalReviewRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+        now = _utcnow()
+        prev_status = sub.clinical_review_status
+        actor_name = self._repo.load_user_names({principal.user_id}).get(
+            principal.user_id, "Officer"
+        )
+        domain_data = _parse_domain_verification_data(sub.domain_verification_data)
+
+        if payload.action == "request":
+            sub.clinical_review_status = ClinicalReviewStatus.REQUESTED.value
+            sub.clinical_review_requested_at = now
+            sub.clinical_review_requested_by_user_id = principal.user_id
+            if payload.notes:
+                sub.clinical_review_notes = payload.notes.strip()
+            domain_data.verification_gates.clinical_verified = False
+            audit_action = "submission.clinical_review_requested"
+        elif payload.action == "start_review":
+            sub.clinical_review_status = ClinicalReviewStatus.IN_REVIEW.value
+            if payload.notes:
+                sub.clinical_review_notes = payload.notes.strip()
+            if payload.reviewer_name:
+                sub.clinical_reviewer_name = payload.reviewer_name.strip()
+            audit_action = "submission.clinical_review_started"
+        else:
+            sub.clinical_review_status = ClinicalReviewStatus.COMPLETED.value
+            if payload.notes:
+                sub.clinical_review_notes = payload.notes.strip()
+            sub.clinical_reviewer_name = (
+                payload.reviewer_name.strip()
+                if payload.reviewer_name and payload.reviewer_name.strip()
+                else (sub.clinical_reviewer_name or actor_name)
+            )
+            is_verified = (
+                True if payload.clinical_verified is None else payload.clinical_verified
+            )
+            domain_data.verification_gates.clinical_verified = is_verified
+            domain_data.verification_gates.clinical_verified_by = (
+                sub.clinical_reviewer_name if is_verified else None
+            )
+            domain_data.verification_gates.clinical_verified_at = (
+                now if is_verified else None
+            )
+            audit_action = "submission.clinical_review_completed"
+
+        sub.domain_verification_data = domain_data.model_dump(mode="json")
+        if sub.status == FieldSubmissionStatus.SUBMITTED.value:
+            sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        if sub.verification_state == SubmissionVerificationState.UNVERIFIED.value:
+            sub.verification_state = SubmissionVerificationState.IN_PROGRESS.value
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action=audit_action,
+            branch_id=sub.branch_id,
+            from_status=prev_status,
+            to_status=sub.clinical_review_status,
+            reason=payload.notes,
+            details={"clinical_reviewer_name": sub.clinical_reviewer_name},
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def review_submission_duplicates(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionDuplicateReviewRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+        now = _utcnow()
+        prev_dup = sub.duplicate_review_state
+
+        if payload.action == "confirm_unique":
+            sub.duplicate_review_state = DuplicateReviewState.CLEARED.value
+            sub.duplicate_reason = payload.reason.strip()
+            audit_action = "submission.duplicate_cleared"
+            details: dict[str, Any] = {"action": "confirm_unique"}
+        elif payload.action == "keep_separate":
+            sub.duplicate_review_state = DuplicateReviewState.KEPT_SEPARATE.value
+            sub.duplicate_reason = payload.reason.strip()
+            audit_action = "submission.duplicate_kept_separate"
+            details = {"action": "keep_separate"}
+        else:
+            primary_id = payload.primary_submission_id or sub.id
+            primary = (
+                sub
+                if primary_id == sub.id
+                else self._repo.get_submission_by_id(primary_id, load_attachments=True)
+            )
+            if primary is None:
+                raise NeedsOfficerNotFoundError("Primary submission was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=primary.organization_id,
+                entity_branch_id=primary.branch_id,
+                entity_label="primary field submission",
+            )
+            secondary_ids = [
+                sid
+                for sid in dict.fromkeys(payload.secondary_submission_ids)
+                if sid != primary.id
+            ]
+            if not secondary_ids:
+                raise NeedsOfficerValidationError(
+                    "Select at least one duplicate submission to merge into the primary record."
+                )
+
+            merged_titles: list[str] = []
+            for sid in secondary_ids:
+                sec = self._repo.get_submission_by_id(sid)
+                if sec is None:
+                    raise NeedsOfficerNotFoundError(
+                        f"Duplicate submission '{sid}' was not found."
+                    )
+                enforce_entity_scope(
+                    ctx,
+                    entity_org_id=sec.organization_id,
+                    entity_branch_id=sec.branch_id,
+                    entity_label="duplicate field submission",
+                )
+                sec_prev = sec.status
+                sec.status = FieldSubmissionStatus.DUPLICATE_LINKED.value
+                sec.duplicate_of_submission_id = primary.id
+                sec.duplicate_review_state = DuplicateReviewState.MERGED.value
+                sec.duplicate_reason = payload.reason.strip()
+                sec.reviewed_by_user_id = principal.user_id
+                sec.reviewed_at = now
+                merged_titles.append(sec.title)
+                self._record_audit(
+                    ctx=ctx,
+                    entity_type=AuditEntityType.FIELD_SUBMISSION,
+                    entity_id=sec.id,
+                    action="submission.merged_into_primary",
+                    branch_id=sec.branch_id,
+                    from_status=sec_prev,
+                    to_status=sec.status,
+                    reason=payload.reason.strip(),
+                    details={"primary_submission_id": str(primary.id)},
+                )
+
+            # Update primary non-destructively & avoid naive double-counting
+            primary.duplicate_review_state = DuplicateReviewState.MERGED.value
+            primary.duplicate_reason = payload.reason.strip()
+            if payload.reconcile_affected_people is not None:
+                primary.affected_people_count = payload.reconcile_affected_people
+            if payload.reconcile_affected_families is not None:
+                primary.affected_families_count = payload.reconcile_affected_families
+            sub = primary
+            audit_action = "submission.duplicate_merge_executed"
+            details = {
+                "merged_submission_ids": [str(s) for s in secondary_ids],
+                "merged_titles": merged_titles,
+                "reconcile_affected_people": payload.reconcile_affected_people,
+                "reconcile_affected_families": payload.reconcile_affected_families,
+            }
+
+        if sub.status == FieldSubmissionStatus.SUBMITTED.value:
+            sub.status = FieldSubmissionStatus.UNDER_REVIEW.value
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = now
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action=audit_action,
+            branch_id=sub.branch_id,
+            from_status=prev_dup,
+            to_status=sub.duplicate_review_state,
+            reason=payload.reason.strip(),
+            details=details,
+        )
+        return self._build_submission_detail(sub, ctx)
+
+    def approve_submission_work_order(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionWorkOrderApproveRequest,
+    ) -> FieldSubmissionDetailResponse:
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+        assert ctx.organization_id is not None
+
+        contact_logs = self._repo.list_contact_logs(sub.id)
+        domain_data = _parse_domain_verification_data(sub.domain_verification_data)
+        readiness = self._build_work_order_readiness(sub, domain_data, contact_logs)
+        if not readiness.is_unlocked:
+            raise NeedsOfficerConflictError(
+                "Final NGO Work Order is locked until verification completes: "
+                + "; ".join(readiness.blocking_reasons)
+            )
+
+        category = NeedCategory(sub.category or NeedCategory.OTHER.value)
+        try:
+            normalized_skills = validate_and_normalize_skills(
+                category,
+                [s.model_dump() for s in payload.required_skills],
+                require_positive_counts=True,
+            )
+        except (ValueError, TypeError) as exc:
+            raise NeedsOfficerValidationError(str(exc)) from exc
+
+        req_resources = [r.model_dump() for r in payload.required_resources]
+        if not req_resources:
+            if (
+                category == NeedCategory.FOOD_AND_NUTRITION
+                and domain_data.food_details
+                and domain_data.food_details.food_items_needed
+            ):
+                req_resources = [
+                    r.model_dump() for r in domain_data.food_details.food_items_needed
+                ]
+            elif (
+                category == NeedCategory.HEALTHCARE
+                and domain_data.medical_details
+                and domain_data.medical_details.medical_items_needed
+            ):
+                req_resources = [
+                    r.model_dump()
+                    for r in domain_data.medical_details.medical_items_needed
+                ]
+
+        if not req_resources:
+            raise NeedsOfficerValidationError(
+                "Add at least one structured Food ration or Medical item/service before approving the Work Order."
+            )
+
+        org = ctx.organization
+        branch = (
+            next(
+                (b for b in ctx.accessible_branches if b.id == sub.branch_id),
+                None,
+            )
+            if sub.branch_id
+            else None
+        )
+        # Keep CommunityNeed free of beneficiary PII — use NGO/officer operational contact
+        op_contact_name = (
+            ctx.principal_name
+            if hasattr(ctx, "principal_name")
+            else (
+                self._repo.load_user_names({principal.user_id}).get(
+                    principal.user_id, "Needs Officer"
+                )
+            )
+        )
+        op_contact_email = (branch.contact_email if branch else None) or (
+            org.contact_email if org else None
+        )
+        op_contact_phone = (branch.contact_phone if branch else None) or (
+            org.contact_phone if org else None
+        )
+
+        need: CommunityNeed | None = (
+            self._repo.get_internal_need_by_id(sub.linked_need_id)
+            if sub.linked_need_id
+            else None
+        )
+        work_order_meta = {
+            "contributed_resources": [
+                r.model_dump() for r in payload.contributed_resources
+            ],
+            "clinical_reference": payload.clinical_reference
+            or sub.clinical_reviewer_name,
+            "allocation_plan": payload.allocation_plan,
+            "dispatch_readiness_notes": payload.dispatch_readiness_notes,
+        }
+        now = _utcnow()
+
+        if need is None:
+            need = CommunityNeed(
+                title=(payload.title or sub.title).strip(),
+                description=(payload.description or sub.description).strip(),
+                category=category.value,
+                urgency=(payload.urgency.value if payload.urgency else sub.urgency),
+                address_line=sub.address_line,
+                locality=sub.locality,
+                city=sub.city,
+                district=sub.district,
+                state_province=sub.state_province,
+                country_code=sub.country_code,
+                required_resources=req_resources,
+                required_skills=normalized_skills,
+                manpower_required=payload.manpower_required,
+                min_manpower_required=(
+                    payload.min_manpower_required if payload.manpower_required else None
+                ),
+                contact_name=op_contact_name,
+                contact_phone=op_contact_phone,
+                contact_email=op_contact_email,
+                is_sensitive_or_high_impact=(
+                    sub.urgency == NeedUrgency.CRITICAL.value
+                    or category == NeedCategory.HEALTHCARE
+                ),
+                status=NeedStatus.OPEN.value,
+                source_type=NeedSourceType.NGO.value,
+                submitted_by_user_id=principal.user_id,
+                submitting_organization_id=ctx.organization_id,
+                disclose_source=False,
+                visibility_scope=NeedVisibilityScope.NGO_INTERNAL.value,
+                workflow_status=NeedWorkflowStatus.PENDING_APPROVAL.value,
+                branch_id=sub.branch_id,
+                work_order_data=work_order_meta,
+            )
+            self._session.add(need)
+            self._session.flush()
+            self._session.add(
+                NeedSourceSubmission(
+                    need_id=need.id,
+                    submission_id=sub.id,
+                    link_type=NeedSourceLinkType.SOURCE_EVIDENCE.value,
+                    linked_by_user_id=principal.user_id,
+                )
+            )
+        else:
+            if payload.title:
+                need.title = payload.title.strip()
+            if payload.description:
+                need.description = payload.description.strip()
+            if payload.urgency:
+                need.urgency = payload.urgency.value
+            need.category = category.value
+            need.required_resources = req_resources
+            need.required_skills = normalized_skills
+            need.manpower_required = payload.manpower_required
+            need.min_manpower_required = (
+                payload.min_manpower_required if payload.manpower_required else None
+            )
+            need.work_order_data = work_order_meta
+
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, policy_code, _ = self._evaluate_policy_for_need(policy, need)
+        need.required_approvals_count = req_count
+        need.submitted_for_approval_at = need.submitted_for_approval_at or now
+
+        existing_approvals = self._current_cycle_approvals(
+            need, self._repo.load_approval_records(need.id)
+        )
+        can_approve, _ = self._check_caller_can_approve_now(
+            ctx, need, policy, existing_approvals
+        )
+
+        if can_approve:
+            step_number = 2 if len(existing_approvals) >= 1 else 1
+            self._repo.add_approval_record(
+                NeedApprovalRecord(
+                    need_id=need.id,
+                    organization_id=ctx.organization_id,
+                    step_number=step_number,
+                    approver_user_id=principal.user_id,
+                    approver_role=ctx.primary_actor_role,
+                    decision=NeedApprovalDecision.APPROVED.value,
+                    policy_applied=policy_code,
+                    reason=(
+                        payload.approval_reason.strip()
+                        if payload.approval_reason
+                        else "Work Order approved from Needs Officer Workspace."
+                    ),
+                    decided_at=now,
+                )
+            )
+            if len(existing_approvals) + 1 >= req_count:
+                need.workflow_status = NeedWorkflowStatus.APPROVED.value
+                need.approved_at = now
+                need.approved_by_user_id = principal.user_id
+                self._handoff_approved_need_to_active_needs(need, ctx)
+                wo_action = "work_order.approved"
+            else:
+                need.workflow_status = (
+                    NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value
+                )
+                wo_action = "work_order.approved_step_1"
+        else:
+            need.workflow_status = NeedWorkflowStatus.PENDING_APPROVAL.value
+            wo_action = "work_order.submitted_for_approval"
+
+        prev_sub_status = sub.status
+        sub.linked_need_id = need.id
+        sub.verification_state = SubmissionVerificationState.VERIFIED.value
+        sub.status = FieldSubmissionStatus.PROCESSED.value
+        sub.reviewed_by_user_id = principal.user_id
+        sub.reviewed_at = now
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action=wo_action,
+            branch_id=sub.branch_id,
+            from_status=prev_sub_status,
+            to_status=sub.status,
+            reason=payload.approval_reason,
+            details={
+                "need_id": str(need.id),
+                "workflow_status": need.workflow_status,
+                "required_resources_count": len(req_resources),
+            },
         )
         return self._build_submission_detail(sub, ctx)
 

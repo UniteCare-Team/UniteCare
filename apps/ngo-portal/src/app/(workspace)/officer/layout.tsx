@@ -98,7 +98,7 @@ function OfficerWorkspaceGate({ children }: { children: React.ReactNode }) {
   const showBranchSelector = context.accessible_branches.length > 1;
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
+    <div className="space-y-5 max-w-[1440px] mx-auto">
       {showBranchSelector && (
         <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-2.5 shadow-xs">
           <div className="flex items-center gap-2 text-xs text-slate-600">

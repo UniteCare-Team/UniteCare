@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
-from app.needs.enums import NeedUrgency
+from app.needs.enums import NeedCategory, NeedUrgency
 from app.needs.exceptions import (
     CollaborationNotFoundError,
     InvalidCollaborationTransitionError,
@@ -27,7 +27,9 @@ from app.needs_officer.dependencies import get_needs_officer_service
 from app.needs_officer.enums import (
     AssessmentGroupStatus,
     CollaborationRequestStatus,
+    DuplicateReviewState,
     FieldSubmissionStatus,
+    SubmissionVerificationState,
 )
 from app.needs_officer.exceptions import (
     NeedsOfficerAuthorizationError,
@@ -70,11 +72,16 @@ from app.needs_officer.schemas import (
     OfficerOverviewResponse,
     SubmissionClarificationRequest,
     SubmissionClarificationResponseInput,
+    SubmissionClinicalReviewRequest,
+    SubmissionContactLogCreateRequest,
     SubmissionDuplicateRequest,
+    SubmissionDuplicateReviewRequest,
     SubmissionLinkNeedRequest,
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
     SubmissionStartReviewRequest,
+    SubmissionVerificationUpdateRequest,
+    SubmissionWorkOrderApproveRequest,
 )
 from app.needs_officer.service import NeedsOfficerService
 from app.sessions.dependencies import get_current_principal
@@ -190,6 +197,13 @@ def list_field_submissions(
         FieldSubmissionStatus | None, Query(alias="status")
     ] = None,
     urgency: Annotated[NeedUrgency | None, Query()] = None,
+    category: Annotated[NeedCategory | None, Query()] = None,
+    verification_state: Annotated[SubmissionVerificationState | None, Query()] = None,
+    duplicate_review_state: Annotated[DuplicateReviewState | None, Query()] = None,
+    sort_by: Annotated[
+        Literal["triage_priority", "urgency", "submitted_at", "updated_at"],
+        Query(),
+    ] = "triage_priority",
     branch_id: Annotated[UUID | None, Query()] = None,
     date_from: Annotated[datetime | None, Query()] = None,
     date_to: Annotated[datetime | None, Query()] = None,
@@ -202,6 +216,10 @@ def list_field_submissions(
             principal,
             status=status_filter,
             urgency=urgency,
+            category=category,
+            verification_state=verification_state,
+            duplicate_review_state=duplicate_review_state,
+            sort_by=sort_by,
             branch_id=branch_id,
             date_from=date_from,
             date_to=date_to,
@@ -291,7 +309,20 @@ def download_submission_attachment(
         att, content = service.download_submission_attachment(
             principal, submission_id, attachment_id
         )
-        disposition = "inline" if inline else "attachment"
+        safe_inline_types = {
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/webp",
+            "image/gif",
+            "application/pdf",
+            "text/plain",
+        }
+        mime_lower = (
+            (att.mime_type or "application/octet-stream").lower().split(";")[0].strip()
+        )
+        allow_inline = bool(inline and mime_lower in safe_inline_types)
+        disposition = "inline" if allow_inline else "attachment"
         return Response(
             content=content,
             media_type=att.mime_type or "application/octet-stream",
@@ -299,6 +330,7 @@ def download_submission_attachment(
                 "Content-Disposition": _content_disposition(disposition, att.file_name),
                 "Cache-Control": "private, no-store",
                 "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox; default-src 'none'",
             },
         )
     except Exception as exc:
@@ -454,6 +486,119 @@ def update_submission_review_notes(
 ) -> FieldSubmissionDetailResponse:
     try:
         res = service.update_submission_review_notes(principal, submission_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/submissions/{submission_id}/verification",
+    response_model=FieldSubmissionDetailResponse,
+)
+def update_submission_verification(
+    submission_id: UUID,
+    payload: SubmissionVerificationUpdateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FieldSubmissionDetailResponse:
+    try:
+        res = service.update_submission_verification(principal, submission_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/submissions/{submission_id}/contact-logs",
+    response_model=FieldSubmissionDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_submission_contact_log(
+    submission_id: UUID,
+    payload: SubmissionContactLogCreateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FieldSubmissionDetailResponse:
+    try:
+        res = service.add_submission_contact_log(principal, submission_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/submissions/{submission_id}/clinical-review",
+    response_model=FieldSubmissionDetailResponse,
+)
+def update_submission_clinical_review(
+    submission_id: UUID,
+    payload: SubmissionClinicalReviewRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FieldSubmissionDetailResponse:
+    try:
+        res = service.update_submission_clinical_review(
+            principal, submission_id, payload
+        )
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/submissions/{submission_id}/actions/duplicate-review",
+    response_model=FieldSubmissionDetailResponse,
+)
+def review_submission_duplicates(
+    submission_id: UUID,
+    payload: SubmissionDuplicateReviewRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FieldSubmissionDetailResponse:
+    try:
+        res = service.review_submission_duplicates(principal, submission_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/submissions/{submission_id}/actions/approve-work-order",
+    response_model=FieldSubmissionDetailResponse,
+)
+def approve_submission_work_order(
+    submission_id: UUID,
+    payload: SubmissionWorkOrderApproveRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FieldSubmissionDetailResponse:
+    try:
+        res = service.approve_submission_work_order(principal, submission_id, payload)
         db.commit()
         return res
     except Exception as exc:

@@ -1,10 +1,17 @@
 import type {
   AssessmentGroupStatus,
+  ClinicalReviewStatus,
+  ContactChannel,
+  ContactOutcome,
+  ContactTargetRole,
+  DuplicateReviewState,
   FieldSubmissionStatus,
   NeedCategory,
   NeedUrgency,
   NeedWorkflowStatus,
   OfficerCollaborationRequestStatus,
+  SubmissionVerificationState,
+  WorkflowStage,
 } from '@unitecare/api-client';
 
 export const SUBMISSION_STATUS_LABELS: Record<FieldSubmissionStatus, string> = {
@@ -159,4 +166,108 @@ export function formatActionLabel(action: string): string {
     .replace(/\./g, ' — ')
     .replace(/_/g, ' ')
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export const VERIFICATION_STATE_LABELS: Record<SubmissionVerificationState, string> = {
+  unverified: 'Unverified',
+  in_progress: 'In Verification',
+  clarification_requested: 'Clarification Needed',
+  verified: 'Verified',
+  rejected: 'Rejected',
+};
+
+export const VERIFICATION_STATE_STYLES: Record<SubmissionVerificationState, string> = {
+  unverified: 'bg-slate-100 text-slate-700 border-slate-300',
+  in_progress: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  clarification_requested: 'bg-amber-50 text-amber-900 border-amber-200',
+  verified: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  rejected: 'bg-rose-50 text-rose-800 border-rose-200',
+};
+
+export const DUPLICATE_REVIEW_LABELS: Record<DuplicateReviewState, string> = {
+  pending_review: 'Duplicate Check Pending',
+  cleared: 'Confirmed Unique',
+  merged: 'Merged / Linked',
+  kept_separate: 'Kept Separate',
+};
+
+export const DUPLICATE_REVIEW_STYLES: Record<DuplicateReviewState, string> = {
+  pending_review: 'bg-amber-50 text-amber-900 border-amber-200',
+  cleared: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  merged: 'bg-teal-50 text-teal-800 border-teal-200',
+  kept_separate: 'bg-slate-100 text-slate-700 border-slate-300',
+};
+
+export const CLINICAL_REVIEW_LABELS: Record<ClinicalReviewStatus, string> = {
+  not_required: 'Standard Medical Triage',
+  requested: 'Clinical Review Requested',
+  in_review: 'In Clinical Review',
+  completed: 'Clinical Review Completed',
+};
+
+export const CLINICAL_REVIEW_STYLES: Record<ClinicalReviewStatus, string> = {
+  not_required: 'bg-slate-100 text-slate-700 border-slate-300',
+  requested: 'bg-rose-50 text-rose-800 border-rose-200',
+  in_review: 'bg-amber-50 text-amber-900 border-amber-200',
+  completed: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+};
+
+export const WORKFLOW_STAGE_ORDER: {
+  key: WorkflowStage;
+  step: number;
+  label: string;
+}[] = [
+  { key: 'incoming_triage', step: 1, label: 'Incoming & Triage' },
+  { key: 'duplicate_review', step: 2, label: 'Duplicate Review' },
+  { key: 'verification', step: 3, label: 'Verification' },
+  { key: 'work_order', step: 4, label: 'Work Order' },
+];
+
+export const TRIAGE_PRIORITY_STYLES: Record<string, string> = {
+  Immediate: 'bg-rose-100 text-rose-900 border-rose-300',
+  'High Priority': 'bg-orange-100 text-orange-900 border-orange-300',
+  Standard: 'bg-sky-50 text-sky-800 border-sky-200',
+  Routine: 'bg-slate-100 text-slate-700 border-slate-300',
+};
+
+export const CONTACT_ROLE_LABELS: Record<ContactTargetRole, string> = {
+  beneficiary_representative: 'Beneficiary / Household Rep',
+  reporter_volunteer: 'Field Reporter / Volunteer',
+  local_clinic_hospital: 'Local Clinic / Hospital',
+  community_leader: 'Community Coordinator',
+  other: 'Other Contact',
+};
+
+export const CONTACT_CHANNEL_LABELS: Record<ContactChannel, string> = {
+  phone_call: 'Phone Call',
+  in_person: 'In-Person Visit',
+  whatsapp_or_sms: 'SMS / Messaging',
+  email: 'Email',
+  other: 'Other',
+};
+
+export const CONTACT_OUTCOME_LABELS: Record<ContactOutcome, string> = {
+  verified: 'Verified',
+  unanswered: 'Unanswered',
+  callback_scheduled: 'Callback Scheduled',
+  discrepancy_found: 'Discrepancy Found',
+  unreachable: 'Unreachable',
+};
+
+const SAFE_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+]);
+
+export function isSafeImagePreview(mimeType?: string | null): boolean {
+  if (!mimeType) return false;
+  return SAFE_IMAGE_MIME_TYPES.has(mimeType.toLowerCase().split(';')[0].trim());
+}
+
+export function isSafePdfPreview(mimeType?: string | null): boolean {
+  if (!mimeType) return false;
+  return mimeType.toLowerCase().split(';')[0].trim() === 'application/pdf';
 }
