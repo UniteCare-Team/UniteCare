@@ -542,6 +542,136 @@ class AWSSNSSMSDeliveryProvider:
         return True
 
 
+class TextBeeSMSDeliveryProvider:
+    """Transactional SMS provider using the TextBee Android SMS Gateway API."""
+
+    BASE_URL = "https://api.textbee.dev/api/v1"
+    ENDPOINT = f"{BASE_URL}/gateway/send-sms"
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        device_id: str | None = None,
+        timeout_seconds: float = 5.0,
+    ) -> None:
+        cleaned_key = (api_key or "").strip()
+        if not cleaned_key:
+            raise SMSDeliveryError("TextBee requires TEXTBEE_API_KEY.")
+        self._api_key = cleaned_key
+        cleaned_device = (device_id or "").strip()
+        self._device_id: str | None = cleaned_device or None
+        self._timeout = timeout_seconds
+
+    def _dispatch(
+        self,
+        *,
+        phone: str,
+        message: str,
+        purpose: str,
+        locale: str = "en",
+    ) -> bool:
+        payload: dict[str, object] = {
+            "recipients": [phone],
+            "message": message,
+        }
+        if self._device_id is not None:
+            payload["deviceId"] = self._device_id
+
+        req = urllib.request.Request(
+            self.ENDPOINT,
+            data=json.dumps(payload).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": self._api_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                status_code = resp.status
+        except TimeoutError as exc:
+            logger.error("TextBee SMS timeout for %s", _mask_phone_for_log(phone))
+            raise SMSDeliveryError(
+                "SMS provider timed out while delivering OTP."
+            ) from exc
+        except urllib.error.HTTPError as exc:
+            logger.error(
+                "TextBee SMS HTTP %s for %s",
+                exc.code,
+                _mask_phone_for_log(phone),
+            )
+            raise SMSDeliveryError("SMS provider rejected OTP request.") from exc
+        except urllib.error.URLError as exc:
+            logger.error(
+                "TextBee SMS transport failure for %s", _mask_phone_for_log(phone)
+            )
+            raise SMSDeliveryError("SMS provider failed to deliver OTP.") from exc
+
+        if status_code >= 400:
+            logger.error(
+                "TextBee SMS HTTP %s for %s", status_code, _mask_phone_for_log(phone)
+            )
+            raise SMSDeliveryError("SMS provider rejected OTP request.")
+
+        if raw.strip():
+            try:
+                body = json.loads(raw)
+            except ValueError as exc:
+                logger.error(
+                    "TextBee SMS malformed JSON response for %s",
+                    _mask_phone_for_log(phone),
+                )
+                raise SMSDeliveryError(
+                    "SMS provider returned an invalid response."
+                ) from exc
+
+            if not isinstance(body, dict):
+                logger.error(
+                    "TextBee SMS unexpected response shape for %s",
+                    _mask_phone_for_log(phone),
+                )
+                raise SMSDeliveryError("SMS provider returned an invalid response.")
+
+            if body.get("success") is False or body.get("error"):
+                logger.error("TextBee SMS API error for %s", _mask_phone_for_log(phone))
+                raise SMSDeliveryError("SMS provider returned an error delivering OTP.")
+
+        logger.info(
+            "TextBee SMS dispatched phone=%s purpose=%s locale=%s",
+            _mask_phone_for_log(phone),
+            purpose,
+            locale,
+        )
+        return True
+
+    def send_otp(
+        self,
+        phone: str,
+        otp: str,
+        purpose: str,
+        *,
+        locale: str = "en",
+    ) -> bool:
+        body_text = render_otp_message(otp=otp, purpose=purpose, locale=locale)
+        return self._dispatch(
+            phone=phone,
+            message=body_text,
+            purpose=purpose,
+            locale=locale,
+        )
+
+    def send_text(
+        self,
+        phone: str,
+        message: str,
+        *,
+        purpose: str = "notification",
+    ) -> bool:
+        return self._dispatch(phone=phone, message=message, purpose=purpose)
+
+
 def build_delivery_provider_from_settings(settings: Settings) -> SMSDeliveryProvider:
     """Resolve the configured SMS delivery provider from centralized settings."""
     name = (settings.otp_delivery_provider or "unavailable").strip().lower()
@@ -577,6 +707,12 @@ def build_delivery_provider_from_settings(settings: Settings) -> SMSDeliveryProv
             sender_id=settings.sms_sender_id,
             dlt_entity_id=settings.sms_dlt_entity_id,
             dlt_template_id=settings.sms_dlt_template_id,
+        )
+    if name == "textbee":
+        return TextBeeSMSDeliveryProvider(
+            api_key=settings.textbee_api_key or "",
+            device_id=settings.textbee_device_id,
+            timeout_seconds=settings.otp_delivery_timeout_seconds,
         )
     if name == "mock" and not settings.is_production:
         return MockSMSDeliveryProvider()
