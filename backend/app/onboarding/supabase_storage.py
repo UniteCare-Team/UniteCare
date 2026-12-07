@@ -14,10 +14,9 @@ Authentication compatibility:
 """
 
 import base64
-import hashlib
 import json
 import logging
-from pathlib import Path
+import os
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
@@ -25,8 +24,9 @@ from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
 from app.core.config import Settings, get_settings
+from app.core.logging import redact_sensitive_data
+from app.onboarding.document_validation import inspect_and_validate_document
 from app.onboarding.storage import (
-    EXTENSION_TO_CANONICAL_MIME,
     MAX_FILE_SIZE_BYTES,
     BaseFileStorage,
     StorageValidationError,
@@ -297,6 +297,21 @@ class SupabaseFileStorage(BaseFileStorage):
         return headers
 
     @staticmethod
+    def _redact_path_for_log(path_label: str) -> str:
+        """Keep prefix and file extension while redacting user/application UUIDs from logs."""
+        if not path_label:
+            return "<redacted>"
+        if path_label.startswith("bucket:"):
+            return path_label
+        parts = [p for p in path_label.split("/") if p]
+        if not parts:
+            return "<redacted>"
+        suffix = parts[-1][-8:] if len(parts[-1]) > 8 else parts[-1]
+        if len(parts) >= 2:
+            return f"{parts[0]}/<redacted>/*{suffix}"
+        return f"<redacted>/*{suffix}"
+
+    @staticmethod
     def _parse_error_payload(exc: HTTPError) -> tuple[str, str]:
         """Extract sanitized (error_code, lower_message) from a Supabase HTTP error body."""
         error_code = f"http_{exc.code}"
@@ -424,7 +439,13 @@ class SupabaseFileStorage(BaseFileStorage):
                 upstream_status=exc.code,
             )
 
-        if exc.code == 415 or "invalidmimetype" in combined or "mime type" in combined:
+        if (
+            exc.code == 415
+            or "invalid_mime_type" in combined
+            or "invalidmimetype" in combined
+            or "mime type" in combined
+            or "mimetype" in combined
+        ):
             return StorageObjectValidationError(
                 f"Supabase Storage rejected MIME type (HTTP {exc.code}).",
                 http_status=415,
@@ -433,6 +454,23 @@ class SupabaseFileStorage(BaseFileStorage):
                     "Please upload a valid PDF, PNG, or JPEG file (max 10 MB) or contact a UniteCare administrator."
                 ),
                 diagnostic_reason="bucket_mime_type_rejected",
+                upstream_status=exc.code,
+            )
+
+        if (
+            "invalidkey" in combined
+            or "invalid key" in combined
+            or "must be valid key" in combined
+            or (exc.code == 400 and "key" in lower_msg and "invalid" in lower_msg)
+        ):
+            return StorageObjectValidationError(
+                f"Supabase Storage rejected object path (HTTP {exc.code}).",
+                http_status=400,
+                user_message=(
+                    "The document filename or storage path could not be processed. "
+                    "Please rename the file and try again."
+                ),
+                diagnostic_reason="invalid_storage_path",
                 upstream_status=exc.code,
             )
 
@@ -492,26 +530,34 @@ class SupabaseFileStorage(BaseFileStorage):
                 lower_msg=lower_msg,
                 method=method,
             )
+            safe_msg = (
+                redact_sensitive_data(lower_msg[:120]).replace("\n", " ")
+                if lower_msg
+                else "-"
+            )
             logger.error(
-                "supabase_storage_request_failed method=%s host=%s bucket=%s key_format=%s path=%s status=%s error_code=%s diagnostic=%s",
+                "supabase_storage_request_failed method=%s host=%s bucket=%s key_format=%s path=%s content_type=%s status=%s error_code=%s diagnostic=%s upstream_msg=%s",
                 method,
                 self._host,
                 self._bucket,
                 self._key_format,
-                path_label or "<redacted>",
+                self._redact_path_for_log(path_label),
+                content_type or "-",
                 exc.code,
                 error_code,
                 classified.diagnostic_reason,
+                safe_msg,
             )
             raise classified from exc
         except (URLError, TimeoutError, OSError) as exc:
             logger.error(
-                "supabase_storage_unavailable method=%s host=%s bucket=%s key_format=%s path=%s error_type=%s",
+                "supabase_storage_unavailable method=%s host=%s bucket=%s key_format=%s path=%s content_type=%s error_type=%s",
                 method,
                 self._host,
                 self._bucket,
                 self._key_format,
-                path_label or "<redacted>",
+                self._redact_path_for_log(path_label),
+                content_type or "-",
                 type(exc).__name__,
             )
             raise StorageUnavailableError(
@@ -545,11 +591,18 @@ class SupabaseFileStorage(BaseFileStorage):
         application_id: UUID,
         mime_type: str | None = None,
     ) -> tuple[str, str, int]:
-        self.validate_file(filename, file_content, mime_type=mime_type)
-        checksum = hashlib.sha256(file_content).hexdigest()
-        extension = Path(filename).suffix.lower()
+        validated = inspect_and_validate_document(
+            filename=filename,
+            file_content=file_content,
+            mime_type=mime_type,
+            max_size_bytes=MAX_FILE_SIZE_BYTES,
+            error_cls=StorageValidationError,
+            subject_label="Document",
+        )
+        checksum = validated.checksum_sha256
+        extension = validated.extension
         storage_path = f"applications/{application_id}/{uuid4()}{extension}"
-        content_type = EXTENSION_TO_CANONICAL_MIME[extension]
+        content_type = validated.canonical_mime
 
         self._request(
             "POST",
@@ -735,12 +788,17 @@ class SupabaseFileStorage(BaseFileStorage):
 
     def check_health(self) -> dict[str, Any]:
         """Run a read-only bucket metadata probe against Supabase Storage (zero secrets)."""
+        raw_commit = (
+            os.getenv("RENDER_GIT_COMMIT") or os.getenv("GIT_COMMIT_SHA") or ""
+        ).strip()
+        service_revision = raw_commit[:12] if raw_commit else None
         base_info: dict[str, Any] = {
             "provider": "supabase",
             "bucket": self._bucket,
             "configured": True,
             "key_format": self._key_format,
             "supabase_host": self._host,
+            "service_revision": service_revision,
             "reachable": False,
             "bucket_exists": False,
             "bucket_is_private": None,

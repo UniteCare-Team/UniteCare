@@ -5,7 +5,6 @@ Supports:
 2. Cloudflare R2 / S3-compatible private object storage (for staging and production).
 """
 
-import hashlib
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -303,17 +302,21 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
         mime_type: str | None = None,
     ) -> tuple[str, str, int]:
         """Save file bytes privately in Cloudflare R2 bucket."""
-        self.validate_file(filename, file_content, mime_type=mime_type)
+        validated = inspect_and_validate_document(
+            filename=filename,
+            file_content=file_content,
+            mime_type=mime_type,
+            max_size_bytes=MAX_FILE_SIZE_BYTES,
+            error_cls=StorageValidationError,
+            subject_label="Document",
+        )
 
-        hasher = hashlib.sha256()
-        hasher.update(file_content)
-        checksum = hasher.hexdigest()
-
-        ext = Path(filename).suffix.lower()
+        checksum = validated.checksum_sha256
+        ext = validated.extension
         file_id = uuid4()
         key = f"applications/{application_id}/{file_id}{ext}"
 
-        content_type = EXTENSION_TO_CANONICAL_MIME.get(ext, "application/octet-stream")
+        content_type = validated.canonical_mime
 
         self._client.put_object(
             Bucket=self._bucket_name,
@@ -323,7 +326,7 @@ class S3CloudflareR2FileStorage(BaseFileStorage):
             Metadata={
                 "application_id": str(application_id),
                 "checksum_sha256": checksum,
-                "original_filename": filename,
+                "original_filename": validated.safe_filename,
             },
         )
 

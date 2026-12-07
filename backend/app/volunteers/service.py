@@ -1247,11 +1247,12 @@ class VolunteerOnboardingService:
                 e.model_dump() for e in payload.experience_entries
             ]
 
+        newly_uploaded_keys: list[str] = []
         if payload.government_id is not None:
             raw_front_b64 = (payload.government_id.front_content_base64 or "").strip()
             if not raw_front_b64:
                 raise GovernmentIDStorageError(
-                    "Government ID document file cannot be empty. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.",
+                    "Government ID document content cannot be empty. Accepted formats: PDF (.pdf), PNG (.png), and JPEG (.jpg, .jpeg) up to 10 MB.",
                     error_code="DOCUMENT_MISSING_FILE",
                     http_status=400,
                     diagnostic_reason="missing_or_empty_file",
@@ -1276,29 +1277,39 @@ class VolunteerOnboardingService:
                 back_mime_type=payload.government_id.back_mime_type,
                 ip_address=ip_address,
             )
+            gov_doc = self._session.get(GovernmentIDDocument, gov_meta["id"])
+            if gov_doc is not None:
+                newly_uploaded_keys.append(gov_doc.front_storage_key)
+                if gov_doc.back_storage_key:
+                    newly_uploaded_keys.append(gov_doc.back_storage_key)
             app.government_id_document_id = gov_meta["id"]
 
-        if payload.resubmit:
-            prev_status = app.status
-            new_status = (
-                VolunteerApplicationStatus.RESUBMITTED.value
-                if prev_status
-                == VolunteerApplicationStatus.ADDITIONAL_INFO_REQUESTED.value
-                else VolunteerApplicationStatus.SUBMITTED.value
-            )
-            app.status = new_status
-            if app.submitted_at is None:
-                app.submitted_at = _utcnow()
-            self._record_event(
-                application=app,
-                event_type="application_resubmitted",
-                actor_user_id=app.user_id,
-                from_status=prev_status,
-                to_status=new_status,
-                reason=payload.resubmission_note,
-            )
+        try:
+            if payload.resubmit:
+                prev_status = app.status
+                new_status = (
+                    VolunteerApplicationStatus.RESUBMITTED.value
+                    if prev_status
+                    == VolunteerApplicationStatus.ADDITIONAL_INFO_REQUESTED.value
+                    else VolunteerApplicationStatus.SUBMITTED.value
+                )
+                app.status = new_status
+                if app.submitted_at is None:
+                    app.submitted_at = _utcnow()
+                self._record_event(
+                    application=app,
+                    event_type="application_resubmitted",
+                    actor_user_id=app.user_id,
+                    from_status=prev_status,
+                    to_status=new_status,
+                    reason=payload.resubmission_note,
+                )
 
-        self._session.flush()
+            self._session.flush()
+        except Exception:
+            for key in newly_uploaded_keys:
+                self._doc_store.delete(key)
+            raise
         return self._serialize_detail(app, include_internal_notes=False)
 
     def withdraw_application(
