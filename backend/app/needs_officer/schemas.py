@@ -348,6 +348,11 @@ class WorkOrderSummaryResponse(BaseModel):
     collaborations_count: int = 0
 
 
+class LinkedAssessmentGroupSummary(BaseModel):
+    id: UUID
+    title: str
+
+
 class FieldSubmissionListItem(BaseModel):
     id: UUID
     title: str
@@ -384,6 +389,9 @@ class FieldSubmissionListItem(BaseModel):
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
     duplicate_of_submission_id: UUID | None = None
+    assessment_groups: list[LinkedAssessmentGroupSummary] = Field(
+        default_factory=list
+    )
     submitted_at: datetime
     updated_at: datetime
 
@@ -583,6 +591,13 @@ class AssessmentGroupListItem(BaseModel):
     branch_name: str | None = None
     status: AssessmentGroupStatus
     submission_count: int = 0
+    primary_category: NeedCategory = NeedCategory.OTHER
+    categories: list[NeedCategory] = Field(default_factory=list)
+    highest_urgency: NeedUrgency = NeedUrgency.MEDIUM
+    priority_score: int = 0
+    confirmed_duplicate_count: int = 0
+    pending_duplicate_count: int = 0
+    new_submissions_count: int = 0
     earliest_submission_at: datetime | None = None
     latest_submission_at: datetime | None = None
     has_conflicts: bool = False
@@ -657,6 +672,7 @@ class NeedDraftCreateRequest(BaseOfficerSchema):
 
     # Policy flag for sensitive / high-impact escalation
     is_sensitive_or_high_impact: bool = False
+    ai_provenance: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _sanitize_manpower(self) -> NeedDraftCreateRequest:
@@ -694,6 +710,41 @@ class NeedDraftUpdateRequest(BaseOfficerSchema):
     contact_phone: str | None = Field(default=None, max_length=32)
     contact_email: str | None = Field(default=None, max_length=320)
     is_sensitive_or_high_impact: bool | None = None
+    ai_provenance: dict[str, Any] | None = None
+
+
+class NeedDraftAiAssistRequest(BaseOfficerSchema):
+    assessment_group_id: UUID | None = None
+    source_submission_ids: list[UUID] = Field(default_factory=list)
+
+
+class AiSourceReportReference(BaseModel):
+    submission_id: UUID
+    title: str
+    status: FieldSubmissionStatus
+    verification_state: SubmissionVerificationState
+    duplicate_review_state: DuplicateReviewState
+    urgency: NeedUrgency
+    category: NeedCategory
+    submitted_at: datetime
+
+
+class NeedDraftAiAssistResponse(BaseModel):
+    suggested_title: str
+    problem_summary: str
+    category: NeedCategory
+    urgency: NeedUrgency
+    locality: str | None = None
+    city: str = ""
+    district: str | None = None
+    state_province: str = ""
+    country_code: str = "IN"
+    recommended_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    evidence_summary: str
+    source_report_references: list[AiSourceReportReference] = Field(default_factory=list)
+    uncertain_fields: list[str] = Field(default_factory=list)
+    verification_warnings: list[str] = Field(default_factory=list)
+    ai_provenance: dict[str, Any] = Field(default_factory=dict)
 
 
 class SourceSubmissionSummary(BaseModel):

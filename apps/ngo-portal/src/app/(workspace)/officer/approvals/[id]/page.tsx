@@ -298,6 +298,32 @@ export default function OfficerApprovalDetailPage({
           </div>
 
           <div className="pt-3 border-t border-slate-100">
+            <span className="text-slate-400 block mb-1.5">
+              Quantities &amp; Supply Requirements ({detail.required_resources?.length || 0})
+            </span>
+            {!detail.required_resources || detail.required_resources.length === 0 ? (
+              <p className="text-slate-500">No specific item quantities listed.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {detail.required_resources.map((res, idx) => (
+                  <span
+                    key={`${res.name}-${idx}`}
+                    className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 font-semibold text-slate-800"
+                  >
+                    {res.name}: {res.quantity} {res.unit}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {detail.ai_provenance && (
+            <div className="pt-3 border-t border-slate-100 text-[11px] text-amber-800">
+              AI-assisted draft synthesis was used before officer verification and review.
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-slate-100">
             <span className="text-slate-400 block mb-1.5">Skills &amp; Minimum People Required</span>
             {detail.required_skills.length === 0 ? (
               <p className="text-slate-500">No specialized skills listed.</p>

@@ -84,6 +84,7 @@ from app.needs_officer.models import (
 from app.needs_officer.repository import NeedsOfficerRepository
 from app.needs_officer.schemas import (
     AiFieldDecision,
+    AiSourceReportReference,
     ApprovalDetailResponse,
     ApprovalQueueItem,
     ApprovalQueueListResponse,
@@ -119,8 +120,11 @@ from app.needs_officer.schemas import (
     FieldSubmissionListResponse,
     GroupConflictItem,
     GroupConflictValueItem,
+    LinkedAssessmentGroupSummary,
     NeedApprovalDecisionRequest,
     NeedApprovalRecordResponse,
+    NeedDraftAiAssistRequest,
+    NeedDraftAiAssistResponse,
     NeedDraftCreateRequest,
     NeedDraftDetailResponse,
     NeedDraftListItem,
@@ -244,6 +248,142 @@ def _parse_domain_verification_data(
         return DomainVerificationData.model_validate(raw)
     except ValidationError, ValueError, TypeError:
         return DomainVerificationData()
+
+
+_URGENCY_SEVERITY_WEIGHT: dict[str, int] = {
+    NeedUrgency.CRITICAL.value: 4,
+    NeedUrgency.HIGH.value: 3,
+    NeedUrgency.MEDIUM.value: 2,
+    NeedUrgency.LOW.value: 1,
+}
+
+_FORBIDDEN_AI_PROVENANCE_KEYS = (
+    "phone",
+    "email",
+    "beneficiary_contact",
+    "password",
+    "token",
+    "secret",
+    "api_key",
+    "gov_id",
+    "document",
+)
+
+
+def _sanitize_ai_provenance(value: Any) -> Any:
+    """Recursively strip private contact/credential keys before persisting AI provenance."""
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for k, v in value.items():
+            key_lower = str(k).lower()
+            if any(bad in key_lower for bad in _FORBIDDEN_AI_PROVENANCE_KEYS):
+                continue
+            sanitized[str(k)] = _sanitize_ai_provenance(v)
+        return sanitized
+    if isinstance(value, list):
+        return [_sanitize_ai_provenance(item) for item in value[:50]]
+    if isinstance(value, str):
+        return value[:1000]
+    return value
+
+
+def _derive_group_operational_summary(
+    links: list[AssessmentGroupSubmission],
+    *,
+    scan_pool: list[FieldSubmission] | None = None,
+    user_names: dict[UUID, str] | None = None,
+) -> tuple[
+    NeedCategory,
+    list[NeedCategory],
+    NeedUrgency,
+    int,
+    int,
+    int,
+    int,
+]:
+    """Compute category, priority, duplicate-review state, and new-report counts for a group."""
+    confirmed_dups = 0
+    pending_dups = 0
+    new_count = 0
+    active_subs: list[FieldSubmission] = []
+    all_subs: list[FieldSubmission] = []
+
+    for lnk in links:
+        sub = lnk.submission
+        if sub is None:
+            continue
+        all_subs.append(sub)
+        is_confirmed_dup = (
+            lnk.relation_type == GroupSubmissionRelation.DUPLICATE.value
+            or sub.status == FieldSubmissionStatus.DUPLICATE_LINKED.value
+            or sub.duplicate_review_state == DuplicateReviewState.MERGED.value
+        )
+        if is_confirmed_dup:
+            confirmed_dups += 1
+        elif (
+            scan_pool is not None
+            and user_names is not None
+            and (
+                sub.duplicate_review_state or DuplicateReviewState.PENDING_REVIEW.value
+            )
+            == DuplicateReviewState.PENDING_REVIEW.value
+            and len(_find_duplicate_candidates_for_sub(sub, scan_pool, user_names)) > 0
+        ):
+            pending_dups += 1
+
+        if sub.status == FieldSubmissionStatus.SUBMITTED.value:
+            new_count += 1
+
+        if (
+            not is_confirmed_dup
+            and lnk.relation_type != GroupSubmissionRelation.KEPT_SEPARATE.value
+        ):
+            active_subs.append(sub)
+
+    target_subs = active_subs or all_subs
+    if not target_subs:
+        return (
+            NeedCategory.OTHER,
+            [],
+            NeedUrgency.MEDIUM,
+            0,
+            confirmed_dups,
+            pending_dups,
+            new_count,
+        )
+
+    cat_counts: dict[str, int] = {}
+    ordered_cats: list[NeedCategory] = []
+    highest_urg = NeedUrgency.LOW
+    max_score = 0
+    for s in target_subs:
+        c_val = s.category or NeedCategory.OTHER.value
+        cat_counts[c_val] = cat_counts.get(c_val, 0) + 1
+        c_enum = NeedCategory(c_val)
+        if c_enum not in ordered_cats:
+            ordered_cats.append(c_enum)
+        u_enum = NeedUrgency(s.urgency or NeedUrgency.MEDIUM.value)
+        if _URGENCY_SEVERITY_WEIGHT.get(
+            u_enum.value, 0
+        ) > _URGENCY_SEVERITY_WEIGHT.get(highest_urg.value, 0):
+            highest_urg = u_enum
+        sub_score, _, _ = _compute_triage_priority(s)
+        max_score = max(max_score, sub_score)
+
+    # Dominant category (tie-broken by first non-'other' primary/active report)
+    primary_cat_val = max(
+        cat_counts.keys(),
+        key=lambda c: (cat_counts[c], 1 if c != NeedCategory.OTHER.value else 0),
+    )
+    return (
+        NeedCategory(primary_cat_val),
+        ordered_cats,
+        highest_urg,
+        max_score,
+        confirmed_dups,
+        pending_dups,
+        new_count,
+    )
 
 
 def _compute_triage_priority(
@@ -668,8 +808,13 @@ class NeedsOfficerService:
         geo_counts: dict[UUID, int] | None = None,
         contact_counts: dict[UUID, int] | None = None,
         dup_counts: dict[UUID, int] | None = None,
+        group_links: dict[UUID, list[tuple[UUID, str]]] | None = None,
     ) -> FieldSubmissionListItem:
         score, label, reasons = _compute_triage_priority(sub)
+        linked_groups = [
+            LinkedAssessmentGroupSummary(id=gid, title=gtitle)
+            for gid, gtitle in (group_links or {}).get(sub.id, [])
+        ]
         return FieldSubmissionListItem(
             id=sub.id,
             title=sub.title,
@@ -710,6 +855,7 @@ class NeedsOfficerService:
             is_follow_up=sub.is_follow_up,
             linked_need_id=sub.linked_need_id,
             duplicate_of_submission_id=sub.duplicate_of_submission_id,
+            assessment_groups=linked_groups,
             submitted_at=_ensure_utc(sub.submitted_at) or _utcnow(),
             updated_at=_ensure_utc(sub.updated_at) or _utcnow(),
         )
@@ -1149,6 +1295,7 @@ class NeedsOfficerService:
         att_counts = self._repo.load_attachment_counts(sub_ids)
         geo_counts = self._repo.load_geo_attachment_counts(sub_ids)
         contact_counts = self._repo.load_contact_log_counts(sub_ids)
+        group_links = self._repo.load_groups_for_submissions(sub_ids)
 
         scan_pool = self._repo.list_org_submissions_for_duplicate_scan(
             organization_id=ctx.organization_id,
@@ -1170,6 +1317,7 @@ class NeedsOfficerService:
                     geo_counts=geo_counts,
                     contact_counts=contact_counts,
                     dup_counts=dup_counts,
+                    group_links=group_links,
                 )
                 for s in items
             ],
@@ -2703,6 +2851,8 @@ class NeedsOfficerService:
         user_names: dict[UUID, str],
         branch_names: dict[UUID, str],
         linked_needs: dict[UUID, CommunityNeed],
+        *,
+        scan_pool: list[FieldSubmission] | None = None,
     ) -> AssessmentGroupListItem:
         links = list(group.submission_links or [])
         dates = [
@@ -2713,6 +2863,17 @@ class NeedsOfficerService:
         clean_dates = [d for d in dates if d is not None]
         conflicts = self._compute_group_conflicts(links)
         linked = linked_needs.get(group.id)
+        (
+            primary_cat,
+            categories,
+            highest_urg,
+            priority_score,
+            confirmed_dups,
+            pending_dups,
+            new_count,
+        ) = _derive_group_operational_summary(
+            links, scan_pool=scan_pool, user_names=user_names
+        )
         return AssessmentGroupListItem(
             id=group.id,
             title=group.title,
@@ -2721,6 +2882,13 @@ class NeedsOfficerService:
             branch_name=branch_names.get(group.branch_id) if group.branch_id else None,
             status=AssessmentGroupStatus(group.status),
             submission_count=len(links),
+            primary_category=primary_cat,
+            categories=categories,
+            highest_urgency=highest_urg,
+            priority_score=priority_score,
+            confirmed_duplicate_count=confirmed_dups,
+            pending_duplicate_count=pending_dups,
+            new_submissions_count=new_count,
             earliest_submission_at=min(clean_dates) if clean_dates else None,
             latest_submission_at=max(clean_dates) if clean_dates else None,
             has_conflicts=len(conflicts) > 0,
@@ -2795,6 +2963,9 @@ class NeedsOfficerService:
         principal: AuthenticatedPrincipal,
         *,
         status: AssessmentGroupStatus | None = None,
+        category: NeedCategory | None = None,
+        urgency: NeedUrgency | None = None,
+        sort_by: str = "priority",
         branch_id: UUID | None = None,
         search: str | None = None,
         skip: int = 0,
@@ -2805,29 +2976,73 @@ class NeedsOfficerService:
         assert ctx.organization_id is not None
 
         branch_filter = resolve_branch_filter(ctx, branch_id)
-        groups, total = self._repo.list_groups(
+        # Fetch up to 200 groups in authorized scope to compute priority ranking & derived filters cleanly
+        groups, _ = self._repo.list_groups(
             organization_id=ctx.organization_id,
             allowed_branch_ids=branch_filter,
             status=status.value if status else None,
             search=search,
-            skip=skip,
-            limit=limit,
+            skip=0,
+            limit=200,
         )
         group_ids = {g.id for g in groups}
         user_ids = {g.created_by_user_id for g in groups}
+        for g in groups:
+            for lnk in g.submission_links or []:
+                if lnk.submission is not None:
+                    user_ids.add(lnk.submission.submitted_by_user_id)
         branch_ids = {g.branch_id for g in groups if g.branch_id is not None}
 
         user_names = self._repo.load_user_names(user_ids)
         branch_names = self._repo.load_branch_names(branch_ids)
         linked_needs = self._find_latest_need_for_groups(group_ids)
+        scan_pool = self._repo.list_org_submissions_for_duplicate_scan(
+            organization_id=ctx.organization_id,
+            allowed_branch_ids=branch_filter,
+            limit=80,
+        )
 
-        return AssessmentGroupListResponse(
-            items=[
-                self._serialize_group_list_item(
-                    g, user_names, branch_names, linked_needs
+        serialized = [
+            self._serialize_group_list_item(
+                g, user_names, branch_names, linked_needs, scan_pool=scan_pool
+            )
+            for g in groups
+        ]
+        if category is not None:
+            serialized = [
+                item
+                for item in serialized
+                if item.primary_category == category or category in item.categories
+            ]
+        if urgency is not None:
+            serialized = [
+                item for item in serialized if item.highest_urgency == urgency
+            ]
+
+        if sort_by == "priority":
+            serialized.sort(
+                key=lambda item: (
+                    -_URGENCY_SEVERITY_WEIGHT.get(item.highest_urgency.value, 0),
+                    -item.priority_score,
+                    -(
+                        item.latest_submission_at or item.updated_at
+                    ).timestamp(),
                 )
-                for g in groups
-            ],
+            )
+        elif sort_by == "report_count":
+            serialized.sort(
+                key=lambda item: (
+                    -item.submission_count,
+                    -item.updated_at.timestamp(),
+                )
+            )
+        else:
+            serialized.sort(key=lambda item: -item.updated_at.timestamp())
+
+        total = len(serialized)
+        paged = serialized[skip : skip + limit]
+        return AssessmentGroupListResponse(
+            items=paged,
             total=total,
             skip=skip,
             limit=limit,
@@ -3443,7 +3658,7 @@ class NeedsOfficerService:
             workflow_status=NeedWorkflowStatus.DRAFT.value,
             branch_id=branch_id,
             assessment_group_id=group.id if group else None,
-            ai_provenance=None,
+            ai_provenance=_sanitize_ai_provenance(payload.ai_provenance),
         )
         policy = self._get_or_default_policy(ctx.organization_id)
         req_count, _, _ = self._evaluate_policy_for_need(policy, need)
@@ -3623,6 +3838,8 @@ class NeedsOfficerService:
             need.contact_email = payload.contact_email.strip().lower() or None
         if payload.is_sensitive_or_high_impact is not None:
             need.is_sensitive_or_high_impact = payload.is_sensitive_or_high_impact
+        if payload.ai_provenance is not None:
+            need.ai_provenance = _sanitize_ai_provenance(payload.ai_provenance)
 
         if payload.source_submission_ids is not None:
             existing_links = self._repo.load_source_submission_links(need.id)
@@ -3665,6 +3882,301 @@ class NeedsOfficerService:
             to_status=need.workflow_status,
         )
         return self._build_draft_detail(need, ctx)
+
+    def assist_need_draft_with_ai(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: NeedDraftAiAssistRequest,
+    ) -> NeedDraftAiAssistResponse:
+        """Synthesize editable, non-authoritative Need Draft suggestions from group/source reports.
+
+        Privacy & Governance:
+        - Uses strictly minimum necessary operational fields (excludes beneficiary contacts,
+          identity documents, and reporter contact secrets).
+        - Never marks unverified reports as verified and never submits or approves a Need.
+        """
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        if payload.assessment_group_id is None and not payload.source_submission_ids:
+            raise NeedsOfficerValidationError(
+                "Select an Assessment Group or at least one source Field Submission for AI draft assistance."
+            )
+
+        group: AssessmentGroup | None = None
+        subs: list[FieldSubmission] = []
+        seen_ids: set[UUID] = set()
+
+        if payload.assessment_group_id is not None:
+            group = self._repo.get_group_by_id(
+                payload.assessment_group_id, load_links=True
+            )
+            if group is None:
+                raise NeedsOfficerNotFoundError("Assessment group was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=group.organization_id,
+                entity_branch_id=group.branch_id,
+                entity_label="assessment group",
+            )
+            links = list(group.submission_links or [])
+            requested_set = (
+                set(payload.source_submission_ids)
+                if payload.source_submission_ids
+                else None
+            )
+            for lnk in links:
+                if lnk.submission is None:
+                    continue
+                if requested_set is not None and lnk.submission.id not in requested_set:
+                    continue
+                if lnk.relation_type in (
+                    GroupSubmissionRelation.DUPLICATE.value,
+                    GroupSubmissionRelation.KEPT_SEPARATE.value,
+                ):
+                    continue
+                if (
+                    lnk.submission.status
+                    == FieldSubmissionStatus.DUPLICATE_LINKED.value
+                ):
+                    continue
+                if lnk.submission.id not in seen_ids:
+                    subs.append(lnk.submission)
+                    seen_ids.add(lnk.submission.id)
+
+        for sid in payload.source_submission_ids:
+            if sid in seen_ids:
+                continue
+            sub = self._repo.get_submission_by_id(sid)
+            if sub is None:
+                raise NeedsOfficerNotFoundError(
+                    f"Source submission '{sid}' was not found."
+                )
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="source field submission",
+            )
+            subs.append(sub)
+            seen_ids.add(sub.id)
+
+        if not subs:
+            raise NeedsOfficerValidationError(
+                "No eligible active source submissions found for AI draft assistance."
+            )
+
+        sub_ids = {s.id for s in subs}
+        att_counts = self._repo.load_attachment_counts(sub_ids)
+
+        cat_counts: dict[str, int] = {}
+        highest_urg = NeedUrgency.LOW
+        recommended_resources: list[ResourceRequirementSchema] = []
+        resource_seen: set[tuple[str, str]] = set()
+        summary_lines: list[str] = []
+        source_refs: list[AiSourceReportReference] = []
+        warnings: list[str] = []
+        uncertain_fields: set[str] = set()
+        family_values: list[int] = []
+        people_values: list[int] = []
+        unverified_count = 0
+        pending_dup_count = 0
+        total_attachments = 0
+
+        for sub in subs:
+            cat_val = sub.category or NeedCategory.OTHER.value
+            cat_counts[cat_val] = cat_counts.get(cat_val, 0) + 1
+            urg = NeedUrgency(sub.urgency or NeedUrgency.MEDIUM.value)
+            if _URGENCY_SEVERITY_WEIGHT.get(
+                urg.value, 0
+            ) > _URGENCY_SEVERITY_WEIGHT.get(highest_urg.value, 0):
+                highest_urg = urg
+
+            if (
+                sub.verification_state or SubmissionVerificationState.UNVERIFIED.value
+            ) != SubmissionVerificationState.VERIFIED.value:
+                unverified_count += 1
+            if (
+                sub.duplicate_review_state or DuplicateReviewState.PENDING_REVIEW.value
+            ) == DuplicateReviewState.PENDING_REVIEW.value:
+                pending_dup_count += 1
+
+            if sub.affected_families_count is not None:
+                family_values.append(sub.affected_families_count)
+            if sub.affected_people_count is not None:
+                people_values.append(sub.affected_people_count)
+
+            att_cnt = att_counts.get(sub.id, 0)
+            total_attachments += att_cnt
+            clean_desc = _short_desc(sub.description, max_len=180)
+            loc_snippet = ", ".join(
+                p for p in [sub.locality, sub.city] if p and p.strip()
+            )
+            summary_lines.append(
+                f"- {sub.title.strip()} ({loc_snippet}): {clean_desc}"
+            )
+
+            # Extract operational quantities conservatively from verified/structured items without summing conflicts
+            domain_data = _parse_domain_verification_data(sub.domain_verification_data)
+            if domain_data.food_details and domain_data.food_details.food_items_needed:
+                for item in domain_data.food_details.food_items_needed:
+                    key = (item.name.strip().lower(), item.unit.strip().lower())
+                    if key not in resource_seen:
+                        resource_seen.add(key)
+                        recommended_resources.append(item)
+            if (
+                domain_data.medical_details
+                and domain_data.medical_details.medical_items_needed
+            ):
+                for item in domain_data.medical_details.medical_items_needed:
+                    key = (item.name.strip().lower(), item.unit.strip().lower())
+                    if key not in resource_seen:
+                        resource_seen.add(key)
+                        recommended_resources.append(item)
+
+            source_refs.append(
+                AiSourceReportReference(
+                    submission_id=sub.id,
+                    title=sub.title,
+                    status=FieldSubmissionStatus(sub.status),
+                    verification_state=SubmissionVerificationState(
+                        sub.verification_state
+                        or SubmissionVerificationState.UNVERIFIED.value
+                    ),
+                    duplicate_review_state=DuplicateReviewState(
+                        sub.duplicate_review_state
+                        or DuplicateReviewState.PENDING_REVIEW.value
+                    ),
+                    urgency=urg,
+                    category=NeedCategory(cat_val),
+                    submitted_at=_ensure_utc(sub.submitted_at) or _utcnow(),
+                )
+            )
+
+        dominant_cat = NeedCategory(
+            max(
+                cat_counts.keys(),
+                key=lambda c: (
+                    cat_counts[c],
+                    1 if c != NeedCategory.OTHER.value else 0,
+                ),
+            )
+        )
+        primary_sub = subs[0]
+
+        if not recommended_resources:
+            if dominant_cat == NeedCategory.FOOD_AND_NUTRITION:
+                baseline_qty = float(min(family_values)) if family_values else 10.0
+                recommended_resources.append(
+                    ResourceRequirementSchema(
+                        name="Emergency Food Ration Kits (AI suggested baseline)",
+                        quantity=baseline_qty,
+                        unit="kits",
+                    )
+                )
+                uncertain_fields.add("required_resources")
+            elif dominant_cat == NeedCategory.HEALTHCARE:
+                baseline_qty = float(min(people_values)) if people_values else 5.0
+                recommended_resources.append(
+                    ResourceRequirementSchema(
+                        name="Essential Medical Support Packs (AI suggested baseline)",
+                        quantity=baseline_qty,
+                        unit="packs",
+                    )
+                )
+                uncertain_fields.add("required_resources")
+
+        if unverified_count > 0:
+            warnings.append(
+                f"{unverified_count} of {len(subs)} source report(s) are not yet officer-verified; suggested values remain unverified until confirmed."
+            )
+            uncertain_fields.update(["description", "urgency", "required_resources"])
+        if pending_dup_count > 0:
+            warnings.append(
+                f"{pending_dup_count} source report(s) still have pending duplicate review; confirm whether figures overlap before finalizing quantities."
+            )
+            uncertain_fields.add("required_resources")
+        if len(set(family_values)) > 1:
+            vals_str = ", ".join(str(v) for v in sorted(set(family_values)))
+            warnings.append(
+                f"Conflicting affected family counts across reports ({vals_str}); AI did not auto-sum them."
+            )
+            uncertain_fields.add("required_resources")
+        if len(set(people_values)) > 1:
+            vals_str = ", ".join(str(v) for v in sorted(set(people_values)))
+            warnings.append(
+                f"Conflicting affected people counts across reports ({vals_str}); AI did not auto-sum them."
+            )
+
+        suggested_title = (
+            group.title.strip()
+            if group is not None and group.title.strip()
+            else primary_sub.title.strip()
+        )
+        problem_summary = (
+            "[AI-suggested draft summary — requires human verification]\n"
+            + "\n".join(summary_lines[:6])
+        )
+        evidence_summary = (
+            f"Synthesized from {len(subs)} non-PII field report(s); "
+            f"{total_attachments} attachment(s) on file; "
+            f"{len(subs) - unverified_count}/{len(subs)} report(s) officer-verified."
+        )
+        provenance = {
+            "mode": "assistive_local_synthesis",
+            "pii_excluded": True,
+            "auto_submitted": False,
+            "requires_human_review": True,
+            "generated_at": _utcnow().isoformat(),
+            "assessment_group_id": str(group.id) if group else None,
+            "source_submission_ids": [str(s.id) for s in subs],
+            "uncertain_fields": sorted(uncertain_fields),
+            "suggested_fields": [
+                "title",
+                "description",
+                "category",
+                "urgency",
+                "locality",
+                "required_resources",
+            ],
+        }
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=(
+                AuditEntityType.ASSESSMENT_GROUP
+                if group is not None
+                else AuditEntityType.FIELD_SUBMISSION
+            ),
+            entity_id=group.id if group is not None else primary_sub.id,
+            action="draft.ai_assisted",
+            branch_id=group.branch_id if group is not None else primary_sub.branch_id,
+            details={
+                "source_submissions_count": len(subs),
+                "pii_excluded": True,
+                "unverified_source_count": unverified_count,
+            },
+        )
+
+        return NeedDraftAiAssistResponse(
+            suggested_title=suggested_title,
+            problem_summary=problem_summary,
+            category=dominant_cat,
+            urgency=highest_urg,
+            locality=(group.locality if group and group.locality else primary_sub.locality),
+            city=primary_sub.city,
+            district=primary_sub.district,
+            state_province=primary_sub.state_province,
+            country_code=primary_sub.country_code or "IN",
+            recommended_resources=recommended_resources,
+            evidence_summary=evidence_summary,
+            source_report_references=source_refs,
+            uncertain_fields=sorted(uncertain_fields),
+            verification_warnings=warnings,
+            ai_provenance=provenance,
+        )
 
     def submit_need_for_approval(
         self,

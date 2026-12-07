@@ -62,6 +62,8 @@ from app.needs_officer.schemas import (
     FieldSubmissionDetailResponse,
     FieldSubmissionListResponse,
     NeedApprovalDecisionRequest,
+    NeedDraftAiAssistRequest,
+    NeedDraftAiAssistResponse,
     NeedDraftCreateRequest,
     NeedDraftDetailResponse,
     NeedDraftListResponse,
@@ -620,6 +622,11 @@ def list_assessment_groups(
     status_filter: Annotated[
         AssessmentGroupStatus | None, Query(alias="status")
     ] = None,
+    category: Annotated[NeedCategory | None, Query()] = None,
+    urgency: Annotated[NeedUrgency | None, Query()] = None,
+    sort_by: Annotated[
+        Literal["priority", "updated_at", "report_count"], Query()
+    ] = "priority",
     branch_id: Annotated[UUID | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=150)] = None,
     skip: Annotated[int, Query(ge=0)] = 0,
@@ -629,6 +636,9 @@ def list_assessment_groups(
         return service.list_assessment_groups(
             principal,
             status=status_filter,
+            category=category,
+            urgency=urgency,
+            sort_by=sort_by,
             branch_id=branch_id,
             search=search,
             skip=skip,
@@ -806,6 +816,24 @@ def create_need_draft(
 ) -> NeedDraftDetailResponse:
     try:
         res = service.create_need_draft(principal, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post("/drafts/assist", response_model=NeedDraftAiAssistResponse)
+def assist_need_draft_with_ai(
+    payload: NeedDraftAiAssistRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> NeedDraftAiAssistResponse:
+    try:
+        res = service.assist_need_draft_with_ai(principal, payload)
         db.commit()
         return res
     except Exception as exc:

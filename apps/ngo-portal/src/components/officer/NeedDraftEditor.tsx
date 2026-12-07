@@ -12,13 +12,18 @@ import {
   Plus,
   Save,
   Send,
+  ShieldCheck,
+  Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
   type CategorySkillsReferenceItem,
   type NeedCategory,
+  type NeedDraftAiAssistResponse,
   type NeedDraftDetail,
+  type NeedResourceRequirement,
   type NeedUrgency,
   type SkillRequirementInput,
   type SourceSubmissionSummary,
@@ -26,6 +31,7 @@ import {
 import { apiClient } from '@/lib/api';
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
+  CATEGORY_LABELS,
   MISSING_FIELD_LABELS,
   URGENCY_LABELS,
   WORKFLOW_STATUS_LABELS,
@@ -87,6 +93,23 @@ export function NeedDraftEditor({
   const [isSensitive, setIsSensitive] = useState<boolean>(
     initialDraft?.is_sensitive_or_high_impact ?? false
   );
+  const [requiredResources, setRequiredResources] = useState<NeedResourceRequirement[]>(
+    initialDraft?.required_resources || []
+  );
+  const [resName, setResName] = useState('');
+  const [resQty, setResQty] = useState('1');
+  const [resUnit, setResUnit] = useState('kits');
+
+  // Assistive AI state (non-PII synthesis; always officer-editable)
+  const [aiProvenance, setAiProvenance] = useState<Record<string, unknown> | null>(
+    initialDraft?.ai_provenance || null
+  );
+  const [aiAssistResult, setAiAssistResult] = useState<NeedDraftAiAssistResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+
+  // Compact Final Review confirmation before submission
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [humanConfirmedReview, setHumanConfirmedReview] = useState(false);
 
   // Skill picker local state
   const [skillToAdd, setSkillToAdd] = useState('');
@@ -329,6 +352,13 @@ export function NeedDraftEditor({
       skill_label: s.skill_label,
       min_people: s.min_people,
     })),
+    required_resources: requiredResources
+      .filter((r) => r.name.trim().length > 0)
+      .map((r) => ({
+        name: r.name.trim(),
+        quantity: Math.max(1, Number(r.quantity) || 1),
+        unit: r.unit.trim() || 'units',
+      })),
     manpower_required: manpowerRequired,
     min_manpower_required:
       manpowerRequired && minManpower !== '' ? Number(minManpower) : null,
@@ -338,7 +368,88 @@ export function NeedDraftEditor({
     contact_phone: contactPhone.trim() || null,
     contact_email: contactEmail.trim() || null,
     is_sensitive_or_high_impact: isSensitive,
+    ai_provenance: aiProvenance,
   });
+
+  const effectiveGroupId = initialDraft?.assessment_group_id || initialGroupId || null;
+  const sourceSubs = initialDraft?.source_submissions || initialSourceSubmissions;
+  const effectiveSourceIds = useMemo(() => {
+    const ids = new Set<string>(initialSubmissionIds);
+    for (const s of sourceSubs) {
+      ids.add(s.id);
+    }
+    return Array.from(ids);
+  }, [initialSubmissionIds, sourceSubs]);
+
+  const canUseAiAssist = Boolean(effectiveGroupId || effectiveSourceIds.length > 0);
+  const uncertainFields = useMemo(() => {
+    if (aiAssistResult?.uncertain_fields) return new Set(aiAssistResult.uncertain_fields);
+    const stored = aiProvenance && Array.isArray(aiProvenance.uncertain_fields)
+      ? (aiProvenance.uncertain_fields as string[])
+      : [];
+    return new Set(stored);
+  }, [aiAssistResult, aiProvenance]);
+
+  const handleAddResource = () => {
+    const trimmed = resName.trim();
+    if (!trimmed) return;
+    const parsedQty = Math.max(1, Number(resQty) || 1);
+    setRequiredResources((prev) => [
+      ...prev,
+      { name: trimmed, quantity: parsedQty, unit: resUnit.trim() || 'units' },
+    ]);
+    setResName('');
+    setResQty('1');
+    setIsDirty(true);
+  };
+
+  const handleUpdateResource = (
+    idx: number,
+    patch: Partial<NeedResourceRequirement>
+  ) => {
+    setRequiredResources((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+    );
+    setIsDirty(true);
+  };
+
+  const handleRemoveResource = (idx: number) => {
+    setRequiredResources((prev) => prev.filter((_, i) => i !== idx));
+    setIsDirty(true);
+  };
+
+  const handleAssistWithAi = async () => {
+    if (!canUseAiAssist) return;
+    setBannerError(null);
+    setBannerSuccess(null);
+    setAiLoading(true);
+    try {
+      const suggestion = await apiClient.needsOfficer.assistDraftWithAi({
+        assessment_group_id: effectiveGroupId,
+        source_submission_ids: effectiveSourceIds,
+      });
+      setTitle(suggestion.suggested_title);
+      setDescription(suggestion.problem_summary);
+      handleCategoryChange(suggestion.category);
+      setUrgency(suggestion.urgency);
+      if (suggestion.locality) setLocality(suggestion.locality);
+      if (suggestion.city) setCity(suggestion.city);
+      if (suggestion.district) setDistrict(suggestion.district);
+      if (suggestion.state_province) setStateProvince(suggestion.state_province);
+      if (suggestion.country_code) setCountryCode(suggestion.country_code);
+      setRequiredResources(suggestion.recommended_resources || []);
+      setAiProvenance(suggestion.ai_provenance);
+      setAiAssistResult(suggestion);
+      setIsDirty(true);
+      setBannerSuccess(
+        'AI suggestion populated (non-PII synthesis only). Review and edit every field before saving or submitting.'
+      );
+    } catch (err) {
+      setBannerError(getSafeUserErrorMessage(err, 'Unable to generate AI draft suggestion.'));
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const handleSaveDraft = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -367,14 +478,19 @@ export function NeedDraftEditor({
     }
   };
 
-  const handleSubmitForApproval = async () => {
+  const handleSubmitForApproval = () => {
     setBannerError(null);
     setBannerSuccess(null);
     if (!validateForm(true)) {
       setBannerError('Please complete the highlighted required fields before submitting.');
       return;
     }
+    setHumanConfirmedReview(false);
+    setReviewModalOpen(true);
+  };
 
+  const executeSubmitForApproval = async () => {
+    if (!humanConfirmedReview) return;
     setSubmitting(true);
     try {
       let needId = initialDraft?.id;
@@ -386,6 +502,7 @@ export function NeedDraftEditor({
       }
       if (!needId) return;
       await apiClient.needsOfficer.submitDraft(needId);
+      setReviewModalOpen(false);
       setIsDirty(false);
       await refreshCounts();
       router.push(`/officer/approvals/${needId}`);
@@ -397,8 +514,6 @@ export function NeedDraftEditor({
       setSubmitting(false);
     }
   };
-
-  const sourceSubs = initialDraft?.source_submissions || initialSourceSubmissions;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -440,6 +555,72 @@ export function NeedDraftEditor({
           <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
             {catalogError}
           </div>
+        )}
+
+        {/* Assistive AI Synthesis Bar (Strictly Non-PII, Officer Review Required) */}
+        {canUseAiAssist && (
+          <section
+            data-testid="ai-assist-panel"
+            className="bg-teal-50/60 rounded-xl border border-teal-200 p-4 space-y-2.5 text-xs"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-teal-700" />
+                  AI-Assisted Need Draft Synthesis
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Synthesizes non-PII group &amp; report fields into an editable draft. Beneficiary
+                  contacts and identity documents are never sent. Officer review is required before
+                  submission.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={aiLoading || saving || submitting}
+                onClick={handleAssistWithAi}
+                data-testid="draft-ai-assist-btn"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold shrink-0 disabled:opacity-50"
+              >
+                {aiLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>{aiLoading ? 'Generating...' : 'Assist with AI'}</span>
+              </button>
+            </div>
+
+            {aiProvenance && (
+              <div
+                data-testid="ai-suggestion-warnings"
+                className="p-3 rounded-lg bg-white border border-teal-200 space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+                    AI Suggested — Requires Human Verification
+                  </span>
+                  {uncertainFields.size > 0 && (
+                    <span className="text-[11px] text-slate-600">
+                      Review fields: {Array.from(uncertainFields).join(', ')}
+                    </span>
+                  )}
+                </div>
+                {aiAssistResult?.evidence_summary && (
+                  <p className="text-[11px] text-slate-700">
+                    <strong>Evidence summary:</strong> {aiAssistResult.evidence_summary}
+                  </p>
+                )}
+                {aiAssistResult && aiAssistResult.verification_warnings.length > 0 && (
+                  <ul className="list-disc pl-4 text-[11px] text-amber-800 space-y-0.5">
+                    {aiAssistResult.verification_warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </section>
         )}
 
         {/* Section 1 & 2: Title & Description */}
@@ -795,6 +976,117 @@ export function NeedDraftEditor({
           )}
         </section>
 
+        {/* Supplies / Resource Quantities & Units (Officer Editable) */}
+        <section
+          data-testid="draft-resources-section"
+          className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Recommended Quantities &amp; Units
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Verify and adjust exact items, quantities, and units before approval.
+              </p>
+            </div>
+            {uncertainFields.has('recommended_resources') && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+                Verify AI quantities
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              aria-label="Resource item name"
+              data-testid="draft-resource-name-input"
+              value={resName}
+              onChange={(e) => setResName(e.target.value)}
+              placeholder="e.g. Dry Ration Kits or ORS Packets"
+              className="flex-1 px-3 py-2 rounded-lg border border-slate-300"
+            />
+            <input
+              type="number"
+              min={1}
+              step={1}
+              aria-label="Resource quantity"
+              data-testid="draft-resource-qty-input"
+              value={resQty}
+              onChange={(e) => setResQty(e.target.value)}
+              className="w-24 px-3 py-2 rounded-lg border border-slate-300"
+            />
+            <input
+              type="text"
+              aria-label="Resource unit"
+              data-testid="draft-resource-unit-input"
+              value={resUnit}
+              onChange={(e) => setResUnit(e.target.value)}
+              placeholder="Unit (kits, packs)"
+              className="w-32 px-3 py-2 rounded-lg border border-slate-300"
+            />
+            <button
+              type="button"
+              onClick={handleAddResource}
+              data-testid="draft-add-resource-btn"
+              className="inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Item
+            </button>
+          </div>
+
+          {requiredResources.length > 0 && (
+            <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+              {requiredResources.map((res, idx) => (
+                <li
+                  key={`${res.name}-${idx}`}
+                  data-testid={`resource-row-${idx}`}
+                  className="p-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <input
+                    type="text"
+                    aria-label={`Item name ${idx + 1}`}
+                    value={res.name}
+                    onChange={(e) => handleUpdateResource(idx, { name: e.target.value })}
+                    className="flex-1 min-w-[160px] px-2 py-1 rounded border border-slate-200 font-semibold text-slate-800"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      aria-label={`Quantity for ${res.name}`}
+                      data-testid={`resource-qty-${idx}`}
+                      value={res.quantity}
+                      onChange={(e) =>
+                        handleUpdateResource(idx, {
+                          quantity: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="w-20 px-2 py-1 rounded border border-slate-300"
+                    />
+                    <input
+                      type="text"
+                      aria-label={`Unit for ${res.name}`}
+                      value={res.unit}
+                      onChange={(e) => handleUpdateResource(idx, { unit: e.target.value })}
+                      className="w-24 px-2 py-1 rounded border border-slate-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveResource(idx)}
+                      aria-label={`Remove ${res.name}`}
+                      className="p-1 text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* Section 7: Manpower Required? */}
         <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3 text-xs">
           <h2 className="text-sm font-bold text-slate-900">7. Manpower Required?</h2>
@@ -1069,6 +1361,137 @@ export function NeedDraftEditor({
           )}
         </section>
       </div>
+
+      {/* Compact Final Officer Review Modal before Submission */}
+      {reviewModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="final-review-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden text-xs">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-teal-700" />
+                <h2 className="text-sm font-bold text-slate-900">
+                  Officer Final Review Before Submission
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewModalOpen(false)}
+                aria-label="Close review modal"
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 max-h-[75vh] overflow-y-auto">
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+                <p className="font-bold text-slate-900">{title}</p>
+                <p className="text-slate-600 line-clamp-3">{description}</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="p-2.5 rounded-lg border border-slate-200">
+                  <p className="text-[11px] text-slate-500">Category</p>
+                  <p className="font-semibold text-slate-900">
+                    {CATEGORY_LABELS[category] || category}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-lg border border-slate-200">
+                  <p className="text-[11px] text-slate-500">Priority</p>
+                  <p className="font-semibold text-slate-900">{URGENCY_LABELS[urgency]}</p>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg border border-slate-200">
+                <p className="text-[11px] text-slate-500">Location</p>
+                <p className="font-semibold text-slate-900">
+                  {[locality || addressLine, city, stateProvince].filter(Boolean).join(', ')}
+                </p>
+              </div>
+
+              <div className="p-2.5 rounded-lg border border-slate-200">
+                <p className="text-[11px] text-slate-500 mb-1">
+                  Quantities &amp; Units ({requiredResources.length})
+                </p>
+                {requiredResources.length === 0 ? (
+                  <p className="text-slate-600">No supply quantities specified.</p>
+                ) : (
+                  <ul className="list-disc pl-4 text-slate-800 space-y-0.5">
+                    {requiredResources.map((r, i) => (
+                      <li key={i}>
+                        {r.name}: <strong>{r.quantity}</strong> {r.unit}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="p-2.5 rounded-lg border border-slate-200">
+                <p className="text-[11px] text-slate-500">Evidence &amp; Source Reports</p>
+                <p className="font-semibold text-slate-900">
+                  {sourceSubs.length} linked Field Submission(s)
+                </p>
+              </div>
+
+              {aiProvenance && (
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
+                  <p className="font-semibold">
+                    AI Assistance Used — Confirm Officer Verification
+                  </p>
+                  {aiAssistResult?.verification_warnings &&
+                    aiAssistResult.verification_warnings.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                        {aiAssistResult.verification_warnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                </div>
+              )}
+
+              <label className="flex items-start gap-2 pt-2 border-t border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="final-review-confirm-checkbox"
+                  checked={humanConfirmedReview}
+                  onChange={(e) => setHumanConfirmedReview(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-teal-600"
+                />
+                <span className="text-slate-800">
+                  I confirm I have reviewed the summary, location, quantities, priority, and source
+                  evidence, and submit this Need to the Approval Queue for publication to NGO Active
+                  Needs.
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReviewModalOpen(false)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold"
+                >
+                  Back to Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={!humanConfirmedReview || submitting}
+                  onClick={executeSubmitForApproval}
+                  data-testid="confirm-final-submit-btn"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Confirm &amp; Submit for Approval
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

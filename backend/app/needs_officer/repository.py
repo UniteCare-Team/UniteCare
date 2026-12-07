@@ -596,6 +596,29 @@ class NeedsOfficerRepository:
             .all()
         )
 
+    def load_groups_for_submissions(
+        self, submission_ids: set[UUID]
+    ) -> dict[UUID, list[tuple[UUID, str]]]:
+        if not submission_ids:
+            return {}
+        rows = self._session.execute(
+            select(
+                AssessmentGroupSubmission.submission_id,
+                AssessmentGroup.id,
+                AssessmentGroup.title,
+            )
+            .join(
+                AssessmentGroup,
+                AssessmentGroup.id == AssessmentGroupSubmission.group_id,
+            )
+            .where(AssessmentGroupSubmission.submission_id.in_(submission_ids))
+            .order_by(AssessmentGroup.updated_at.desc())
+        ).all()
+        result: dict[UUID, list[tuple[UUID, str]]] = {}
+        for sub_id, group_id, group_title in rows:
+            result.setdefault(sub_id, []).append((group_id, group_title))
+        return result
+
     # ------------------------------------------------------------------
     # Formal Community Needs (Drafts, Approvals, Approved Needs)
     # ------------------------------------------------------------------

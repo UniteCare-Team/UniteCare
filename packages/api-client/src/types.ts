@@ -1642,6 +1642,7 @@ export interface FieldSubmissionListItem {
   is_follow_up: boolean;
   linked_need_id?: string | null;
   duplicate_of_submission_id?: string | null;
+  assessment_groups?: Array<{ id: string; title: string }>;
   submitted_at: string;
   updated_at: string;
 }
@@ -1810,6 +1811,13 @@ export interface AssessmentGroupListItem {
   branch_name?: string | null;
   status: AssessmentGroupStatus;
   submission_count: number;
+  primary_category?: NeedCategory;
+  categories?: NeedCategory[];
+  highest_urgency?: NeedUrgency;
+  priority_score?: number;
+  confirmed_duplicate_count?: number;
+  pending_duplicate_count?: number;
+  new_submissions_count?: number;
   earliest_submission_at?: string | null;
   latest_submission_at?: string | null;
   has_conflicts: boolean;
@@ -1948,9 +1956,44 @@ export interface NeedDraftCreateInput {
   contact_phone?: string | null;
   contact_email?: string | null;
   is_sensitive_or_high_impact?: boolean;
+  ai_provenance?: Record<string, unknown> | null;
 }
 
 export interface NeedDraftUpdateInput extends Partial<NeedDraftCreateInput> {}
+
+export interface NeedDraftAiAssistRequest {
+  assessment_group_id?: string | null;
+  source_submission_ids?: string[];
+}
+
+export interface AiSourceReportReference {
+  submission_id: string;
+  title: string;
+  status: FieldSubmissionStatus;
+  verification_state: SubmissionVerificationState;
+  duplicate_review_state: DuplicateReviewState;
+  urgency: NeedUrgency;
+  category: NeedCategory;
+  submitted_at: string;
+}
+
+export interface NeedDraftAiAssistResponse {
+  suggested_title: string;
+  problem_summary: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+  locality?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code: string;
+  recommended_resources: NeedResourceRequirement[];
+  evidence_summary: string;
+  source_report_references: AiSourceReportReference[];
+  uncertain_fields: string[];
+  verification_warnings: string[];
+  ai_provenance: Record<string, unknown>;
+}
 
 export interface ApprovalQueueItem extends NeedDraftListItem {
   required_approvals_count: number;
