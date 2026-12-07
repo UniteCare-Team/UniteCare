@@ -29,6 +29,7 @@ import { apiClient } from '@/lib/api';
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
   CATEGORY_LABELS,
+  GROUP_ORIGIN_LABELS,
   GROUP_STATUS_LABELS,
   GROUP_STATUS_STYLES,
   URGENCY_LABELS,
@@ -65,6 +66,8 @@ export default function OfficerAssessmentGroupsPage() {
   const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [selectedForMerge, setSelectedForMerge] = useState<string[]>([]);
+  const [merging, setMerging] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
@@ -191,6 +194,26 @@ export default function OfficerAssessmentGroupsPage() {
     }
   };
 
+  const handleMergeSelected = async () => {
+    if (selectedForMerge.length < 2) return;
+    setMerging(true);
+    setError(null);
+    try {
+      const [targetGroupId, ...sourceGroupIds] = selectedForMerge;
+      await apiClient.needsOfficer.mergeGroups({
+        target_group_id: targetGroupId,
+        source_group_ids: sourceGroupIds,
+        notes: 'Merged by Needs Officer from Similarity Review workspace.',
+      });
+      setSelectedForMerge([]);
+      await loadGroups();
+    } catch (err) {
+      setError(getSafeUserErrorMessage(err, 'Unable to merge selected groups.'));
+    } finally {
+      setMerging(false);
+    }
+  };
+
   const hasExtraFilters = Boolean(urgencyFilter || statusFilter || sortBy !== 'priority');
 
   return (
@@ -205,6 +228,19 @@ export default function OfficerAssessmentGroupsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start">
+          {selectedForMerge.length >= 2 && (
+            <button
+              type="button"
+              disabled={merging}
+              onClick={handleMergeSelected}
+              data-testid="merge-groups-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs disabled:opacity-50"
+            >
+              <span>
+                {merging ? 'Merging...' : `Merge ${selectedForMerge.length} Groups`}
+              </span>
+            </button>
+          )}
           <Link
             href="/officer/submissions"
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
@@ -423,6 +459,31 @@ export default function OfficerAssessmentGroupsPage() {
                     >
                       {GROUP_STATUS_LABELS[g.status]}
                     </span>
+                    {g.group_origin === 'system_suggested' && !g.is_finalized && (
+                      <span
+                        data-testid={`group-origin-badge-${g.id}`}
+                        className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold"
+                      >
+                        {GROUP_ORIGIN_LABELS.system_suggested}
+                      </span>
+                    )}
+                    {g.is_finalized && (
+                      <span
+                        data-testid={`group-finalized-badge-${g.id}`}
+                        className="px-2 py-0.5 rounded-full bg-teal-50 border border-teal-300 text-teal-900 font-semibold"
+                      >
+                        Finalized
+                      </span>
+                    )}
+                    {(g.finalized_alerts_count ?? 0) > 0 && (
+                      <span
+                        data-testid={`group-alerts-badge-${g.id}`}
+                        className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-800 font-semibold"
+                      >
+                        {g.finalized_alerts_count} new related alert
+                        {g.finalized_alerts_count === 1 ? '' : 's'}
+                      </span>
+                    )}
                     {newReports > 0 && (
                       <span
                         data-testid={`group-new-indicator-${g.id}`}
@@ -435,24 +496,65 @@ export default function OfficerAssessmentGroupsPage() {
 
                   {/* Title & Location */}
                   <div>
-                    <Link
-                      href={`/officer/groups/${g.id}`}
-                      className="text-base font-bold text-slate-900 hover:text-teal-700 block"
-                    >
-                      {g.title}
-                    </Link>
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        href={`/officer/groups/${g.id}`}
+                        className="text-base font-bold text-slate-900 hover:text-teal-700 block"
+                      >
+                        {g.title}
+                      </Link>
+                      {!g.is_finalized && (
+                        <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${g.title} to merge`}
+                            checked={selectedForMerge.includes(g.id)}
+                            onChange={() =>
+                              setSelectedForMerge((prev) =>
+                                prev.includes(g.id)
+                                  ? prev.filter((x) => x !== g.id)
+                                  : [...prev, g.id]
+                              )
+                            }
+                            className="rounded border-slate-300 text-indigo-600"
+                          />
+                          <span>Merge</span>
+                        </label>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span>
-                        {[g.locality, g.branch_name].filter(Boolean).join(' • ') ||
-                          'Location pending confirmation'}
+                        {[
+                          g.locality,
+                          g.primary_pin_code ? `PIN ${g.primary_pin_code}` : null,
+                          g.primary_landmark ? `Near ${g.primary_landmark}` : null,
+                          g.branch_name,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ') || 'Location pending confirmation'}
                       </span>
                     </p>
                   </div>
 
+                  {/* Similarity Explanation Summary */}
+                  {Array.isArray(g.similarity_summary?.explanations) &&
+                    (g.similarity_summary?.explanations as string[]).length > 0 && (
+                      <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                        <span className="font-semibold text-slate-700">Why grouped: </span>
+                        {(g.similarity_summary?.explanations as string[]).slice(0, 3).join(' • ')}
+                      </p>
+                    )}
+
                   {/* Report & Duplicate Review State */}
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 pt-1">
                     <span className="font-semibold text-slate-800">{reportLabel}</span>
+                    {(g.distinct_volunteer_count ?? 0) > 0 && (
+                      <span className="text-[11px] text-slate-600">
+                        {g.distinct_volunteer_count} volunteer
+                        {g.distinct_volunteer_count === 1 ? '' : 's'}
+                      </span>
+                    )}
                     {confirmedDups > 0 && (
                       <span
                         data-testid={`group-confirmed-dups-${g.id}`}

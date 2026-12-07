@@ -58,9 +58,14 @@ from app.needs_officer.enums import (
     ContactTargetRole,
     DuplicateReviewState,
     FieldSubmissionStatus,
+    GroupOrigin,
     GroupSubmissionRelation,
+    MatchingJobStatus,
+    MatchingStatus,
     NeedApprovalDecision,
     NeedSourceLinkType,
+    SimilarityConfidenceBand,
+    SimilarityDecisionState,
     SubmissionVerificationState,
 )
 
@@ -77,6 +82,11 @@ _CONTACT_CHANNEL_VALUES = ", ".join(f"'{c.value}'" for c in ContactChannel)
 _CONTACT_OUTCOME_VALUES = ", ".join(f"'{o.value}'" for o in ContactOutcome)
 _ATTACHMENT_KIND_VALUES = ", ".join(f"'{k.value}'" for k in AttachmentKind)
 _GROUP_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in AssessmentGroupStatus)
+_GROUP_ORIGIN_VALUES = ", ".join(f"'{o.value}'" for o in GroupOrigin)
+_MATCHING_STATUS_VALUES = ", ".join(f"'{m.value}'" for m in MatchingStatus)
+_SIMILARITY_BAND_VALUES = ", ".join(f"'{b.value}'" for b in SimilarityConfidenceBand)
+_SIMILARITY_DECISION_VALUES = ", ".join(f"'{d.value}'" for d in SimilarityDecisionState)
+_MATCHING_JOB_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in MatchingJobStatus)
 _GROUP_REL_VALUES = ", ".join(f"'{r.value}'" for r in GroupSubmissionRelation)
 _SOURCE_LINK_VALUES = ", ".join(f"'{t.value}'" for t in NeedSourceLinkType)
 _APPROVAL_DECISION_VALUES = ", ".join(f"'{d.value}'" for d in NeedApprovalDecision)
@@ -189,6 +199,10 @@ class FieldSubmission(Base):
             name="ck_field_submissions_clinical_review_valid",
         ),
         CheckConstraint(
+            f"matching_status IN ({_MATCHING_STATUS_VALUES})",
+            name="ck_field_submissions_matching_status_valid",
+        ),
+        CheckConstraint(
             "affected_people_count IS NULL OR affected_people_count >= 0",
             name="ck_field_submissions_people_nonneg",
         ),
@@ -206,6 +220,12 @@ class FieldSubmission(Base):
         Index("ix_field_submissions_org_urgency", "organization_id", "urgency"),
         Index(
             "ix_field_submissions_org_submitted_at", "organization_id", "submitted_at"
+        ),
+        Index("ix_field_submissions_org_pin_code", "organization_id", "pin_code"),
+        Index(
+            "ix_field_submissions_org_matching_status",
+            "organization_id",
+            "matching_status",
         ),
         Index("ix_field_submissions_linked_need", "linked_need_id"),
     )
@@ -236,6 +256,9 @@ class FieldSubmission(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     locality: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    pin_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    ward_or_gp: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    landmark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     city: Mapped[str] = mapped_column(String(100), nullable=False)
     district: Mapped[str | None] = mapped_column(String(100), nullable=True)
     state_province: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -246,6 +269,7 @@ class FieldSubmission(Base):
 
     affected_people_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     affected_families_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    beneficiary_family_info: Mapped[str | None] = mapped_column(Text, nullable=True)
     urgency: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -256,6 +280,7 @@ class FieldSubmission(Base):
         String(255), nullable=True
     )
     additional_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    additional_feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     status: Mapped[str] = mapped_column(
         String(32),
@@ -348,6 +373,25 @@ class FieldSubmission(Base):
         String(320), nullable=True
     )
     domain_verification_data: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    # Continuous similarity matching & immutable source provenance fields
+    normalized_matching_data: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    matching_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=MatchingStatus.PENDING.value,
+        server_default=text(f"'{MatchingStatus.PENDING.value}'"),
+    )
+    matching_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    original_submission_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    intake_provenance: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True
     )
 
@@ -467,8 +511,13 @@ class AssessmentGroup(Base):
             f"status IN ({_GROUP_STATUS_VALUES})",
             name="ck_assessment_groups_status_valid",
         ),
+        CheckConstraint(
+            f"group_origin IN ({_GROUP_ORIGIN_VALUES})",
+            name="ck_assessment_groups_origin_valid",
+        ),
         Index("ix_assessment_groups_org_status", "organization_id", "status"),
         Index("ix_assessment_groups_org_branch", "organization_id", "branch_id"),
+        Index("ix_assessment_groups_org_origin", "organization_id", "group_origin"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -486,12 +535,37 @@ class AssessmentGroup(Base):
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     locality: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    primary_pin_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    primary_landmark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
         default=AssessmentGroupStatus.OPEN.value,
         server_default=text(f"'{AssessmentGroupStatus.OPEN.value}'"),
+    )
+    group_origin: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=GroupOrigin.OFFICER_CREATED.value,
+        server_default=text(f"'{GroupOrigin.OFFICER_CREATED.value}'"),
+    )
+    is_finalized: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    finalized_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cluster_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    similarity_summary: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
     )
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -900,4 +974,181 @@ class SubmissionVerificationLog(Base):
     submission: Mapped[FieldSubmission] = relationship(
         "FieldSubmission",
         back_populates="contact_verification_logs",
+    )
+
+
+class SubmissionSimilarityMatch(Base):
+    """Persisted pairwise similarity signals, explanations, and officer decisions.
+
+    Pairs are stored in canonical order (source_submission_id < target_submission_id)
+    unless target_group_id is set for a finalized-group review alert.
+    """
+
+    __tablename__ = "submission_similarity_matches"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "source_submission_id",
+            "target_submission_id",
+            name="uq_similarity_match_pair",
+        ),
+        CheckConstraint(
+            f"confidence_band IN ({_SIMILARITY_BAND_VALUES})",
+            name="ck_similarity_match_band_valid",
+        ),
+        CheckConstraint(
+            f"decision_state IN ({_SIMILARITY_DECISION_VALUES})",
+            name="ck_similarity_match_decision_valid",
+        ),
+        CheckConstraint(
+            "similarity_score >= 0.0 AND similarity_score <= 1.0",
+            name="ck_similarity_match_score_range",
+        ),
+        Index("ix_similarity_matches_org", "organization_id", "decision_state"),
+        Index("ix_similarity_matches_source", "source_submission_id"),
+        Index("ix_similarity_matches_target", "target_submission_id"),
+        Index("ix_similarity_matches_target_group", "target_group_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    branch_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organization_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    source_submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    target_submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    target_group_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("assessment_groups.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    similarity_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    confidence_band: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=SimilarityConfidenceBand.LOW_SIMILARITY.value,
+        server_default=text(f"'{SimilarityConfidenceBand.LOW_SIMILARITY.value}'"),
+    )
+    layer_scores: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    explanations: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    conflicts: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    decision_state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=SimilarityDecisionState.SUGGESTED.value,
+        server_default=text(f"'{SimilarityDecisionState.SUGGESTED.value}'"),
+    )
+    decided_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    decision_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+        onupdate=_utcnow,
+    )
+
+
+class SimilarityMatchingJob(Base):
+    """Lightweight PostgreSQL-backed idempotent job queue for continuous matching."""
+
+    __tablename__ = "similarity_matching_jobs"
+
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ({_MATCHING_JOB_STATUS_VALUES})",
+            name="ck_similarity_jobs_status_valid",
+        ),
+        Index("ix_similarity_jobs_status_sched", "status", "scheduled_at"),
+        Index("ix_similarity_jobs_org_status", "organization_id", "status"),
+        Index("ix_similarity_jobs_submission", "submission_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    submission_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("field_submissions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    trigger_reason: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="created"
+    )
+    idempotency_key: Mapped[str] = mapped_column(
+        String(128), nullable=False, unique=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        nullable=False,
+        default=MatchingJobStatus.QUEUED.value,
+        server_default=text(f"'{MatchingJobStatus.QUEUED.value}'"),
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default=text("3")
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scheduled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
+        onupdate=_utcnow,
     )

@@ -26,6 +26,8 @@ import {
 import { apiClient } from '@/lib/api';
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
+  MATCHING_STATUS_LABELS,
+  MATCHING_STATUS_STYLES,
   SUBMISSION_STATUS_LABELS,
   SUBMISSION_STATUS_STYLES,
   URGENCY_LABELS,
@@ -362,7 +364,7 @@ function OfficerSubmissionsContent() {
                   <th className="py-2.5 px-4">Submission</th>
                   <th className="py-2.5 px-3">Source Reporter</th>
                   <th className="py-2.5 px-3">Branch &amp; Locality</th>
-                  <th className="py-2.5 px-3">Assessment Group</th>
+                  <th className="py-2.5 px-3">Matching &amp; Group</th>
                   <th className="py-2.5 px-3">Urgency</th>
                   <th className="py-2.5 px-3">Date</th>
                   <th className="py-2.5 px-3">Status</th>
@@ -400,10 +402,35 @@ function OfficerSubmissionsContent() {
                         {item.branch_name || 'Organization HQ'}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        {[item.locality, item.district || item.city].filter(Boolean).join(', ')}
+                        {[item.locality, item.pin_code ? `PIN ${item.pin_code}` : null, item.district || item.city]
+                          .filter(Boolean)
+                          .join(', ')}
                       </p>
+                      {item.landmark && (
+                        <p className="text-[10px] text-slate-400 truncate max-w-[180px]">
+                          Landmark: {item.landmark}
+                        </p>
+                      )}
                     </td>
-                    <td className="py-3 px-3">
+                    <td className="py-3 px-3 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {item.matching_status && (
+                          <span
+                            className={`inline-flex px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${MATCHING_STATUS_STYLES[item.matching_status]}`}
+                          >
+                            {MATCHING_STATUS_LABELS[item.matching_status]}
+                          </span>
+                        )}
+                        {(item.suggested_match_count ?? 0) > 0 && (
+                          <Link
+                            href={`/officer/submissions/${item.id}`}
+                            className="inline-flex px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-semibold hover:bg-amber-100"
+                          >
+                            {item.suggested_match_count} match
+                            {item.suggested_match_count === 1 ? '' : 'es'}
+                          </Link>
+                        )}
+                      </div>
                       {item.assessment_groups && item.assessment_groups.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {item.assessment_groups.map((grp) => (

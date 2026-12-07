@@ -69,6 +69,13 @@ import type {
   FieldSubmissionListResponse,
   DuplicateReviewState,
   FieldSubmissionStatus,
+  MatchingEngineStatusResponse,
+  MatchingReconcileResponse,
+  SimilarityDecisionState,
+  SimilarityMatchItem,
+  SubmissionCorrectionInput,
+  SubmissionIntakeExtractInput,
+  SubmissionIntakeExtractResponse,
   FirstTimeNgoRegistrationRequest,
   GovernanceHistoryDTO,
   GovernancePolicyDTO,
@@ -1259,6 +1266,116 @@ export class ApiClient {
       return this.request<AssessmentGroupDetail>(
         `/needs-officer/groups/${groupId}/submissions/${submissionId}`,
         'DELETE'
+      );
+    },
+
+    extractIntake: async (
+      payload: SubmissionIntakeExtractInput
+    ): Promise<SubmissionIntakeExtractResponse> => {
+      return this.request<SubmissionIntakeExtractResponse>(
+        '/needs-officer/intake/extract',
+        'POST',
+        payload
+      );
+    },
+
+    correctSubmission: async (
+      submissionId: string,
+      payload: SubmissionCorrectionInput
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/correct`,
+        'PATCH',
+        payload
+      );
+    },
+
+    finalizeGroup: async (
+      groupId: string,
+      payload?: { notes?: string | null }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/finalize`,
+        'POST',
+        payload ?? {}
+      );
+    },
+
+    splitGroup: async (
+      groupId: string,
+      payload: {
+        submission_ids: string[];
+        new_group_title: string;
+        new_group_locality?: string | null;
+        notes?: string | null;
+      }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/split`,
+        'POST',
+        payload
+      );
+    },
+
+    mergeGroups: async (payload: {
+      target_group_id: string;
+      source_group_ids: string[];
+      notes?: string | null;
+    }): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        '/needs-officer/groups/merge',
+        'POST',
+        payload
+      );
+    },
+
+    moveSubmissionBetweenGroups: async (
+      groupId: string,
+      payload: {
+        submission_id: string;
+        target_group_id: string;
+        relation_type?: GroupSubmissionRelation;
+        notes?: string | null;
+      }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/move-submission`,
+        'POST',
+        payload
+      );
+    },
+
+    generateDraftFromGroup: async (groupId: string): Promise<NeedDraftDetail> => {
+      return this.request<NeedDraftDetail>(
+        `/needs-officer/groups/${groupId}/generate-draft`,
+        'POST'
+      );
+    },
+
+    decideSimilarityMatch: async (
+      matchId: string,
+      payload: { decision: SimilarityDecisionState; notes?: string | null }
+    ): Promise<SimilarityMatchItem> => {
+      return this.request<SimilarityMatchItem>(
+        `/needs-officer/matches/${matchId}/decision`,
+        'POST',
+        payload
+      );
+    },
+
+    getMatchingStatus: async (branchId?: string): Promise<MatchingEngineStatusResponse> => {
+      return this.request<MatchingEngineStatusResponse>(
+        '/needs-officer/matching/status',
+        'GET',
+        undefined,
+        branchId ? { branch_id: branchId } : undefined
+      );
+    },
+
+    reconcileMatching: async (): Promise<MatchingReconcileResponse> => {
+      return this.request<MatchingReconcileResponse>(
+        '/needs-officer/matching/reconcile',
+        'POST'
       );
     },
 

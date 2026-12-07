@@ -89,6 +89,7 @@ def pg_migrated_db(
         "0013_mobile_otp_members_kyc_and_idempotency",
         "0014_volunteer_onboarding_applications",
         "0015_needs_officer_workspace_upgrade",
+        "0016_unified_similarity_and_intake",
     }
     with pg_engine.begin() as conn:
         has_alembic = conn.execute(

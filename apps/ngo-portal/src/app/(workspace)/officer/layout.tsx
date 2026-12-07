@@ -8,6 +8,7 @@ import {
   OfficerWorkspaceProvider,
   useOfficerWorkspace,
 } from '@/lib/officer-context';
+import { OfficerWorkflowBar } from '@/components/officer/OfficerWorkflowBar';
 
 function OfficerWorkspaceGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || '';
@@ -131,6 +132,7 @@ function OfficerWorkspaceGate({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
+      {context.can_access_workspace && <OfficerWorkflowBar />}
       {children}
     </div>
   );

@@ -68,6 +68,9 @@ export interface LocalFieldReportRecord {
   category: NeedCategory;
   urgency: NeedUrgency;
   locality: string;
+  pinCode?: string;
+  wardOrGp?: string;
+  landmark?: string;
   city: string;
   district: string;
   stateProvince: string;
@@ -79,8 +82,14 @@ export interface LocalFieldReportRecord {
   addressLine?: string;
   affectedPeopleCount?: number | null;
   affectedFamiliesCount?: number | null;
+  beneficiaryFamilyInfo?: string;
+  beneficiaryContactName?: string;
+  beneficiaryContactPhone?: string;
+  beneficiaryContactEmail?: string;
   sourceOfInformation?: string;
   additionalNotes?: string;
+  additionalFeedback?: string;
+  intakeProvenance?: Record<string, unknown> | null;
   isFollowUp?: boolean;
   linkedNeedId?: string | null;
   attachments: LocalReportAttachment[];
@@ -117,6 +126,9 @@ export interface SaveReportDraftInput {
   category: NeedCategory;
   urgency: NeedUrgency;
   locality?: string;
+  pinCode?: string;
+  wardOrGp?: string;
+  landmark?: string;
   city: string;
   district?: string;
   stateProvince: string;
@@ -126,8 +138,14 @@ export interface SaveReportDraftInput {
   addressLine?: string;
   affectedPeopleCount?: number | null;
   affectedFamiliesCount?: number | null;
+  beneficiaryFamilyInfo?: string;
+  beneficiaryContactName?: string;
+  beneficiaryContactPhone?: string;
+  beneficiaryContactEmail?: string;
   sourceOfInformation?: string;
   additionalNotes?: string;
+  additionalFeedback?: string;
+  intakeProvenance?: Record<string, unknown> | null;
   isFollowUp?: boolean;
   linkedNeedId?: string | null;
   attachments?: LocalReportAttachment[];
@@ -282,6 +300,9 @@ export function buildVolunteerSubmissionPayload(
     description: record.description.trim(),
     branch_id: record.branchId ?? null,
     locality: record.locality.trim() || null,
+    pin_code: (record.pinCode ?? '').trim() || null,
+    ward_or_gp: (record.wardOrGp ?? '').trim() || null,
+    landmark: (record.landmark ?? '').trim() || null,
     city: record.city.trim(),
     district: record.district.trim() || null,
     state_province: record.stateProvince.trim(),
@@ -295,9 +316,16 @@ export function buildVolunteerSubmissionPayload(
       typeof record.affectedFamiliesCount === 'number' && record.affectedFamiliesCount >= 0
         ? record.affectedFamiliesCount
         : null,
+    beneficiary_family_info: (record.beneficiaryFamilyInfo ?? '').trim() || null,
+    beneficiary_contact_name: (record.beneficiaryContactName ?? '').trim() || null,
+    beneficiary_contact_phone: (record.beneficiaryContactPhone ?? '').trim() || null,
+    beneficiary_contact_email: (record.beneficiaryContactEmail ?? '').trim() || null,
     urgency: record.urgency,
+    category: record.category,
     source_of_information: (record.sourceOfInformation ?? '').trim() || null,
     additional_notes: combinedNotes,
+    additional_feedback: (record.additionalFeedback ?? '').trim() || null,
+    intake_provenance: record.intakeProvenance ?? null,
     is_follow_up: Boolean(record.isFollowUp),
     linked_need_id: record.linkedNeedId ?? null,
   };
@@ -390,6 +418,9 @@ export class OfflineReportStore {
         category: input.category,
         urgency: input.urgency,
         locality: input.locality ?? '',
+        pinCode: input.pinCode ?? '',
+        wardOrGp: input.wardOrGp ?? '',
+        landmark: input.landmark ?? '',
         city: input.city,
         district: input.district ?? '',
         stateProvince: input.stateProvince,
@@ -399,8 +430,17 @@ export class OfflineReportStore {
         addressLine: input.addressLine ?? '',
         affectedPeopleCount: input.affectedPeopleCount ?? null,
         affectedFamiliesCount: input.affectedFamiliesCount ?? null,
+        beneficiaryFamilyInfo: input.beneficiaryFamilyInfo ?? '',
+        beneficiaryContactName: input.beneficiaryContactName ?? '',
+        beneficiaryContactPhone: input.beneficiaryContactPhone ?? '',
+        beneficiaryContactEmail: input.beneficiaryContactEmail ?? '',
         sourceOfInformation: input.sourceOfInformation ?? '',
         additionalNotes: input.additionalNotes ?? '',
+        additionalFeedback: input.additionalFeedback ?? '',
+        intakeProvenance:
+          input.intakeProvenance !== undefined
+            ? input.intakeProvenance
+            : existing.intakeProvenance,
         isFollowUp: Boolean(input.isFollowUp),
         linkedNeedId: input.linkedNeedId ?? null,
         attachments: input.attachments ?? existing.attachments,
@@ -429,6 +469,9 @@ export class OfflineReportStore {
       category: input.category,
       urgency: input.urgency,
       locality: input.locality ?? '',
+      pinCode: input.pinCode ?? '',
+      wardOrGp: input.wardOrGp ?? '',
+      landmark: input.landmark ?? '',
       city: input.city,
       district: input.district ?? '',
       stateProvince: input.stateProvince,
@@ -438,8 +481,14 @@ export class OfflineReportStore {
       addressLine: input.addressLine ?? '',
       affectedPeopleCount: input.affectedPeopleCount ?? null,
       affectedFamiliesCount: input.affectedFamiliesCount ?? null,
+      beneficiaryFamilyInfo: input.beneficiaryFamilyInfo ?? '',
+      beneficiaryContactName: input.beneficiaryContactName ?? '',
+      beneficiaryContactPhone: input.beneficiaryContactPhone ?? '',
+      beneficiaryContactEmail: input.beneficiaryContactEmail ?? '',
       sourceOfInformation: input.sourceOfInformation ?? '',
       additionalNotes: input.additionalNotes ?? '',
+      additionalFeedback: input.additionalFeedback ?? '',
+      intakeProvenance: input.intakeProvenance ?? null,
       isFollowUp: Boolean(input.isFollowUp),
       linkedNeedId: input.linkedNeedId ?? null,
       attachments: input.attachments ?? [],

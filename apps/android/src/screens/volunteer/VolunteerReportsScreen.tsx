@@ -39,6 +39,7 @@ import {
   type BadgeTone,
 } from '../../components/MobileUI';
 import {
+  ExpoAttachmentFileReader,
   formatFileSize,
   pickPhotoFromCamera,
   pickPhotoFromLibrary,
@@ -93,6 +94,7 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
     refreshReport,
     refreshAllSubmitted,
     respondClarification,
+    extractIntake,
   } = useReports();
   const { t } = useLocale();
 
@@ -100,22 +102,38 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
   const [filter, setFilter] = useState<FilterTab>('all');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Editor form state
+  // Editor form state (Agreed 8-section volunteer submission form)
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<NeedCategory>('food_and_nutrition');
   const [urgency, setUrgency] = useState<NeedUrgency>('medium');
   const [locality, setLocality] = useState('');
+  const [pinCode, setPinCode] = useState('');
+  const [wardOrGp, setWardOrGp] = useState('');
+  const [landmark, setLandmark] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
   const [stateProvince, setStateProvince] = useState('');
   const [addressLine, setAddressLine] = useState('');
   const [branchId, setBranchId] = useState<string | null>(null);
+  const [contactName, setContactName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
   const [peopleCount, setPeopleCount] = useState('');
   const [familiesCount, setFamiliesCount] = useState('');
+  const [beneficiaryFamilyInfo, setBeneficiaryFamilyInfo] = useState('');
   const [sourceOfInfo, setSourceOfInfo] = useState('');
+  const [additionalFeedback, setAdditionalFeedback] = useState('');
   const [additionalNotes, setAdditionalNotes] = useState('');
   const [attachments, setAttachments] = useState<LocalReportAttachment[]>([]);
+
+  // AI-assisted document/image/notes intake state
+  const [intakeNotesInput, setIntakeNotesInput] = useState('');
+  const [extractingIntake, setExtractingIntake] = useState(false);
+  const [intakeUncertainFields, setIntakeUncertainFields] = useState<string[]>([]);
+  const [intakeMissingFields, setIntakeMissingFields] = useState<string[]>([]);
+  const [intakeWarnings, setIntakeWarnings] = useState<string[]>([]);
+  const [intakeProvenance, setIntakeProvenance] = useState<Record<string, unknown> | null>(null);
 
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorSuccess, setEditorSuccess] = useState<string | null>(null);
@@ -146,16 +164,29 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
     setCategory('food_and_nutrition');
     setUrgency('medium');
     setLocality('');
+    setPinCode('');
+    setWardOrGp('');
+    setLandmark('');
     setCity(defaultBranch?.city || user?.membership.organizationCity || '');
     setDistrict('');
     setStateProvince(defaultBranch?.state_province || user?.membership.organizationState || '');
     setAddressLine('');
     setBranchId(defaultBranch?.id ?? null);
+    setContactName('');
+    setContactPhone('');
+    setContactEmail('');
     setPeopleCount('');
     setFamiliesCount('');
+    setBeneficiaryFamilyInfo('');
     setSourceOfInfo('');
+    setAdditionalFeedback('');
     setAdditionalNotes('');
     setAttachments([]);
+    setIntakeNotesInput('');
+    setIntakeUncertainFields([]);
+    setIntakeMissingFields([]);
+    setIntakeWarnings([]);
+    setIntakeProvenance(null);
     setEditorError(null);
     setEditorSuccess(null);
     setView({ kind: 'editor' });
@@ -167,11 +198,17 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
     setCategory(record.category);
     setUrgency(record.urgency);
     setLocality(record.locality);
+    setPinCode(record.pinCode ?? '');
+    setWardOrGp(record.wardOrGp ?? '');
+    setLandmark(record.landmark ?? '');
     setCity(record.city);
     setDistrict(record.district);
     setStateProvince(record.stateProvince);
     setAddressLine(record.addressLine ?? '');
     setBranchId(record.branchId ?? defaultBranch?.id ?? null);
+    setContactName(record.beneficiaryContactName ?? '');
+    setContactPhone(record.beneficiaryContactPhone ?? '');
+    setContactEmail(record.beneficiaryContactEmail ?? '');
     setPeopleCount(
       record.affectedPeopleCount !== null && record.affectedPeopleCount !== undefined
         ? String(record.affectedPeopleCount)
@@ -182,9 +219,15 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
         ? String(record.affectedFamiliesCount)
         : ''
     );
+    setBeneficiaryFamilyInfo(record.beneficiaryFamilyInfo ?? '');
     setSourceOfInfo(record.sourceOfInformation ?? '');
+    setAdditionalFeedback(record.additionalFeedback ?? '');
     setAdditionalNotes(record.additionalNotes ?? '');
     setAttachments(record.attachments ?? []);
+    setIntakeProvenance(record.intakeProvenance ?? null);
+    setIntakeUncertainFields([]);
+    setIntakeMissingFields([]);
+    setIntakeWarnings([]);
     setEditorError(record.lastError ?? null);
     setEditorSuccess(null);
     setView({ kind: 'editor', editingLocalId: record.localId });
@@ -205,10 +248,139 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
     }
   }, [refreshAllSubmitted]);
 
+  const applyExtractedFields = (res: {
+    suggested_fields: Record<string, unknown>;
+    uncertain_fields: string[];
+    missing_fields: string[];
+    warnings: string[];
+    intake_provenance: Record<string, unknown>;
+  }) => {
+    const sf = res.suggested_fields || {};
+    if (typeof sf.title === 'string' && sf.title) setTitle(sf.title);
+    if (typeof sf.description === 'string' && sf.description) setDescription(sf.description);
+    if (typeof sf.locality === 'string' && sf.locality) setLocality(sf.locality);
+    if (typeof sf.pin_code === 'string' && sf.pin_code) setPinCode(sf.pin_code);
+    if (typeof sf.ward_or_gp === 'string' && sf.ward_or_gp) setWardOrGp(sf.ward_or_gp);
+    if (typeof sf.landmark === 'string' && sf.landmark) setLandmark(sf.landmark);
+    if (typeof sf.address_line === 'string' && sf.address_line) setAddressLine(sf.address_line);
+    if (typeof sf.city === 'string' && sf.city) setCity(sf.city);
+    if (typeof sf.district === 'string' && sf.district) setDistrict(sf.district);
+    if (typeof sf.state_province === 'string' && sf.state_province)
+      setStateProvince(sf.state_province);
+    if (typeof sf.category === 'string' && sf.category) setCategory(sf.category as NeedCategory);
+    if (typeof sf.urgency === 'string' && sf.urgency) setUrgency(sf.urgency as NeedUrgency);
+    if (typeof sf.beneficiary_contact_name === 'string' && sf.beneficiary_contact_name)
+      setContactName(sf.beneficiary_contact_name);
+    if (typeof sf.beneficiary_contact_phone === 'string' && sf.beneficiary_contact_phone)
+      setContactPhone(sf.beneficiary_contact_phone);
+    if (typeof sf.beneficiary_contact_email === 'string' && sf.beneficiary_contact_email)
+      setContactEmail(sf.beneficiary_contact_email);
+    if (typeof sf.affected_families_count === 'number')
+      setFamiliesCount(String(sf.affected_families_count));
+    if (typeof sf.affected_people_count === 'number')
+      setPeopleCount(String(sf.affected_people_count));
+    if (typeof sf.beneficiary_family_info === 'string' && sf.beneficiary_family_info)
+      setBeneficiaryFamilyInfo(sf.beneficiary_family_info);
+    if (typeof sf.additional_feedback === 'string' && sf.additional_feedback)
+      setAdditionalFeedback(sf.additional_feedback);
+
+    setIntakeUncertainFields(res.uncertain_fields || []);
+    setIntakeMissingFields(res.missing_fields || []);
+    setIntakeWarnings(res.warnings || []);
+    setIntakeProvenance(res.intake_provenance || null);
+  };
+
+  const handleExtractFromNotes = async () => {
+    if (!intakeNotesInput.trim()) {
+      setEditorError('Paste survey notes or field text before extracting.');
+      return;
+    }
+    setEditorError(null);
+    setEditorSuccess(null);
+    setExtractingIntake(true);
+    try {
+      const res = await extractIntake({ raw_text: intakeNotesInput.trim() });
+      applyExtractedFields(res);
+      setEditorSuccess(
+        'Fields populated from notes. Review highlighted uncertain/missing fields before submitting.'
+      );
+    } catch (err) {
+      setEditorError(
+        err instanceof Error ? err.message : 'Unable to extract fields from survey notes.'
+      );
+    } finally {
+      setExtractingIntake(false);
+    }
+  };
+
+  const handleExtractFromFile = async (kind: 'camera' | 'library' | 'document') => {
+    setEditorError(null);
+    setEditorSuccess(null);
+    setExtractingIntake(true);
+    try {
+      const picked =
+        kind === 'camera'
+          ? await pickPhotoFromCamera()
+          : kind === 'library'
+            ? await pickPhotoFromLibrary()
+            : await pickSupportingDocument();
+      if (!picked) return;
+
+      // Always preserve the original uploaded evidence attachment
+      const localAttachment: LocalReportAttachment = {
+        localId: `att-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        uri: picked.uri,
+        fileName: picked.fileName,
+        mimeType: picked.mimeType,
+        fileSizeBytes: picked.fileSizeBytes,
+        attachmentKind: 'form_document',
+        uploadStatus: 'pending',
+      };
+      setAttachments((prev) => [...prev, localAttachment]);
+
+      const reader = new ExpoAttachmentFileReader();
+      const base64 = await reader.readBase64(picked.uri);
+      const res = await extractIntake({
+        file_name: picked.fileName,
+        mime_type: picked.mimeType,
+        file_content_base64: base64,
+        raw_text: intakeNotesInput.trim() || null,
+      });
+      applyExtractedFields(res);
+      setEditorSuccess(
+        `Evidence "${picked.fileName}" attached. Review extracted fields and confirm before submitting.`
+      );
+    } catch (err) {
+      setEditorError(
+        err instanceof Error ? err.message : 'Unable to extract fields from uploaded document.'
+      );
+    } finally {
+      setExtractingIntake(false);
+    }
+  };
+
   const persistCurrentDraft = async (): Promise<LocalFieldReportRecord> => {
     const selectedBranch = branches.find((b) => b.id === branchId) ?? null;
     const parsedPeople = peopleCount.trim() ? parseInt(peopleCount.trim(), 10) : null;
     const parsedFamilies = familiesCount.trim() ? parseInt(familiesCount.trim(), 10) : null;
+
+    const finalProvenance = intakeProvenance
+      ? {
+          ...intakeProvenance,
+          volunteer_reviewed: true,
+          final_submitted_values: {
+            title: title.trim(),
+            locality: locality.trim() || null,
+            pin_code: pinCode.trim() || null,
+            ward_or_gp: wardOrGp.trim() || null,
+            landmark: landmark.trim() || null,
+            urgency,
+            category,
+            affected_families_count: Number.isNaN(parsedFamilies) ? null : parsedFamilies,
+            affected_people_count: Number.isNaN(parsedPeople) ? null : parsedPeople,
+          },
+        }
+      : null;
 
     return saveDraft({
       localId: view.kind === 'editor' ? view.editingLocalId : undefined,
@@ -218,6 +390,9 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
       category,
       urgency,
       locality,
+      pinCode,
+      wardOrGp,
+      landmark,
       city,
       district,
       stateProvince,
@@ -227,8 +402,14 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
       addressLine,
       affectedPeopleCount: Number.isNaN(parsedPeople) ? null : parsedPeople,
       affectedFamiliesCount: Number.isNaN(parsedFamilies) ? null : parsedFamilies,
+      beneficiaryFamilyInfo,
+      beneficiaryContactName: contactName,
+      beneficiaryContactPhone: contactPhone,
+      beneficiaryContactEmail: contactEmail,
       sourceOfInformation: sourceOfInfo,
       additionalNotes,
+      additionalFeedback,
+      intakeProvenance: finalProvenance,
       attachments,
     });
   };
@@ -566,30 +747,91 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
               />
             ) : null}
 
-            <SectionCard>
+            {/* AI-Assisted Document, Image & Notes Intake */}
+            {!isParentAlreadyCreated ? (
+              <SectionCard
+                title="AI-Assisted Survey Intake (Optional)"
+                subtitle="Scan a form, upload a photo/PDF, or paste field notes. Extracted fields are always editable and require your confirmation."
+              >
+                <FormField
+                  label="Paste Survey Notes / Field Text"
+                  value={intakeNotesInput}
+                  onChangeText={setIntakeNotesInput}
+                  placeholder="Paste messy field notes or survey text here..."
+                  multiline
+                  numberOfLines={3}
+                  editable={!extractingIntake}
+                />
+                <View style={styles.attachBtnRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={extractingIntake}
+                    onPress={() => void handleExtractFromNotes()}
+                    style={styles.attachChip}
+                  >
+                    <Text style={styles.attachChipText}>
+                      {extractingIntake ? 'Extracting...' : 'Extract from Notes'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={extractingIntake}
+                    onPress={() => void handleExtractFromFile('camera')}
+                    style={styles.attachChip}
+                  >
+                    <Text style={styles.attachChipText}>Scan Form Photo</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={extractingIntake}
+                    onPress={() => void handleExtractFromFile('document')}
+                    style={styles.attachChip}
+                  >
+                    <Text style={styles.attachChipText}>Upload PDF / Doc</Text>
+                  </Pressable>
+                </View>
+                {intakeWarnings.length > 0 ? (
+                  <AlertBanner
+                    tone="warning"
+                    title="Review Extracted Information"
+                    message={intakeWarnings.join(' ')}
+                  />
+                ) : null}
+                {intakeUncertainFields.length > 0 || intakeMissingFields.length > 0 ? (
+                  <AlertBanner
+                    tone="info"
+                    title="Confirmation Needed"
+                    message={[
+                      intakeUncertainFields.length > 0
+                        ? `Please verify: ${intakeUncertainFields.map((f) => f.replace(/_/g, ' ')).join(', ')}.`
+                        : '',
+                      intakeMissingFields.length > 0
+                        ? `Missing fields: ${intakeMissingFields.map((f) => f.replace(/_/g, ' ')).join(', ')}.`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  />
+                ) : null}
+              </SectionCard>
+            ) : null}
+
+            {/* Sections 1, 2, 4, 5: Title, Description, Urgency, Category */}
+            <SectionCard title="1. Core Need Report">
               <FormField
-                label={t('fieldTitle')}
+                label="Title *"
                 value={title}
                 onChangeText={setTitle}
+                helperText={
+                  intakeUncertainFields.includes('title')
+                    ? 'Extracted — please verify title accuracy'
+                    : undefined
+                }
                 editable={!isParentAlreadyCreated}
                 maxLength={200}
               />
-              <ChipSelector
-                label={t('fieldCategory')}
-                selected={category}
-                onSelect={setCategory}
-                disabled={isParentAlreadyCreated}
-                options={NEED_CATEGORY_OPTIONS}
-              />
-              <ChipSelector
-                label={t('fieldUrgency')}
-                selected={urgency}
-                onSelect={setUrgency}
-                disabled={isParentAlreadyCreated}
-                options={NEED_URGENCY_OPTIONS}
-              />
               <FormField
-                label={t('fieldDescription')}
+                label="Description *"
                 value={description}
                 onChangeText={setDescription}
                 helperText={t('fieldDescriptionHint')}
@@ -598,7 +840,20 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
                 editable={!isParentAlreadyCreated}
                 maxLength={5000}
               />
-
+              <ChipSelector
+                label="Urgency *"
+                selected={urgency}
+                onSelect={setUrgency}
+                disabled={isParentAlreadyCreated}
+                options={NEED_URGENCY_OPTIONS}
+              />
+              <ChipSelector
+                label="Category / Need Domain *"
+                selected={category}
+                onSelect={setCategory}
+                disabled={isParentAlreadyCreated}
+                options={NEED_CATEGORY_OPTIONS}
+              />
               {branches.length > 0 ? (
                 <ChipSelector
                   label={t('fieldBranch')}
@@ -611,55 +866,145 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
                   }))}
                 />
               ) : null}
+            </SectionCard>
 
+            {/* Section 3: Location */}
+            <SectionCard
+              title="2. Location Details"
+              subtitle="Provide PIN code, locality, ward/GP, and landmark for accurate matching."
+            >
               <FormField
-                label={t('fieldLocality')}
+                label="Locality *"
                 value={locality}
                 onChangeText={setLocality}
+                placeholder="e.g. Salt Lake Sector II / Bhowanipore"
                 editable={!isParentAlreadyCreated}
               />
               <FormField
-                label={t('fieldCity')}
+                label="PIN Code"
+                value={pinCode}
+                onChangeText={(v) => setPinCode(v.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit PIN code"
+                keyboardType="number-pad"
+                editable={!isParentAlreadyCreated}
+                maxLength={6}
+              />
+              <FormField
+                label="Ward / Area / GP"
+                value={wardOrGp}
+                onChangeText={setWardOrGp}
+                placeholder="Ward number or Gram Panchayat"
+                editable={!isParentAlreadyCreated}
+              />
+              <FormField
+                label="Landmark"
+                value={landmark}
+                onChangeText={setLandmark}
+                placeholder="Nearby clinic, school, bazaar, or junction"
+                editable={!isParentAlreadyCreated}
+              />
+              <FormField
+                label="Address or Location Description"
+                value={addressLine}
+                onChangeText={setAddressLine}
+                multiline
+                numberOfLines={2}
+                editable={!isParentAlreadyCreated}
+              />
+              <FormField
+                label="City / Town *"
                 value={city}
                 onChangeText={setCity}
                 editable={!isParentAlreadyCreated}
               />
               <FormField
-                label={t('fieldDistrict')}
+                label="District"
                 value={district}
                 onChangeText={setDistrict}
                 editable={!isParentAlreadyCreated}
               />
               <FormField
-                label={t('fieldState')}
+                label="State / Province *"
                 value={stateProvince}
                 onChangeText={setStateProvince}
                 editable={!isParentAlreadyCreated}
               />
+            </SectionCard>
+
+            {/* Section 6: Contact Details (Private NGO-Only) */}
+            <SectionCard
+              title="3. Contact Details (Private — NGO Only)"
+              subtitle="Protected field contact information. Never exposed publicly or sent to external AI."
+            >
               <FormField
-                label={t('fieldAddress')}
-                value={addressLine}
-                onChangeText={setAddressLine}
+                label="Contact Person Name (Optional)"
+                value={contactName}
+                onChangeText={setContactName}
                 editable={!isParentAlreadyCreated}
               />
               <FormField
-                label={t('fieldPeople')}
-                value={peopleCount}
-                onChangeText={(v) => setPeopleCount(v.replace(/\D/g, ''))}
-                keyboardType="number-pad"
+                label="Contact Phone (Optional)"
+                value={contactPhone}
+                onChangeText={setContactPhone}
+                keyboardType="phone-pad"
                 editable={!isParentAlreadyCreated}
               />
               <FormField
-                label={t('fieldFamilies')}
+                label="Contact Email (Optional)"
+                value={contactEmail}
+                onChangeText={setContactEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                editable={!isParentAlreadyCreated}
+              />
+            </SectionCard>
+
+            {/* Section 8: Beneficiary and Family Information */}
+            <SectionCard
+              title="4. Beneficiary & Family Information"
+              subtitle="Enter verified counts only. Leave blank if uncertain."
+            >
+              <FormField
+                label="Affected Families (Optional)"
                 value={familiesCount}
                 onChangeText={(v) => setFamiliesCount(v.replace(/\D/g, ''))}
                 keyboardType="number-pad"
                 editable={!isParentAlreadyCreated}
               />
               <FormField
-                label={t('fieldSource')}
+                label="Affected People / Beneficiaries (Optional)"
+                value={peopleCount}
+                onChangeText={(v) => setPeopleCount(v.replace(/\D/g, ''))}
+                keyboardType="number-pad"
+                editable={!isParentAlreadyCreated}
+              />
+              <FormField
+                label="Beneficiary & Family Details (Non-PII)"
+                value={beneficiaryFamilyInfo}
+                onChangeText={setBeneficiaryFamilyInfo}
+                placeholder="e.g. Elderly diabetic patients, infants needing formula, daily-wage households"
+                multiline
+                numberOfLines={3}
+                editable={!isParentAlreadyCreated}
+              />
+            </SectionCard>
+
+            {/* Section 7: Additional Information / Feedback */}
+            <SectionCard title="5. Additional Information / Feedback">
+              <FormField
+                label="Source of Information (Optional)"
                 value={sourceOfInfo}
                 onChangeText={setSourceOfInfo}
+                placeholder="e.g. Field visit, community leader, clinic staff"
+                editable={!isParentAlreadyCreated}
+              />
+              <FormField
+                label="Additional Information / Feedback (Optional)"
+                value={additionalFeedback}
+                onChangeText={setAdditionalFeedback}
+                placeholder="Access constraints, delivery timing, or follow-up observations"
+                multiline
+                numberOfLines={3}
                 editable={!isParentAlreadyCreated}
               />
               <FormField
@@ -667,7 +1012,7 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
                 value={additionalNotes}
                 onChangeText={setAdditionalNotes}
                 multiline
-                numberOfLines={3}
+                numberOfLines={2}
                 editable={!isParentAlreadyCreated}
               />
             </SectionCard>

@@ -1320,7 +1320,29 @@ export type AttachmentKind =
   | 'geo_tagged_photograph'
   | 'supporting_document';
 
-export type AssessmentGroupStatus = 'open' | 'in_review' | 'draft_created' | 'closed';
+export type AssessmentGroupStatus =
+  | 'suggested'
+  | 'open'
+  | 'in_review'
+  | 'finalized'
+  | 'draft_created'
+  | 'closed';
+
+export type GroupOrigin = 'system_suggested' | 'officer_reviewed' | 'officer_created';
+
+export type MatchingStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'stale';
+
+export type SimilarityConfidenceBand =
+  | 'high_similarity'
+  | 'possible_relationship'
+  | 'low_similarity';
+
+export type SimilarityDecisionState =
+  | 'suggested'
+  | 'confirmed_same_need'
+  | 'related_but_separate'
+  | 'rejected'
+  | 'confirmed_duplicate';
 
 export type GroupSubmissionRelation =
   | 'primary'
@@ -1619,14 +1641,21 @@ export interface FieldSubmissionListItem {
   branch_id?: string | null;
   branch_name?: string | null;
   locality?: string | null;
+  pin_code?: string | null;
+  ward_or_gp?: string | null;
+  landmark?: string | null;
   city: string;
   district?: string | null;
   state_province: string;
   affected_people_count?: number | null;
   affected_families_count?: number | null;
+  beneficiary_family_info?: string | null;
   urgency: NeedUrgency;
   status: FieldSubmissionStatus;
   category?: NeedCategory;
+  matching_status?: MatchingStatus;
+  matching_updated_at?: string | null;
+  suggested_match_count?: number;
   verification_state?: SubmissionVerificationState;
   duplicate_review_state?: DuplicateReviewState;
   clinical_review_status?: ClinicalReviewStatus;
@@ -1642,7 +1671,12 @@ export interface FieldSubmissionListItem {
   is_follow_up: boolean;
   linked_need_id?: string | null;
   duplicate_of_submission_id?: string | null;
-  assessment_groups?: Array<{ id: string; title: string }>;
+  assessment_groups?: Array<{
+    id: string;
+    title: string;
+    group_origin?: GroupOrigin;
+    is_finalized?: boolean;
+  }>;
   submitted_at: string;
   updated_at: string;
 }
@@ -1662,6 +1696,7 @@ export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   organization_name: string;
   source_of_information?: string | null;
   additional_notes?: string | null;
+  additional_feedback?: string | null;
   review_notes?: string | null;
   clarification_request_notes?: string | null;
   clarification_response_notes?: string | null;
@@ -1682,6 +1717,9 @@ export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   domain_verification_data?: DomainVerificationData | null;
   contact_verification_logs?: ContactVerificationLogItem[];
   duplicate_candidates?: DuplicateCandidateItem[];
+  similarity_matches?: SimilarityMatchItem[];
+  intake_provenance?: Record<string, unknown> | null;
+  original_submission_snapshot?: Record<string, unknown> | null;
   merged_duplicates?: FieldSubmissionListItem[];
   linked_work_order?: WorkOrderSummaryResponse | null;
   work_order_readiness?: WorkOrderReadinessResponse | null;
@@ -1752,6 +1790,9 @@ export interface FieldSubmissionCreateInput {
   description: string;
   branch_id?: string | null;
   locality?: string | null;
+  pin_code?: string | null;
+  ward_or_gp?: string | null;
+  landmark?: string | null;
   city: string;
   district?: string | null;
   state_province: string;
@@ -1759,9 +1800,11 @@ export interface FieldSubmissionCreateInput {
   address_line?: string | null;
   affected_people_count?: number | null;
   affected_families_count?: number | null;
+  beneficiary_family_info?: string | null;
   urgency?: NeedUrgency;
   source_of_information?: string | null;
   additional_notes?: string | null;
+  additional_feedback?: string | null;
   submitter_membership_ref?: string | null;
   is_follow_up?: boolean;
   linked_need_id?: string | null;
@@ -1769,6 +1812,88 @@ export interface FieldSubmissionCreateInput {
   beneficiary_contact_name?: string | null;
   beneficiary_contact_phone?: string | null;
   beneficiary_contact_email?: string | null;
+  intake_provenance?: Record<string, unknown> | null;
+}
+
+export interface SimilarityMatchItem {
+  id: string;
+  source_submission_id: string;
+  target_submission_id: string;
+  other_submission_id: string;
+  other_submission_title: string;
+  other_submission_locality?: string | null;
+  other_submission_pin_code?: string | null;
+  other_submission_landmark?: string | null;
+  other_submission_category: NeedCategory;
+  other_submission_urgency: NeedUrgency;
+  other_submission_status: FieldSubmissionStatus;
+  other_submitted_at?: string | null;
+  target_group_id?: string | null;
+  similarity_score: number;
+  confidence_band: SimilarityConfidenceBand;
+  layer_scores: Record<string, number>;
+  explanations: string[];
+  conflicts: string[];
+  decision_state: SimilarityDecisionState;
+  decided_at?: string | null;
+  decision_notes?: string | null;
+}
+
+export interface MatchingEngineStatusResponse {
+  queued_jobs: number;
+  running_jobs: number;
+  failed_jobs: number;
+  completed_jobs: number;
+  pending_submissions: number;
+  suggested_clusters_count: number;
+  finalized_group_alerts_count: number;
+  last_completed_at?: string | null;
+  semantic_matching_enabled: boolean;
+  ai_provider: string;
+}
+
+export interface MatchingReconcileResponse {
+  enqueued: number;
+  stale_reset: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface SubmissionIntakeExtractInput {
+  raw_text?: string | null;
+  file_name?: string | null;
+  mime_type?: string | null;
+  file_content_base64?: string | null;
+}
+
+export interface SubmissionIntakeExtractResponse {
+  extracted_text: string;
+  suggested_fields: Record<string, unknown>;
+  field_confidence: Record<string, string>;
+  uncertain_fields: string[];
+  missing_fields: string[];
+  warnings: string[];
+  intake_provenance: Record<string, unknown>;
+}
+
+export interface SubmissionCorrectionInput {
+  title?: string | null;
+  description?: string | null;
+  locality?: string | null;
+  pin_code?: string | null;
+  ward_or_gp?: string | null;
+  landmark?: string | null;
+  city?: string | null;
+  district?: string | null;
+  state_province?: string | null;
+  category?: NeedCategory | null;
+  urgency?: NeedUrgency | null;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  beneficiary_family_info?: string | null;
+  additional_feedback?: string | null;
+  correction_reason: string;
 }
 
 export interface SubmissionAttachmentUploadInput {
@@ -1807,10 +1932,17 @@ export interface AssessmentGroupListItem {
   id: string;
   title: string;
   locality?: string | null;
+  primary_pin_code?: string | null;
+  primary_landmark?: string | null;
   branch_id?: string | null;
   branch_name?: string | null;
   status: AssessmentGroupStatus;
+  group_origin?: GroupOrigin;
+  is_finalized?: boolean;
+  finalized_at?: string | null;
+  cluster_version?: number;
   submission_count: number;
+  distinct_volunteer_count?: number;
   primary_category?: NeedCategory;
   categories?: NeedCategory[];
   highest_urgency?: NeedUrgency;
@@ -1821,6 +1953,8 @@ export interface AssessmentGroupListItem {
   earliest_submission_at?: string | null;
   latest_submission_at?: string | null;
   has_conflicts: boolean;
+  similarity_summary?: Record<string, unknown> | null;
+  finalized_alerts_count?: number;
   linked_need_id?: string | null;
   linked_need_title?: string | null;
   linked_need_workflow_status?: NeedWorkflowStatus | null;
@@ -1840,6 +1974,7 @@ export interface AssessmentGroupDetail extends AssessmentGroupListItem {
   notes?: string | null;
   submissions: AssessmentGroupMemberSubmission[];
   conflicts: GroupConflictItem[];
+  finalized_group_alerts?: SimilarityMatchItem[];
   audit_history: OfficerAuditLogItem[];
 }
 

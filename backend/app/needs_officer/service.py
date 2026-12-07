@@ -10,9 +10,10 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import get_settings
 from app.identity.contracts import AuthenticatedPrincipal
 from app.identity.enums import IdentifierType
 from app.identity.service import IdentityService
@@ -57,9 +58,14 @@ from app.needs_officer.enums import (
     CollaborationRequestStatus,
     DuplicateReviewState,
     FieldSubmissionStatus,
+    GroupOrigin,
     GroupSubmissionRelation,
+    MatchingJobStatus,
+    MatchingStatus,
     NeedApprovalDecision,
     NeedSourceLinkType,
+    SimilarityConfidenceBand,
+    SimilarityDecisionState,
     SubmissionVerificationState,
     WorkflowStage,
 )
@@ -68,6 +74,12 @@ from app.needs_officer.exceptions import (
     NeedsOfficerConflictError,
     NeedsOfficerNotFoundError,
     NeedsOfficerValidationError,
+)
+from app.needs_officer.intake import extract_intake_fields
+from app.needs_officer.matching import normalize_pin_code
+from app.needs_officer.matching_worker import (
+    enqueue_matching_job,
+    reconcile_stale_matching_jobs,
 )
 from app.needs_officer.models import (
     AssessmentGroup,
@@ -79,6 +91,8 @@ from app.needs_officer.models import (
     NeedsOfficerAuditLog,
     NeedSourceSubmission,
     NgoNeedApprovalPolicy,
+    SimilarityMatchingJob,
+    SubmissionSimilarityMatch,
     SubmissionVerificationLog,
 )
 from app.needs_officer.repository import NeedsOfficerRepository
@@ -95,9 +109,13 @@ from app.needs_officer.schemas import (
     AssessmentGroupAddSubmissionRequest,
     AssessmentGroupCreateRequest,
     AssessmentGroupDetailResponse,
+    AssessmentGroupFinalizeRequest,
     AssessmentGroupListItem,
     AssessmentGroupListResponse,
     AssessmentGroupMemberSubmission,
+    AssessmentGroupMergeRequest,
+    AssessmentGroupMoveSubmissionRequest,
+    AssessmentGroupSplitRequest,
     AssessmentGroupUpdateRequest,
     AssessmentGroupUpdateSubmissionRequest,
     AttachmentMetadataResponse,
@@ -121,6 +139,8 @@ from app.needs_officer.schemas import (
     GroupConflictItem,
     GroupConflictValueItem,
     LinkedAssessmentGroupSummary,
+    MatchingEngineStatusResponse,
+    MatchingReconcileResponse,
     NeedApprovalDecisionRequest,
     NeedApprovalRecordResponse,
     NeedDraftAiAssistRequest,
@@ -137,6 +157,8 @@ from app.needs_officer.schemas import (
     OfficerOverviewResponse,
     OverviewCountsResponse,
     OverviewPriorityItem,
+    SimilarityMatchDecisionRequest,
+    SimilarityMatchItem,
     SkillReferenceItem,
     SkillRequirementSchema,
     SourceSubmissionSummary,
@@ -144,8 +166,11 @@ from app.needs_officer.schemas import (
     SubmissionClarificationResponseInput,
     SubmissionClinicalReviewRequest,
     SubmissionContactLogCreateRequest,
+    SubmissionCorrectionRequest,
     SubmissionDuplicateRequest,
     SubmissionDuplicateReviewRequest,
+    SubmissionIntakeExtractRequest,
+    SubmissionIntakeExtractResponse,
     SubmissionLinkNeedRequest,
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
@@ -573,6 +598,168 @@ class NeedsOfficerService:
         self._authz = NeedsOfficerAuthorizationResolver(session)
         self._identity = IdentityService(session)
         self._storage = storage
+        self.pending_matching_job_ids: list[UUID] = []
+
+    def _count_suggested_matches(self, submission_id: UUID) -> int:
+        return int(
+            self._session.scalar(
+                select(func.count(SubmissionSimilarityMatch.id)).where(
+                    or_(
+                        SubmissionSimilarityMatch.source_submission_id == submission_id,
+                        SubmissionSimilarityMatch.target_submission_id == submission_id,
+                    ),
+                    SubmissionSimilarityMatch.decision_state
+                    == SimilarityDecisionState.SUGGESTED.value,
+                )
+            )
+            or 0
+        )
+
+    def _serialize_similarity_matches(
+        self, submission_id: UUID
+    ) -> list[SimilarityMatchItem]:
+        rows = list(
+            self._session.scalars(
+                select(SubmissionSimilarityMatch)
+                .where(
+                    or_(
+                        SubmissionSimilarityMatch.source_submission_id == submission_id,
+                        SubmissionSimilarityMatch.target_submission_id == submission_id,
+                    )
+                )
+                .order_by(SubmissionSimilarityMatch.similarity_score.desc())
+                .limit(25)
+            ).all()
+        )
+        if not rows:
+            return []
+        other_ids = {
+            r.target_submission_id
+            if r.source_submission_id == submission_id
+            else r.source_submission_id
+            for r in rows
+        }
+        other_subs = {
+            s.id: s
+            for s in self._session.scalars(
+                select(FieldSubmission).where(FieldSubmission.id.in_(other_ids))
+            ).all()
+        }
+        items: list[SimilarityMatchItem] = []
+        for r in rows:
+            other_id = (
+                r.target_submission_id
+                if r.source_submission_id == submission_id
+                else r.source_submission_id
+            )
+            other = other_subs.get(other_id)
+            if other is None:
+                continue
+            items.append(
+                SimilarityMatchItem(
+                    id=r.id,
+                    source_submission_id=r.source_submission_id,
+                    target_submission_id=r.target_submission_id,
+                    other_submission_id=other.id,
+                    other_submission_title=other.title,
+                    other_submission_locality=other.locality,
+                    other_submission_pin_code=other.pin_code,
+                    other_submission_landmark=other.landmark,
+                    other_submission_category=NeedCategory(
+                        other.category or NeedCategory.OTHER.value
+                    ),
+                    other_submission_urgency=NeedUrgency(
+                        other.urgency or NeedUrgency.MEDIUM.value
+                    ),
+                    other_submission_status=FieldSubmissionStatus(other.status),
+                    other_submitted_at=_ensure_utc(other.submitted_at),
+                    target_group_id=r.target_group_id,
+                    similarity_score=r.similarity_score,
+                    confidence_band=SimilarityConfidenceBand(r.confidence_band),
+                    layer_scores=r.layer_scores or {},
+                    explanations=list(r.explanations or []),
+                    conflicts=list(r.conflicts or []),
+                    decision_state=SimilarityDecisionState(r.decision_state),
+                    decided_at=_ensure_utc(r.decided_at),
+                    decision_notes=r.decision_notes,
+                )
+            )
+        return items
+
+    def _serialize_finalized_group_alerts(
+        self, group_id: UUID
+    ) -> list[SimilarityMatchItem]:
+        rows = list(
+            self._session.scalars(
+                select(SubmissionSimilarityMatch)
+                .where(
+                    SubmissionSimilarityMatch.target_group_id == group_id,
+                    SubmissionSimilarityMatch.decision_state
+                    == SimilarityDecisionState.SUGGESTED.value,
+                )
+                .order_by(SubmissionSimilarityMatch.similarity_score.desc())
+                .limit(20)
+            ).all()
+        )
+        if not rows:
+            return []
+        sub_ids = {r.source_submission_id for r in rows} | {
+            r.target_submission_id for r in rows
+        }
+        subs_map = {
+            s.id: s
+            for s in self._session.scalars(
+                select(FieldSubmission).where(FieldSubmission.id.in_(sub_ids))
+            ).all()
+        }
+        member_ids = {
+            lnk.submission_id
+            for lnk in self._session.scalars(
+                select(AssessmentGroupSubmission).where(
+                    AssessmentGroupSubmission.group_id == group_id
+                )
+            ).all()
+        }
+        items: list[SimilarityMatchItem] = []
+        for r in rows:
+            new_id = (
+                r.source_submission_id
+                if r.source_submission_id not in member_ids
+                else r.target_submission_id
+            )
+            other = subs_map.get(new_id)
+            if other is None:
+                continue
+            items.append(
+                SimilarityMatchItem(
+                    id=r.id,
+                    source_submission_id=r.source_submission_id,
+                    target_submission_id=r.target_submission_id,
+                    other_submission_id=other.id,
+                    other_submission_title=other.title,
+                    other_submission_locality=other.locality,
+                    other_submission_pin_code=other.pin_code,
+                    other_submission_landmark=other.landmark,
+                    other_submission_category=NeedCategory(
+                        other.category or NeedCategory.OTHER.value
+                    ),
+                    other_submission_urgency=NeedUrgency(
+                        other.urgency or NeedUrgency.MEDIUM.value
+                    ),
+                    other_submission_status=FieldSubmissionStatus(other.status),
+                    other_submitted_at=_ensure_utc(other.submitted_at),
+                    target_group_id=r.target_group_id,
+                    similarity_score=r.similarity_score,
+                    confidence_band=SimilarityConfidenceBand(r.confidence_band),
+                    layer_scores=r.layer_scores or {},
+                    explanations=list(r.explanations or []),
+                    conflicts=list(r.conflicts or []),
+                    decision_state=SimilarityDecisionState(r.decision_state),
+                    decided_at=_ensure_utc(r.decided_at),
+                    decision_notes=r.decision_notes,
+                )
+            )
+        return items
 
     # ------------------------------------------------------------------
     # Internal Helpers
@@ -826,14 +1013,23 @@ class NeedsOfficerService:
             branch_id=sub.branch_id,
             branch_name=branch_names.get(sub.branch_id) if sub.branch_id else None,
             locality=sub.locality,
+            pin_code=sub.pin_code,
+            ward_or_gp=sub.ward_or_gp,
+            landmark=sub.landmark,
             city=sub.city,
             district=sub.district,
             state_province=sub.state_province,
             affected_people_count=sub.affected_people_count,
             affected_families_count=sub.affected_families_count,
+            beneficiary_family_info=sub.beneficiary_family_info,
             urgency=NeedUrgency(sub.urgency),
             status=FieldSubmissionStatus(sub.status),
             category=NeedCategory(sub.category or NeedCategory.OTHER.value),
+            matching_status=MatchingStatus(
+                sub.matching_status or MatchingStatus.PENDING.value
+            ),
+            matching_updated_at=_ensure_utc(sub.matching_updated_at),
+            suggested_match_count=self._count_suggested_matches(sub.id),
             verification_state=SubmissionVerificationState(
                 sub.verification_state or SubmissionVerificationState.UNVERIFIED.value
             ),
@@ -1151,6 +1347,9 @@ class NeedsOfficerService:
             title=payload.title,
             description=payload.description,
             locality=payload.locality,
+            pin_code=normalize_pin_code(payload.pin_code),
+            ward_or_gp=payload.ward_or_gp.strip() if payload.ward_or_gp else None,
+            landmark=payload.landmark.strip() if payload.landmark else None,
             city=payload.city,
             district=payload.district,
             state_province=payload.state_province,
@@ -1158,6 +1357,11 @@ class NeedsOfficerService:
             address_line=payload.address_line,
             affected_people_count=payload.affected_people_count,
             affected_families_count=payload.affected_families_count,
+            beneficiary_family_info=(
+                payload.beneficiary_family_info.strip()
+                if payload.beneficiary_family_info
+                else None
+            ),
             urgency=payload.urgency.value,
             category=resolved_category.value,
             verification_state=SubmissionVerificationState.UNVERIFIED.value,
@@ -1180,12 +1384,43 @@ class NeedsOfficerService:
             ),
             source_of_information=payload.source_of_information,
             additional_notes=payload.additional_notes,
+            additional_feedback=(
+                payload.additional_feedback.strip()
+                if payload.additional_feedback
+                else None
+            ),
+            intake_provenance=_sanitize_ai_provenance(payload.intake_provenance),
+            matching_status=MatchingStatus.PENDING.value,
+            original_submission_snapshot={
+                "title": payload.title,
+                "description": payload.description,
+                "locality": payload.locality,
+                "pin_code": normalize_pin_code(payload.pin_code),
+                "ward_or_gp": payload.ward_or_gp,
+                "landmark": payload.landmark,
+                "city": payload.city,
+                "district": payload.district,
+                "state_province": payload.state_province,
+                "urgency": payload.urgency.value,
+                "category": resolved_category.value,
+                "affected_people_count": payload.affected_people_count,
+                "affected_families_count": payload.affected_families_count,
+                "beneficiary_family_info": payload.beneficiary_family_info,
+                "additional_feedback": payload.additional_feedback,
+                "captured_at": _utcnow().isoformat(),
+            },
             status=FieldSubmissionStatus.SUBMITTED.value,
             is_follow_up=payload.is_follow_up,
             linked_need_id=payload.linked_need_id,
             submitted_at=_utcnow(),
         )
         self._repo.add_submission(submission)
+
+        # Automatically enqueue continuous background similarity matching
+        matching_job = enqueue_matching_job(
+            self._session, submission, trigger_reason="created"
+        )
+        self.pending_matching_job_ids.append(matching_job.id)
 
         if payload.linked_need_id is not None:
             self._session.add(
@@ -1646,6 +1881,19 @@ class NeedsOfficerService:
             triage_reasons=triage_reasons,
             source_of_information=sub.source_of_information,
             additional_notes=sub.additional_notes,
+            additional_feedback=sub.additional_feedback,
+            pin_code=sub.pin_code,
+            ward_or_gp=sub.ward_or_gp,
+            landmark=sub.landmark,
+            beneficiary_family_info=sub.beneficiary_family_info,
+            matching_status=MatchingStatus(
+                sub.matching_status or MatchingStatus.PENDING.value
+            ),
+            matching_updated_at=_ensure_utc(sub.matching_updated_at),
+            suggested_match_count=self._count_suggested_matches(sub.id),
+            intake_provenance=sub.intake_provenance,
+            original_submission_snapshot=sub.original_submission_snapshot,
+            similarity_matches=self._serialize_similarity_matches(sub.id),
             status=FieldSubmissionStatus(sub.status),
             attachment_count=len(attachments),
             geo_attachment_count=geo_att_count,
@@ -2336,6 +2584,23 @@ class NeedsOfficerService:
         sub.reviewed_at = now
         self._session.flush()
 
+        # Re-enqueue background similarity matching when matching-relevant fields changed
+        if any(
+            v is not None
+            for v in (
+                payload.category,
+                payload.urgency,
+                payload.affected_people_count,
+                payload.affected_families_count,
+            )
+        ):
+            sub.matching_status = MatchingStatus.STALE.value
+            self._session.flush()
+            job = enqueue_matching_job(
+                self._session, sub, trigger_reason="verification_updated"
+            )
+            self.pending_matching_job_ids.append(job.id)
+
         self._record_audit(
             ctx=ctx,
             entity_type=AuditEntityType.FIELD_SUBMISSION,
@@ -2874,14 +3139,40 @@ class NeedsOfficerService:
         ) = _derive_group_operational_summary(
             links, scan_pool=scan_pool, user_names=user_names
         )
+        distinct_volunteers = len(
+            {
+                lnk.submission.submitted_by_user_id
+                for lnk in links
+                if lnk.submission is not None
+            }
+        )
+        finalized_alerts_count = int(
+            self._session.scalar(
+                select(func.count(SubmissionSimilarityMatch.id)).where(
+                    SubmissionSimilarityMatch.target_group_id == group.id,
+                    SubmissionSimilarityMatch.decision_state
+                    == SimilarityDecisionState.SUGGESTED.value,
+                )
+            )
+            or 0
+        )
         return AssessmentGroupListItem(
             id=group.id,
             title=group.title,
             locality=group.locality,
+            primary_pin_code=group.primary_pin_code,
+            primary_landmark=group.primary_landmark,
             branch_id=group.branch_id,
             branch_name=branch_names.get(group.branch_id) if group.branch_id else None,
             status=AssessmentGroupStatus(group.status),
+            group_origin=GroupOrigin(
+                group.group_origin or GroupOrigin.OFFICER_CREATED.value
+            ),
+            is_finalized=bool(group.is_finalized),
+            finalized_at=_ensure_utc(group.finalized_at),
+            cluster_version=group.cluster_version or 1,
             submission_count=len(links),
+            distinct_volunteer_count=distinct_volunteers,
             primary_category=primary_cat,
             categories=categories,
             highest_urgency=highest_urg,
@@ -2892,6 +3183,8 @@ class NeedsOfficerService:
             earliest_submission_at=min(clean_dates) if clean_dates else None,
             latest_submission_at=max(clean_dates) if clean_dates else None,
             has_conflicts=len(conflicts) > 0,
+            similarity_summary=group.similarity_summary,
+            finalized_alerts_count=finalized_alerts_count,
             linked_need_id=linked.id if linked else None,
             linked_need_title=linked.title if linked else None,
             linked_need_workflow_status=(
@@ -2955,6 +3248,7 @@ class NeedsOfficerService:
             notes=group.notes,
             submissions=members,
             conflicts=conflicts,
+            finalized_group_alerts=self._serialize_finalized_group_alerts(group.id),
             audit_history=self._serialize_audit_logs(audit_logs),
         )
 
@@ -3149,6 +3443,19 @@ class NeedsOfficerService:
         )
 
         prev_status = group.status
+        if (
+            group.is_finalized
+            and payload.status is not None
+            and payload.status
+            not in (
+                AssessmentGroupStatus.FINALIZED,
+                AssessmentGroupStatus.DRAFT_CREATED,
+                AssessmentGroupStatus.CLOSED,
+            )
+        ):
+            raise NeedsOfficerConflictError(
+                "Finalized Assessment Groups cannot be reopened to an unfinalized state."
+            )
         if payload.title is not None:
             group.title = payload.title.strip()
         if payload.locality is not None:
@@ -3157,6 +3464,9 @@ class NeedsOfficerService:
             group.notes = payload.notes.strip() or None
         if payload.status is not None:
             group.status = payload.status.value
+        if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
+            group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        group.cluster_version = (group.cluster_version or 1) + 1
         self._session.flush()
 
         self._record_audit(
@@ -3189,6 +3499,10 @@ class NeedsOfficerService:
             entity_branch_id=group.branch_id,
             entity_label="assessment group",
         )
+        if group.is_finalized:
+            raise NeedsOfficerConflictError(
+                "Finalized Assessment Groups are locked and cannot accept additional submissions."
+            )
 
         sub = self._repo.get_submission_by_id(payload.submission_id)
         if sub is None:
@@ -3215,8 +3529,14 @@ class NeedsOfficerService:
                 added_by_user_id=principal.user_id,
             )
         )
-        if group.status == AssessmentGroupStatus.OPEN.value:
+        if group.status in (
+            AssessmentGroupStatus.OPEN.value,
+            AssessmentGroupStatus.SUGGESTED.value,
+        ):
             group.status = AssessmentGroupStatus.IN_REVIEW.value
+        if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
+            group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        group.cluster_version = (group.cluster_version or 1) + 1
         self._session.flush()
 
         self._record_audit(
@@ -3260,10 +3580,17 @@ class NeedsOfficerService:
             raise NeedsOfficerNotFoundError(
                 "Submission is not linked to this assessment group."
             )
+        if group.is_finalized:
+            raise NeedsOfficerConflictError(
+                "Finalized Assessment Groups are locked and membership classifications cannot be modified."
+            )
 
         link.relation_type = payload.relation_type.value
         if payload.notes is not None:
             link.notes = payload.notes.strip() or None
+        if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
+            group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        group.cluster_version = (group.cluster_version or 1) + 1
         self._session.flush()
 
         self._record_audit(
@@ -3306,7 +3633,58 @@ class NeedsOfficerService:
             raise NeedsOfficerNotFoundError(
                 "Submission is not linked to this assessment group."
             )
+        if group.is_finalized:
+            raise NeedsOfficerConflictError(
+                "Finalized Assessment Groups are locked and submissions cannot be removed."
+            )
+        remaining_member_ids = [
+            lnk.submission_id
+            for lnk in (group.submission_links or [])
+            if lnk.submission_id != submission_id
+        ]
         self._repo.delete_group_submission_link(link)
+
+        # Record human rejection on suggested pairwise matches so background matching never re-adds it
+        if remaining_member_ids:
+            suggested_matches = list(
+                self._session.scalars(
+                    select(SubmissionSimilarityMatch).where(
+                        SubmissionSimilarityMatch.decision_state
+                        == SimilarityDecisionState.SUGGESTED.value,
+                        or_(
+                            (
+                                SubmissionSimilarityMatch.source_submission_id
+                                == submission_id
+                            )
+                            & (
+                                SubmissionSimilarityMatch.target_submission_id.in_(
+                                    remaining_member_ids
+                                )
+                            ),
+                            (
+                                SubmissionSimilarityMatch.target_submission_id
+                                == submission_id
+                            )
+                            & (
+                                SubmissionSimilarityMatch.source_submission_id.in_(
+                                    remaining_member_ids
+                                )
+                            ),
+                        ),
+                    )
+                ).all()
+            )
+            now = _utcnow()
+            for match in suggested_matches:
+                match.decision_state = SimilarityDecisionState.REJECTED.value
+                match.decided_by_user_id = principal.user_id
+                match.decided_at = now
+                match.decision_notes = "Officer removed report from cluster; prevented automatic re-grouping."
+
+        if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
+            group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        group.cluster_version = (group.cluster_version or 1) + 1
+        self._session.flush()
 
         self._record_audit(
             ctx=ctx,
@@ -3320,6 +3698,678 @@ class NeedsOfficerService:
         loaded = self._repo.get_group_by_id(group.id, load_links=True)
         assert loaded is not None
         return self._build_group_detail(loaded)
+
+    # ------------------------------------------------------------------
+    # Unified Intake, Similarity Decisions & Group Lifecycle Operations
+    # ------------------------------------------------------------------
+
+    def extract_submission_intake(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: SubmissionIntakeExtractRequest,
+    ) -> SubmissionIntakeExtractResponse:
+        """Secure backend AI/OCR extraction for volunteer forms (never exposes AI keys)."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        if not (ctx.can_submit_field_report or ctx.can_access_workspace):
+            raise NeedsOfficerAuthorizationError(
+                "An active verified NGO membership is required to use intake extraction."
+            )
+        if not payload.raw_text and not payload.file_content_base64:
+            raise NeedsOfficerValidationError(
+                "Provide survey notes text or upload a document/image for extraction."
+            )
+        try:
+            result = extract_intake_fields(
+                raw_text=payload.raw_text,
+                file_name=payload.file_name,
+                mime_type=payload.mime_type,
+                file_content_base64=payload.file_content_base64,
+                settings=get_settings(),
+            )
+        except ValueError as exc:
+            raise NeedsOfficerValidationError(str(exc)) from exc
+        return SubmissionIntakeExtractResponse(**result)
+
+    def correct_field_submission(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionCorrectionRequest,
+    ) -> FieldSubmissionDetailResponse:
+        """Authorized correction of matching-relevant fields while preserving original snapshot."""
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+
+        if sub.original_submission_snapshot is None:
+            sub.original_submission_snapshot = {
+                "title": sub.title,
+                "description": sub.description,
+                "locality": sub.locality,
+                "pin_code": sub.pin_code,
+                "ward_or_gp": sub.ward_or_gp,
+                "landmark": sub.landmark,
+                "city": sub.city,
+                "district": sub.district,
+                "state_province": sub.state_province,
+                "urgency": sub.urgency,
+                "category": sub.category,
+                "affected_people_count": sub.affected_people_count,
+                "affected_families_count": sub.affected_families_count,
+                "beneficiary_family_info": sub.beneficiary_family_info,
+                "additional_feedback": sub.additional_feedback,
+                "captured_at": _utcnow().isoformat(),
+            }
+
+        changed_fields: list[str] = []
+        updates = payload.model_dump(exclude_unset=True, exclude={"correction_reason"})
+        for field_name, new_val in updates.items():
+            if field_name == "pin_code":
+                new_val = normalize_pin_code(new_val)
+            elif field_name in ("category", "urgency") and new_val is not None:
+                new_val = new_val.value if hasattr(new_val, "value") else str(new_val)
+            elif isinstance(new_val, str):
+                new_val = new_val.strip() or None
+            if getattr(sub, field_name) != new_val:
+                setattr(sub, field_name, new_val)
+                changed_fields.append(field_name)
+
+        if changed_fields:
+            sub.matching_status = MatchingStatus.STALE.value
+            self._session.flush()
+            job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
+            self.pending_matching_job_ids.append(job.id)
+            self._record_audit(
+                ctx=ctx,
+                entity_type=AuditEntityType.FIELD_SUBMISSION,
+                entity_id=sub.id,
+                action="submission.corrected",
+                branch_id=sub.branch_id,
+                reason=payload.correction_reason.strip(),
+                details={"changed_fields": changed_fields},
+            )
+        return self._build_submission_detail(sub, ctx)
+
+    def finalize_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        payload: AssessmentGroupFinalizeRequest,
+    ) -> AssessmentGroupDetailResponse:
+        """Finalize an Assessment Group, locking membership against automatic background changes."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+        active_members = [
+            lnk
+            for lnk in (group.submission_links or [])
+            if lnk.relation_type
+            not in (
+                GroupSubmissionRelation.DUPLICATE.value,
+                GroupSubmissionRelation.KEPT_SEPARATE.value,
+            )
+            and lnk.submission is not None
+        ]
+        if not active_members:
+            raise NeedsOfficerValidationError(
+                "An Assessment Group must have at least one active confirmed submission before finalizing."
+            )
+
+        prev_status = group.status
+        group.is_finalized = True
+        group.finalized_at = _utcnow()
+        group.finalized_by_user_id = principal.user_id
+        group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        if group.status not in (
+            AssessmentGroupStatus.DRAFT_CREATED.value,
+            AssessmentGroupStatus.CLOSED.value,
+        ):
+            group.status = AssessmentGroupStatus.FINALIZED.value
+        if payload.notes:
+            group.notes = payload.notes.strip()
+        group.cluster_version = (group.cluster_version or 1) + 1
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.finalized",
+            branch_id=group.branch_id,
+            from_status=prev_status,
+            to_status=group.status,
+            reason=payload.notes,
+            details={"confirmed_member_count": len(active_members)},
+        )
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def split_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        payload: AssessmentGroupSplitRequest,
+    ) -> AssessmentGroupDetailResponse:
+        """Split selected submissions from a group into a new officer-reviewed Assessment Group."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        source_group = self._repo.get_group_by_id(group_id, load_links=True)
+        if source_group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=source_group.organization_id,
+            entity_branch_id=source_group.branch_id,
+            entity_label="assessment group",
+        )
+        if source_group.is_finalized:
+            raise NeedsOfficerConflictError(
+                "Finalized Assessment Groups cannot be split."
+            )
+
+        move_ids = list(dict.fromkeys(payload.submission_ids))
+        existing_links = {
+            lnk.submission_id: lnk for lnk in (source_group.submission_links or [])
+        }
+        missing = [sid for sid in move_ids if sid not in existing_links]
+        if missing:
+            raise NeedsOfficerValidationError(
+                "All selected submissions must belong to the source group."
+            )
+
+        new_group = AssessmentGroup(
+            organization_id=source_group.organization_id,
+            branch_id=source_group.branch_id,
+            title=payload.new_group_title.strip(),
+            locality=(
+                payload.new_group_locality.strip()
+                if payload.new_group_locality
+                else source_group.locality
+            ),
+            notes=payload.notes.strip() if payload.notes else None,
+            status=AssessmentGroupStatus.OPEN.value,
+            group_origin=GroupOrigin.OFFICER_REVIEWED.value,
+            is_finalized=False,
+            cluster_version=1,
+            created_by_user_id=principal.user_id,
+        )
+        self._session.add(new_group)
+        self._session.flush()
+
+        for idx, sid in enumerate(move_ids):
+            old_link = existing_links[sid]
+            self._session.add(
+                AssessmentGroupSubmission(
+                    group_id=new_group.id,
+                    submission_id=sid,
+                    relation_type=(
+                        GroupSubmissionRelation.PRIMARY.value
+                        if idx == 0
+                        else old_link.relation_type
+                    ),
+                    notes=old_link.notes,
+                    added_by_user_id=principal.user_id,
+                )
+            )
+            self._repo.delete_group_submission_link(old_link)
+
+        source_group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        source_group.cluster_version = (source_group.cluster_version or 1) + 1
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=source_group.id,
+            action="group.split",
+            branch_id=source_group.branch_id,
+            details={
+                "new_group_id": str(new_group.id),
+                "moved_submission_ids": [str(sid) for sid in move_ids],
+            },
+        )
+        loaded = self._repo.get_group_by_id(new_group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def merge_assessment_groups(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: AssessmentGroupMergeRequest,
+    ) -> AssessmentGroupDetailResponse:
+        """Merge one or more non-finalized Assessment Groups into a target group."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        target = self._repo.get_group_by_id(payload.target_group_id, load_links=True)
+        if target is None:
+            raise NeedsOfficerNotFoundError("Target assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=target.organization_id,
+            entity_branch_id=target.branch_id,
+            entity_label="target assessment group",
+        )
+        if target.is_finalized:
+            raise NeedsOfficerConflictError(
+                "Cannot merge groups into an already finalized Assessment Group."
+            )
+
+        target_existing_ids = {
+            lnk.submission_id for lnk in (target.submission_links or [])
+        }
+        merged_group_ids: list[str] = []
+
+        for src_id in dict.fromkeys(payload.source_group_ids):
+            if src_id == target.id:
+                continue
+            src = self._repo.get_group_by_id(src_id, load_links=True)
+            if src is None:
+                raise NeedsOfficerNotFoundError(
+                    f"Source assessment group '{src_id}' was not found."
+                )
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=src.organization_id,
+                entity_branch_id=src.branch_id,
+                entity_label="source assessment group",
+            )
+            if src.is_finalized:
+                raise NeedsOfficerConflictError(
+                    f"Cannot merge finalized group '{src.title}'."
+                )
+            for lnk in list(src.submission_links or []):
+                if lnk.submission_id not in target_existing_ids:
+                    self._session.add(
+                        AssessmentGroupSubmission(
+                            group_id=target.id,
+                            submission_id=lnk.submission_id,
+                            relation_type=GroupSubmissionRelation.SUPPORTING.value,
+                            notes=lnk.notes,
+                            added_by_user_id=principal.user_id,
+                        )
+                    )
+                    target_existing_ids.add(lnk.submission_id)
+                self._repo.delete_group_submission_link(lnk)
+            src.status = AssessmentGroupStatus.CLOSED.value
+            src.notes = (
+                f"Merged into group '{target.title}' ({target.id})."
+                if not src.notes
+                else f"{src.notes}\nMerged into group '{target.title}' ({target.id})."
+            )
+            merged_group_ids.append(str(src.id))
+
+        target.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        if target.status == AssessmentGroupStatus.SUGGESTED.value:
+            target.status = AssessmentGroupStatus.IN_REVIEW.value
+        target.cluster_version = (target.cluster_version or 1) + 1
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=target.id,
+            action="group.merged",
+            branch_id=target.branch_id,
+            reason=payload.notes,
+            details={"merged_source_group_ids": merged_group_ids},
+        )
+        self._session.expire(target, ["submission_links"])
+        loaded = self._repo.get_group_by_id(target.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def move_submission_between_groups(
+        self,
+        principal: AuthenticatedPrincipal,
+        source_group_id: UUID,
+        payload: AssessmentGroupMoveSubmissionRequest,
+    ) -> AssessmentGroupDetailResponse:
+        """Move a submission from one non-finalized Assessment Group to another."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+
+        src_group = self._repo.get_group_by_id(source_group_id, load_links=True)
+        dst_group = self._repo.get_group_by_id(payload.target_group_id, load_links=True)
+        if src_group is None or dst_group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=src_group.organization_id,
+            entity_branch_id=src_group.branch_id,
+            entity_label="source assessment group",
+        )
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=dst_group.organization_id,
+            entity_branch_id=dst_group.branch_id,
+            entity_label="target assessment group",
+        )
+        if src_group.is_finalized or dst_group.is_finalized:
+            raise NeedsOfficerConflictError(
+                "Cannot move submissions into or out of a finalized Assessment Group."
+            )
+
+        old_link = self._repo.get_group_submission_link(
+            src_group.id, payload.submission_id
+        )
+        if old_link is None:
+            raise NeedsOfficerNotFoundError(
+                "Submission is not linked to the source assessment group."
+            )
+
+        existing_dst = self._repo.get_group_submission_link(
+            dst_group.id, payload.submission_id
+        )
+        if existing_dst is None:
+            self._session.add(
+                AssessmentGroupSubmission(
+                    group_id=dst_group.id,
+                    submission_id=payload.submission_id,
+                    relation_type=payload.relation_type.value,
+                    notes=payload.notes.strip() if payload.notes else None,
+                    added_by_user_id=principal.user_id,
+                )
+            )
+        self._repo.delete_group_submission_link(old_link)
+        src_group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        dst_group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+        src_group.cluster_version = (src_group.cluster_version or 1) + 1
+        dst_group.cluster_version = (dst_group.cluster_version or 1) + 1
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=dst_group.id,
+            action="group.submission_moved",
+            branch_id=dst_group.branch_id,
+            reason=payload.notes,
+            details={
+                "submission_id": str(payload.submission_id),
+                "from_group_id": str(src_group.id),
+                "to_group_id": str(dst_group.id),
+            },
+        )
+        self._session.expire(dst_group, ["submission_links"])
+        loaded = self._repo.get_group_by_id(dst_group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def decide_similarity_match(
+        self,
+        principal: AuthenticatedPrincipal,
+        match_id: UUID,
+        payload: SimilarityMatchDecisionRequest,
+    ) -> SimilarityMatchItem:
+        """Record an officer's decision on a machine-suggested similarity match."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+
+        match = self._session.get(SubmissionSimilarityMatch, match_id)
+        if match is None:
+            raise NeedsOfficerNotFoundError("Similarity match record was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=match.organization_id,
+            entity_branch_id=match.branch_id,
+            entity_label="similarity match",
+        )
+
+        prev_state = match.decision_state
+        match.decision_state = payload.decision.value
+        match.decided_by_user_id = principal.user_id
+        match.decided_at = _utcnow()
+        match.decision_notes = payload.notes.strip() if payload.notes else None
+        self._session.flush()
+
+        # If officer marks confirmed duplicate, update target submission duplicate state non-destructively
+        if payload.decision == SimilarityDecisionState.CONFIRMED_DUPLICATE:
+            tgt = self._repo.get_submission_by_id(match.target_submission_id)
+            if tgt is not None:
+                tgt.duplicate_review_state = DuplicateReviewState.MERGED.value
+                tgt.duplicate_of_submission_id = match.source_submission_id
+                tgt.duplicate_reason = (
+                    payload.notes.strip()
+                    if payload.notes
+                    else "Confirmed duplicate via similarity review."
+                )
+                self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=match.source_submission_id,
+            action="similarity.decision_recorded",
+            branch_id=match.branch_id,
+            from_status=prev_state,
+            to_status=payload.decision.value,
+            reason=payload.notes,
+            details={
+                "match_id": str(match.id),
+                "target_submission_id": str(match.target_submission_id),
+            },
+        )
+        items = self._serialize_similarity_matches(match.source_submission_id)
+        for item in items:
+            if item.id == match.id:
+                return item
+        raise NeedsOfficerNotFoundError("Similarity match record was not found.")
+
+    def get_matching_status(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        branch_id: UUID | None = None,
+    ) -> MatchingEngineStatusResponse:
+        """Return lightweight live matching status for unobtrusive NGO Portal indicators."""
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+        cfg = get_settings()
+
+        queued = int(
+            self._session.scalar(
+                select(func.count(SimilarityMatchingJob.id)).where(
+                    SimilarityMatchingJob.organization_id == ctx.organization_id,
+                    SimilarityMatchingJob.status == MatchingJobStatus.QUEUED.value,
+                )
+            )
+            or 0
+        )
+        running = int(
+            self._session.scalar(
+                select(func.count(SimilarityMatchingJob.id)).where(
+                    SimilarityMatchingJob.organization_id == ctx.organization_id,
+                    SimilarityMatchingJob.status == MatchingJobStatus.RUNNING.value,
+                )
+            )
+            or 0
+        )
+        failed = int(
+            self._session.scalar(
+                select(func.count(SimilarityMatchingJob.id)).where(
+                    SimilarityMatchingJob.organization_id == ctx.organization_id,
+                    SimilarityMatchingJob.status == MatchingJobStatus.FAILED.value,
+                )
+            )
+            or 0
+        )
+        completed = int(
+            self._session.scalar(
+                select(func.count(SimilarityMatchingJob.id)).where(
+                    SimilarityMatchingJob.organization_id == ctx.organization_id,
+                    SimilarityMatchingJob.status == MatchingJobStatus.COMPLETED.value,
+                )
+            )
+            or 0
+        )
+        pending_subs = int(
+            self._session.scalar(
+                select(func.count(FieldSubmission.id)).where(
+                    FieldSubmission.organization_id == ctx.organization_id,
+                    FieldSubmission.matching_status.in_(
+                        [
+                            MatchingStatus.PENDING.value,
+                            MatchingStatus.PROCESSING.value,
+                            MatchingStatus.STALE.value,
+                        ]
+                    ),
+                )
+            )
+            or 0
+        )
+        suggested_clusters = int(
+            self._session.scalar(
+                select(func.count(AssessmentGroup.id)).where(
+                    AssessmentGroup.organization_id == ctx.organization_id,
+                    AssessmentGroup.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value,
+                    AssessmentGroup.is_finalized.is_(False),
+                )
+            )
+            or 0
+        )
+        finalized_alerts = int(
+            self._session.scalar(
+                select(func.count(SubmissionSimilarityMatch.id)).where(
+                    SubmissionSimilarityMatch.organization_id == ctx.organization_id,
+                    SubmissionSimilarityMatch.target_group_id.is_not(None),
+                    SubmissionSimilarityMatch.decision_state
+                    == SimilarityDecisionState.SUGGESTED.value,
+                )
+            )
+            or 0
+        )
+        last_completed = self._session.scalar(
+            select(func.max(SimilarityMatchingJob.completed_at)).where(
+                SimilarityMatchingJob.organization_id == ctx.organization_id,
+                SimilarityMatchingJob.status == MatchingJobStatus.COMPLETED.value,
+            )
+        )
+        return MatchingEngineStatusResponse(
+            queued_jobs=queued,
+            running_jobs=running,
+            failed_jobs=failed,
+            completed_jobs=completed,
+            pending_submissions=pending_subs,
+            suggested_clusters_count=suggested_clusters,
+            finalized_group_alerts_count=finalized_alerts,
+            last_completed_at=_ensure_utc(last_completed),
+            semantic_matching_enabled=cfg.semantic_matching_enabled,
+            ai_provider=cfg.ai_provider,
+        )
+
+    def reconcile_matching_jobs(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> MatchingReconcileResponse:
+        """Reconcile any pending, failed, or stale similarity matching jobs for this NGO."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+        summary = reconcile_stale_matching_jobs(
+            self._session,
+            organization_id=ctx.organization_id,
+            settings=get_settings(),
+        )
+        return MatchingReconcileResponse(**summary)
+
+    def generate_draft_from_finalized_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+    ) -> NeedDraftDetailResponse:
+        """Generate (or idempotently return) exactly one AI-assisted Need Draft for a finalized group."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+        if not group.is_finalized and group.status not in (
+            AssessmentGroupStatus.FINALIZED.value,
+            AssessmentGroupStatus.DRAFT_CREATED.value,
+        ):
+            raise NeedsOfficerValidationError(
+                "Finalize the Assessment Group before generating its Need Draft."
+            )
+
+        # Idempotent 1-to-1 guarantee: return existing non-rejected draft/need for this group
+        existing_need = self._session.scalar(
+            select(CommunityNeed)
+            .where(
+                CommunityNeed.assessment_group_id == group.id,
+                CommunityNeed.workflow_status != NeedWorkflowStatus.REJECTED.value,
+            )
+            .order_by(CommunityNeed.created_at.desc())
+        )
+        if existing_need is not None:
+            return self._build_draft_detail(existing_need, ctx)
+
+        # Synthesize strictly from officer-confirmed, non-excluded group members
+        confirmed_ids = [
+            lnk.submission_id
+            for lnk in (group.submission_links or [])
+            if lnk.relation_type
+            not in (
+                GroupSubmissionRelation.DUPLICATE.value,
+                GroupSubmissionRelation.KEPT_SEPARATE.value,
+            )
+            and lnk.submission is not None
+            and lnk.submission.status != FieldSubmissionStatus.DUPLICATE_LINKED.value
+        ]
+        if not confirmed_ids:
+            raise NeedsOfficerValidationError(
+                "No confirmed non-excluded submissions found in this finalized group."
+            )
+
+        assist = self.assist_need_draft_with_ai(
+            principal,
+            NeedDraftAiAssistRequest(
+                assessment_group_id=group.id,
+                source_submission_ids=confirmed_ids,
+            ),
+        )
+        draft_payload = NeedDraftCreateRequest(
+            title=assist.suggested_title,
+            description=assist.problem_summary,
+            branch_id=group.branch_id,
+            assessment_group_id=group.id,
+            source_submission_ids=confirmed_ids,
+            locality=assist.locality,
+            city=assist.city or "Unknown",
+            district=assist.district,
+            state_province=assist.state_province or "Unknown",
+            country_code=assist.country_code or "IN",
+            urgency=assist.urgency,
+            category=assist.category,
+            required_resources=assist.recommended_resources,
+            ai_provenance={
+                **assist.ai_provenance,
+                "verification_warnings": assist.verification_warnings,
+                "evidence_summary": assist.evidence_summary,
+            },
+        )
+        return self.create_need_draft(principal, draft_payload)
 
     # ------------------------------------------------------------------
     # Screen D — Need Drafts & Formal Need Editor
@@ -3580,6 +4630,16 @@ class NeedsOfficerService:
                 entity_branch_id=group.branch_id,
                 entity_label="assessment group",
             )
+            existing_group_need = self._session.scalar(
+                select(CommunityNeed).where(
+                    CommunityNeed.assessment_group_id == group.id,
+                    CommunityNeed.workflow_status != NeedWorkflowStatus.REJECTED.value,
+                )
+            )
+            if existing_group_need is not None:
+                raise NeedsOfficerConflictError(
+                    "A Need Draft already exists for this Assessment Group. Resume the existing draft instead of creating a duplicate."
+                )
 
         requested_branch_id = payload.branch_id or (group.branch_id if group else None)
         branch_id = resolve_branch_for_write(ctx, requested_branch_id)
@@ -4063,26 +5123,33 @@ class NeedsOfficerService:
         primary_sub = subs[0]
 
         if not recommended_resources:
-            if dominant_cat == NeedCategory.FOOD_AND_NUTRITION:
-                baseline_qty = float(min(family_values)) if family_values else 10.0
-                recommended_resources.append(
-                    ResourceRequirementSchema(
-                        name="Emergency Food Ration Kits (AI suggested baseline)",
-                        quantity=baseline_qty,
-                        unit="kits",
+            if dominant_cat == NeedCategory.FOOD_AND_NUTRITION and family_values:
+                baseline_qty = float(min(family_values))
+                if baseline_qty > 0:
+                    recommended_resources.append(
+                        ResourceRequirementSchema(
+                            name="Emergency Food Ration Kits (AI suggested baseline from reported count)",
+                            quantity=baseline_qty,
+                            unit="kits",
+                        )
                     )
-                )
                 uncertain_fields.add("required_resources")
-            elif dominant_cat == NeedCategory.HEALTHCARE:
-                baseline_qty = float(min(people_values)) if people_values else 5.0
-                recommended_resources.append(
-                    ResourceRequirementSchema(
-                        name="Essential Medical Support Packs (AI suggested baseline)",
-                        quantity=baseline_qty,
-                        unit="packs",
+            elif dominant_cat == NeedCategory.HEALTHCARE and people_values:
+                baseline_qty = float(min(people_values))
+                if baseline_qty > 0:
+                    recommended_resources.append(
+                        ResourceRequirementSchema(
+                            name="Essential Medical Support Packs (AI suggested baseline from reported count)",
+                            quantity=baseline_qty,
+                            unit="packs",
+                        )
                     )
-                )
                 uncertain_fields.add("required_resources")
+            else:
+                uncertain_fields.add("required_resources")
+                warnings.append(
+                    "No explicit beneficiary or resource quantities were reported in source submissions; AI did not invent baseline quantities."
+                )
 
         if unverified_count > 0:
             warnings.append(

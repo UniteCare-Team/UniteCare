@@ -70,7 +70,7 @@ jobs:
             echo "Error: Multiple Alembic heads detected! Expected exactly 1 head."
             exit 1
           fi
-          echo "$HEADS" | grep "0015_needs_officer_workspace_upgrade"
+          echo "$HEADS" | grep "0016_unified_similarity_and_intake"
 
       - name: Run Pytest Test Suite
         env:
