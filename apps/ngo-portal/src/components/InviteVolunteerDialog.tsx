@@ -29,6 +29,8 @@ export function InviteVolunteerDialog({
 }: InviteVolunteerDialogProps) {
   const [countryCode, setCountryCode] = useState('+91');
   const [phoneInput, setPhoneInput] = useState('');
+  const [inviteeName, setInviteeName] = useState('');
+  const [inviteeEmail, setInviteeEmail] = useState('');
   const [branchId, setBranchId] = useState('');
   const [intendedRole, setIntendedRole] = useState('volunteer');
   const [message, setMessage] = useState('');
@@ -54,6 +56,8 @@ export function InviteVolunteerDialog({
     try {
       const inv = await apiClient.members.createVolunteerInvitation(organizationId, {
         phone: e164,
+        email: inviteeEmail.trim() || null,
+        invitee_name: inviteeName.trim() || null,
         branch_id: branchId || null,
         intended_role: intendedRole,
         message: message.trim() || null,
@@ -69,6 +73,8 @@ export function InviteVolunteerDialog({
 
   const resetAndClose = () => {
     setPhoneInput('');
+    setInviteeName('');
+    setInviteeEmail('');
     setBranchId('');
     setMessage('');
     setError(null);
@@ -149,6 +155,33 @@ export function InviteVolunteerDialog({
                   onChange={(e) => setPhoneInput(e.target.value)}
                   placeholder="9876543210"
                   className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Volunteer Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={inviteeName}
+                  onChange={(e) => setInviteeName(e.target.value)}
+                  placeholder="Full name"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Email Address (Optional)
+                </label>
+                <input
+                  type="email"
+                  value={inviteeEmail}
+                  onChange={(e) => setInviteeEmail(e.target.value)}
+                  placeholder="volunteer@example.com"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
               </div>
             </div>

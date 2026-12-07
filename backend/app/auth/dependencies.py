@@ -298,3 +298,23 @@ def get_current_principal(
 ) -> AuthenticatedPrincipal:
     """Return the principal reconstructed and validated by WP5-D."""
     return principal
+
+
+def get_optional_principal(
+    request: Request,
+    session_service: Annotated[SessionService, Depends(get_wp5d_session_service)],
+) -> AuthenticatedPrincipal | None:
+    """Return the authenticated principal if a valid session cookie/bearer token is present, else None."""
+    auth_header = request.headers.get("Authorization")
+    raw_token: str | None = None
+    if auth_header and auth_header.lower().startswith("bearer "):
+        raw_token = auth_header.split(" ", 1)[1].strip()
+    elif request.cookies.get("uc_session"):
+        raw_token = request.cookies.get("uc_session")
+    if not raw_token:
+        return None
+    try:
+        principal, _session_record = session_service.validate_session(raw_token)
+        return principal
+    except Exception:  # noqa: BLE001
+        return None

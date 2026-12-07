@@ -5,7 +5,13 @@
 
 import type { Organization, OnboardingApplicationSummary } from '@unitecare/api-client';
 
-export const PUBLIC_ROUTES = ['/', '/download'] as const;
+export const PUBLIC_ROUTES = [
+  '/',
+  '/download',
+  '/volunteer/apply',
+  '/volunteer/status',
+  '/volunteer/invite',
+] as const;
 
 export const AUTH_ROUTES = [
   '/login',
@@ -43,6 +49,7 @@ export const WORKSPACE_ROUTES = [
 export function isPublicRoute(pathname: string): boolean {
   if (!pathname) return false;
   const clean = pathname.split('?')[0].replace(/\/+$/, '') || '/';
+  if (clean === '/volunteer' || clean.startsWith('/volunteer/')) return true;
   return PUBLIC_ROUTES.includes(clean as (typeof PUBLIC_ROUTES)[number]);
 }
 

@@ -17,6 +17,7 @@ from app.api.v1.needs import router as needs_router
 from app.api.v1.needs_officer import router as needs_officer_router
 from app.api.v1.ngo_onboarding import router as onboarding_router
 from app.api.v1.organizations import router as organizations_router
+from app.api.v1.volunteers import router as volunteers_router
 
 router = APIRouter()
 
@@ -46,6 +47,9 @@ router.include_router(lifecycle_router, prefix="/lifecycle", tags=["Lifecycle"])
 
 # Mobile OTP Members, Volunteer Invitations, Government ID KYC & Independent Field Reports
 router.include_router(members_router, tags=["Members & Volunteers"])
+
+# Complete Volunteer Onboarding, Applications, Direct Registration & Consents
+router.include_router(volunteers_router, tags=["Volunteer Onboarding"])
 
 # Needs & Multi-NGO Collaboration Workflow
 router.include_router(needs_router, prefix="/needs", tags=["Community Needs"])

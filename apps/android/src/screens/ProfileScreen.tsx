@@ -56,8 +56,58 @@ export function ProfileScreen() {
     text: string;
   } | null>(null);
   const [showJoinNgo, setShowJoinNgo] = useState(false);
+  const [resigning, setResigning] = useState(false);
+  const [membershipFeedback, setMembershipFeedback] = useState<{
+    tone: 'success' | 'danger';
+    text: string;
+  } | null>(null);
 
   if (!user) return null;
+
+  const handleLeaveNgo = async () => {
+    if (!user.membership.activeMembershipId || resigning) return;
+    setResigning(true);
+    setMembershipFeedback(null);
+    try {
+      await authService.resignMembership(
+        user.membership.activeMembershipId,
+        'Volunteer resigned via Android app'
+      );
+      setMembershipFeedback({
+        tone: 'success',
+        text: 'You have formally left this NGO membership. Historical records are preserved.',
+      });
+      await refreshProfile();
+    } catch (err) {
+      if (!handleApiError(err)) {
+        setMembershipFeedback({
+          tone: 'danger',
+          text: err instanceof Error ? err.message : 'Unable to leave NGO membership.',
+        });
+      }
+    } finally {
+      setResigning(false);
+    }
+  };
+
+  const handleAcceptPendingInvite = async (inviteCode: string) => {
+    setMembershipFeedback(null);
+    try {
+      await authService.redeemVolunteerInvitation(inviteCode);
+      setMembershipFeedback({
+        tone: 'success',
+        text: `Invitation ${inviteCode} accepted! Your membership is now pending NGO confirmation.`,
+      });
+      await refreshProfile();
+    } catch (err) {
+      if (!handleApiError(err)) {
+        setMembershipFeedback({
+          tone: 'danger',
+          text: err instanceof Error ? err.message : 'Unable to accept invitation.',
+        });
+      }
+    }
+  };
 
   const handleRequestPhoneOtp = async () => {
     setPhoneFeedback(null);
@@ -239,7 +289,30 @@ export function ProfileScreen() {
           ) : null}
         </SectionCard>
 
-        <SectionCard title={t('membershipSection')}>
+        <SectionCard
+          title={t('membershipSection')}
+          rightElement={
+            user.membership.membershipStatus ? (
+              <StatusBadge
+                label={user.membership.membershipStatus.replace(/_/g, ' ').toUpperCase()}
+                tone={
+                  user.membership.membershipStatus === 'active'
+                    ? 'success'
+                    : user.membership.membershipStatus === 'deactivated' ||
+                        user.membership.membershipStatus === 'removed'
+                      ? 'danger'
+                      : 'warning'
+                }
+              />
+            ) : undefined
+          }
+        >
+          {membershipFeedback ? (
+            <View style={styles.feedbackWrap}>
+              <AlertBanner tone={membershipFeedback.tone} message={membershipFeedback.text} />
+            </View>
+          ) : null}
+
           {user.membership.organizationId ? (
             <View>
               <InfoRow
@@ -260,7 +333,9 @@ export function ProfileScreen() {
                 label={t('homeBranch')}
                 value={
                   user.membership.homeBranch
-                    ? `${user.membership.homeBranch.name} (${user.membership.homeBranch.branch_code})`
+                    ? user.membership.homeBranch.branch_code
+                      ? `${user.membership.homeBranch.name} (${user.membership.homeBranch.branch_code})`
+                      : user.membership.homeBranch.name
                     : '—'
                 }
               />
@@ -270,10 +345,56 @@ export function ProfileScreen() {
                   user.membership.isOrgWideScope ? t('scopeOrgWide') : t('scopeBranch')
                 }
               />
+              {user.membership.volunteerSkills.length > 0 ? (
+                <InfoRow
+                  label="Skills"
+                  value={user.membership.volunteerSkills.join(', ')}
+                />
+              ) : null}
+              {user.membership.volunteerAvailability ? (
+                <InfoRow
+                  label="Availability"
+                  value={user.membership.volunteerAvailability}
+                />
+              ) : null}
+              {user.membership.activeMembershipId && !user.isRestricted ? (
+                <View style={styles.actionGap}>
+                  <MobileButton
+                    label="Leave Current NGO Membership"
+                    variant="outline"
+                    loading={resigning}
+                    onPress={() => void handleLeaveNgo()}
+                  />
+                </View>
+              ) : null}
             </View>
           ) : (
             <View>
-              <Text style={styles.mutedText}>{t('noMembership')}</Text>
+              <Text style={styles.mutedText}>
+                {user.membership.membershipStatus === 'deactivated' ||
+                user.membership.membershipStatus === 'removed'
+                  ? 'Your previous NGO membership has ended. You may apply to or accept an invitation from another NGO.'
+                  : t('noMembership')}
+              </Text>
+              {user.membership.pendingInvitations.length > 0 ? (
+                <View style={styles.reqSection}>
+                  <Text style={styles.reqHeading}>Pending Volunteer Invitations</Text>
+                  {user.membership.pendingInvitations.map((inv) => (
+                    <View key={inv.id} style={styles.reqRow}>
+                      <View style={styles.reqInfo}>
+                        <Text style={styles.reqOrg}>
+                          {inv.organization_name || inv.organization_id}
+                        </Text>
+                        <Text style={styles.reqMeta}>Code: {inv.invite_code}</Text>
+                      </View>
+                      <MobileButton
+                        label="Accept"
+                        onPress={() => void handleAcceptPendingInvite(inv.invite_code)}
+                      />
+                    </View>
+                  ))}
+                </View>
+              ) : null}
               {!user.isRestricted && !user.membership.latestPendingRequest ? (
                 <View style={styles.actionGap}>
                   <MobileButton

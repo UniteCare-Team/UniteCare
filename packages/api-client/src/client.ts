@@ -155,6 +155,25 @@ import type {
   FieldSubmissionDTO,
   RecoveryAuthorizeRequest,
   RecoveryAuthorizeResponse,
+  UserProfileDTO,
+  VolunteerApplicationStatus,
+  BackgroundCheckStatus,
+  EligibleVolunteerNgoDTO,
+  VolunteerOnboardingConfigDTO,
+  InlineSupportingDocumentInput,
+  VolunteerApplicationCreateRequest,
+  VolunteerApplicationUpdateRequest,
+  VolunteerApplicationDocumentDTO,
+  VolunteerApplicationSummaryDTO,
+  VolunteerApplicationDetailDTO,
+  VolunteerApplicationCreateResponse,
+  VolunteerApplicationTrackResponse,
+  VolunteerApplicationListResponse,
+  VolunteerDashboardSummaryDTO,
+  DirectRegisterVolunteerRequest,
+  DirectRegisterVolunteerResponse,
+  VolunteerInvitationPublicLookupDTO,
+  VolunteerInvitationAcceptResponse,
 } from './types';
 
 export {
@@ -2598,6 +2617,270 @@ export class ApiClient {
     ): Promise<RecoveryAuthorizeResponse> => {
       return this.request<RecoveryAuthorizeResponse>(
         '/auth/otp/recovery/authorize',
+        'POST',
+        payload
+      );
+    },
+
+    getMyProfile: (): Promise<UserProfileDTO> => {
+      return this.request<UserProfileDTO>('/me/profile');
+    },
+
+    listMyInvitations: (): Promise<VolunteerInvitationDTO[]> => {
+      return this.request<VolunteerInvitationDTO[]>('/me/invitations');
+    },
+
+    redeemMyInvitation: (inviteCode: string): Promise<MemberSummaryDTO> => {
+      return this.request<MemberSummaryDTO>('/me/invitations/redeem', 'POST', {
+        invite_code: inviteCode,
+      });
+    },
+
+    getMemberGovIdFileUrl: (
+      organizationId: string,
+      userId: string,
+      documentId: string,
+      side: 'front' | 'back'
+    ): string => {
+      const cleanBase = this.baseUrl.replace(/\/+$/, '');
+      const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
+      return `${cleanBase}${prefix}/organizations/${organizationId}/members/${userId}/government-id/${documentId}/file/${side}`;
+    },
+  };
+
+  // ============================================================================
+  // Complete Volunteer Onboarding, Applications, Direct Registration & Invitations
+  // ============================================================================
+
+  public readonly volunteers = {
+    getConfig: (): Promise<VolunteerOnboardingConfigDTO> => {
+      return this.request<VolunteerOnboardingConfigDTO>('/volunteers/config');
+    },
+
+    listEligibleNgos: (params?: {
+      search?: string;
+      limit?: number;
+    }): Promise<EligibleVolunteerNgoDTO[]> => {
+      const qs = new URLSearchParams();
+      if (params?.search) qs.set('search', params.search);
+      if (params?.limit) qs.set('limit', String(params.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return this.request<EligibleVolunteerNgoDTO[]>(
+        `/volunteers/eligible-ngos${suffix}`
+      );
+    },
+
+    createApplication: (
+      payload: VolunteerApplicationCreateRequest
+    ): Promise<VolunteerApplicationCreateResponse> => {
+      return this.request<VolunteerApplicationCreateResponse>(
+        '/volunteers/applications',
+        'POST',
+        payload
+      );
+    },
+
+    trackApplication: (payload: {
+      application_code: string;
+      primary_phone: string;
+    }): Promise<VolunteerApplicationTrackResponse> => {
+      return this.request<VolunteerApplicationTrackResponse>(
+        '/volunteers/applications/track',
+        'POST',
+        payload
+      );
+    },
+
+    listMyApplications: (): Promise<VolunteerApplicationSummaryDTO[]> => {
+      return this.request<VolunteerApplicationSummaryDTO[]>(
+        '/volunteers/applications/mine'
+      );
+    },
+
+    getApplication: (
+      applicationId: string,
+      trackingToken?: string
+    ): Promise<VolunteerApplicationDetailDTO> => {
+      return this.request<VolunteerApplicationDetailDTO>(
+        `/volunteers/applications/${applicationId}`,
+        trackingToken
+          ? { method: 'GET', headers: { 'X-Tracking-Token': trackingToken } }
+          : 'GET'
+      );
+    },
+
+    updateApplication: (
+      applicationId: string,
+      payload: VolunteerApplicationUpdateRequest,
+      trackingToken?: string
+    ): Promise<VolunteerApplicationDetailDTO> => {
+      return this.request<VolunteerApplicationDetailDTO>(
+        `/volunteers/applications/${applicationId}`,
+        trackingToken
+          ? {
+              method: 'PATCH',
+              body: JSON.stringify(payload),
+              headers: { 'X-Tracking-Token': trackingToken },
+            }
+          : 'PATCH',
+        trackingToken ? undefined : payload
+      );
+    },
+
+    withdrawApplication: (
+      applicationId: string,
+      reason?: string,
+      trackingToken?: string
+    ): Promise<VolunteerApplicationSummaryDTO> => {
+      const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+      return this.request<VolunteerApplicationSummaryDTO>(
+        `/volunteers/applications/${applicationId}/withdraw${qs}`,
+        trackingToken
+          ? {
+              method: 'POST',
+              body: JSON.stringify({}),
+              headers: { 'X-Tracking-Token': trackingToken },
+            }
+          : 'POST',
+        trackingToken ? undefined : {}
+      );
+    },
+
+    uploadDocument: (
+      applicationId: string,
+      payload: InlineSupportingDocumentInput,
+      trackingToken?: string
+    ): Promise<VolunteerApplicationDocumentDTO> => {
+      return this.request<VolunteerApplicationDocumentDTO>(
+        `/volunteers/applications/${applicationId}/documents`,
+        trackingToken
+          ? {
+              method: 'POST',
+              body: JSON.stringify(payload),
+              headers: { 'X-Tracking-Token': trackingToken },
+            }
+          : 'POST',
+        trackingToken ? undefined : payload
+      );
+    },
+
+    getDocumentFileUrl: (applicationId: string, documentId: string): string => {
+      const cleanBase = this.baseUrl.replace(/\/+$/, '');
+      const prefix = cleanBase.endsWith('/api/v1') ? '' : '/api/v1';
+      return `${cleanBase}${prefix}/volunteers/applications/${applicationId}/documents/${documentId}/file`;
+    },
+
+    lookupInvitation: (
+      inviteCode: string
+    ): Promise<VolunteerInvitationPublicLookupDTO> => {
+      return this.request<VolunteerInvitationPublicLookupDTO>(
+        `/volunteers/invitations/lookup?invite_code=${encodeURIComponent(inviteCode)}`
+      );
+    },
+
+    acceptInvitation: (payload: {
+      invite_code: string;
+      challenge_id: string;
+      otp_code: string;
+      full_name?: string;
+    }): Promise<VolunteerInvitationAcceptResponse> => {
+      return this.request<VolunteerInvitationAcceptResponse>(
+        '/volunteers/invitations/accept',
+        'POST',
+        payload
+      );
+    },
+
+    resignMembership: (
+      membershipId: string,
+      reason: string
+    ): Promise<MemberSummaryDTO> => {
+      return this.request<MemberSummaryDTO>(
+        `/me/memberships/${membershipId}/resign`,
+        'POST',
+        { reason }
+      );
+    },
+
+    getDashboardSummary: (
+      organizationId: string
+    ): Promise<VolunteerDashboardSummaryDTO> => {
+      return this.request<VolunteerDashboardSummaryDTO>(
+        `/organizations/${organizationId}/volunteers/dashboard`
+      );
+    },
+
+    listOrgApplications: (
+      organizationId: string,
+      params?: {
+        search?: string;
+        status?: string;
+        branch_id?: string;
+        sort?: string;
+        page?: number;
+        page_size?: number;
+      }
+    ): Promise<VolunteerApplicationListResponse> => {
+      const qs = new URLSearchParams();
+      if (params?.search) qs.set('search', params.search);
+      if (params?.status && params.status !== 'all') qs.set('status', params.status);
+      if (params?.branch_id && params.branch_id !== 'all') qs.set('branch_id', params.branch_id);
+      if (params?.sort) qs.set('sort', params.sort);
+      if (params?.page) qs.set('page', String(params.page));
+      if (params?.page_size) qs.set('page_size', String(params.page_size));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return this.request<VolunteerApplicationListResponse>(
+        `/organizations/${organizationId}/volunteers/applications${suffix}`
+      );
+    },
+
+    getOrgApplication: (
+      organizationId: string,
+      applicationId: string
+    ): Promise<VolunteerApplicationDetailDTO> => {
+      return this.request<VolunteerApplicationDetailDTO>(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}`
+      );
+    },
+
+    reviewOrgApplication: (
+      organizationId: string,
+      applicationId: string,
+      payload: {
+        decision: VolunteerApplicationStatus;
+        branch_id?: string | null;
+        reason?: string | null;
+        internal_notes?: string | null;
+      }
+    ): Promise<VolunteerApplicationDetailDTO> => {
+      return this.request<VolunteerApplicationDetailDTO>(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    updateBackgroundCheck: (
+      organizationId: string,
+      applicationId: string,
+      payload: {
+        status: BackgroundCheckStatus;
+        notes?: string | null;
+      }
+    ): Promise<VolunteerApplicationDetailDTO> => {
+      return this.request<VolunteerApplicationDetailDTO>(
+        `/organizations/${organizationId}/volunteers/applications/${applicationId}/background-check`,
+        'PATCH',
+        payload
+      );
+    },
+
+    directRegister: (
+      organizationId: string,
+      payload: DirectRegisterVolunteerRequest
+    ): Promise<DirectRegisterVolunteerResponse> => {
+      return this.request<DirectRegisterVolunteerResponse>(
+        `/organizations/${organizationId}/volunteers/direct-register`,
         'POST',
         payload
       );

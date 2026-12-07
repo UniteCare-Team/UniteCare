@@ -9,13 +9,16 @@ import type {
   MembershipRequestDTO,
   MembershipStatus,
   MemberSummaryDTO,
+  VolunteerDashboardSummaryDTO,
   VolunteerInvitationDTO,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { InviteVolunteerDialog } from '@/components/InviteVolunteerDialog';
+import { AddVolunteerDialog } from '@/components/volunteers/AddVolunteerDialog';
+import { VolunteerApplicationsTab } from '@/components/volunteers/VolunteerApplicationsTab';
 
-type ActiveTab = 'directory' | 'requests' | 'invitations' | 'submissions';
+type ActiveTab = 'directory' | 'applications' | 'requests' | 'invitations' | 'submissions';
 
 const STATUS_BADGE_MAP: Record<string, string> = {
   active: 'bg-emerald-100 text-emerald-800',
@@ -55,6 +58,9 @@ export default function MembersManagementPage() {
   const [banner, setBanner] = useState<string | null>(null);
 
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [addVolunteerOpen, setAddVolunteerOpen] = useState(false);
+  const [volunteerSummary, setVolunteerSummary] =
+    useState<VolunteerDashboardSummaryDTO | null>(null);
   const [selectedMember, setSelectedMember] = useState<MemberSummaryDTO | null>(null);
   const [memberAudit, setMemberAudit] = useState<MemberAuditLogDTO[]>([]);
   const [memberGovId, setMemberGovId] = useState<GovernmentIDMetadataDTO | null>(null);
@@ -74,7 +80,7 @@ export default function MembersManagementPage() {
     setLoading(true);
     setError(null);
     try {
-      const [branchRes, memRes, reqRes, invRes, subRes] = await Promise.all([
+      const [branchRes, memRes, reqRes, invRes, subRes, volSummaryRes] = await Promise.all([
         apiClient.branches.list({ organization_id: orgId }).catch(() => ({ items: [] })),
         apiClient.members
           .list(orgId, {
@@ -88,6 +94,7 @@ export default function MembersManagementPage() {
         apiClient.governance.listMembershipRequests(orgId).catch(() => []),
         apiClient.members.listVolunteerInvitations(orgId).catch(() => []),
         apiClient.members.listOrganizationSubmissions(orgId).catch(() => []),
+        apiClient.volunteers.getDashboardSummary(orgId).catch(() => null),
       ]);
       setBranches(
         Array.isArray(branchRes)
@@ -101,6 +108,7 @@ export default function MembersManagementPage() {
       setRequests(Array.isArray(reqRes) ? reqRes : []);
       setInvitations(Array.isArray(invRes) ? invRes : []);
       setSubmissions(Array.isArray(subRes) ? subRes : []);
+      setVolunteerSummary(volSummaryRes);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load member data.');
     } finally {
@@ -259,14 +267,69 @@ export default function MembersManagementPage() {
             requests, and verify field submissions.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setInviteOpen(true)}
-          className="px-4 py-2.5 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 shadow-sm"
-        >
-          + Add / Invite Volunteer
-        </button>
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => setAddVolunteerOpen(true)}
+            className="px-4 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 shadow-sm"
+          >
+            + Add Volunteer
+          </button>
+          <button
+            type="button"
+            onClick={() => setInviteOpen(true)}
+            className="px-4 py-2.5 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 shadow-sm"
+          >
+            + Invite Volunteer
+          </button>
+        </div>
       </div>
+
+      {/* Real Backend Volunteer Dashboard Summary Metrics */}
+      {volunteerSummary && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Active Volunteers
+            </p>
+            <p className="text-2xl font-extrabold text-emerald-700 mt-1">
+              {volunteerSummary.active_volunteers}
+            </p>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Pending Applications
+            </p>
+            <p className="text-2xl font-extrabold text-sky-700 mt-1">
+              {volunteerSummary.pending_applications}
+            </p>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Under Review
+            </p>
+            <p className="text-2xl font-extrabold text-amber-700 mt-1">
+              {volunteerSummary.under_review_applications}
+            </p>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Pending Invitations
+            </p>
+            <p className="text-2xl font-extrabold text-teal-700 mt-1">
+              {volunteerSummary.pending_invitations}
+            </p>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Needs Verification
+            </p>
+            <p className="text-2xl font-extrabold text-purple-700 mt-1">
+              {volunteerSummary.volunteers_requiring_verification}
+            </p>
+          </div>
+        </div>
+      )}
 
       {banner && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-800">
@@ -284,6 +347,15 @@ export default function MembersManagementPage() {
         {(
           [
             ['directory', `Member Directory (${membersTotal})`],
+            [
+              'applications',
+              `Volunteer Applications (${
+                volunteerSummary
+                  ? volunteerSummary.pending_applications +
+                    volunteerSummary.under_review_applications
+                  : 0
+              })`,
+            ],
             ['requests', `Membership Requests (${pendingReqCount})`],
             ['invitations', `Volunteer Invitations (${invitations.length})`],
             ['submissions', `Field Submissions (${submissions.length})`],
@@ -303,6 +375,17 @@ export default function MembersManagementPage() {
           </button>
         ))}
       </div>
+
+      {/* Tab 1b: Volunteer Applications Review */}
+      {activeTab === 'applications' && orgId && (
+        <VolunteerApplicationsTab
+          organizationId={orgId}
+          branches={branches}
+          onChanged={() => {
+            void loadAll();
+          }}
+        />
+      )}
 
       {/* Tab 1: Member Directory */}
       {activeTab === 'directory' && (
@@ -922,15 +1005,27 @@ export default function MembersManagementPage() {
       )}
 
       {orgId && (
-        <InviteVolunteerDialog
-          organizationId={orgId}
-          branches={branches}
-          isOpen={inviteOpen}
-          onClose={() => setInviteOpen(false)}
-          onInvited={() => {
-            loadAll();
-          }}
-        />
+        <>
+          <InviteVolunteerDialog
+            organizationId={orgId}
+            branches={branches}
+            isOpen={inviteOpen}
+            onClose={() => setInviteOpen(false)}
+            onInvited={() => {
+              loadAll();
+            }}
+          />
+          <AddVolunteerDialog
+            organizationId={orgId}
+            branches={branches}
+            isOpen={addVolunteerOpen}
+            onClose={() => setAddVolunteerOpen(false)}
+            onRegistered={(res) => {
+              setBanner(res.message);
+              loadAll();
+            }}
+          />
+        </>
       )}
     </div>
   );
