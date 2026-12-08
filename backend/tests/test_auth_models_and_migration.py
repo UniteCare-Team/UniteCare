@@ -302,7 +302,11 @@ def test_alembic_revision_chain_includes_0003() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0017_mobile_profile_assignments_and_gps"]
+    assert heads == ["0018_reporter_distribution_verification_pool"]
+
+    rev_0018 = script.get_revision("0018_reporter_distribution_verification_pool")
+    assert rev_0018 is not None
+    assert rev_0018.down_revision == "0017_mobile_profile_assignments_and_gps"
 
     rev_0017 = script.get_revision("0017_mobile_profile_assignments_and_gps")
     assert rev_0017 is not None

@@ -97,6 +97,7 @@ export interface ResolvedEditableProfile {
   availabilityLocked: boolean;
   availabilityLockReason: string | null;
   manualUnavailableReason: string | null;
+  aiAssistEnabled: boolean;
   activeAssignmentsCount: number;
   experienceSummary: string | null;
   roleSpecificNotes: string | null;
@@ -331,6 +332,7 @@ export function resolveUserCapabilities(
       availabilityLocked: userProfile?.availability_locked ?? false,
       availabilityLockReason: userProfile?.availability_lock_reason ?? null,
       manualUnavailableReason: userProfile?.manual_unavailable_reason ?? null,
+      aiAssistEnabled: userProfile?.ai_assist_enabled ?? true,
       activeAssignmentsCount: userProfile?.active_assignments_count ?? 0,
       experienceSummary: userProfile?.experience_summary ?? null,
       roleSpecificNotes: userProfile?.role_specific_notes ?? null,

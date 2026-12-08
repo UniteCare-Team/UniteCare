@@ -36,6 +36,14 @@
           "photosPermission": "UniteCare needs access to your photos only when you explicitly attach private evidence to a field report.",
           "cameraPermission": "UniteCare needs access to your camera only when you explicitly capture private evidence for a field report."
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "UniteCare uses your current foreground location only when you tap Capture GPS so reviewers can verify the reported community need accurately.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
       ]
     ],
     "extra": {

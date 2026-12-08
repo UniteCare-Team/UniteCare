@@ -35,3 +35,11 @@ class InvalidCollaborationTransitionError(NeedsError):
 
 class NeedsValidationError(NeedsError):
     """Raised when domain input validation fails."""
+
+
+class NeedAlreadyClaimedError(NeedsError):
+    """Raised when an NGO attempts to accept a need already claimed by another NGO."""
+
+
+class NeedsRateLimitError(NeedsError):
+    """Raised when a caller exceeds controlled submission rate limits."""

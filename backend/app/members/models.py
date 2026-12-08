@@ -19,6 +19,7 @@ from sqlalchemy import (
     Uuid,
     func,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -342,6 +343,9 @@ class WorkerProfile(Base):
     )
     manual_unavailable_reason: Mapped[str | None] = mapped_column(
         String(255), nullable=True
+    )
+    ai_assist_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
     )
     experience_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     role_specific_notes: Mapped[str | None] = mapped_column(Text, nullable=True)

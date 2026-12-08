@@ -91,6 +91,7 @@ def pg_migrated_db(
         "0015_needs_officer_workspace_upgrade",
         "0016_unified_similarity_and_intake",
         "0017_mobile_profile_assignments_and_gps",
+        "0018_reporter_distribution_verification_pool",
     }
     with pg_engine.begin() as conn:
         has_alembic = conn.execute(

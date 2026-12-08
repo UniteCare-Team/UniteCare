@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
+  type NeedAuditLogEntry,
   type NeedCollaborationDTO,
   type NeedDetailResponse,
 } from '@unitecare/api-client';
@@ -56,6 +57,11 @@ export default function NeedDetailPage() {
   const [declineTargetId, setDeclineTargetId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
 
+  // Independent Reporter verification, acceptance, release & immutable audit history
+  const [auditLogs, setAuditLogs] = useState<NeedAuditLogEntry[]>([]);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [lifecycleNote, setLifecycleNote] = useState('');
+
   const loadDetail = useCallback(async () => {
     if (!needId) {
       setLoading(false);
@@ -67,6 +73,12 @@ export default function NeedDetailPage() {
     try {
       const data = await apiClient.needs.get(needId);
       setDetail(data);
+      if (typeof apiClient.needs.listAudit === 'function') {
+        apiClient.needs
+          .listAudit(needId)
+          .then((res) => setAuditLogs(res.items || []))
+          .catch(() => setAuditLogs([]));
+      }
     } catch (err) {
       setError(
         getSafeUserErrorMessage(
@@ -78,6 +90,83 @@ export default function NeedDetailPage() {
       setLoading(false);
     }
   }, [needId]);
+
+  const handleLifecycleVerify = async (decision: 'verify' | 'reject') => {
+    if (!detail) return;
+    if (decision === 'reject' && lifecycleNote.trim().length < 5) {
+      setActionError('Please enter a rejection reason of at least 5 characters.');
+      return;
+    }
+    setLifecycleBusy(true);
+    setActionError(null);
+    setFeedback(null);
+    try {
+      await apiClient.needs.verify(detail.id, {
+        decision,
+        notes: decision === 'verify' ? lifecycleNote.trim() || null : null,
+        reason: decision === 'reject' ? lifecycleNote.trim() : null,
+      });
+      setLifecycleNote('');
+      setFeedback(
+        decision === 'verify'
+          ? 'Need verified as legitimate. You can now Accept Responsibility or Release to the Verified Needs Pool.'
+          : 'Submission rejected and excluded from the Verified Needs Pool.'
+      );
+      await loadDetail();
+    } catch (err) {
+      setActionError(getSafeUserErrorMessage(err, 'Unable to update verification status.'));
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handleLifecycleAccept = async () => {
+    if (!detail) return;
+    setLifecycleBusy(true);
+    setActionError(null);
+    setFeedback(null);
+    try {
+      await apiClient.needs.accept(detail.id, { notes: lifecycleNote.trim() || null });
+      setLifecycleNote('');
+      setFeedback(
+        'Accepted exclusive operational responsibility for this verified need. It is now listed in My Active Needs.'
+      );
+      await loadDetail();
+      if (refreshDashboard) await refreshDashboard();
+    } catch (err) {
+      setActionError(
+        getSafeUserErrorMessage(
+          err,
+          'Unable to accept responsibility. Another NGO may have already accepted this need.'
+        )
+      );
+      await loadDetail();
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
+
+  const handleLifecycleRelease = async () => {
+    if (!detail) return;
+    if (lifecycleNote.trim().length < 5) {
+      setActionError('Please provide a reason (at least 5 characters) to release this verified need.');
+      return;
+    }
+    setLifecycleBusy(true);
+    setActionError(null);
+    setFeedback(null);
+    try {
+      await apiClient.needs.release(detail.id, { reason: lifecycleNote.trim() });
+      setLifecycleNote('');
+      setFeedback('Released verified need into the Verified Needs Pool for other eligible NGOs.');
+      await loadDetail();
+      if (refreshDashboard) await refreshDashboard();
+    } catch (err) {
+      setActionError(getSafeUserErrorMessage(err, 'Unable to release this need.'));
+    } finally {
+      setLifecycleBusy(false);
+    }
+  };
 
   useEffect(() => {
     loadDetail();
@@ -313,6 +402,38 @@ export default function NeedDetailPage() {
           <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
             {formatCategoryLabel(detail.category)}
           </span>
+          {detail.verification_status && (
+            <span
+              data-testid="detail-verification-status"
+              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                detail.verification_status === 'verified'
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : detail.verification_status === 'rejected'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : 'bg-amber-50 text-amber-900 border-amber-200'
+              }`}
+            >
+              {detail.verification_status === 'verified'
+                ? 'Verified Legitimate'
+                : detail.verification_status === 'rejected'
+                  ? 'Rejected'
+                  : 'Pending NGO Verification'}
+            </span>
+          )}
+          {detail.occupancy_label && (
+            <span
+              data-testid="detail-occupancy-label"
+              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                detail.is_occupied_by_other_ngo
+                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                  : detail.claimed_by_my_organization
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-teal-50 text-teal-800 border-teal-200'
+              }`}
+            >
+              {detail.occupancy_label}
+            </span>
+          )}
         </div>
 
         <div>
@@ -383,6 +504,159 @@ export default function NeedDetailPage() {
             </div>
           )}
         </div>
+
+        {/* GPS, Evidence & Advisory Review Signals */}
+        {(detail.geo_latitude != null ||
+          (detail.evidence_attachments && detail.evidence_attachments.length > 0) ||
+          (detail.review_flags && detail.review_flags.length > 0)) && (
+          <div className="pt-3 border-t border-slate-100 space-y-3 text-xs">
+            {detail.geo_latitude != null && detail.geo_longitude != null && (
+              <p className="text-slate-700">
+                <strong>Captured GPS:</strong> {detail.geo_latitude.toFixed(6)},{' '}
+                {detail.geo_longitude.toFixed(6)}
+                {detail.geo_accuracy_meters != null
+                  ? ` (±${Math.round(detail.geo_accuracy_meters)}m)`
+                  : ''}
+                {detail.geo_captured_at ? ` · ${formatNeedDate(detail.geo_captured_at)}` : ''}
+              </p>
+            )}
+            {detail.evidence_attachments && detail.evidence_attachments.length > 0 && (
+              <div className="space-y-1">
+                <p className="font-bold text-slate-700">Private Supporting Evidence</p>
+                <div className="flex flex-wrap gap-2">
+                  {detail.evidence_attachments.map((att) => (
+                    <a
+                      key={att.id}
+                      href={apiClient.needs.getEvidenceDownloadUrl(detail.id, att.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium border border-slate-200"
+                    >
+                      <span>{att.file_name}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+            {detail.review_flags && detail.review_flags.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-1 text-amber-900">
+                <p className="font-bold">Advisory Review Signals (Human Verification Required)</p>
+                {detail.review_flags.map((flag, i) => (
+                  <p key={`detail-flag-${i}`}>
+                    <strong>{flag.label}:</strong> {flag.detail}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Verification, Exclusive Acceptance & Pool Release Actions */}
+        {(detail.can_verify || detail.can_accept_responsibility || detail.can_release_to_pool) && (
+          <div
+            data-testid="detail-lifecycle-actions"
+            className="pt-4 border-t border-slate-200 space-y-3"
+          >
+            <p className="text-xs font-bold text-slate-800">
+              NGO Verification &amp; Operational Responsibility
+            </p>
+            <textarea
+              rows={2}
+              value={lifecycleNote}
+              onChange={(e) => setLifecycleNote(e.target.value)}
+              placeholder="Enter verification notes, acceptance notes, or required reason for rejection / pool release..."
+              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              {detail.can_verify && (
+                <>
+                  <button
+                    type="button"
+                    disabled={lifecycleBusy}
+                    onClick={() => void handleLifecycleVerify('verify')}
+                    data-testid="detail-verify-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Verify Legitimacy</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lifecycleBusy}
+                    onClick={() => void handleLifecycleVerify('reject')}
+                    data-testid="detail-reject-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold disabled:opacity-50"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>Reject Claim</span>
+                  </button>
+                </>
+              )}
+              {detail.can_accept_responsibility && (
+                <button
+                  type="button"
+                  disabled={lifecycleBusy}
+                  onClick={() => void handleLifecycleAccept()}
+                  data-testid="detail-accept-btn"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  <span>Accept Responsibility</span>
+                </button>
+              )}
+              {detail.can_release_to_pool && (
+                <button
+                  type="button"
+                  disabled={lifecycleBusy}
+                  onClick={() => void handleLifecycleRelease()}
+                  data-testid="detail-release-btn"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold disabled:opacity-50"
+                >
+                  <span>
+                    {detail.claimed_by_my_organization
+                      ? 'Release to Verified Pool'
+                      : 'Decline & Release to Pool'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Immutable Audit History */}
+        {auditLogs.length > 0 && (
+          <div
+            data-testid="detail-audit-history"
+            className="pt-4 border-t border-slate-200 space-y-2 text-xs"
+          >
+            <h2 className="font-bold text-slate-800">Audit Trail (Read-Only)</h2>
+            <ul className="space-y-1.5">
+              {auditLogs.map((ev) => (
+                <li
+                  key={ev.id}
+                  className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900">
+                      {ev.action.replace(/\./g, ' · ')}
+                    </span>
+                    <span className="text-slate-500">
+                      {' '}
+                      ({ev.actor_role}
+                      {ev.organization_name ? ` · ${ev.organization_name}` : ''})
+                    </span>
+                    {ev.reason && (
+                      <p className="text-slate-600 mt-0.5">Reason: {ev.reason}</p>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    {formatNeedDate(ev.created_at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {/* Two-Column Collaboration Section */}

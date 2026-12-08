@@ -530,6 +530,7 @@ class MemberService:
         location_postal_code: str | None = None,
         emergency_contact_name: str | None = None,
         emergency_contact_phone: str | None = None,
+        ai_assist_enabled: bool | None = None,
     ) -> WorkerProfile:
         user = self._session.get(UserAccount, user_id)
         if user is None:
@@ -624,6 +625,9 @@ class MemberService:
                 emergency_contact_phone=(
                     emergency_contact_phone.strip() if emergency_contact_phone else None
                 ),
+                ai_assist_enabled=(
+                    True if ai_assist_enabled is None else bool(ai_assist_enabled)
+                ),
             )
             self._session.add(profile)
         else:
@@ -661,6 +665,8 @@ class MemberService:
                 profile.emergency_contact_phone = (
                     emergency_contact_phone.strip() or None
                 )
+            if ai_assist_enabled is not None:
+                profile.ai_assist_enabled = bool(ai_assist_enabled)
 
         self._session.flush()
         return profile
@@ -736,6 +742,7 @@ class MemberService:
             "manual_unavailable_reason": (
                 profile.manual_unavailable_reason if profile else None
             ),
+            "ai_assist_enabled": (bool(profile.ai_assist_enabled) if profile else True),
             "active_assignments_count": active_assignments_count,
             "experience_summary": profile.experience_summary if profile else None,
             "role_specific_notes": profile.role_specific_notes if profile else None,

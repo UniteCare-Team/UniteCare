@@ -60,3 +60,56 @@ test('ApiClient members namespace supports profile editing, availability updates
     ]
   );
 });
+
+test('ApiClient needs namespace supports reporter distribution, verification, exclusive acceptance, release, evidence, and audit endpoints', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test/api/v1',
+    fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(url),
+        method: init?.method || 'GET',
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return new Response(
+        JSON.stringify({
+          id: 'need-1',
+          items: [],
+          total: 0,
+          pending_verification_count: 0,
+          verified_unclaimed_count: 0,
+          skip: 0,
+          limit: 50,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch,
+  });
+
+  await client.needs.listReporterSubmissions({ distribution_mode: 'all_eligible_ngos' });
+  await client.needs.listMySubmissions();
+  await client.needs.verify('need-1', { decision: 'verify', notes: 'Verified on site' });
+  await client.needs.accept('need-1', { notes: 'Claiming operational delivery' });
+  await client.needs.release('need-1', { reason: 'Releasing to verified pool' });
+  await client.needs.listAudit('need-1');
+  await client.needs.uploadEvidence('need-1', {
+    file_name: 'photo.jpg',
+    mime_type: 'image/jpeg',
+    content_base64: 'AAAA',
+    attachment_kind: 'photograph',
+  });
+  assert.equal(
+    client.needs.getEvidenceDownloadUrl('need-1', 'att-1'),
+    'https://api.unitecare.test/api/v1/needs/need-1/attachments/att-1/download'
+  );
+
+  assert.equal(calls.length, 7);
+  assert.match(calls[0].url, /\/needs\/reporter-submissions\?distribution_mode=all_eligible_ngos/);
+  assert.match(calls[1].url, /\/needs\/my-submissions$/);
+  assert.equal(calls[2].method, 'POST');
+  assert.match(calls[2].url, /\/needs\/need-1\/verify$/);
+  assert.match(calls[3].url, /\/needs\/need-1\/accept$/);
+  assert.match(calls[4].url, /\/needs\/need-1\/release$/);
+  assert.match(calls[5].url, /\/needs\/need-1\/audit$/);
+  assert.match(calls[6].url, /\/needs\/need-1\/attachments$/);
+});

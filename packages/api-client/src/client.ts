@@ -92,20 +92,30 @@ import type {
   IssueInvitationResponse,
   MembershipRequestDTO,
   MembershipRequestListResponse,
+  MyReporterNeedsListResponse,
+  NeedAcceptInput,
   NeedApprovalDecision,
+  NeedAuditLogListResponse,
   NeedCategory,
   NeedCollaborationDTO,
   NeedCreateInput,
   NeedDetailResponse,
+  NeedDistributionMode,
   NeedDraftAiAssistRequest,
   NeedDraftAiAssistResponse,
   NeedDraftCreateInput,
   NeedDraftDetail,
   NeedDraftListResponse,
   NeedDraftUpdateInput,
+  NeedEvidenceAttachmentSummary,
+  NeedEvidenceUploadInput,
   NeedPoolListResponse,
+  NeedReleaseInput,
   NeedStatus,
   NeedUrgency,
+  NeedVerificationInput,
+  NeedVerificationStatus,
+  ReporterSubmissionQueueResponse,
   NgoDashboardResponse,
   NgoNeedApprovalPolicyDTO,
   NgoNeedApprovalPolicyUpdateInput,
@@ -915,10 +925,30 @@ export class ApiClient {
       urgency?: NeedUrgency | string;
       status?: NeedStatus | string;
       city?: string;
+      available_only?: boolean;
       skip?: number;
       limit?: number;
     }): Promise<NeedPoolListResponse> => {
       return this.request<NeedPoolListResponse>('/needs/pool', 'GET', undefined, query);
+    },
+
+    listReporterSubmissions: async (query?: {
+      verification_status?: NeedVerificationStatus | string;
+      distribution_mode?: NeedDistributionMode | string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<ReporterSubmissionQueueResponse> => {
+      return this.request<ReporterSubmissionQueueResponse>(
+        '/needs/reporter-submissions',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    listMySubmissions: async (): Promise<MyReporterNeedsListResponse> => {
+      return this.request<MyReporterNeedsListResponse>('/needs/my-submissions');
     },
 
     listActive: async (query?: {
@@ -936,6 +966,46 @@ export class ApiClient {
 
     create: async (payload: NeedCreateInput): Promise<NeedDetailResponse> => {
       return this.request<NeedDetailResponse>('/needs', 'POST', payload);
+    },
+
+    uploadEvidence: async (
+      needId: string,
+      payload: NeedEvidenceUploadInput
+    ): Promise<NeedEvidenceAttachmentSummary> => {
+      return this.request<NeedEvidenceAttachmentSummary>(
+        `/needs/${needId}/attachments`,
+        'POST',
+        payload
+      );
+    },
+
+    getEvidenceDownloadUrl: (needId: string, attachmentId: string): string => {
+      return `${this.baseUrl}/needs/${needId}/attachments/${attachmentId}/download`;
+    },
+
+    verify: async (
+      needId: string,
+      payload: NeedVerificationInput
+    ): Promise<NeedDetailResponse> => {
+      return this.request<NeedDetailResponse>(`/needs/${needId}/verify`, 'POST', payload);
+    },
+
+    accept: async (
+      needId: string,
+      payload: NeedAcceptInput = {}
+    ): Promise<NeedDetailResponse> => {
+      return this.request<NeedDetailResponse>(`/needs/${needId}/accept`, 'POST', payload);
+    },
+
+    release: async (
+      needId: string,
+      payload: NeedReleaseInput
+    ): Promise<NeedDetailResponse> => {
+      return this.request<NeedDetailResponse>(`/needs/${needId}/release`, 'POST', payload);
+    },
+
+    listAudit: async (needId: string): Promise<NeedAuditLogListResponse> => {
+      return this.request<NeedAuditLogListResponse>(`/needs/${needId}/audit`);
     },
 
     requestCollaboration: async (

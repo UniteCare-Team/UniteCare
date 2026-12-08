@@ -1204,18 +1204,109 @@ export interface NeedsCapabilities {
   organization_name?: string | null;
 }
 
+export type NeedDistributionMode =
+  | 'ngo_direct'
+  | 'specific_ngo'
+  | 'all_eligible_ngos';
+
+export type NeedVerificationStatus =
+  | 'unverified'
+  | 'under_verification'
+  | 'verified'
+  | 'rejected';
+
+export type NeedOccupancyStatus =
+  | 'unclaimed'
+  | 'claimed'
+  | 'in_progress'
+  | 'released_to_pool'
+  | 'completed';
+
+export interface NeedEvidenceAttachmentSummary {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  attachment_kind: string;
+  caption?: string | null;
+  uploaded_at: string;
+}
+
+export interface NeedEvidenceUploadInput {
+  file_name: string;
+  mime_type: string;
+  content_base64: string;
+  attachment_kind?:
+    | 'photograph'
+    | 'geo_tagged_photograph'
+    | 'form_document'
+    | 'supporting_document';
+  caption?: string | null;
+}
+
+export interface NeedReviewFlagItem {
+  code: string;
+  severity: 'info' | 'warning';
+  label: string;
+  detail: string;
+}
+
+export interface NeedVerificationInput {
+  decision: 'start_review' | 'verify' | 'reject';
+  notes?: string | null;
+  reason?: string | null;
+}
+
+export interface NeedAcceptInput {
+  branch_id?: string | null;
+  notes?: string | null;
+}
+
+export interface NeedReleaseInput {
+  reason: string;
+}
+
+export interface NeedAuditLogEntry {
+  id: string;
+  need_id: string;
+  organization_id?: string | null;
+  organization_name?: string | null;
+  actor_user_id: string;
+  actor_role: string;
+  action: string;
+  from_state?: string | null;
+  to_state?: string | null;
+  reason?: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface NeedAuditLogListResponse {
+  items: NeedAuditLogEntry[];
+  total: number;
+}
+
 export interface NeedPoolItem {
   id: string;
   title: string;
   description: string;
   category: NeedCategory;
+  additional_categories?: NeedCategory[];
   urgency: NeedUrgency;
   locality?: string | null;
+  pin_code?: string | null;
+  ward_or_gp?: string | null;
+  landmark?: string | null;
   city: string;
   district?: string | null;
   state_province: string;
   country_code: string;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
   required_resources: NeedResourceRequirement[];
+  required_skills?: Array<Record<string, unknown>>;
+  manpower_required?: boolean;
+  min_manpower_required?: number | null;
   status: NeedStatus;
   source_disclosed: boolean;
   source_type?: NeedSourceType | null;
@@ -1223,6 +1314,33 @@ export interface NeedPoolItem {
   submitting_organization_name?: string | null;
   target_date?: string | null;
   timeframe_label?: string | null;
+  distribution_mode?: NeedDistributionMode;
+  target_organization_id?: string | null;
+  target_organization_name?: string | null;
+  verification_status?: NeedVerificationStatus;
+  verified_at?: string | null;
+  verified_by_organization_name?: string | null;
+  verification_notes?: string | null;
+  rejection_reason?: string | null;
+  occupancy_status?: NeedOccupancyStatus;
+  occupancy_label?: string;
+  claimed_by_my_organization?: boolean;
+  is_occupied_by_other_ngo?: boolean;
+  claimed_at?: string | null;
+  released_to_pool_at?: string | null;
+  release_reason?: string | null;
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_accuracy_meters?: number | null;
+  geo_captured_at?: string | null;
+  observed_at?: string | null;
+  ai_assisted?: boolean;
+  evidence_count?: number;
+  evidence_attachments?: NeedEvidenceAttachmentSummary[];
+  review_flags?: NeedReviewFlagItem[];
+  can_verify?: boolean;
+  can_accept_responsibility?: boolean;
+  can_release_to_pool?: boolean;
   active_collaborators_count: number;
   active_collaborators: NeedCollaboratorSummary[];
   my_collaboration?: NeedCollaborationDTO | null;
@@ -1242,6 +1360,21 @@ export interface NeedPoolListResponse {
   skip: number;
   limit: number;
   capabilities: NeedsCapabilities;
+}
+
+export interface ReporterSubmissionQueueResponse {
+  items: NeedPoolItem[];
+  total: number;
+  pending_verification_count: number;
+  verified_unclaimed_count: number;
+  skip: number;
+  limit: number;
+  capabilities: NeedsCapabilities;
+}
+
+export interface MyReporterNeedsListResponse {
+  items: NeedPoolItem[];
+  total: number;
 }
 
 export interface ActiveNeedItem {
@@ -1265,16 +1398,33 @@ export interface NeedCreateInput {
   title: string;
   description: string;
   category?: NeedCategory;
+  additional_categories?: NeedCategory[];
   urgency?: NeedUrgency;
   locality?: string | null;
+  pin_code?: string | null;
+  ward_or_gp?: string | null;
+  landmark?: string | null;
   city: string;
   district?: string | null;
   state_province: string;
   country_code?: string;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
   required_resources?: NeedResourceRequirement[];
+  required_skills?: Array<Record<string, unknown>>;
+  manpower_required?: boolean;
+  min_manpower_required?: number | null;
   disclose_source?: boolean;
   target_date?: string | null;
   timeframe_label?: string | null;
+  distribution_mode?: NeedDistributionMode | null;
+  target_organization_id?: string | null;
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_accuracy_meters?: number | null;
+  geo_captured_at?: string | null;
+  observed_at?: string | null;
+  ai_provenance?: Record<string, unknown> | null;
 }
 
 export interface CollaborationRequestInput {
@@ -2541,6 +2691,7 @@ export interface UserProfileDTO {
   availability_locked?: boolean;
   availability_lock_reason?: string | null;
   manual_unavailable_reason?: string | null;
+  ai_assist_enabled?: boolean;
   active_assignments_count?: number;
   experience_summary?: string | null;
   role_specific_notes?: string | null;
@@ -2571,6 +2722,7 @@ export interface WorkerProfileUpdateInput {
   role_specific_notes?: string | null;
   emergency_contact_name?: string | null;
   emergency_contact_phone?: string | null;
+  ai_assist_enabled?: boolean | null;
 }
 
 export interface AvailabilityStatusResponse {

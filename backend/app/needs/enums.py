@@ -73,6 +73,33 @@ class NeedWorkflowStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class NeedDistributionMode(StrEnum):
+    """How a community need was routed for NGO review and operational intake."""
+
+    NGO_DIRECT = "ngo_direct"
+    SPECIFIC_NGO = "specific_ngo"
+    ALL_ELIGIBLE_NGOS = "all_eligible_ngos"
+
+
+class NeedVerificationStatus(StrEnum):
+    """Legitimacy verification state, strictly separate from operational acceptance."""
+
+    UNVERIFIED = "unverified"
+    UNDER_VERIFICATION = "under_verification"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+
+
+class NeedOccupancyStatus(StrEnum):
+    """Operational responsibility / exclusive claim state for a verified community need."""
+
+    UNCLAIMED = "unclaimed"
+    CLAIMED = "claimed"
+    IN_PROGRESS = "in_progress"
+    RELEASED_TO_POOL = "released_to_pool"
+    COMPLETED = "completed"
+
+
 class CollaborationStatus(StrEnum):
     """Lifecycle status of an individual NGO's collaboration/contribution on a need.
 

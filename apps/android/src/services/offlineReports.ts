@@ -23,6 +23,7 @@ import {
   type NeedCategory,
   type NeedCreateInput,
   type NeedDetailResponse,
+  type NeedDistributionMode,
   type NeedResourceRequirement,
   type NeedUrgency,
 } from '@unitecare/api-client';
@@ -104,6 +105,9 @@ export interface LocalFieldReportRecord {
   requiredResources: NeedResourceRequirement[];
   discloseSource: boolean;
   timeframeLabel?: string;
+  distributionMode?: NeedDistributionMode;
+  targetOrganizationId?: string | null;
+  targetOrganizationName?: string | null;
 
   // Sync, deduplication & backend confirmation state
   backendRecordId?: string;
@@ -164,6 +168,9 @@ export interface SaveReportDraftInput {
   requiredResources?: NeedResourceRequirement[];
   discloseSource?: boolean;
   timeframeLabel?: string;
+  distributionMode?: NeedDistributionMode;
+  targetOrganizationId?: string | null;
+  targetOrganizationName?: string | null;
 }
 
 export interface SubmitReportOptions {
@@ -249,6 +256,10 @@ export function validateDraftForSubmission(
   > & {
     affectedPeopleCount?: number | null;
     affectedFamiliesCount?: number | null;
+    distributionMode?: NeedDistributionMode;
+    targetOrganizationId?: string | null;
+    geoLatitude?: number | null;
+    geoLongitude?: number | null;
   }
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
@@ -303,6 +314,42 @@ export function validateDraftForSubmission(
       field: 'affectedFamiliesCount',
       message: 'Affected families (optional) must be a non-negative whole number or left blank.',
     });
+  }
+  if (
+    record.track === 'independent_need_report' &&
+    record.distributionMode === 'specific_ngo' &&
+    !record.targetOrganizationId
+  ) {
+    issues.push({
+      field: 'targetOrganizationId',
+      message:
+        'Please select a verified NGO or switch distribution to All Eligible NGOs.',
+    });
+  }
+  const hasLat = record.geoLatitude !== null && record.geoLatitude !== undefined;
+  const hasLon = record.geoLongitude !== null && record.geoLongitude !== undefined;
+  if (hasLat !== hasLon) {
+    issues.push({
+      field: 'gps',
+      message: 'Both GPS latitude and longitude must be present together.',
+    });
+  } else if (hasLat && hasLon) {
+    const lat = Number(record.geoLatitude);
+    const lon = Number(record.geoLongitude);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < -90 ||
+      lat > 90 ||
+      lon < -180 ||
+      lon > 180 ||
+      (Math.abs(lat) < 1e-6 && Math.abs(lon) < 1e-6)
+    ) {
+      issues.push({
+        field: 'gps',
+        message: 'Captured GPS coordinates are invalid. Retry GPS or clear the coordinate fix.',
+      });
+    }
   }
 
   for (const att of record.attachments ?? []) {
@@ -391,19 +438,47 @@ export function buildIndependentNeedPayload(
       unit: r.unit.trim(),
     }));
 
+  const resolvedDistMode: NeedDistributionMode =
+    record.distributionMode === 'specific_ngo' && record.targetOrganizationId
+      ? 'specific_ngo'
+      : 'all_eligible_ngos';
+
   return {
     title: record.title.trim(),
     description: record.description.trim(),
     category: record.category,
+    additional_categories: (record.additionalCategories ?? []).filter(
+      (cat) => cat !== record.category
+    ),
     urgency: record.urgency,
     locality: record.locality.trim() || null,
+    pin_code: (record.pinCode ?? '').trim() || null,
+    ward_or_gp: (record.wardOrGp ?? '').trim() || null,
+    landmark: (record.landmark ?? '').trim() || null,
     city: record.city.trim(),
     district: record.district.trim() || null,
     state_province: record.stateProvince.trim(),
     country_code: (record.countryCode || 'IN').trim().toUpperCase(),
+    affected_people_count:
+      typeof record.affectedPeopleCount === 'number' && record.affectedPeopleCount >= 0
+        ? record.affectedPeopleCount
+        : null,
+    affected_families_count:
+      typeof record.affectedFamiliesCount === 'number' && record.affectedFamiliesCount >= 0
+        ? record.affectedFamiliesCount
+        : null,
     required_resources: cleanResources,
     disclose_source: Boolean(record.discloseSource),
     timeframe_label: (record.timeframeLabel ?? '').trim() || null,
+    distribution_mode: resolvedDistMode,
+    target_organization_id:
+      resolvedDistMode === 'specific_ngo' ? record.targetOrganizationId ?? null : null,
+    geo_latitude: record.geoLatitude ?? null,
+    geo_longitude: record.geoLongitude ?? null,
+    geo_accuracy_meters: record.geoAccuracyMeters ?? null,
+    geo_captured_at: record.geoCapturedAt ?? null,
+    observed_at: record.observedAt ?? null,
+    ai_provenance: record.intakeProvenance ?? null,
   };
 }
 
@@ -623,6 +698,18 @@ export class OfflineReportStore {
         discloseSource:
           input.discloseSource !== undefined ? input.discloseSource : existing.discloseSource,
         timeframeLabel: input.timeframeLabel ?? '',
+        distributionMode:
+          input.distributionMode !== undefined
+            ? input.distributionMode
+            : existing.distributionMode ?? 'all_eligible_ngos',
+        targetOrganizationId:
+          input.targetOrganizationId !== undefined
+            ? input.targetOrganizationId
+            : existing.targetOrganizationId ?? null,
+        targetOrganizationName:
+          input.targetOrganizationName !== undefined
+            ? input.targetOrganizationName
+            : existing.targetOrganizationName ?? null,
         // Reset back to draft only if parent record has NOT already been persisted on backend
         syncState: existing.backendRecordId ? existing.syncState : 'draft',
         lastError: existing.backendRecordId ? existing.lastError : null,
@@ -676,6 +763,9 @@ export class OfflineReportStore {
       requiredResources: input.requiredResources ?? [],
       discloseSource: Boolean(input.discloseSource ?? false),
       timeframeLabel: input.timeframeLabel ?? '',
+      distributionMode: input.distributionMode ?? 'all_eligible_ngos',
+      targetOrganizationId: input.targetOrganizationId ?? null,
+      targetOrganizationName: input.targetOrganizationName ?? null,
       attemptCount: 0,
       lastError: null,
       deliveryUncertain: false,
@@ -925,11 +1015,8 @@ export class OfflineReportStore {
           backendRecordId: created.id,
           submittedAt: created.created_at,
           latestBackendNeed: created,
-          syncState: 'submitted',
-          lastError: null,
           deliveryUncertain: false,
         });
-        return working;
       } catch (err) {
         if (err instanceof UnauthorizedError) {
           await this.upsertRecord(userId, {
@@ -953,6 +1040,61 @@ export class OfflineReportStore {
           lastError: message,
         });
         throw err;
+      }
+    }
+
+    // Upload any queued private supporting evidence attachments without duplicating parent need
+    const needId = working.backendRecordId;
+    const pendingAttachments = (working.attachments ?? []).filter(
+      (a) => a.uploadStatus !== 'uploaded'
+    );
+    if (pendingAttachments.length > 0 && needId) {
+      const updatedAttachments = [...working.attachments];
+      for (let i = 0; i < updatedAttachments.length; i += 1) {
+        const att = updatedAttachments[i];
+        if (att.uploadStatus === 'uploaded') continue;
+        try {
+          const base64Content = await this.fileReader.readBase64(att.uri);
+          const uploaded = await api.needs.uploadEvidence(needId, {
+            file_name: att.fileName,
+            mime_type: att.mimeType,
+            content_base64: base64Content,
+            attachment_kind: att.attachmentKind,
+            caption: att.caption?.trim() || null,
+          });
+          updatedAttachments[i] = {
+            ...att,
+            uploadStatus: 'uploaded',
+            uploadedAttachmentId: uploaded.id,
+            lastError: undefined,
+          };
+          working = await this.upsertRecord(userId, {
+            ...working,
+            attachments: updatedAttachments,
+          });
+        } catch (err) {
+          const errMsg =
+            err instanceof Error ? err.message : 'Supporting evidence upload failed.';
+          updatedAttachments[i] = {
+            ...att,
+            uploadStatus: 'failed',
+            lastError: errMsg,
+          };
+          await this.upsertRecord(userId, {
+            ...working,
+            attachments: updatedAttachments,
+            syncState: 'failed_retry',
+            lastError: `Need report was submitted (Ref ${needId.slice(0, 8)}), but attachment "${att.fileName}" failed to upload: ${errMsg}. Retry will upload only the pending attachment.`,
+          });
+          throw err;
+        }
+      }
+
+      try {
+        const refreshed = await api.needs.get(needId);
+        working = { ...working, latestBackendNeed: refreshed };
+      } catch {
+        // Non-fatal: need + attachments are already saved
       }
     }
 
