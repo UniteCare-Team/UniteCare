@@ -891,8 +891,9 @@ const styles = StyleSheet.create({
   },
   detailLine: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: spacing.md,
+    gap: spacing.sm,
     paddingVertical: spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
@@ -901,12 +902,16 @@ const styles = StyleSheet.create({
     fontSize: typography.caption,
     color: colors.textSecondary,
     fontWeight: '600',
+    minWidth: 88,
+    flexShrink: 1,
   },
   detailValue: {
     fontSize: typography.body,
     color: colors.textPrimary,
     fontWeight: '600',
     textAlign: 'right',
+    flex: 1,
+    minWidth: 140,
     flexShrink: 1,
   },
   metaRow: {
@@ -942,10 +947,12 @@ const styles = StyleSheet.create({
   },
   editActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   half: {
     flex: 1,
+    minWidth: 110,
   },
   evidenceBtnRow: {
     flexDirection: 'row',

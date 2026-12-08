@@ -59,7 +59,7 @@ export function DonorHomeScreen({ onOpenProfile }: DonorHomeScreenProps) {
             available={user.availableCapabilities}
             volunteerLabel={t('capabilityVolunteer')}
             independentLabel={t('capabilityIndependent')}
-            donorLabel="Donor"
+            donorLabel={t('capabilityDonor')}
             onSwitch={(cap) => void switchCapability(cap)}
           />
         ) : null}

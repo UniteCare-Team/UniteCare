@@ -12,6 +12,12 @@ export interface MobileOnboardingProfileOption {
   key: MobileOnboardingProfile;
   label: string;
   subtitle: string;
+  iconName:
+    | 'people-outline'
+    | 'briefcase-outline'
+    | 'megaphone-outline'
+    | 'medkit-outline'
+    | 'heart-outline';
   supportsSelfRegistration: boolean;
   registrationRole?: IndependentRegistrationRole;
 }
@@ -20,33 +26,38 @@ export const MOBILE_ONBOARDING_PROFILES: readonly MobileOnboardingProfileOption[
   {
     key: 'ngo_volunteer',
     label: 'NGO Volunteer',
-    subtitle: 'Receive NGO assignments & submit field reports with an approved NGO.',
+    subtitle: 'Receive assignments and submit reports for your NGO.',
+    iconName: 'people-outline',
     supportsSelfRegistration: false,
   },
   {
     key: 'ngo_field_worker',
     label: 'NGO Field Worker / Reporter',
-    subtitle: 'Coordinate ground surveys and branch operations for your NGO.',
+    subtitle: 'Coordinate ground surveys and branch operations.',
+    iconName: 'briefcase-outline',
     supportsSelfRegistration: false,
   },
   {
     key: 'independent_field_reporter',
     label: 'Independent Field Reporter',
-    subtitle: 'Report verified community needs independently without mandatory NGO membership.',
+    subtitle: 'Report community needs independently.',
+    iconName: 'megaphone-outline',
     supportsSelfRegistration: true,
     registrationRole: 'field_reporter',
   },
   {
     key: 'independent_social_worker',
     label: 'Independent Social Worker',
-    subtitle: 'Submit community need assessments independently on your own profile.',
+    subtitle: 'Submit community need assessments independently.',
+    iconName: 'medkit-outline',
     supportsSelfRegistration: true,
     registrationRole: 'independent_social_worker',
   },
   {
     key: 'donor',
     label: 'Donor',
-    subtitle: 'Support verified community relief efforts without mandatory NGO membership.',
+    subtitle: 'Support verified community relief efforts.',
+    iconName: 'heart-outline',
     supportsSelfRegistration: true,
     registrationRole: 'donor',
   },

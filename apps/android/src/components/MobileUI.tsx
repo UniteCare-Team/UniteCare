@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -18,7 +19,15 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { colors, MIN_TOUCH_TARGET, radii, spacing, typography } from '../theme/tokens';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  colors,
+  lineHeights,
+  MIN_TOUCH_TARGET,
+  radii,
+  spacing,
+  typography,
+} from '../theme/tokens';
 import {
   LOCALE_LABELS,
   SUPPORTED_LOCALES,
@@ -203,16 +212,23 @@ export function SectionCard({
 export function EmptyStateCard({
   title,
   description,
+  iconName,
   actionLabel,
   onAction,
 }: {
   title: string;
   description: string;
+  iconName?: keyof typeof Ionicons.glyphMap;
   actionLabel?: string;
   onAction?: () => void;
 }) {
   return (
     <View style={styles.emptyCard} accessibilityRole="summary">
+      {iconName ? (
+        <View style={styles.emptyIconWrap}>
+          <Ionicons name={iconName} size={22} color={colors.textMuted} />
+        </View>
+      ) : null}
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyDesc}>{description}</Text>
       {actionLabel && onAction ? (
@@ -496,42 +512,47 @@ export function ConfirmationModal({
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalCard}>
-          <Text style={styles.modalTitle}>{title}</Text>
-          <Text style={styles.modalBody}>{body}</Text>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={styles.modalTitle}>{title}</Text>
+            <Text style={styles.modalBody}>{body}</Text>
 
-          {checkboxLabel ? (
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked }}
-              onPress={() => setChecked((prev) => !prev)}
-              style={styles.checkboxRow}
-            >
-              <View style={[styles.checkboxBox, checked && styles.checkboxBoxChecked]}>
-                {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+            {checkboxLabel ? (
+              <Pressable
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked }}
+                onPress={() => setChecked((prev) => !prev)}
+                style={styles.checkboxRow}
+              >
+                <View style={[styles.checkboxBox, checked && styles.checkboxBoxChecked]}>
+                  {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+                </View>
+                <Text style={styles.checkboxLabel}>{checkboxLabel}</Text>
+              </Pressable>
+            ) : null}
+
+            <View style={styles.modalActions}>
+              <View style={styles.modalActionHalf}>
+                <MobileButton
+                  label={cancelLabel}
+                  onPress={onCancel}
+                  variant="outline"
+                  disabled={loading}
+                />
               </View>
-              <Text style={styles.checkboxLabel}>{checkboxLabel}</Text>
-            </Pressable>
-          ) : null}
-
-          <View style={styles.modalActions}>
-            <View style={styles.modalActionHalf}>
-              <MobileButton
-                label={cancelLabel}
-                onPress={onCancel}
-                variant="outline"
-                disabled={loading}
-              />
+              <View style={styles.modalActionHalf}>
+                <MobileButton
+                  label={confirmLabel}
+                  onPress={onConfirm}
+                  variant={danger ? 'danger' : 'primary'}
+                  disabled={!canConfirm}
+                  loading={loading}
+                />
+              </View>
             </View>
-            <View style={styles.modalActionHalf}>
-              <MobileButton
-                label={confirmLabel}
-                onPress={onConfirm}
-                variant={danger ? 'danger' : 'primary'}
-                disabled={!canConfirm}
-                loading={loading}
-              />
-            </View>
-          </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -570,13 +591,17 @@ const styles = StyleSheet.create({
   buttonText: {
     color: colors.textInverse,
     fontSize: typography.subheading,
+    lineHeight: lineHeights.subheading,
     fontWeight: '600',
+    textAlign: 'center',
+    flexShrink: 1,
   },
   buttonOutlineText: {
     color: colors.primaryDarkText,
   },
   countdownText: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     fontWeight: '600',
     color: colors.textMuted,
   },
@@ -585,10 +610,14 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     borderRadius: radii.full,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   badgeText: {
     fontSize: typography.micro,
+    lineHeight: lineHeights.micro,
     fontWeight: '700',
+    flexShrink: 1,
   },
   card: {
     backgroundColor: colors.surface,
@@ -600,6 +629,7 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     marginBottom: spacing.md,
@@ -607,14 +637,17 @@ const styles = StyleSheet.create({
   },
   cardHeaderText: {
     flex: 1,
+    minWidth: 160,
   },
   cardTitle: {
     fontSize: typography.subheading,
+    lineHeight: lineHeights.subheading,
     fontWeight: '700',
     color: colors.textPrimary,
   },
   cardSubtitle: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.textSecondary,
     marginTop: 2,
   },
@@ -627,6 +660,15 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     alignItems: 'center',
     marginBottom: spacing.md,
+  },
+  emptyIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.sm,
   },
   emptyTitle: {
     fontSize: typography.subheading,
@@ -722,14 +764,16 @@ const styles = StyleSheet.create({
   },
   langRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.xs,
   },
   langPill: {
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
     borderRadius: radii.full,
-    minHeight: 34,
+    minHeight: 36,
     justifyContent: 'center',
+    alignItems: 'center',
   },
   langPillLight: {
     backgroundColor: colors.surfaceMuted,
@@ -742,6 +786,7 @@ const styles = StyleSheet.create({
   },
   langText: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     fontWeight: '600',
   },
   langTextLight: {
@@ -763,19 +808,24 @@ const styles = StyleSheet.create({
   },
   capTab: {
     flex: 1,
-    minHeight: 40,
+    minWidth: 0,
+    minHeight: 42,
     borderRadius: radii.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
   },
   capTabActive: {
     backgroundColor: colors.primary,
   },
   capTabText: {
     fontSize: typography.caption,
+    lineHeight: 16,
     fontWeight: '700',
     color: colors.textSecondary,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   capTabTextActive: {
     color: colors.textInverse,
@@ -784,12 +834,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.6)',
     justifyContent: 'center',
-    padding: spacing.xl,
+    padding: spacing.lg,
   },
   modalCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.lg,
     padding: spacing.xl,
+    maxHeight: '85%',
   },
   modalTitle: {
     fontSize: typography.heading,
@@ -836,9 +887,11 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   modalActionHalf: {
     flex: 1,
+    minWidth: 110,
   },
 });

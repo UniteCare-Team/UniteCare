@@ -20,8 +20,10 @@ import {
   Globe2,
   Activity,
   Award,
+  Smartphone,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
+import { BrandLockup, UNITECARE_SLOGAN } from '@/components/BrandLogo';
 
 export default function PublicWelcomePage() {
   const { locale, t } = useLanguage();
@@ -126,14 +128,17 @@ export default function PublicWelcomePage() {
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="text-center max-w-3xl mx-auto space-y-6">
-            {/* Pill Tag */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-950/80 border border-teal-700/60 text-teal-300 text-xs font-semibold shadow-inner">
-              <Sparkles className="w-4 h-4 text-teal-400" />
-              <span>
-                {locale === 'en'
-                  ? 'National Humanitarian Disaster Coordination Grid'
-                  : t.public_home_badge || 'National Humanitarian Disaster Coordination Grid'}
-              </span>
+            {/* Brand Lockup & Slogan */}
+            <div className="flex flex-col items-center gap-3">
+              <BrandLockup onDark size="lg" />
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-950/80 border border-teal-700/60 text-teal-300 text-xs font-semibold shadow-inner">
+                <Sparkles className="w-4 h-4 text-teal-400" />
+                <span>
+                  {locale === 'en'
+                    ? UNITECARE_SLOGAN
+                    : t.public_home_badge || UNITECARE_SLOGAN}
+                </span>
+              </div>
             </div>
 
             {/* Headline */}
@@ -235,6 +240,11 @@ export default function PublicWelcomePage() {
                   <span className="text-slate-600">•</span>
                   <Link href="/volunteer/invite" className="text-teal-300 hover:text-teal-200 underline">
                     Accept Invite
+                  </Link>
+                  <span className="text-slate-600">•</span>
+                  <Link href="/download" className="text-teal-300 hover:text-teal-200 underline inline-flex items-center gap-1">
+                    <Smartphone className="w-3 h-3" />
+                    <span>Android App</span>
                   </Link>
                 </div>
               </div>

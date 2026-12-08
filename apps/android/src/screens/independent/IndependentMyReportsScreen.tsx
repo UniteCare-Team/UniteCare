@@ -290,10 +290,12 @@ const styles = StyleSheet.create({
   },
   rowBtns: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
     marginTop: spacing.sm,
   },
   half: {
     flex: 1,
+    minWidth: 110,
   },
 });

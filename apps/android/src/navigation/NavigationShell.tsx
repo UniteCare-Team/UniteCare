@@ -11,12 +11,13 @@
  */
 
 import React, { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 import { useLocale } from '../context/LocaleContext';
+import { BrandedStartupSkeleton } from '../components/BrandedStartupSkeleton';
 import { OtpLoginScreen, type OtpFlowMode } from '../screens/OtpLoginScreen';
 import { OtpVerifyScreen } from '../screens/OtpVerifyScreen';
 import { SessionExpiredScreen } from '../screens/SessionExpiredScreen';
@@ -73,6 +74,7 @@ type AuthStep =
 
 function VolunteerNavigator() {
   const { t } = useLocale();
+  const insets = useSafeAreaInsets();
   const [newReportTrigger, setNewReportTrigger] = useState(0);
 
   return (
@@ -84,12 +86,16 @@ function VolunteerNavigator() {
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 64,
-          paddingBottom: 8,
+          minHeight: 60 + insets.bottom,
+          paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
+        },
+        tabBarItemStyle: {
+          minWidth: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
+          lineHeight: 14,
           fontWeight: '600',
         },
       }}
@@ -166,6 +172,7 @@ function VolunteerNavigator() {
 
 function IndependentNavigator() {
   const { t } = useLocale();
+  const insets = useSafeAreaInsets();
   const [editingDraft, setEditingDraft] = useState<LocalFieldReportRecord | null>(null);
 
   return (
@@ -177,12 +184,16 @@ function IndependentNavigator() {
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 64,
-          paddingBottom: 8,
+          minHeight: 60 + insets.bottom,
+          paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
+        },
+        tabBarItemStyle: {
+          minWidth: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
+          lineHeight: 14,
           fontWeight: '600',
         },
       }}
@@ -276,6 +287,7 @@ function IndependentNavigator() {
 
 function DonorNavigator() {
   const { t } = useLocale();
+  const insets = useSafeAreaInsets();
 
   return (
     <DonorTabs.Navigator
@@ -286,12 +298,16 @@ function DonorNavigator() {
         tabBarStyle: {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
-          height: 64,
-          paddingBottom: 8,
+          minHeight: 60 + insets.bottom,
+          paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
+        },
+        tabBarItemStyle: {
+          minWidth: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
+          lineHeight: 14,
           fontWeight: '600',
         },
       }}
@@ -340,12 +356,7 @@ export function NavigationShell() {
   const [authStep, setAuthStep] = useState<AuthStep>({ name: 'login' });
 
   if (phase === 'bootstrapping') {
-    return (
-      <View style={styles.splash}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={styles.splashText}>{t('loading')}</Text>
-      </View>
-    );
+    return <BrandedStartupSkeleton loadingLabel={t('loading')} />;
   }
 
   if (phase === 'session_expired') {
@@ -412,18 +423,3 @@ export function NavigationShell() {
     </NavigationContainer>
   );
 }
-
-const styles = StyleSheet.create({
-  splash: {
-    flex: 1,
-    backgroundColor: colors.surfaceDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-  },
-  splashText: {
-    color: colors.textInverse,
-    fontSize: typography.body,
-    fontWeight: '600',
-  },
-});

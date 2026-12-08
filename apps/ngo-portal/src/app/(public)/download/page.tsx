@@ -20,6 +20,7 @@ import {
   GITHUB_RELEASES_PAGE_URL,
   type AndroidReleaseResolution,
 } from '@/lib/android-release';
+import { BrandIconBadge, UNITECARE_SLOGAN } from '@/components/BrandLogo';
 
 export default function AndroidDownloadPage() {
   const [release, setRelease] = useState<AndroidReleaseResolution | null>(null);
@@ -40,9 +41,17 @@ export default function AndroidDownloadPage() {
     <div className="bg-gradient-to-b from-slate-900 via-slate-900 to-slate-50">
       {/* Hero Section */}
       <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 text-white">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 text-xs font-semibold mb-6">
-          <Smartphone className="w-3.5 h-3.5" />
-          <span>Official Android Release · {ANDROID_APPLICATION_ID}</span>
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <BrandIconBadge size="lg" />
+          <div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 text-xs font-semibold">
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Official Android Release · {ANDROID_APPLICATION_ID}</span>
+            </div>
+            <p className="text-xs text-teal-200/90 font-medium mt-1.5">
+              {UNITECARE_SLOGAN}
+            </p>
+          </div>
         </div>
 
         <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight">
@@ -82,8 +91,9 @@ export default function AndroidDownloadPage() {
                 </div>
 
                 <a
-                  href={release.downloadUrl}
+                  href={release.stableDownloadUrl}
                   download={release.fileName}
+                  data-testid="apk-download-cta"
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-base shadow-lg shadow-teal-600/20 transition-colors"
                 >
                   <Download className="w-5 h-5" />
@@ -91,8 +101,10 @@ export default function AndroidDownloadPage() {
                 </a>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-slate-500">
+              <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-slate-500">
                 <span>Requires Android 8.0+ (API 26+)</span>
+                <span>•</span>
+                <span>Tag: <code className="font-mono text-slate-700">{release.tagName}</code></span>
                 <span>•</span>
                 <span>Package: {ANDROID_APPLICATION_ID}</span>
                 {release.checksumUrl ? (
@@ -117,6 +129,14 @@ export default function AndroidDownloadPage() {
                 >
                   Release Notes <ExternalLink className="w-3 h-3" />
                 </a>
+                <button
+                  type="button"
+                  onClick={() => void loadRelease()}
+                  className="ml-auto inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 font-medium"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Refresh</span>
+                </button>
               </div>
             </div>
           ) : (

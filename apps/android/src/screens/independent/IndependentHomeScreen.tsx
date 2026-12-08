@@ -5,6 +5,7 @@
 import React, { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useLocale } from '../../context/LocaleContext';
 import { useReports } from '../../context/ReportsContext';
@@ -15,7 +16,7 @@ import {
   SectionCard,
   StatusBadge,
 } from '../../components/MobileUI';
-import { colors, radii, spacing, typography } from '../../theme/tokens';
+import { colors, lineHeights, radii, spacing, typography } from '../../theme/tokens';
 
 export interface IndependentHomeScreenProps {
   onOpenReportNeed: () => void;
@@ -68,6 +69,7 @@ export function IndependentHomeScreen({
             available={user.availableCapabilities}
             volunteerLabel={t('capabilityVolunteer')}
             independentLabel={t('capabilityIndependent')}
+            donorLabel={t('capabilityDonor')}
             onSwitch={(cap) => void switchCapability(cap)}
           />
         ) : null}
@@ -76,7 +78,10 @@ export function IndependentHomeScreen({
           <Text style={styles.greeting}>
             {t('homeGreeting', { name: user.fullName })}
           </Text>
-          <Text style={styles.subLine}>{t('homeIndependentLine')}</Text>
+          <View style={styles.subPill}>
+            <Ionicons name="compass-outline" size={12} color={colors.primaryDarkText} />
+            <Text style={styles.subLine}>{t('homeIndependentLine')}</Text>
+          </View>
         </View>
 
         {user.isRestricted ? (
@@ -131,7 +136,10 @@ export function IndependentHomeScreen({
 
         <SectionCard title={t('actionableTitle')}>
           {drafts.length === 0 && pendingOrFailed.length === 0 ? (
-            <Text style={styles.mutedText}>{t('noActionableItems')}</Text>
+            <View style={styles.inlineEmpty}>
+              <Ionicons name="checkmark-circle-outline" size={20} color={colors.success} />
+              <Text style={styles.mutedText}>{t('noActionableItems')}</Text>
+            </View>
           ) : (
             <View style={styles.list}>
               {pendingOrFailed.map((item) => (
@@ -182,25 +190,43 @@ const styles = StyleSheet.create({
   },
   headerBlock: {
     marginBottom: spacing.md,
+    gap: spacing.xs,
   },
   greeting: {
     fontSize: typography.title,
+    lineHeight: lineHeights.title,
     fontWeight: '700',
     color: colors.textPrimary,
   },
+  subPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    maxWidth: '100%',
+  },
   subLine: {
-    fontSize: typography.body,
+    fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.primaryDarkText,
     fontWeight: '600',
-    marginTop: 2,
+    flexShrink: 1,
   },
   statsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
     marginBottom: spacing.lg,
   },
   statCard: {
     flex: 1,
+    minWidth: 96,
     backgroundColor: colors.surface,
     borderRadius: radii.md,
     borderWidth: 1,
@@ -209,20 +235,32 @@ const styles = StyleSheet.create({
   },
   statValue: {
     fontSize: 22,
+    lineHeight: 26,
     fontWeight: '800',
     color: colors.textPrimary,
   },
   statLabel: {
     fontSize: typography.micro,
+    lineHeight: lineHeights.micro,
     color: colors.textSecondary,
+    fontWeight: '600',
     marginTop: 2,
   },
   actionStack: {
     gap: spacing.sm,
     marginBottom: spacing.lg,
   },
+  inlineEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
   mutedText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: typography.body,
+    lineHeight: lineHeights.body,
     color: colors.textMuted,
   },
   list: {
@@ -239,6 +277,7 @@ const styles = StyleSheet.create({
   },
   itemInfo: {
     flex: 1,
+    minWidth: 0,
   },
   itemTitle: {
     fontSize: typography.body,

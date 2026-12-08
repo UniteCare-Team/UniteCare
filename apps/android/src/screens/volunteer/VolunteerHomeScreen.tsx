@@ -22,6 +22,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import type {
   AvailabilityStatusResponse,
   VolunteerTaskAssignmentDTO,
@@ -36,7 +37,7 @@ import {
   SectionCard,
   StatusBadge,
 } from '../../components/MobileUI';
-import { colors, radii, spacing, typography } from '../../theme/tokens';
+import { colors, lineHeights, radii, spacing, typography } from '../../theme/tokens';
 
 export interface VolunteerHomeScreenProps {
   onOpenNewReport: () => void;
@@ -167,18 +168,24 @@ export function VolunteerHomeScreen({
             available={user.availableCapabilities}
             volunteerLabel={t('capabilityVolunteer')}
             independentLabel={t('capabilityIndependent')}
-            donorLabel="Donor"
+            donorLabel={t('capabilityDonor')}
             onSwitch={(cap) => void switchCapability(cap)}
           />
         ) : null}
 
+        {/* Compact Single-Band Header */}
         <View style={styles.headerBlock}>
           <Text style={styles.greeting}>
             {t('homeGreeting', { name: user.fullName })}
           </Text>
-          <Text style={styles.orgLine}>
-            {t('homeNgoLine', { org: orgName, branch: branchLabel })}
-          </Text>
+          <View style={styles.orgBadgeRow}>
+            <View style={styles.orgPill}>
+              <Ionicons name="business-outline" size={12} color={colors.primaryDarkText} />
+              <Text style={styles.orgLine}>
+                {t('homeNgoLine', { org: orgName, branch: branchLabel })}
+              </Text>
+            </View>
+          </View>
         </View>
 
         {user.isRestricted ? (
@@ -245,13 +252,15 @@ export function VolunteerHomeScreen({
           <View style={styles.availabilityRow}>
             <View style={styles.availabilityCopy}>
               <Text style={styles.availabilityHeading}>
-                {isAvailable ? 'Ready for NGO assignments' : 'Unavailable for new dispatch'}
-              </Text>
-              <Text style={styles.availabilitySub}>
                 {isLocked
-                  ? lockReason
-                  : 'Switch OFF when busy; switches OFF automatically when you accept an assignment.'}
+                  ? 'Locked on active assignment'
+                  : isAvailable
+                    ? 'Ready for NGO assignments'
+                    : 'Unavailable for dispatch'}
               </Text>
+              {isLocked ? (
+                <Text style={styles.availabilitySub}>{lockReason}</Text>
+              ) : null}
             </View>
             <Switch
               accessibilityLabel="Volunteer availability"
@@ -263,64 +272,66 @@ export function VolunteerHomeScreen({
           </View>
         </SectionCard>
 
-        {/* Primary Two-Activity Overview: Assignments & Field Reports */}
-        <View style={styles.statsGrid}>
-          <Pressable
-            style={[styles.statCard, styles.statCardHighlight]}
-            onPress={onOpenAssignments}
-            accessibilityRole="button"
-          >
-            <Text style={styles.statValue}>
-              {pendingAssignments.length + activeAssignments.length}
-            </Text>
-            <Text style={styles.statLabel}>Assignments</Text>
-            <Text style={styles.statHint}>
-              {activeAssignments.length > 0
-                ? `${activeAssignments.length} active · ${pendingAssignments.length} new`
-                : pendingAssignments.length > 0
-                  ? `${pendingAssignments.length} awaiting acceptance`
-                  : 'View NGO assignments'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.statCard}
-            onPress={onOpenReports}
-            accessibilityRole="button"
-          >
-            <Text style={styles.statValue}>{submitted.length}</Text>
-            <Text style={styles.statLabel}>{t('summarySubmitted')}</Text>
-            <Text style={styles.statHint}>
-              {drafts.length > 0 ? `${drafts.length} saved draft(s)` : 'Field reports'}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.statCard}
-            onPress={onOpenReports}
-            accessibilityRole="button"
-          >
-            <Text style={styles.statValue}>{drafts.length}</Text>
-            <Text style={styles.statLabel}>{t('summaryDrafts')}</Text>
-            <Text style={styles.statHint}>Offline drafts</Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.statCard}
-            onPress={onOpenActivity}
-            accessibilityRole="button"
-          >
-            <Text
-              style={[
-                styles.statValue,
-                clarifications.length > 0 && { color: colors.warning },
-              ]}
+        {/* Neutral Consistent 2x2 Metric Cards */}
+        <View style={styles.statsRows}>
+          <View style={styles.statsRow}>
+            <Pressable
+              style={styles.statCard}
+              onPress={onOpenAssignments}
+              accessibilityRole="button"
             >
-              {clarifications.length}
-            </Text>
-            <Text style={styles.statLabel}>{t('summaryClarifications')}</Text>
-            <Text style={styles.statHint}>Officer follow-ups</Text>
-          </Pressable>
+              <Text style={styles.statValue}>
+                {pendingAssignments.length + activeAssignments.length}
+              </Text>
+              <Text style={styles.statLabel}>Assignments</Text>
+              <Text style={styles.statHint}>
+                {activeAssignments.length > 0
+                  ? `${activeAssignments.length} active · ${pendingAssignments.length} new`
+                  : pendingAssignments.length > 0
+                    ? `${pendingAssignments.length} awaiting acceptance`
+                    : 'NGO dispatch'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.statCard}
+              onPress={onOpenReports}
+              accessibilityRole="button"
+            >
+              <Text style={styles.statValue}>{submitted.length}</Text>
+              <Text style={styles.statLabel}>{t('summarySubmitted')}</Text>
+              <Text style={styles.statHint}>Field reports</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.statsRow}>
+            <Pressable
+              style={styles.statCard}
+              onPress={onOpenReports}
+              accessibilityRole="button"
+            >
+              <Text style={styles.statValue}>{drafts.length}</Text>
+              <Text style={styles.statLabel}>{t('summaryDrafts')}</Text>
+              <Text style={styles.statHint}>Saved on device</Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.statCard}
+              onPress={onOpenActivity}
+              accessibilityRole="button"
+            >
+              <Text
+                style={[
+                  styles.statValue,
+                  clarifications.length > 0 && { color: colors.warning },
+                ]}
+              >
+                {clarifications.length}
+              </Text>
+              <Text style={styles.statLabel}>{t('summaryClarifications')}</Text>
+              <Text style={styles.statHint}>Officer follow-ups</Text>
+            </Pressable>
+          </View>
         </View>
 
         {/* Two Main Activity Actions */}
@@ -344,18 +355,17 @@ export function VolunteerHomeScreen({
         {/* Active / New Assignments Preview Card */}
         <SectionCard
           title="Your NGO Assignments"
-          subtitle="Work assigned by your NGO coordinators"
           rightElement={
             <Pressable onPress={onOpenAssignments} accessibilityRole="button">
-              <Text style={styles.viewAllLink}>View all</Text>
+              <Text style={styles.viewAllLink}>View All</Text>
             </Pressable>
           }
         >
           {pendingAssignments.length === 0 && activeAssignments.length === 0 ? (
-            <Text style={styles.mutedText}>
-              No pending or active assignments right now. Keep your availability ON to receive
-              new assignments from your NGO.
-            </Text>
+            <View style={styles.inlineEmpty}>
+              <Ionicons name="clipboard-outline" size={20} color={colors.textMuted} />
+              <Text style={styles.inlineEmptyText}>No assignments right now.</Text>
+            </View>
           ) : (
             <View style={styles.actionList}>
               {[...activeAssignments, ...pendingAssignments].slice(0, 3).map((item) => (
@@ -393,7 +403,10 @@ export function VolunteerHomeScreen({
         {/* Actionable Field Report Items */}
         <SectionCard title={t('actionableTitle')}>
           {clarifications.length === 0 && failed.length === 0 && drafts.length === 0 ? (
-            <Text style={styles.mutedText}>{t('noActionableItems')}</Text>
+            <View style={styles.inlineEmpty}>
+              <Ionicons name="checkmark-circle-outline" size={20} color={colors.success} />
+              <Text style={styles.inlineEmptyText}>{t('noActionableItems')}</Text>
+            </View>
           ) : (
             <View style={styles.actionList}>
               {clarifications.map((item) => (
@@ -463,17 +476,36 @@ const styles = StyleSheet.create({
   },
   headerBlock: {
     marginBottom: spacing.md,
+    gap: spacing.xs,
   },
   greeting: {
     fontSize: typography.title,
+    lineHeight: lineHeights.title,
     fontWeight: '700',
     color: colors.textPrimary,
   },
+  orgBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  orgPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.full,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    maxWidth: '100%',
+  },
   orgLine: {
-    fontSize: typography.body,
+    fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.primaryDarkText,
     fontWeight: '600',
-    marginTop: 2,
+    flexShrink: 1,
   },
   syncBanner: {
     flexDirection: 'row',
@@ -495,13 +527,16 @@ const styles = StyleSheet.create({
   },
   syncBannerTextWrap: {
     flex: 1,
+    minWidth: 0,
   },
   syncBannerTitle: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     fontWeight: '700',
   },
   syncBannerSub: {
     fontSize: typography.micro,
+    lineHeight: lineHeights.micro,
     color: colors.textSecondary,
     marginTop: 2,
   },
@@ -513,69 +548,83 @@ const styles = StyleSheet.create({
   },
   availabilityCopy: {
     flex: 1,
+    minWidth: 0,
   },
   availabilityHeading: {
     fontSize: typography.body,
+    lineHeight: lineHeights.body,
     fontWeight: '700',
     color: colors.textPrimary,
   },
   availabilitySub: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.textSecondary,
     marginTop: 2,
-    lineHeight: 18,
   },
-  statsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  statsRows: {
     gap: spacing.sm,
     marginBottom: spacing.md,
   },
+  statsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
   statCard: {
-    width: '48%',
+    flex: 1,
+    minWidth: 0,
     backgroundColor: colors.surface,
     borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
   },
-  statCardHighlight: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
-  },
   statValue: {
     fontSize: 24,
+    lineHeight: 28,
     fontWeight: '800',
     color: colors.textPrimary,
   },
   statLabel: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     fontWeight: '700',
     color: colors.textPrimary,
     marginTop: 2,
   },
   statHint: {
     fontSize: typography.micro,
+    lineHeight: lineHeights.micro,
     color: colors.textSecondary,
     marginTop: 2,
   },
   primaryActionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
     marginBottom: spacing.lg,
   },
   halfBtn: {
     flex: 1,
+    minWidth: 135,
   },
   viewAllLink: {
     fontSize: typography.caption,
     fontWeight: '700',
     color: colors.primaryDarkText,
   },
-  mutedText: {
+  inlineEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  inlineEmptyText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: typography.body,
+    lineHeight: lineHeights.body,
     color: colors.textMuted,
-    lineHeight: 20,
   },
   actionList: {
     gap: spacing.sm,
@@ -591,6 +640,7 @@ const styles = StyleSheet.create({
   },
   actionRowInfo: {
     flex: 1,
+    minWidth: 0,
   },
   actionRowTitle: {
     fontSize: typography.body,

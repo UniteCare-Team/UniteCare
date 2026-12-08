@@ -29,6 +29,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/context/LanguageContext';
 import { useOptionalOfficerWorkspace } from '@/lib/officer-context';
+import { BrandIconBadge } from '@/components/BrandLogo';
 
 interface NavItemConfig {
   id: string;
@@ -87,9 +88,17 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
       {
         id: 'need-pool',
         labelKey: 'nav_need_pool',
-        fallbackLabel: 'Need Pool',
+        fallbackLabel: 'Verified Needs Pool',
         href: '/needs/pool',
         icon: HeartHandshake,
+        moduleKey: 'need_pool',
+      },
+      {
+        id: 'reporter-submissions',
+        labelKey: 'nav_reporter_submissions',
+        fallbackLabel: 'Reporter Submissions',
+        href: '/needs/reporter-submissions',
+        icon: Inbox,
         moduleKey: 'need_pool',
       },
       {
@@ -296,9 +305,7 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
       <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col min-h-screen border-r border-slate-800 shrink-0 font-sans">
         <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-teal-600 flex items-center justify-center text-white font-bold">
-              <ShieldCheck className="w-5 h-5 text-white" />
-            </div>
+            <BrandIconBadge size="md" />
             <div>
               <h1 className="text-base font-bold text-white tracking-wide">
                 {t.platform_name || 'UniteCare'}
@@ -423,9 +430,7 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
     <aside className="w-64 bg-slate-900 text-slate-200 flex flex-col min-h-screen border-r border-slate-800 shrink-0 font-sans">
       <div className="p-6 border-b border-slate-800 flex items-center justify-between gap-2">
         <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-lg bg-teal-600 flex items-center justify-center text-white font-bold">
-            <Building2 className="w-5 h-5 text-white" />
-          </div>
+          <BrandIconBadge size="md" />
           <div>
             <h1 className="text-base font-bold text-white tracking-wide">
               {t.platform_name || 'UniteCare'}

@@ -3,18 +3,20 @@
 import React from 'react';
 import Link from 'next/link';
 import {
-  ShieldCheck,
   Globe,
   LogIn,
   ArrowRight,
-  HeartHandshake,
-  Building2,
-  FileText,
   Mail,
   Shield,
+  Smartphone,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { Locale } from '@unitecare/api-client';
+import {
+  BrandIconBadge,
+  BrandLockup,
+  UNITECARE_SLOGAN,
+} from '@/components/BrandLogo';
 
 export default function PublicLayout({
   children,
@@ -29,19 +31,14 @@ export default function PublicLayout({
       <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
           {/* Brand Identity */}
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="w-10 h-10 rounded-xl bg-teal-600 flex items-center justify-center text-white shadow-lg shadow-teal-900/40 group-hover:bg-teal-500 transition-all duration-200">
-              <ShieldCheck className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-extrabold text-xl tracking-tight text-white">UniteCare</span>
-                <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse"></span>
-              </div>
-              <span className="text-[11px] text-teal-300/90 font-medium block tracking-wide uppercase">
-                Humanitarian Disaster Grid
-              </span>
-            </div>
+          <Link href="/" className="flex items-center gap-2.5 group shrink-0">
+            <span className="hidden md:inline-flex">
+              <BrandLockup onDark size="sm" />
+            </span>
+            <span className="inline-flex md:hidden items-center gap-2">
+              <BrandIconBadge size="md" />
+              <span className="font-extrabold text-lg tracking-tight text-white">UniteCare</span>
+            </span>
           </Link>
 
           {/* Center Navigation Links */}
@@ -92,6 +89,16 @@ export default function PublicLayout({
               ))}
             </div>
 
+            {/* Mobile/Tablet Android Download Link (always reachable without desktop nav) */}
+            <Link
+              href="/download"
+              className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-700/70 bg-teal-950/60 text-teal-200 hover:text-white text-xs font-semibold transition-colors"
+              aria-label="Download Android App"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span className="hidden xs:inline">App</span>
+            </Link>
+
             {/* Secondary CTA: Apply as Volunteer */}
             <Link
               href="/volunteer/apply"
@@ -130,24 +137,22 @@ export default function PublicLayout({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 pb-12 border-b border-slate-800">
             {/* Brand Summary */}
             <div className="lg:col-span-2 space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-lg bg-teal-600 flex items-center justify-center text-white">
-                  <ShieldCheck className="w-5 h-5 text-white" />
-                </div>
-                <div>
-                  <span className="font-extrabold text-lg text-white">UniteCare</span>
-                  <span className="block text-[11px] text-teal-400 uppercase font-medium">
-                    National Disaster Grid
-                  </span>
-                </div>
-              </div>
+              <Link href="/" className="inline-block">
+                <BrandLockup onDark size="md" />
+              </Link>
+              <p className="text-xs font-semibold uppercase tracking-wider text-teal-300">
+                {UNITECARE_SLOGAN}
+              </p>
               <p className="text-sm text-slate-400 leading-relaxed max-w-sm">
                 UniteCare connects verified humanitarian organizations, emergency responders, and grassroots communities into an authoritative, rapid-response disaster coordination platform across India.
               </p>
-              <div className="flex items-center gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-2.5 pt-2">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs text-slate-300">
                   <Shield className="w-3 h-3 text-teal-400" />
                   <span>Statutory Non-Profit Verification</span>
+                </span>
+                <span className="inline-flex items-center px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs text-slate-300">
+                  Humanitarian Disaster Grid
                 </span>
               </div>
             </div>
@@ -205,6 +210,12 @@ export default function PublicLayout({
                 <li>
                   <Link href="/volunteer/invite" className="hover:text-white transition-colors">
                     Accept Volunteer Invitation
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/download" className="hover:text-white transition-colors text-teal-300 font-medium inline-flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Download Android App (.apk)</span>
                   </Link>
                 </li>
                 <li>

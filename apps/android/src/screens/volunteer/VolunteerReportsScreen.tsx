@@ -39,6 +39,7 @@ import type {
   LocalSyncState,
 } from '../../services/offlineReports';
 import { tDynamic } from '../../localization/i18n';
+import { humanizeActivityEvent } from '../../services/activityFormatter';
 import { colors, radii, spacing, typography } from '../../theme/tokens';
 
 export interface VolunteerReportsScreenProps {
@@ -312,17 +313,34 @@ export function VolunteerReportsScreen({ openNewTrigger }: VolunteerReportsScree
 
           {backend?.audit_history && backend.audit_history.length > 0 ? (
             <SectionCard title={t('history')}>
-              {backend.audit_history.map((ev) => (
-                <View key={ev.id} style={styles.auditRow}>
-                  <Text style={styles.auditAction}>
-                    {ev.action.replace(/\./g, ' · ')} ({ev.actor_name})
-                  </Text>
-                  {ev.reason ? <Text style={styles.auditReason}>{ev.reason}</Text> : null}
-                  <Text style={styles.auditTime}>
-                    {new Date(ev.created_at).toLocaleString()}
-                  </Text>
-                </View>
-              ))}
+              {backend.audit_history.map((ev) => {
+                const readable = humanizeActivityEvent({
+                  id: ev.id,
+                  sourceCategory: 'reports',
+                  rawAction: ev.action,
+                  actorName: ev.actor_name,
+                  reason: ev.reason,
+                  toStatus: ev.to_status,
+                  timestamp: ev.created_at,
+                });
+                return (
+                  <View key={ev.id} style={styles.auditRow}>
+                    <Text style={styles.auditAction}>
+                      {readable.title}
+                      {ev.actor_name ? ` · ${ev.actor_name}` : ''}
+                    </Text>
+                    {ev.reason ? <Text style={styles.auditReason}>{ev.reason}</Text> : null}
+                    <Text style={styles.auditTime}>
+                      {new Date(ev.created_at).toLocaleString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      })}
+                    </Text>
+                  </View>
+                );
+              })}
             </SectionCard>
           ) : null}
 
@@ -597,8 +615,10 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
     paddingVertical: 4,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
@@ -607,16 +627,21 @@ const styles = StyleSheet.create({
     fontSize: typography.caption,
     color: colors.textMuted,
     fontWeight: '600',
+    flexShrink: 1,
   },
   metaVal: {
     fontSize: typography.caption,
     color: colors.textPrimary,
     fontWeight: '700',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   backendStatusRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.xs,
     marginBottom: spacing.sm,
   },
   cardFooter: {
@@ -624,10 +649,12 @@ const styles = StyleSheet.create({
   },
   rowBtns: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   half: {
     flex: 1,
+    minWidth: 110,
   },
   attRow: {
     flexDirection: 'row',
@@ -636,9 +663,11 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+    gap: spacing.xs,
   },
   attInfo: {
     flex: 1,
+    minWidth: 0,
     paddingRight: spacing.sm,
   },
   attName: {

@@ -175,6 +175,7 @@ const styles = StyleSheet.create({
   },
   ngoRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: spacing.sm,
@@ -184,6 +185,7 @@ const styles = StyleSheet.create({
   },
   ngoInfo: {
     flex: 1,
+    minWidth: 140,
   },
   ngoName: {
     fontSize: typography.body,

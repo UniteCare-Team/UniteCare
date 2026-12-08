@@ -203,6 +203,34 @@ export default function NeedDetailPage() {
     }
   };
 
+  const handleOperationalTransition = async (nextStatus: 'in_progress' | 'completed') => {
+    if (!detail?.my_collaboration) return;
+    setSubmittingRequest(true);
+    setActionError(null);
+    setFeedback(null);
+    try {
+      await apiClient.needs.updateCollaboration(detail.id, detail.my_collaboration.id, {
+        status: nextStatus,
+        ...(nextStatus === 'completed' ? { progress_percent: 100 } : {}),
+      });
+      setFeedback(
+        nextStatus === 'in_progress'
+          ? 'Operational delivery started. Status updated to In Progress.'
+          : 'Operational delivery marked as Completed.'
+      );
+      await loadDetail();
+      if (refreshDashboard) {
+        await refreshDashboard();
+      }
+    } catch (err) {
+      setActionError(
+        getSafeUserErrorMessage(err, 'Unable to update operational delivery status.')
+      );
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
   const handleWithdraw = async () => {
     if (!detail?.my_collaboration) return;
     setSubmittingRequest(true);
@@ -693,13 +721,51 @@ export default function NeedDetailPage() {
                 </p>
               )}
               {isActiveCommitment && (
-                <Link
-                  href="/needs/active"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold"
-                >
-                  <ClipboardCheck className="w-4 h-4" />
-                  <span>Manage in My Active Needs</span>
-                </Link>
+                <div className="space-y-3 pt-1">
+                  {detail.claimed_by_my_organization && (
+                    <div
+                      data-testid="detail-exclusive-owner-banner"
+                      className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900"
+                    >
+                      <p className="font-bold">Accepted for Operational Delivery</p>
+                      <p className="mt-0.5 text-[11px] text-emerald-800">
+                        Your NGO holds exclusive operational responsibility for this verified field submission.
+                      </p>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {myCollab.status === 'accepted' && (
+                      <button
+                        type="button"
+                        disabled={submittingRequest}
+                        data-testid="detail-start-work-btn"
+                        onClick={() => void handleOperationalTransition('in_progress')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold disabled:opacity-50"
+                      >
+                        <span>Start Operational Work</span>
+                      </button>
+                    )}
+                    {(myCollab.status === 'accepted' || myCollab.status === 'in_progress') && (
+                      <button
+                        type="button"
+                        disabled={submittingRequest}
+                        data-testid="detail-complete-work-btn"
+                        onClick={() => void handleOperationalTransition('completed')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Mark Delivery Complete</span>
+                      </button>
+                    )}
+                    <Link
+                      href="/needs/active"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold"
+                    >
+                      <ClipboardCheck className="w-4 h-4" />
+                      <span>Manage in My Active Needs</span>
+                    </Link>
+                  </div>
+                </div>
               )}
               {myCollab.status === 'requested' && (
                 <button
