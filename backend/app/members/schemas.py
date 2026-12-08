@@ -40,6 +40,7 @@ class WorkerProfileUpdateRequest(BaseModel):
     role_specific_notes: str | None = Field(default=None, max_length=2000)
     emergency_contact_name: str | None = Field(default=None, max_length=255)
     emergency_contact_phone: str | None = Field(default=None, max_length=32)
+    ai_assist_enabled: bool | None = None
 
 
 class GovernmentIDUploadRequest(BaseModel):
@@ -212,6 +213,7 @@ class UserProfileResponse(BaseModel):
     availability_locked: bool = False
     availability_lock_reason: str | None = None
     manual_unavailable_reason: str | None = None
+    ai_assist_enabled: bool = True
     active_assignments_count: int = 0
     experience_summary: str | None = None
     role_specific_notes: str | None = None

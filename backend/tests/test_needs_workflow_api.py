@@ -366,6 +366,32 @@ def test_full_multi_ngo_needs_lifecycle_and_dashboard_counts(
     assert need_from_ngo_a_res.status_code == 201
     need_2_id = need_from_ngo_a_res.json()["id"]
 
+    # 1b. Unverified field reporter need MUST NOT appear in the Verified Need Pool yet
+    pre_verify_pool = client.get("/api/v1/needs/pool", headers=_headers(ngo_b_token))
+    assert pre_verify_pool.status_code == 200
+    pre_ids = {item["id"] for item in pre_verify_pool.json()["items"]}
+    assert need_1_id not in pre_ids
+    assert need_2_id in pre_ids
+
+    # NGO A verifies legitimacy and releases need_1 into the Verified Need Pool
+    verify_res = client.post(
+        f"/api/v1/needs/{need_1_id}/verify",
+        headers=_headers(ngo_a_token),
+        json={
+            "decision": "verify",
+            "notes": "Confirmed shelter requirement on ground.",
+        },
+    )
+    assert verify_res.status_code == 200, verify_res.text
+    release_res = client.post(
+        f"/api/v1/needs/{need_1_id}/release",
+        headers=_headers(ngo_a_token),
+        json={
+            "reason": "Verified legitimate; opening to partner NGOs in the verified pool."
+        },
+    )
+    assert release_res.status_code == 200, release_res.text
+
     # 2. NGO B browses Need Pool -> sees undisclosed source hidden on need_1 and disclosed org name on need_2
     pool_res = client.get("/api/v1/needs/pool", headers=_headers(ngo_b_token))
     assert pool_res.status_code == 200

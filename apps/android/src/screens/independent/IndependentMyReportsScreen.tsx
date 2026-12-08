@@ -121,10 +121,48 @@ export function IndependentMyReportsScreen({
                 </Text>
 
                 {item.backendRecordId ? (
-                  <Text style={styles.meta}>
-                    {t('referenceId')}: {item.backendRecordId.slice(0, 8).toUpperCase()}
-                    {item.latestBackendNeed ? ` · ${item.latestBackendNeed.status}` : ''}
-                  </Text>
+                  <View style={styles.statusMetaBlock}>
+                    <Text style={styles.meta}>
+                      {t('referenceId')}: {item.backendRecordId.slice(0, 8).toUpperCase()} ·{' '}
+                      {item.distributionMode === 'specific_ngo'
+                        ? `Target NGO: ${item.targetOrganizationName || 'Selected NGO'}`
+                        : 'All Eligible NGOs'}
+                    </Text>
+                    {item.latestBackendNeed ? (
+                      <View style={styles.badgeRow}>
+                        <StatusBadge
+                          label={
+                            item.latestBackendNeed.verification_status === 'verified'
+                              ? 'Verified'
+                              : item.latestBackendNeed.verification_status === 'rejected'
+                                ? 'Rejected'
+                                : item.latestBackendNeed.verification_status === 'under_verification'
+                                  ? 'Under Review'
+                                  : 'Pending Verification'
+                          }
+                          tone={
+                            item.latestBackendNeed.verification_status === 'verified'
+                              ? 'success'
+                              : item.latestBackendNeed.verification_status === 'rejected'
+                                ? 'danger'
+                                : 'warning'
+                          }
+                        />
+                        {item.latestBackendNeed.occupancy_label ? (
+                          <StatusBadge
+                            label={item.latestBackendNeed.occupancy_label}
+                            tone="info"
+                          />
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {item.latestBackendNeed?.rejection_reason ? (
+                      <AlertBanner
+                        tone="warning"
+                        message={`Rejection reason: ${item.latestBackendNeed.rejection_reason}`}
+                      />
+                    ) : null}
+                  </View>
                 ) : null}
 
                 {item.lastError ? <AlertBanner tone="danger" message={item.lastError} /> : null}
@@ -234,6 +272,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primaryDarkText,
     marginBottom: spacing.xs,
+  },
+  statusMetaBlock: {
+    gap: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
   },
   subtleNote: {
     fontSize: typography.micro,

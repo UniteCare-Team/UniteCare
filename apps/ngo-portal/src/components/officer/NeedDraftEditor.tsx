@@ -31,6 +31,11 @@ import {
   type SourceSubmissionSummary,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
+import {
+  DEFAULT_PORTAL_AI_ASSIST_ENABLED,
+  readPortalAiPreference,
+  writePortalAiPreference,
+} from '@/lib/ai-preferences';
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
   CATEGORY_LABELS,
@@ -126,12 +131,23 @@ export function NeedDraftEditor({
   const [resQty, setResQty] = useState('1');
   const [resUnit, setResUnit] = useState('kits');
 
-  // Assistive AI state (non-PII synthesis; always officer-editable)
+  // Assistive AI state (non-PII synthesis; enabled by default, preserves explicit user preference)
+  const [aiAssistEnabled, setAiAssistEnabled] = useState<boolean>(
+    () => readPortalAiPreference() ?? DEFAULT_PORTAL_AI_ASSIST_ENABLED
+  );
   const [aiProvenance, setAiProvenance] = useState<Record<string, unknown> | null>(
     initialDraft?.ai_provenance || null
   );
   const [aiAssistResult, setAiAssistResult] = useState<NeedDraftAiAssistResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+
+  const handleToggleAiAssist = () => {
+    setAiAssistEnabled((prev) => {
+      const next = !prev;
+      writePortalAiPreference(next);
+      return next;
+    });
+  };
 
   // Need Draft Preview & Final Officer Review Modal
   const [reviewModalMode, setReviewModalMode] = useState<'closed' | 'preview' | 'submit'>('closed');
@@ -677,20 +693,39 @@ export function NeedDraftEditor({
                   submission.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={aiLoading || saving || submitting}
-                onClick={handleAssistWithAi}
-                data-testid="draft-ai-assist-btn"
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold shrink-0 disabled:opacity-50"
-              >
-                {aiLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiAssistEnabled}
+                  aria-label="Toggle AI-Assisted Need Draft Synthesis"
+                  data-testid="draft-ai-assist-toggle"
+                  onClick={handleToggleAiAssist}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                    aiAssistEnabled
+                      ? 'bg-teal-100 border-teal-300 text-teal-900'
+                      : 'bg-white border-slate-300 text-slate-600'
+                  }`}
+                >
+                  <span>AI Assist: {aiAssistEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+                {aiAssistEnabled && (
+                  <button
+                    type="button"
+                    disabled={aiLoading || saving || submitting}
+                    onClick={handleAssistWithAi}
+                    data-testid="draft-ai-assist-btn"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-semibold shrink-0 disabled:opacity-50"
+                  >
+                    {aiLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>{aiLoading ? 'Generating...' : 'Assist with AI'}</span>
+                  </button>
                 )}
-                <span>{aiLoading ? 'Generating...' : 'Assist with AI'}</span>
-              </button>
+              </div>
             </div>
 
             {aiProvenance && (

@@ -33,6 +33,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
+import { ReporterReviewPanel } from '@/components/needs/ReporterReviewPanel';
 import {
   NEED_CATEGORY_OPTIONS,
   NEED_URGENCY_OPTIONS,
@@ -57,6 +58,15 @@ export default function NeedPoolPage() {
   const [capabilities, setCapabilities] = useState<NeedsCapabilities | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Active tab: Verified Needs Pool vs Independent Reporter Submissions Review Queue
+  const [activeTab, setActiveTab] = useState<'pool' | 'reporter_review'>('pool');
+  const [reporterItems, setReporterItems] = useState<NeedPoolItem[]>([]);
+  const [reporterPendingCount, setReporterPendingCount] = useState(0);
+  const [reporterLoading, setReporterLoading] = useState(false);
+  const [reporterError, setReporterError] = useState<string | null>(null);
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [acceptingPoolNeedId, setAcceptingPoolNeedId] = useState<string | null>(null);
 
   // Filters
   const [searchInput, setSearchInput] = useState('');
@@ -96,8 +106,30 @@ export default function NeedPoolPage() {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const hasActiveFilters = Boolean(
-    appliedSearch.trim() || categoryFilter || urgencyFilter || statusFilter
+    appliedSearch.trim() || categoryFilter || urgencyFilter || statusFilter || availableOnly
   );
+
+  const loadReporterQueue = useCallback(async () => {
+    if (typeof apiClient.needs.listReporterSubmissions !== 'function') {
+      return;
+    }
+    setReporterLoading(true);
+    setReporterError(null);
+    try {
+      const res = await apiClient.needs.listReporterSubmissions({ limit: 50 });
+      setReporterItems(res.items || []);
+      setReporterPendingCount(res.pending_verification_count ?? 0);
+    } catch (err) {
+      setReporterError(
+        getSafeUserErrorMessage(
+          err,
+          'Unable to load Independent Reporter submissions right now.'
+        )
+      );
+    } finally {
+      setReporterLoading(false);
+    }
+  }, []);
 
   const loadPool = useCallback(async () => {
     setLoading(true);
@@ -108,6 +140,7 @@ export default function NeedPoolPage() {
         category: (categoryFilter || undefined) as NeedCategory | undefined,
         urgency: (urgencyFilter || undefined) as NeedUrgency | undefined,
         status: (statusFilter || undefined) as NeedStatus | undefined,
+        available_only: availableOnly || undefined,
         limit: 50,
       });
       setItems(response.items || []);
@@ -123,11 +156,46 @@ export default function NeedPoolPage() {
     } finally {
       setLoading(false);
     }
-  }, [appliedSearch, categoryFilter, urgencyFilter, statusFilter]);
+  }, [appliedSearch, categoryFilter, urgencyFilter, statusFilter, availableOnly]);
 
   useEffect(() => {
     loadPool();
   }, [loadPool]);
+
+  useEffect(() => {
+    loadReporterQueue();
+  }, [loadReporterQueue]);
+
+  const handleRefreshAll = useCallback(async () => {
+    await Promise.all([loadPool(), loadReporterQueue()]);
+    if (refreshDashboard) {
+      await refreshDashboard();
+    }
+  }, [loadPool, loadReporterQueue, refreshDashboard]);
+
+  const handleAcceptPoolNeed = async (need: NeedPoolItem) => {
+    setAcceptingPoolNeedId(need.id);
+    setError(null);
+    try {
+      await apiClient.needs.accept(need.id, {
+        notes: 'Accepted exclusive operational responsibility from Verified Needs Pool.',
+      });
+      setActionSuccess(
+        `Accepted exclusive operational responsibility for "${need.title}". Manage delivery in My Active Needs.`
+      );
+      await handleRefreshAll();
+    } catch (err) {
+      setError(
+        getSafeUserErrorMessage(
+          err,
+          'Unable to accept responsibility. Another NGO may have already accepted this verified need.'
+        )
+      );
+      await loadPool();
+    } finally {
+      setAcceptingPoolNeedId(null);
+    }
+  };
 
   useEffect(() => {
     if (!organization?.id || organization.capabilities?.can_view_branches === false) {
@@ -162,6 +230,7 @@ export default function NeedPoolPage() {
     setCategoryFilter('');
     setUrgencyFilter('');
     setStatusFilter('');
+    setAvailableOnly(false);
   };
 
   const openCollaborationModal = (need: NeedPoolItem) => {
@@ -387,6 +456,73 @@ export default function NeedPoolPage() {
         </div>
       )}
 
+      {/* Tab Switcher: Verified Needs Pool vs Independent Reporter Submissions Review Queue */}
+      <div
+        role="tablist"
+        aria-label="Needs Pool views"
+        className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'pool'}
+          data-testid="tab-verified-needs-pool"
+          onClick={() => setActiveTab('pool')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeTab === 'pool'
+              ? 'bg-teal-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          <span>Verified Needs Pool</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+              activeTab === 'pool' ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            {total}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'reporter_review'}
+          data-testid="tab-reporter-submissions"
+          onClick={() => {
+            setActiveTab('reporter_review');
+            void loadReporterQueue();
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+            activeTab === 'reporter_review'
+              ? 'bg-teal-600 text-white shadow-xs'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Independent Reporter Submissions</span>
+          {reporterPendingCount > 0 && (
+            <span
+              data-testid="reporter-pending-count-badge"
+              className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-900 border border-amber-300"
+            >
+              {reporterPendingCount} pending
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'reporter_review' ? (
+        <ReporterReviewPanel
+          items={reporterItems}
+          loading={reporterLoading}
+          error={reporterError}
+          onRefresh={handleRefreshAll}
+          onActionSuccess={(msg) => setActionSuccess(msg)}
+        />
+      ) : (
+        <>
       {/* Search and Filter Bar */}
       <form
         onSubmit={handleSearchSubmit}
@@ -469,22 +605,34 @@ export default function NeedPoolPage() {
           </div>
         </div>
 
-        {hasActiveFilters && (
-          <div className="flex items-center justify-between pt-1 text-xs">
-            <span className="text-slate-500 flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5" />
-              Active filters applied
-            </span>
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              data-testid="need-pool-clear-filters"
-              className="text-teal-700 hover:text-teal-800 font-semibold hover:underline"
-            >
-              Clear Filters
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-between pt-1 text-xs gap-2">
+          <label className="inline-flex items-center gap-2 text-slate-700 font-medium cursor-pointer">
+            <input
+              type="checkbox"
+              checked={availableOnly}
+              onChange={(e) => setAvailableOnly(e.target.checked)}
+              data-testid="need-pool-available-only-checkbox"
+              className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+            <span>Show unclaimed / available needs only</span>
+          </label>
+          {hasActiveFilters && (
+            <div className="flex items-center gap-3">
+              <span className="text-slate-500 flex items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5" />
+                Active filters applied
+              </span>
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                data-testid="need-pool-clear-filters"
+                className="text-teal-700 hover:text-teal-800 font-semibold hover:underline"
+              >
+                Clear Filters
+              </button>
+            </div>
+          )}
+        </div>
       </form>
 
       {/* States: Loading / Error / Empty / Filtered Empty / Results */}
@@ -594,6 +742,24 @@ export default function NeedPoolPage() {
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
                       {formatCategoryLabel(need.category)}
                     </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>Verified</span>
+                    </span>
+                    {need.occupancy_label && (
+                      <span
+                        data-testid={`need-occupancy-badge-${need.id}`}
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          need.is_occupied_by_other_ngo
+                            ? 'bg-slate-100 text-slate-700 border-slate-300'
+                            : need.claimed_by_my_organization
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-teal-50 text-teal-800 border-teal-200'
+                        }`}
+                      >
+                        {need.occupancy_label}
+                      </span>
+                    )}
                   </div>
 
                   {/* Title & Description */}
@@ -706,7 +872,14 @@ export default function NeedPoolPage() {
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
 
-                  {isActiveCommitment ? (
+                  {need.is_occupied_by_other_ngo ? (
+                    <span
+                      data-testid={`occupied-other-ngo-${need.id}`}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold"
+                    >
+                      {need.occupancy_label || 'Accepted by Another NGO'}
+                    </span>
+                  ) : isActiveCommitment || need.claimed_by_my_organization ? (
                     <Link
                       href="/needs/active"
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold transition-colors"
@@ -714,6 +887,21 @@ export default function NeedPoolPage() {
                       <ClipboardCheck className="w-3.5 h-3.5" />
                       <span>Manage in My Active Needs</span>
                     </Link>
+                  ) : need.can_accept_responsibility ? (
+                    <button
+                      type="button"
+                      data-testid={`accept-pool-need-btn-${need.id}`}
+                      disabled={acceptingPoolNeedId === need.id}
+                      onClick={() => void handleAcceptPoolNeed(need)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" />
+                      <span>
+                        {acceptingPoolNeedId === need.id
+                          ? 'Accepting...'
+                          : 'Accept Responsibility'}
+                      </span>
+                    </button>
                   ) : need.can_request_collaboration ? (
                     <button
                       type="button"
@@ -737,6 +925,8 @@ export default function NeedPoolPage() {
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Request Collaboration Modal */}

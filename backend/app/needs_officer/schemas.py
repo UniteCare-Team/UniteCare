@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -227,6 +228,30 @@ class FieldSubmissionCreateRequest(BaseOfficerSchema):
     @classmethod
     def _upper_country(cls, value: str) -> str:
         return value.strip().upper()
+
+    @model_validator(mode="after")
+    def _validate_geo_coordinates(self) -> FieldSubmissionCreateRequest:
+        has_lat = self.geo_latitude is not None
+        has_lon = self.geo_longitude is not None
+        if has_lat != has_lon:
+            raise ValueError(
+                "Both geo_latitude and geo_longitude must be supplied together."
+            )
+        if has_lat and has_lon:
+            assert self.geo_latitude is not None and self.geo_longitude is not None
+            if not math.isfinite(self.geo_latitude) or not math.isfinite(
+                self.geo_longitude
+            ):
+                raise ValueError("GPS coordinates must be finite numeric values.")
+            if abs(self.geo_latitude) < 1e-6 and abs(self.geo_longitude) < 1e-6:
+                raise ValueError(
+                    "Invalid (0, 0) GPS coordinates cannot be persisted as a field location."
+                )
+        if self.geo_accuracy_meters is not None and not math.isfinite(
+            self.geo_accuracy_meters
+        ):
+            raise ValueError("GPS accuracy must be a finite non-negative number.")
+        return self
 
 
 class AttachmentUploadRequest(BaseOfficerSchema):

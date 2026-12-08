@@ -22,6 +22,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -38,9 +39,12 @@ from app.database.base import Base
 from app.needs.enums import (
     CollaborationStatus,
     NeedCategory,
+    NeedDistributionMode,
+    NeedOccupancyStatus,
     NeedSourceType,
     NeedStatus,
     NeedUrgency,
+    NeedVerificationStatus,
     NeedVisibilityScope,
     NeedWorkflowStatus,
 )
@@ -51,6 +55,9 @@ _NEED_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in NeedStatus)
 _NEED_SOURCE_TYPE_VALUES = ", ".join(f"'{s.value}'" for s in NeedSourceType)
 _NEED_VISIBILITY_VALUES = ", ".join(f"'{v.value}'" for v in NeedVisibilityScope)
 _NEED_WORKFLOW_VALUES = ", ".join(f"'{w.value}'" for w in NeedWorkflowStatus)
+_NEED_DISTRIBUTION_VALUES = ", ".join(f"'{d.value}'" for d in NeedDistributionMode)
+_NEED_VERIFICATION_VALUES = ", ".join(f"'{v.value}'" for v in NeedVerificationStatus)
+_NEED_OCCUPANCY_VALUES = ", ".join(f"'{o.value}'" for o in NeedOccupancyStatus)
 _COLLAB_STATUS_VALUES = ", ".join(f"'{c.value}'" for c in CollaborationStatus)
 
 
@@ -89,6 +96,18 @@ class CommunityNeed(Base):
             f"workflow_status IN ({_NEED_WORKFLOW_VALUES})",
             name="community_needs_workflow_status_valid",
         ),
+        CheckConstraint(
+            f"distribution_mode IN ({_NEED_DISTRIBUTION_VALUES})",
+            name="ck_community_needs_distribution_mode_valid",
+        ),
+        CheckConstraint(
+            f"verification_status IN ({_NEED_VERIFICATION_VALUES})",
+            name="ck_community_needs_verification_status_valid",
+        ),
+        CheckConstraint(
+            f"occupancy_status IN ({_NEED_OCCUPANCY_VALUES})",
+            name="ck_community_needs_occupancy_status_valid",
+        ),
         Index("ix_community_needs_status", "status"),
         Index("ix_community_needs_category", "category"),
         Index("ix_community_needs_urgency", "urgency"),
@@ -108,6 +127,20 @@ class CommunityNeed(Base):
             "submitting_organization_id",
             "workflow_status",
         ),
+        Index(
+            "ix_community_needs_verification_pool",
+            "verification_status",
+            "visibility_scope",
+            "workflow_status",
+            "status",
+        ),
+        Index(
+            "ix_community_needs_distribution_target",
+            "distribution_mode",
+            "target_organization_id",
+        ),
+        Index("ix_community_needs_claimed_org", "claimed_by_organization_id"),
+        Index("ix_community_needs_fingerprint", "content_fingerprint"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -255,6 +288,97 @@ class CommunityNeed(Base):
     # Operational Food/Medical work order spec & allocation readiness metadata
     work_order_data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
+    # Independent Field Reporter distribution, verification & exclusive occupancy
+    distribution_mode: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=NeedDistributionMode.NGO_DIRECT.value,
+        server_default=text(f"'{NeedDistributionMode.NGO_DIRECT.value}'"),
+    )
+    target_organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    verification_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=NeedVerificationStatus.VERIFIED.value,
+        server_default=text(f"'{NeedVerificationStatus.VERIFIED.value}'"),
+    )
+    verified_by_organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    verified_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    verification_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_by_organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    claimed_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    occupancy_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=NeedOccupancyStatus.UNCLAIMED.value,
+        server_default=text(f"'{NeedOccupancyStatus.UNCLAIMED.value}'"),
+    )
+    released_to_pool_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    release_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Unified field-survey, GPS, private evidence & advisory anti-spam review metadata
+    additional_categories: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    pin_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    ward_or_gp: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    landmark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    affected_people_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    affected_families_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    geo_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_accuracy_meters: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    evidence_attachments: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'"),
+    )
+    review_flags: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'"),
+    )
+    content_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -388,4 +512,56 @@ class NeedCollaboration(Base):
     need: Mapped[CommunityNeed] = relationship(
         "CommunityNeed",
         back_populates="collaborations",
+    )
+
+
+class NeedLifecycleAuditLog(Base):
+    """Immutable audit trail for CommunityNeed submission, verification, rejection,
+    exclusive acceptance, release, pool publication, and closure transitions.
+    """
+
+    __tablename__ = "need_lifecycle_audit_logs"
+
+    __table_args__ = (
+        Index("ix_need_lifecycle_audit_need_created", "need_id", "created_at"),
+        Index("ix_need_lifecycle_audit_org_created", "organization_id", "created_at"),
+        Index("ix_need_lifecycle_audit_actor", "actor_user_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+    need_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    actor_user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    actor_role: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    from_state: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    to_state: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=_utcnow,
     )

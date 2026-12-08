@@ -1,18 +1,25 @@
-"""Pydantic v2 request and response schemas for Community Needs and Collaborations."""
+"""Pydantic v2 request and response schemas for Community Needs, Reporter Distribution,
+Verification Lifecycle, Exclusive Occupancy, Private Evidence, and Collaborations.
+"""
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.needs.enums import (
     CollaborationStatus,
     NeedCategory,
+    NeedDistributionMode,
+    NeedOccupancyStatus,
     NeedSourceType,
     NeedStatus,
     NeedUrgency,
+    NeedVerificationStatus,
 )
 
 
@@ -34,24 +41,177 @@ class NeedCreateRequest(BaseModel):
     title: str = Field(..., min_length=4, max_length=200)
     description: str = Field(..., min_length=10, max_length=4000)
     category: NeedCategory = NeedCategory.OTHER
+    additional_categories: list[NeedCategory] = Field(
+        default_factory=list,
+        max_length=8,
+    )
     urgency: NeedUrgency = NeedUrgency.MEDIUM
     locality: str | None = Field(default=None, max_length=150)
+    pin_code: str | None = Field(default=None, max_length=16)
+    ward_or_gp: str | None = Field(default=None, max_length=120)
+    landmark: str | None = Field(default=None, max_length=255)
     city: str = Field(..., min_length=2, max_length=100)
     district: str | None = Field(default=None, max_length=100)
     state_province: str = Field(..., min_length=2, max_length=100)
     country_code: str = Field(default="IN", min_length=2, max_length=2)
+    affected_people_count: int | None = Field(default=None, ge=0, le=10_000_000)
+    affected_families_count: int | None = Field(default=None, ge=0, le=10_000_000)
     required_resources: list[ResourceRequirementSchema] = Field(
         default_factory=list,
         max_length=25,
     )
+    required_skills: list[dict[str, Any]] = Field(
+        default_factory=list,
+        max_length=30,
+    )
+    manpower_required: bool = False
+    min_manpower_required: int | None = Field(default=None, ge=1, le=100_000)
     disclose_source: bool = False
     target_date: date | None = None
     timeframe_label: str | None = Field(default=None, max_length=100)
+    distribution_mode: NeedDistributionMode | None = None
+    target_organization_id: UUID | None = None
+    geo_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    geo_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    geo_accuracy_meters: float | None = Field(default=None, ge=0.0, le=100_000.0)
+    geo_captured_at: datetime | None = None
+    observed_at: datetime | None = None
+    ai_provenance: dict[str, Any] | None = None
 
     @field_validator("country_code")
     @classmethod
     def _upper_country_code(cls, value: str) -> str:
         return value.strip().upper()
+
+    @model_validator(mode="after")
+    def _validate_geo_and_distribution(self) -> NeedCreateRequest:
+        has_lat = self.geo_latitude is not None
+        has_lon = self.geo_longitude is not None
+        if has_lat != has_lon:
+            raise ValueError(
+                "Both geo_latitude and geo_longitude must be supplied together."
+            )
+        if has_lat and has_lon:
+            assert self.geo_latitude is not None and self.geo_longitude is not None
+            if not math.isfinite(self.geo_latitude) or not math.isfinite(
+                self.geo_longitude
+            ):
+                raise ValueError("GPS coordinates must be finite numeric values.")
+            if abs(self.geo_latitude) < 1e-6 and abs(self.geo_longitude) < 1e-6:
+                raise ValueError(
+                    "Invalid (0, 0) GPS coordinates cannot be persisted as a field location."
+                )
+        if self.geo_accuracy_meters is not None and not math.isfinite(
+            self.geo_accuracy_meters
+        ):
+            raise ValueError("GPS accuracy must be a finite non-negative number.")
+        if (
+            self.distribution_mode == NeedDistributionMode.SPECIFIC_NGO
+            and self.target_organization_id is None
+        ):
+            raise ValueError(
+                "target_organization_id is required when distribution_mode is 'specific_ngo'."
+            )
+        return self
+
+
+class NeedEvidenceUploadRequest(BaseModel):
+    """Private evidence upload payload attached to an independent reporter need."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    file_name: str = Field(..., min_length=1, max_length=255)
+    mime_type: str = Field(..., min_length=3, max_length=128)
+    content_base64: str = Field(..., min_length=4, max_length=14_000_000)
+    attachment_kind: Literal[
+        "photograph",
+        "geo_tagged_photograph",
+        "form_document",
+        "supporting_document",
+    ] = "supporting_document"
+    caption: str | None = Field(default=None, max_length=500)
+
+
+class NeedEvidenceAttachmentSummary(BaseModel):
+    """Privacy-safe attachment metadata exposed to authorized reviewers and submitters."""
+
+    id: str
+    file_name: str
+    mime_type: str
+    file_size_bytes: int
+    attachment_kind: str
+    caption: str | None = None
+    uploaded_at: datetime
+
+
+class NeedReviewFlagItem(BaseModel):
+    """Non-accusatory advisory review signal for human NGO reviewers."""
+
+    code: str
+    severity: Literal["info", "warning"] = "warning"
+    label: str
+    detail: str
+
+
+class NeedVerificationRequest(BaseModel):
+    """NGO legitimacy review action — strictly separate from operational acceptance."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    decision: Literal["start_review", "verify", "reject"]
+    notes: str | None = Field(default=None, max_length=2000)
+    reason: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _validate_reason_on_reject(self) -> NeedVerificationRequest:
+        if self.decision == "reject":
+            text_reason = (self.reason or self.notes or "").strip()
+            if len(text_reason) < 5:
+                raise ValueError(
+                    "A rejection reason of at least 5 characters is required."
+                )
+        return self
+
+
+class NeedAcceptRequest(BaseModel):
+    """Atomic exclusive acceptance of a verified need by an authorized NGO."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    branch_id: UUID | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class NeedReleaseRequest(BaseModel):
+    """Decline/release operational responsibility and publish a verified need into the Verified Needs Pool."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    reason: str = Field(..., min_length=5, max_length=1000)
+
+
+class NeedAuditLogEntryResponse(BaseModel):
+    """Read-only immutable audit trail entry for a community need lifecycle transition."""
+
+    id: UUID
+    need_id: UUID
+    organization_id: UUID | None = None
+    organization_name: str | None = None
+    actor_user_id: UUID
+    actor_role: str
+    action: str
+    from_state: str | None = None
+    to_state: str | None = None
+    reason: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class NeedAuditLogListResponse(BaseModel):
+    """Chronological immutable audit history for a community need."""
+
+    items: list[NeedAuditLogEntryResponse]
+    total: int
 
 
 class CollaborationRequestCreate(BaseModel):
@@ -129,19 +289,28 @@ class NeedsCapabilitiesResponse(BaseModel):
 
 
 class NeedPoolItemResponse(BaseModel):
-    """Privacy-safe community need representation for the Need Pool and listings."""
+    """Privacy-safe community need representation for the Need Pool, Reporter Queue, and listings."""
 
     id: UUID
     title: str
     description: str
     category: NeedCategory
+    additional_categories: list[NeedCategory] = Field(default_factory=list)
     urgency: NeedUrgency
     locality: str | None = None
+    pin_code: str | None = None
+    ward_or_gp: str | None = None
+    landmark: str | None = None
     city: str
     district: str | None = None
     state_province: str
     country_code: str
+    affected_people_count: int | None = None
+    affected_families_count: int | None = None
     required_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    required_skills: list[dict[str, Any]] = Field(default_factory=list)
+    manpower_required: bool = False
+    min_manpower_required: int | None = None
     status: NeedStatus
     source_disclosed: bool
     source_type: NeedSourceType | None = None
@@ -149,6 +318,42 @@ class NeedPoolItemResponse(BaseModel):
     submitting_organization_name: str | None = None
     target_date: date | None = None
     timeframe_label: str | None = None
+
+    # Distribution, verification & exclusive occupancy
+    distribution_mode: NeedDistributionMode = NeedDistributionMode.NGO_DIRECT
+    target_organization_id: UUID | None = None
+    target_organization_name: str | None = None
+    verification_status: NeedVerificationStatus = NeedVerificationStatus.VERIFIED
+    verified_at: datetime | None = None
+    verified_by_organization_name: str | None = None
+    verification_notes: str | None = None
+    rejection_reason: str | None = None
+    occupancy_status: NeedOccupancyStatus = NeedOccupancyStatus.UNCLAIMED
+    occupancy_label: str = "Available"
+    claimed_by_my_organization: bool = False
+    is_occupied_by_other_ngo: bool = False
+    claimed_at: datetime | None = None
+    released_to_pool_at: datetime | None = None
+    release_reason: str | None = None
+
+    # GPS, AI provenance, private evidence & advisory review flags
+    geo_latitude: float | None = None
+    geo_longitude: float | None = None
+    geo_accuracy_meters: float | None = None
+    geo_captured_at: datetime | None = None
+    observed_at: datetime | None = None
+    ai_assisted: bool = False
+    evidence_count: int = 0
+    evidence_attachments: list[NeedEvidenceAttachmentSummary] = Field(
+        default_factory=list
+    )
+    review_flags: list[NeedReviewFlagItem] = Field(default_factory=list)
+
+    # Server-computed action capabilities for caller
+    can_verify: bool = False
+    can_accept_responsibility: bool = False
+    can_release_to_pool: bool = False
+
     active_collaborators_count: int = 0
     active_collaborators: list[NeedCollaboratorPublicSummary] = Field(
         default_factory=list
@@ -169,13 +374,32 @@ class NeedDetailResponse(NeedPoolItemResponse):
 
 
 class NeedPoolListResponse(BaseModel):
-    """Paginated response for the Need Pool listing."""
+    """Paginated response for the Verified Need Pool listing."""
 
     items: list[NeedPoolItemResponse]
     total: int
     skip: int
     limit: int
     capabilities: NeedsCapabilitiesResponse
+
+
+class ReporterSubmissionQueueResponse(BaseModel):
+    """Paginated NGO review queue for Independent Field Reporter submissions."""
+
+    items: list[NeedPoolItemResponse]
+    total: int
+    pending_verification_count: int = 0
+    verified_unclaimed_count: int = 0
+    skip: int
+    limit: int
+    capabilities: NeedsCapabilitiesResponse
+
+
+class MyReporterNeedsListResponse(BaseModel):
+    """List of needs submitted by the authenticated Independent Field Reporter / Social Worker."""
+
+    items: list[NeedPoolItemResponse]
+    total: int
 
 
 class ActiveNeedItemResponse(BaseModel):
