@@ -204,6 +204,12 @@ class FieldSubmissionCreateRequest(BaseOfficerSchema):
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
     category: NeedCategory | None = None
+    additional_categories: list[NeedCategory] = Field(default_factory=list)
+    geo_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    geo_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    geo_accuracy_meters: float | None = Field(default=None, ge=0.0, le=100000.0)
+    geo_captured_at: datetime | None = None
+    observed_at: datetime | None = None
     beneficiary_contact_name: str | None = Field(default=None, max_length=255)
     beneficiary_contact_phone: str | None = Field(default=None, max_length=32)
     beneficiary_contact_email: str | None = Field(default=None, max_length=320)
@@ -551,6 +557,12 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
     duplicate_candidates: list[DuplicateCandidateItem] = Field(default_factory=list)
     similarity_matches: list[SimilarityMatchItem] = Field(default_factory=list)
     intake_provenance: dict[str, Any] | None = None
+    additional_categories: list[str] = Field(default_factory=list)
+    geo_latitude: float | None = None
+    geo_longitude: float | None = None
+    geo_accuracy_meters: float | None = None
+    geo_captured_at: datetime | None = None
+    observed_at: datetime | None = None
     original_submission_snapshot: dict[str, Any] | None = None
     merged_duplicates: list[FieldSubmissionListItem] = Field(default_factory=list)
     linked_work_order: WorkOrderSummaryResponse | None = None

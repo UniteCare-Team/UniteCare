@@ -66,6 +66,7 @@ export interface LocalFieldReportRecord {
   title: string;
   description: string;
   category: NeedCategory;
+  additionalCategories?: NeedCategory[];
   urgency: NeedUrgency;
   locality: string;
   pinCode?: string;
@@ -75,6 +76,11 @@ export interface LocalFieldReportRecord {
   district: string;
   stateProvince: string;
   countryCode: string;
+  geoLatitude?: number | null;
+  geoLongitude?: number | null;
+  geoAccuracyMeters?: number | null;
+  geoCapturedAt?: string | null;
+  observedAt?: string | null;
 
   // Volunteer NGO-private field report fields
   branchId?: string | null;
@@ -124,6 +130,7 @@ export interface SaveReportDraftInput {
   title: string;
   description: string;
   category: NeedCategory;
+  additionalCategories?: NeedCategory[];
   urgency: NeedUrgency;
   locality?: string;
   pinCode?: string;
@@ -133,6 +140,11 @@ export interface SaveReportDraftInput {
   district?: string;
   stateProvince: string;
   countryCode?: string;
+  geoLatitude?: number | null;
+  geoLongitude?: number | null;
+  geoAccuracyMeters?: number | null;
+  geoCapturedAt?: string | null;
+  observedAt?: string | null;
   branchId?: string | null;
   branchName?: string | null;
   addressLine?: string;
@@ -227,8 +239,17 @@ export function detectPotentialBeneficiaryPii(text: string): PiiWarning {
 export function validateDraftForSubmission(
   record: Pick<
     LocalFieldReportRecord,
-    'track' | 'title' | 'description' | 'city' | 'stateProvince' | 'countryCode' | 'attachments'
-  >
+    | 'track'
+    | 'title'
+    | 'description'
+    | 'city'
+    | 'stateProvince'
+    | 'countryCode'
+    | 'attachments'
+  > & {
+    affectedPeopleCount?: number | null;
+    affectedFamiliesCount?: number | null;
+  }
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const minTitleLen = record.track === 'independent_need_report' ? 4 : 3;
@@ -261,6 +282,26 @@ export function validateDraftForSubmission(
     issues.push({
       field: 'countryCode',
       message: 'Country code must be a 2-letter ISO code (e.g. IN).',
+    });
+  }
+  if (
+    record.affectedPeopleCount !== null &&
+    record.affectedPeopleCount !== undefined &&
+    (!Number.isInteger(record.affectedPeopleCount) || record.affectedPeopleCount < 0)
+  ) {
+    issues.push({
+      field: 'affectedPeopleCount',
+      message: 'Affected people must be a non-negative whole number or left blank.',
+    });
+  }
+  if (
+    record.affectedFamiliesCount !== null &&
+    record.affectedFamiliesCount !== undefined &&
+    (!Number.isInteger(record.affectedFamiliesCount) || record.affectedFamiliesCount < 0)
+  ) {
+    issues.push({
+      field: 'affectedFamiliesCount',
+      message: 'Affected families (optional) must be a non-negative whole number or left blank.',
     });
   }
 
@@ -322,6 +363,14 @@ export function buildVolunteerSubmissionPayload(
     beneficiary_contact_email: (record.beneficiaryContactEmail ?? '').trim() || null,
     urgency: record.urgency,
     category: record.category,
+    additional_categories: (record.additionalCategories ?? []).filter(
+      (cat) => cat !== record.category
+    ),
+    geo_latitude: record.geoLatitude ?? null,
+    geo_longitude: record.geoLongitude ?? null,
+    geo_accuracy_meters: record.geoAccuracyMeters ?? null,
+    geo_captured_at: record.geoCapturedAt ?? null,
+    observed_at: record.observedAt ?? null,
     source_of_information: (record.sourceOfInformation ?? '').trim() || null,
     additional_notes: combinedNotes,
     additional_feedback: (record.additionalFeedback ?? '').trim() || null,
@@ -356,6 +405,117 @@ export function buildIndependentNeedPayload(
     disclose_source: Boolean(record.discloseSource),
     timeframe_label: (record.timeframeLabel ?? '').trim() || null,
   };
+}
+
+export const SUPPORTING_EVIDENCE_EXAMPLES: readonly string[] = [
+  'Volunteer ID or authorization letter',
+  'Survey consent forms',
+  'Completed questionnaires or raw data logs',
+  'Field diaries or timesheets',
+  'Photographic evidence',
+  'GPS / location proof, where appropriate',
+  'Receipts or distribution proof, where appropriate',
+  'Other supporting documents',
+] as const;
+
+export interface AiMergeableFormState {
+  title: string;
+  description: string;
+  locality: string;
+  pinCode: string;
+  wardOrGp: string;
+  landmark: string;
+  addressLine: string;
+  city: string;
+  district: string;
+  stateProvince: string;
+  contactName: string;
+  contactPhone: string;
+  contactEmail: string;
+  peopleCount: string;
+  familiesCount: string;
+  beneficiaryFamilyInfo: string;
+  additionalFeedback: string;
+  category: NeedCategory;
+  urgency: NeedUrgency;
+}
+
+export interface AiMergeResult {
+  nextState: AiMergeableFormState;
+  prefilledFields: string[];
+  skippedManualFields: string[];
+}
+
+/**
+ * Merge AI-extracted field suggestions into the current form state.
+ * By default (`allowOverwriteManual = false`), NEVER overwrites fields the volunteer
+ * already entered manually, preserving full volunteer ownership of the report.
+ */
+export function mergeAiExtractedFields(
+  current: AiMergeableFormState,
+  suggested: Record<string, unknown>,
+  allowOverwriteManual = false
+): AiMergeResult {
+  const next: AiMergeableFormState = { ...current };
+  const prefilledFields: string[] = [];
+  const skippedManualFields: string[] = [];
+
+  const textMapping: Array<[keyof AiMergeableFormState, string]> = [
+    ['title', 'title'],
+    ['description', 'description'],
+    ['locality', 'locality'],
+    ['pinCode', 'pin_code'],
+    ['wardOrGp', 'ward_or_gp'],
+    ['landmark', 'landmark'],
+    ['addressLine', 'address_line'],
+    ['city', 'city'],
+    ['district', 'district'],
+    ['stateProvince', 'state_province'],
+    ['contactName', 'beneficiary_contact_name'],
+    ['contactPhone', 'beneficiary_contact_phone'],
+    ['contactEmail', 'beneficiary_contact_email'],
+    ['beneficiaryFamilyInfo', 'beneficiary_family_info'],
+    ['additionalFeedback', 'additional_feedback'],
+  ];
+
+  for (const [stateKey, apiKey] of textMapping) {
+    const rawVal = suggested[apiKey];
+    if (typeof rawVal !== 'string' || !rawVal.trim()) continue;
+    const existingVal = String(current[stateKey] ?? '').trim();
+    if (!existingVal || allowOverwriteManual) {
+      (next[stateKey] as string) = rawVal.trim();
+      prefilledFields.push(apiKey);
+    } else if (existingVal !== rawVal.trim()) {
+      skippedManualFields.push(apiKey);
+    }
+  }
+
+  const numberMapping: Array<['peopleCount' | 'familiesCount', string]> = [
+    ['peopleCount', 'affected_people_count'],
+    ['familiesCount', 'affected_families_count'],
+  ];
+  for (const [stateKey, apiKey] of numberMapping) {
+    const rawVal = suggested[apiKey];
+    if (typeof rawVal !== 'number' || !Number.isInteger(rawVal) || rawVal < 0) continue;
+    const existingVal = current[stateKey].trim();
+    if (!existingVal || allowOverwriteManual) {
+      next[stateKey] = String(rawVal);
+      prefilledFields.push(apiKey);
+    } else if (existingVal !== String(rawVal)) {
+      skippedManualFields.push(apiKey);
+    }
+  }
+
+  if (typeof suggested.category === 'string' && suggested.category.trim()) {
+    next.category = suggested.category as NeedCategory;
+    prefilledFields.push('category');
+  }
+  if (typeof suggested.urgency === 'string' && suggested.urgency.trim()) {
+    next.urgency = suggested.urgency as NeedUrgency;
+    prefilledFields.push('urgency');
+  }
+
+  return { nextState: next, prefilledFields, skippedManualFields };
 }
 
 export class OfflineReportStore {
@@ -416,6 +576,7 @@ export class OfflineReportStore {
         title: input.title,
         description: input.description,
         category: input.category,
+        additionalCategories: input.additionalCategories ?? existing.additionalCategories ?? [],
         urgency: input.urgency,
         locality: input.locality ?? '',
         pinCode: input.pinCode ?? '',
@@ -425,6 +586,20 @@ export class OfflineReportStore {
         district: input.district ?? '',
         stateProvince: input.stateProvince,
         countryCode: (input.countryCode || 'IN').toUpperCase(),
+        geoLatitude:
+          input.geoLatitude !== undefined ? input.geoLatitude : existing.geoLatitude ?? null,
+        geoLongitude:
+          input.geoLongitude !== undefined ? input.geoLongitude : existing.geoLongitude ?? null,
+        geoAccuracyMeters:
+          input.geoAccuracyMeters !== undefined
+            ? input.geoAccuracyMeters
+            : existing.geoAccuracyMeters ?? null,
+        geoCapturedAt:
+          input.geoCapturedAt !== undefined
+            ? input.geoCapturedAt
+            : existing.geoCapturedAt ?? null,
+        observedAt:
+          input.observedAt !== undefined ? input.observedAt : existing.observedAt ?? null,
         branchId: input.branchId !== undefined ? input.branchId : existing.branchId,
         branchName: input.branchName !== undefined ? input.branchName : existing.branchName,
         addressLine: input.addressLine ?? '',
@@ -467,6 +642,7 @@ export class OfflineReportStore {
       title: input.title,
       description: input.description,
       category: input.category,
+      additionalCategories: input.additionalCategories ?? [],
       urgency: input.urgency,
       locality: input.locality ?? '',
       pinCode: input.pinCode ?? '',
@@ -476,6 +652,11 @@ export class OfflineReportStore {
       district: input.district ?? '',
       stateProvince: input.stateProvince,
       countryCode: (input.countryCode || 'IN').toUpperCase(),
+      geoLatitude: input.geoLatitude ?? null,
+      geoLongitude: input.geoLongitude ?? null,
+      geoAccuracyMeters: input.geoAccuracyMeters ?? null,
+      geoCapturedAt: input.geoCapturedAt ?? null,
+      observedAt: input.observedAt ?? now,
       branchId: input.branchId ?? null,
       branchName: input.branchName ?? null,
       addressLine: input.addressLine ?? '',

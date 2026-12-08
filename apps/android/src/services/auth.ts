@@ -12,6 +12,10 @@ import {
   ForbiddenError,
   RateLimitError,
   UnauthorizedError,
+  type AssignmentCompleteInput,
+  type AssignmentProgressUpdateInput,
+  type AvailabilityStatusResponse,
+  type AvailabilityUpdateInput,
   type EligibleOrganizationListResponse,
   type IntegratedMembershipRequestCreate,
   type InvitationDetailsResponse,
@@ -24,6 +28,10 @@ import {
   type OTPRegisterResponse,
   type OTPRequestResponse,
   type PhoneChangeResponse,
+  type UserProfileDTO,
+  type VolunteerTaskAssignmentActionResponse,
+  type VolunteerTaskAssignmentListResponse,
+  type WorkerProfileUpdateInput,
 } from '@unitecare/api-client';
 
 import { resolveApiBaseUrl } from '../config/env';
@@ -81,7 +89,15 @@ export interface ClassifiedAuthError {
 
 export type IndependentRegistrationRole =
   | 'independent_social_worker'
-  | 'field_reporter';
+  | 'field_reporter'
+  | 'donor';
+
+export type MobileOnboardingProfile =
+  | 'ngo_volunteer'
+  | 'ngo_field_worker'
+  | 'independent_field_reporter'
+  | 'independent_social_worker'
+  | 'donor';
 
 export interface MobileAuthServiceOptions {
   baseUrl?: string;
@@ -337,7 +353,7 @@ export class MobileAuthService {
       userId: res.user_id,
       sessionId: typeof res.session?.session_id === 'string' ? res.session.session_id : undefined,
       phone: res.phone,
-      lastCapability: 'independent',
+      lastCapability: roleCode === 'donor' ? 'donor' : 'independent',
       savedAt: new Date().toISOString(),
     });
 
@@ -548,6 +564,65 @@ export class MobileAuthService {
    */
   async resignMembership(membershipId: string, reason: string) {
     return this.api.volunteers.resignMembership(membershipId, reason);
+  }
+
+  /**
+   * Update authenticated user's editable profile fields via PATCH /api/v1/me/profile.
+   */
+  async updateMyProfile(payload: WorkerProfileUpdateInput): Promise<UserProfileDTO> {
+    return this.api.members.updateMyProfile(payload);
+  }
+
+  /**
+   * Get authoritative volunteer availability and assignment lock status.
+   */
+  async getMyAvailability(): Promise<AvailabilityStatusResponse> {
+    return this.api.members.getMyAvailability();
+  }
+
+  /**
+   * Toggle volunteer availability (rejected by backend when locked by an active assignment).
+   */
+  async updateMyAvailability(
+    payload: AvailabilityUpdateInput
+  ): Promise<AvailabilityStatusResponse> {
+    return this.api.members.updateMyAvailability(payload);
+  }
+
+  /**
+   * List NGO-dispatched volunteer assignments and authoritative availability state.
+   */
+  async listMyVolunteerAssignments(
+    statusFilter?: string
+  ): Promise<VolunteerTaskAssignmentListResponse> {
+    return this.api.members.listMyVolunteerAssignments(statusFilter);
+  }
+
+  async acceptMyAssignment(
+    assignmentId: string
+  ): Promise<VolunteerTaskAssignmentActionResponse> {
+    return this.api.members.acceptMyAssignment(assignmentId);
+  }
+
+  async declineMyAssignment(
+    assignmentId: string,
+    reason?: string | null
+  ): Promise<VolunteerTaskAssignmentActionResponse> {
+    return this.api.members.declineMyAssignment(assignmentId, reason);
+  }
+
+  async updateMyAssignmentProgress(
+    assignmentId: string,
+    payload: AssignmentProgressUpdateInput
+  ): Promise<VolunteerTaskAssignmentActionResponse> {
+    return this.api.members.updateMyAssignmentProgress(assignmentId, payload);
+  }
+
+  async completeMyAssignment(
+    assignmentId: string,
+    payload: AssignmentCompleteInput
+  ): Promise<VolunteerTaskAssignmentActionResponse> {
+    return this.api.members.completeMyAssignment(assignmentId, payload);
   }
 
   async logout(): Promise<void> {

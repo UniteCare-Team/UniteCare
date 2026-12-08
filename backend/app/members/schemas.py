@@ -15,6 +15,7 @@ from app.members.enums import (
     MembershipStatus,
     SubmissionStatus,
     SubmissionUrgency,
+    VolunteerAssignmentStatus,
     VolunteerInvitationStatus,
 )
 
@@ -23,13 +24,20 @@ class WorkerProfileUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     full_name: str | None = Field(default=None, min_length=2, max_length=255)
+    contact_email: str | None = Field(default=None, max_length=320)
+    profile_photo_url: str | None = Field(default=None, max_length=500000)
+    address_line: str | None = Field(default=None, max_length=500)
+    location_locality: str | None = Field(default=None, max_length=150)
+    location_city: str | None = Field(default=None, max_length=128)
+    location_district: str | None = Field(default=None, max_length=128)
+    location_state: str | None = Field(default=None, max_length=128)
+    location_postal_code: str | None = Field(default=None, max_length=32)
     skills: list[str] | None = None
+    qualifications: list[str] | None = None
     languages: list[str] | None = None
     availability: str | None = Field(default=None, max_length=128)
     experience_summary: str | None = Field(default=None, max_length=2000)
-    location_city: str | None = Field(default=None, max_length=128)
-    location_state: str | None = Field(default=None, max_length=128)
-    location_postal_code: str | None = Field(default=None, max_length=32)
+    role_specific_notes: str | None = Field(default=None, max_length=2000)
     emergency_contact_name: str | None = Field(default=None, max_length=255)
     emergency_contact_phone: str | None = Field(default=None, max_length=32)
 
@@ -186,14 +194,27 @@ class UserProfileResponse(BaseModel):
     user_id: UUID
     full_name: str | None = None
     phone: str | None = None
+    email: str | None = None
+    contact_email: str | None = None
+    profile_photo_url: str | None = None
+    address_line: str | None = None
+    location_locality: str | None = None
+    location_district: str | None = None
     account_status: str
     member_code: str | None = None
     account_category: AccountCategory | None = None
     roles: list[str]
     skills: list[str] = Field(default_factory=list)
+    qualifications: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     availability: str | None = None
+    is_available: bool = True
+    availability_locked: bool = False
+    availability_lock_reason: str | None = None
+    manual_unavailable_reason: str | None = None
+    active_assignments_count: int = 0
     experience_summary: str | None = None
+    role_specific_notes: str | None = None
     location_city: str | None = None
     location_state: str | None = None
     location_postal_code: str | None = None
@@ -201,6 +222,124 @@ class UserProfileResponse(BaseModel):
     emergency_contact_phone: str | None = None
     government_id: GovernmentIDMetadataResponse | None = None
     memberships: list[MemberSummaryResponse] = Field(default_factory=list)
+
+
+class AvailabilityStatusResponse(BaseModel):
+    is_available: bool
+    is_locked: bool
+    lock_reason: str | None = None
+    manual_unavailable_reason: str | None = None
+    active_assignments_count: int = 0
+    availability_preference: str | None = None
+
+
+class AvailabilityUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_available: bool
+    unavailable_reason: str | None = Field(default=None, max_length=255)
+    availability_preference: str | None = Field(default=None, max_length=128)
+
+
+class AssignmentCompletionEvidenceItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    file_name: str = Field(..., min_length=1, max_length=255)
+    mime_type: str = Field(..., min_length=3, max_length=128)
+    file_size_bytes: int = Field(default=0, ge=0, le=10485760)
+    caption: str | None = Field(default=None, max_length=255)
+    uploaded_at: datetime | None = None
+
+
+class VolunteerTaskAssignmentCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assigned_user_id: UUID
+    branch_id: UUID | None = None
+    need_id: UUID | None = None
+    title: str = Field(..., min_length=3, max_length=200)
+    description: str = Field(..., min_length=10, max_length=5000)
+    instructions: str | None = Field(default=None, max_length=3000)
+    location_text: str | None = Field(default=None, max_length=500)
+    city: str | None = Field(default=None, max_length=100)
+    state_province: str | None = Field(default=None, max_length=100)
+    required_skills: list[str] = Field(default_factory=list)
+    urgency: SubmissionUrgency = Field(default=SubmissionUrgency.MEDIUM)
+    scheduled_date: datetime | None = None
+    due_at: datetime | None = None
+    coordinator_name: str | None = Field(default=None, max_length=255)
+    coordinator_phone: str | None = Field(default=None, max_length=32)
+    coordinator_email: str | None = Field(default=None, max_length=320)
+
+
+class AssignmentDeclineRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class AssignmentProgressUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: VolunteerAssignmentStatus | None = None
+    progress_percent: int | None = Field(default=None, ge=0, le=100)
+    progress_notes: str | None = Field(default=None, max_length=2000)
+
+
+class AssignmentCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    completion_notes: str | None = Field(default=None, max_length=3000)
+    completion_evidence: list[AssignmentCompletionEvidenceItem] = Field(
+        default_factory=list
+    )
+
+
+class VolunteerTaskAssignmentResponse(BaseModel):
+    id: UUID
+    organization_id: UUID
+    organization_name: str | None = None
+    branch_id: UUID | None = None
+    branch_name: str | None = None
+    need_id: UUID | None = None
+    assigned_user_id: UUID
+    assigned_by_user_id: UUID | None = None
+    title: str
+    description: str
+    instructions: str | None = None
+    location_text: str | None = None
+    city: str | None = None
+    state_province: str | None = None
+    required_skills: list[str] = Field(default_factory=list)
+    urgency: SubmissionUrgency
+    status: VolunteerAssignmentStatus
+    scheduled_date: datetime | None = None
+    due_at: datetime | None = None
+    coordinator_name: str | None = None
+    coordinator_phone: str | None = None
+    coordinator_email: str | None = None
+    progress_percent: int = 0
+    progress_notes: str | None = None
+    completion_notes: str | None = None
+    completion_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    accepted_at: datetime | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    declined_at: datetime | None = None
+    decline_reason: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class VolunteerTaskAssignmentActionResponse(BaseModel):
+    assignment: VolunteerTaskAssignmentResponse
+    availability: AvailabilityStatusResponse
+
+
+class VolunteerTaskAssignmentListResponse(BaseModel):
+    items: list[VolunteerTaskAssignmentResponse] = Field(default_factory=list)
+    total: int = 0
+    availability: AvailabilityStatusResponse
 
 
 class FieldSubmissionCreateRequest(BaseModel):

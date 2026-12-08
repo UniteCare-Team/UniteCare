@@ -70,7 +70,8 @@ jobs:
             echo "Error: Multiple Alembic heads detected! Expected exactly 1 head."
             exit 1
           fi
-          echo "$HEADS" | grep "0016_unified_similarity_and_intake"
+          # Do not pin CI to a specific revision: valid new migrations advance the head.
+          # The single-head check above prevents divergent migration histories.
 
       - name: Run Pytest Test Suite
         env:

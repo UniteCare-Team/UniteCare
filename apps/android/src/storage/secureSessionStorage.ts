@@ -15,7 +15,7 @@ export interface StoredSessionMetadata {
   userId: string;
   sessionId?: string;
   phone?: string | null;
-  lastCapability?: 'volunteer' | 'independent';
+  lastCapability?: 'volunteer' | 'independent' | 'donor';
   savedAt: string;
 }
 

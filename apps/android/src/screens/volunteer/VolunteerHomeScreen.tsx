@@ -1,21 +1,37 @@
 /**
  * Volunteer / NGO Field Worker — Home Screen
  *
- * Displays backend-resolved NGO & home branch context, genuine counts from local drafts
- * and confirmed backend submissions, clarification-required alerts, and honest empty
- * states when no real assignments exist. Zero fabricated stats or assignments.
+ * Highlights the two core volunteer activities prominently:
+ * 1. Assignments — NGO-dispatched work received by the volunteer.
+ * 2. Field Reports — submit field observations through the unified Needs Officer pipeline.
+ *
+ * Also surfaces:
+ * - Live backend-synchronized Volunteer Availability toggle (automatically locked OFF
+ *   while an accepted assignment is active).
+ * - Compact Offline & Sync Status banner so pending/failed uploads are never hidden.
  */
 
-import React, { useCallback, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import type {
+  AvailabilityStatusResponse,
+  VolunteerTaskAssignmentDTO,
+} from '@unitecare/api-client';
 import { useAuth } from '../../context/AuthContext';
 import { useLocale } from '../../context/LocaleContext';
 import { useReports } from '../../context/ReportsContext';
 import {
   AlertBanner,
   CapabilitySwitcherBar,
-  EmptyStateCard,
   MobileButton,
   SectionCard,
   StatusBadge,
@@ -35,10 +51,38 @@ export function VolunteerHomeScreen({
   onOpenActivity,
   onOpenAssignments,
 }: VolunteerHomeScreenProps) {
-  const { user, activeCapability, switchCapability, refreshProfile } = useAuth();
+  const {
+    user,
+    activeCapability,
+    switchCapability,
+    authService,
+    refreshProfile,
+    handleApiError,
+  } = useAuth();
   const { getByTrack, refreshAllSubmitted } = useReports();
   const { t } = useLocale();
+
   const [refreshing, setRefreshing] = useState(false);
+  const [assignments, setAssignments] = useState<VolunteerTaskAssignmentDTO[]>([]);
+  const [availabilityState, setAvailabilityState] =
+    useState<AvailabilityStatusResponse | null>(null);
+  const [availabilityBusy, setAvailabilityBusy] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
+
+  const loadHomeAssignments = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await authService.listMyVolunteerAssignments();
+      setAssignments(res.items ?? []);
+      setAvailabilityState(res.availability);
+    } catch (err) {
+      handleApiError(err);
+    }
+  }, [authService, handleApiError, user]);
+
+  useEffect(() => {
+    void loadHomeAssignments();
+  }, [loadHomeAssignments]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -46,11 +90,12 @@ export function VolunteerHomeScreen({
       await Promise.all([
         refreshProfile(),
         refreshAllSubmitted('volunteer_field_submission'),
+        loadHomeAssignments(),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [refreshAllSubmitted, refreshProfile]);
+  }, [loadHomeAssignments, refreshAllSubmitted, refreshProfile]);
 
   if (!user) return null;
 
@@ -63,10 +108,50 @@ export function VolunteerHomeScreen({
     (r) => r.latestBackendSubmission?.status === 'clarification_required'
   );
 
+  const pendingAssignments = assignments.filter(
+    (a) => a.status === 'pending_acceptance'
+  );
+  const activeAssignments = assignments.filter(
+    (a) => a.status === 'accepted' || a.status === 'in_progress'
+  );
+
+  const isAvailable =
+    availabilityState?.is_available ?? user.profile.isAvailable ?? true;
+  const isLocked =
+    availabilityState?.is_locked ?? user.profile.availabilityLocked ?? false;
+  const lockReason =
+    availabilityState?.lock_reason ??
+    user.profile.availabilityLockReason ??
+    'Availability is temporarily locked while you complete an accepted assignment.';
+
+  const handleToggleAvailability = async (next: boolean) => {
+    if (availabilityBusy || isLocked || user.isRestricted) return;
+    setAvailabilityBusy(true);
+    setAvailabilityError(null);
+    try {
+      const updated = await authService.updateMyAvailability({
+        is_available: next,
+        unavailable_reason: next ? null : 'Manually marked unavailable',
+      });
+      setAvailabilityState(updated);
+      await refreshProfile();
+    } catch (err) {
+      if (!handleApiError(err)) {
+        setAvailabilityError(
+          err instanceof Error ? err.message : 'Unable to update availability.'
+        );
+      }
+    } finally {
+      setAvailabilityBusy(false);
+    }
+  };
+
   const orgName = user.membership.organizationName ?? 'NGO';
   const branchLabel =
     user.membership.homeBranch?.name ??
     (user.membership.isOrgWideScope ? t('scopeOrgWide') : '—');
+
+  const unsyncedCount = pending.length + failed.length;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -82,6 +167,7 @@ export function VolunteerHomeScreen({
             available={user.availableCapabilities}
             volunteerLabel={t('capabilityVolunteer')}
             independentLabel={t('capabilityIndependent')}
+            donorLabel="Donor"
             onSwitch={(cap) => void switchCapability(cap)}
           />
         ) : null}
@@ -103,25 +189,100 @@ export function VolunteerHomeScreen({
           />
         ) : null}
 
+        {/* Compact Offline / Sync Status Banner (never hides pending or failed uploads) */}
+        {unsyncedCount > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onOpenReports}
+            style={[
+              styles.syncBanner,
+              failed.length > 0 ? styles.syncBannerDanger : styles.syncBannerInfo,
+            ]}
+          >
+            <View style={styles.syncBannerTextWrap}>
+              <Text
+                style={[
+                  styles.syncBannerTitle,
+                  failed.length > 0
+                    ? { color: colors.dangerText }
+                    : { color: colors.infoText },
+                ]}
+              >
+                {failed.length > 0
+                  ? `${failed.length} report upload(s) need retry`
+                  : `${pending.length} report(s) pending sync`}
+              </Text>
+              <Text style={styles.syncBannerSub}>
+                Saved safely on device. Tap to review or retry upload.
+              </Text>
+            </View>
+            <StatusBadge
+              label={failed.length > 0 ? 'Retry' : 'Sync'}
+              tone={failed.length > 0 ? 'danger' : 'info'}
+            />
+          </Pressable>
+        ) : null}
+
+        {/* Live Volunteer Availability Toggle Card */}
+        <SectionCard
+          title="Volunteer Availability"
+          rightElement={
+            <StatusBadge
+              label={
+                isLocked
+                  ? 'LOCKED'
+                  : isAvailable
+                    ? 'AVAILABLE'
+                    : 'UNAVAILABLE'
+              }
+              tone={isLocked ? 'warning' : isAvailable ? 'success' : 'neutral'}
+            />
+          }
+        >
+          {availabilityError ? (
+            <AlertBanner tone="danger" message={availabilityError} />
+          ) : null}
+          <View style={styles.availabilityRow}>
+            <View style={styles.availabilityCopy}>
+              <Text style={styles.availabilityHeading}>
+                {isAvailable ? 'Ready for NGO assignments' : 'Unavailable for new dispatch'}
+              </Text>
+              <Text style={styles.availabilitySub}>
+                {isLocked
+                  ? lockReason
+                  : 'Switch OFF when busy; switches OFF automatically when you accept an assignment.'}
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel="Volunteer availability"
+              value={isAvailable}
+              disabled={availabilityBusy || isLocked || user.isRestricted}
+              onValueChange={(val) => void handleToggleAvailability(val)}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+            />
+          </View>
+        </SectionCard>
+
+        {/* Primary Two-Activity Overview: Assignments & Field Reports */}
         <View style={styles.statsGrid}>
           <Pressable
-            style={styles.statCard}
-            onPress={onOpenReports}
+            style={[styles.statCard, styles.statCardHighlight]}
+            onPress={onOpenAssignments}
             accessibilityRole="button"
           >
-            <Text style={styles.statValue}>{drafts.length}</Text>
-            <Text style={styles.statLabel}>{t('summaryDrafts')}</Text>
-          </Pressable>
-          <Pressable
-            style={styles.statCard}
-            onPress={onOpenReports}
-            accessibilityRole="button"
-          >
-            <Text style={styles.statValue}>{pending.length + failed.length}</Text>
-            <Text style={styles.statLabel}>
-              {failed.length > 0 ? t('summaryFailed') : t('summaryPendingSync')}
+            <Text style={styles.statValue}>
+              {pendingAssignments.length + activeAssignments.length}
+            </Text>
+            <Text style={styles.statLabel}>Assignments</Text>
+            <Text style={styles.statHint}>
+              {activeAssignments.length > 0
+                ? `${activeAssignments.length} active · ${pendingAssignments.length} new`
+                : pendingAssignments.length > 0
+                  ? `${pendingAssignments.length} awaiting acceptance`
+                  : 'View NGO assignments'}
             </Text>
           </Pressable>
+
           <Pressable
             style={styles.statCard}
             onPress={onOpenReports}
@@ -129,7 +290,21 @@ export function VolunteerHomeScreen({
           >
             <Text style={styles.statValue}>{submitted.length}</Text>
             <Text style={styles.statLabel}>{t('summarySubmitted')}</Text>
+            <Text style={styles.statHint}>
+              {drafts.length > 0 ? `${drafts.length} saved draft(s)` : 'Field reports'}
+            </Text>
           </Pressable>
+
+          <Pressable
+            style={styles.statCard}
+            onPress={onOpenReports}
+            accessibilityRole="button"
+          >
+            <Text style={styles.statValue}>{drafts.length}</Text>
+            <Text style={styles.statLabel}>{t('summaryDrafts')}</Text>
+            <Text style={styles.statHint}>Offline drafts</Text>
+          </Pressable>
+
           <Pressable
             style={styles.statCard}
             onPress={onOpenActivity}
@@ -144,17 +319,78 @@ export function VolunteerHomeScreen({
               {clarifications.length}
             </Text>
             <Text style={styles.statLabel}>{t('summaryClarifications')}</Text>
+            <Text style={styles.statHint}>Officer follow-ups</Text>
           </Pressable>
         </View>
 
-        <View style={styles.primaryAction}>
-          <MobileButton
-            label={t('actionNewReport')}
-            onPress={onOpenNewReport}
-            disabled={!user.canSubmitVolunteerFieldReport}
-          />
+        {/* Two Main Activity Actions */}
+        <View style={styles.primaryActionsRow}>
+          <View style={styles.halfBtn}>
+            <MobileButton
+              label={t('tabAssignments')}
+              variant="outline"
+              onPress={onOpenAssignments}
+            />
+          </View>
+          <View style={styles.halfBtn}>
+            <MobileButton
+              label={t('actionNewReport')}
+              onPress={onOpenNewReport}
+              disabled={!user.canSubmitVolunteerFieldReport}
+            />
+          </View>
         </View>
 
+        {/* Active / New Assignments Preview Card */}
+        <SectionCard
+          title="Your NGO Assignments"
+          subtitle="Work assigned by your NGO coordinators"
+          rightElement={
+            <Pressable onPress={onOpenAssignments} accessibilityRole="button">
+              <Text style={styles.viewAllLink}>View all</Text>
+            </Pressable>
+          }
+        >
+          {pendingAssignments.length === 0 && activeAssignments.length === 0 ? (
+            <Text style={styles.mutedText}>
+              No pending or active assignments right now. Keep your availability ON to receive
+              new assignments from your NGO.
+            </Text>
+          ) : (
+            <View style={styles.actionList}>
+              {[...activeAssignments, ...pendingAssignments].slice(0, 3).map((item) => (
+                <Pressable
+                  key={item.id}
+                  style={styles.actionRow}
+                  onPress={onOpenAssignments}
+                  accessibilityRole="button"
+                >
+                  <View style={styles.actionRowInfo}>
+                    <Text style={styles.actionRowTitle}>{item.title}</Text>
+                    <Text style={styles.actionRowMeta} numberOfLines={2}>
+                      {item.organization_name || orgName}
+                      {item.location_text || item.city
+                        ? ` · ${item.location_text || item.city}`
+                        : ''}
+                    </Text>
+                  </View>
+                  <StatusBadge
+                    label={
+                      item.status === 'pending_acceptance'
+                        ? 'Pending'
+                        : item.status === 'in_progress'
+                          ? 'In Progress'
+                          : 'Accepted'
+                    }
+                    tone={item.status === 'pending_acceptance' ? 'info' : 'warning'}
+                  />
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </SectionCard>
+
+        {/* Actionable Field Report Items */}
         <SectionCard title={t('actionableTitle')}>
           {clarifications.length === 0 && failed.length === 0 && drafts.length === 0 ? (
             <Text style={styles.mutedText}>{t('noActionableItems')}</Text>
@@ -212,13 +448,6 @@ export function VolunteerHomeScreen({
             </View>
           )}
         </SectionCard>
-
-        <EmptyStateCard
-          title={t('assignmentsTitle')}
-          description={t('assignmentsEmptyHome')}
-          actionLabel={t('tabAssignments')}
-          onAction={onOpenAssignments}
-        />
       </ScrollView>
     </SafeAreaView>
   );
@@ -233,7 +462,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
   },
   headerBlock: {
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   greeting: {
     fontSize: typography.title,
@@ -246,11 +475,61 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 2,
   },
+  syncBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    marginBottom: spacing.md,
+  },
+  syncBannerDanger: {
+    backgroundColor: colors.dangerSoft,
+    borderColor: colors.danger,
+  },
+  syncBannerInfo: {
+    backgroundColor: colors.infoSoft,
+    borderColor: colors.info,
+  },
+  syncBannerTextWrap: {
+    flex: 1,
+  },
+  syncBannerTitle: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+  },
+  syncBannerSub: {
+    fontSize: typography.micro,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  availabilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  availabilityCopy: {
+    flex: 1,
+  },
+  availabilityHeading: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  availabilitySub: {
+    fontSize: typography.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 18,
+  },
   statsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   statCard: {
     width: '48%',
@@ -260,6 +539,10 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: spacing.md,
   },
+  statCardHighlight: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
   statValue: {
     fontSize: 24,
     fontWeight: '800',
@@ -267,15 +550,32 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    marginTop: 2,
+  },
+  statHint: {
+    fontSize: typography.micro,
     color: colors.textSecondary,
     marginTop: 2,
   },
-  primaryAction: {
+  primaryActionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
     marginBottom: spacing.lg,
+  },
+  halfBtn: {
+    flex: 1,
+  },
+  viewAllLink: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.primaryDarkText,
   },
   mutedText: {
     fontSize: typography.body,
     color: colors.textMuted,
+    lineHeight: 20,
   },
   actionList: {
     gap: spacing.sm,

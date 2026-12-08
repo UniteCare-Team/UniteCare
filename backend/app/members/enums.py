@@ -32,6 +32,18 @@ class AccountCategory(StrEnum):
 
     VOLUNTEER = "volunteer"
     INDEPENDENT_WORKER = "independent_worker"
+    DONOR = "donor"
+
+
+class VolunteerAssignmentStatus(StrEnum):
+    """Lifecycle states for NGO-dispatched volunteer assignments."""
+
+    PENDING_ACCEPTANCE = "pending_acceptance"
+    ACCEPTED = "accepted"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    DECLINED = "declined"
+    CANCELLED = "cancelled"
 
 
 class GovernmentIDType(StrEnum):

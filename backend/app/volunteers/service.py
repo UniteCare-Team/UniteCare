@@ -2370,6 +2370,10 @@ class VolunteerOnboardingService:
         mem = self._session.get(OrganizationMembership, membership_id)
         if mem is None or mem.user_id != principal.user_id:
             raise MemberNotFoundError("Membership record not found.")
+        if mem.role_code == RoleCode.NGO_OWNER.value:
+            raise MemberForbiddenError(
+                "NGO Owners cannot leave an organization directly. Please transfer organization ownership through the NGO Portal governance workflow first."
+            )
         if mem.status in {
             MembershipStatus.DEACTIVATED.value,
             MembershipStatus.REMOVED.value,

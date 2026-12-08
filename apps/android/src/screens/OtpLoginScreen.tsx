@@ -1,10 +1,14 @@
 /**
- * Native Mobile OTP Login & Independent Registration Entry Screen
+ * Native Mobile OTP Login & Role-Aware Onboarding Entry Screen
  *
- * Uses React Native primitives (no HTML/DOM elements), preserves EN/HI/BN localization,
- * requires explicit international '+' E.164 phone numbers, and keeps volunteer approval
- * strictly NGO-governed while allowing independent social workers / field reporters
- * to self-register on a canonical identity.
+ * Supports all 5 UniteCare mobile user profiles on a single canonical identity:
+ * 1. NGO Volunteer (NGO-governed membership — OTP Sign In)
+ * 2. NGO Field Worker / Reporter (NGO-governed membership — OTP Sign In)
+ * 3. Independent Field Reporter (OTP Sign In or Platform-Scope Registration)
+ * 4. Independent Social Worker (OTP Sign In or Platform-Scope Registration)
+ * 5. Donor (OTP Sign In or Platform-Scope Registration)
+ *
+ * Never self-assigns privileged roles or NGO Owner, and never creates duplicate accounts.
  */
 
 import React, { useState } from 'react';
@@ -25,15 +29,21 @@ import {
   MobileAuthService,
   normalizeExplicitInternationalPhone,
   type IndependentRegistrationRole,
+  type MobileOnboardingProfile,
 } from '../services/auth';
 import {
+  MOBILE_ONBOARDING_PROFILES,
+  type MobileOnboardingProfileOption,
+} from '../services/onboardingProfiles';
+import {
   AlertBanner,
-  ChipSelector,
   FormField,
   LanguageSwitcher,
   MobileButton,
 } from '../components/MobileUI';
 import { colors, radii, spacing, typography } from '../theme/tokens';
+
+export { MOBILE_ONBOARDING_PROFILES };
 
 export type OtpFlowMode = 'login' | 'register_independent';
 
@@ -44,10 +54,13 @@ export interface OtpLoginScreenProps {
     challengeId: string;
     phone: string;
     mode: OtpFlowMode;
+    selectedProfile: MobileOnboardingProfile;
     registrationRole?: IndependentRegistrationRole;
     resendCooldownSeconds: number;
   }) => void;
 }
+
+type ProfileOption = MobileOnboardingProfileOption;
 
 export function OtpLoginScreen({
   authService,
@@ -55,12 +68,24 @@ export function OtpLoginScreen({
   onOtpSent,
 }: OtpLoginScreenProps) {
   const { locale, setLocale, t } = useLocale();
+  const [selectedProfile, setSelectedProfile] =
+    useState<MobileOnboardingProfile>('ngo_volunteer');
   const [mode, setMode] = useState<OtpFlowMode>('login');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [registrationRole, setRegistrationRole] =
-    useState<IndependentRegistrationRole>('independent_social_worker');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
+
+  const activeProfile =
+    MOBILE_ONBOARDING_PROFILES.find((p) => p.key === selectedProfile) ??
+    MOBILE_ONBOARDING_PROFILES[0];
+
+  const handleSelectProfile = (profile: ProfileOption) => {
+    setSelectedProfile(profile.key);
+    setError(null);
+    if (!profile.supportsSelfRegistration) {
+      setMode('login');
+    }
+  };
 
   const handleSubmit = async () => {
     setError(null);
@@ -70,15 +95,24 @@ export function OtpLoginScreen({
       return;
     }
 
+    const effectiveMode: OtpFlowMode =
+      activeProfile.supportsSelfRegistration && mode === 'register_independent'
+        ? 'register_independent'
+        : 'login';
+
     setLoading(true);
     try {
-      const purpose = mode === 'register_independent' ? 'registration' : 'login';
+      const purpose = effectiveMode === 'register_independent' ? 'registration' : 'login';
       const res = await authService.requestOtp(normalized, purpose);
       onOtpSent({
         challengeId: res.challenge_id,
         phone: normalized,
-        mode,
-        registrationRole: mode === 'register_independent' ? registrationRole : undefined,
+        mode: effectiveMode,
+        selectedProfile,
+        registrationRole:
+          effectiveMode === 'register_independent'
+            ? activeProfile.registrationRole
+            : undefined,
         resendCooldownSeconds: res.resend_cooldown_seconds || 30,
       });
     } catch (err) {
@@ -116,65 +150,96 @@ export function OtpLoginScreen({
             <Text style={styles.subtitle}>{t('loginSubtitle')}</Text>
           </View>
 
-          <View style={styles.modeRow} accessibilityRole="tablist">
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: mode === 'login' }}
-              onPress={() => {
-                setMode('login');
-                setError(null);
-              }}
-              style={[styles.modeTab, mode === 'login' && styles.modeTabActive]}
-            >
-              <Text
-                style={[styles.modeTabText, mode === 'login' && styles.modeTabTextActive]}
-              >
-                {t('signInMode')}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: mode === 'register_independent' }}
-              onPress={() => {
-                setMode('register_independent');
-                setError(null);
-              }}
-              style={[
-                styles.modeTab,
-                mode === 'register_independent' && styles.modeTabActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.modeTabText,
-                  mode === 'register_independent' && styles.modeTabTextActive,
-                ]}
-              >
-                {t('registerIndependentMode')}
-              </Text>
-            </Pressable>
-          </View>
-
           {error ? <AlertBanner tone="danger" message={error} /> : null}
 
           <View style={styles.card}>
-            {mode === 'register_independent' ? (
-              <ChipSelector
-                label={t('registerRoleLabel')}
-                selected={registrationRole}
-                onSelect={setRegistrationRole}
-                options={[
-                  {
-                    value: 'independent_social_worker',
-                    label: t('roleIndependentSocialWorker'),
-                  },
-                  {
-                    value: 'field_reporter',
-                    label: t('roleFieldReporter'),
-                  },
-                ]}
-              />
-            ) : null}
+            <Text style={styles.sectionLabel}>Choose Your Profile</Text>
+            <View style={styles.profileList}>
+              {MOBILE_ONBOARDING_PROFILES.map((profile) => {
+                const isSelected = profile.key === selectedProfile;
+                return (
+                  <Pressable
+                    key={profile.key}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => handleSelectProfile(profile)}
+                    style={[
+                      styles.profileCard,
+                      isSelected && styles.profileCardActive,
+                    ]}
+                  >
+                    <View style={styles.profileHeader}>
+                      <Text
+                        style={[
+                          styles.profileTitle,
+                          isSelected && styles.profileTitleActive,
+                        ]}
+                      >
+                        {profile.label}
+                      </Text>
+                      <View
+                        style={[
+                          styles.radioOuter,
+                          isSelected && styles.radioOuterActive,
+                        ]}
+                      >
+                        {isSelected ? <View style={styles.radioInner} /> : null}
+                      </View>
+                    </View>
+                    <Text style={styles.profileSubtitle}>{profile.subtitle}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {activeProfile.supportsSelfRegistration ? (
+              <View style={styles.modeRow} accessibilityRole="tablist">
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: mode === 'login' }}
+                  onPress={() => {
+                    setMode('login');
+                    setError(null);
+                  }}
+                  style={[styles.modeTab, mode === 'login' && styles.modeTabActive]}
+                >
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      mode === 'login' && styles.modeTabTextActive,
+                    ]}
+                  >
+                    {t('signInMode')}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: mode === 'register_independent' }}
+                  onPress={() => {
+                    setMode('register_independent');
+                    setError(null);
+                  }}
+                  style={[
+                    styles.modeTab,
+                    mode === 'register_independent' && styles.modeTabActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      mode === 'register_independent' && styles.modeTabTextActive,
+                    ]}
+                  >
+                    New {activeProfile.label}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Text style={styles.ngoGuidance}>
+                NGO Volunteers &amp; Field Workers sign in with their verified mobile number.
+                Existing memberships and roles are automatically restored from the server.
+              </Text>
+            )}
 
             <FormField
               label={t('phoneLabel')}
@@ -193,7 +258,11 @@ export function OtpLoginScreen({
               disabled={!phoneNumber.trim()}
             />
 
-            <Text style={styles.hintText}>{t('registerHint')}</Text>
+            <Text style={styles.hintText}>
+              {activeProfile.supportsSelfRegistration
+                ? 'Using an existing phone number attaches this profile to your existing UniteCare identity without creating duplicate accounts or losing NGO memberships.'
+                : t('registerHint')}
+            </Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -212,28 +281,27 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     padding: spacing.xl,
-    justifyContent: 'space-between',
   },
   topRow: {
     alignItems: 'flex-end',
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   headerBlock: {
     alignItems: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
   },
   logoBadge: {
-    width: 56,
-    height: 56,
+    width: 52,
+    height: 52,
     borderRadius: radii.lg,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing.md,
+    marginBottom: spacing.sm,
   },
   logoText: {
     color: colors.textInverse,
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '800',
   },
   appTitle: {
@@ -256,9 +324,76 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     lineHeight: 20,
   },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+  },
+  sectionLabel: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginBottom: spacing.sm,
+  },
+  profileList: {
+    gap: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  profileCard: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    padding: spacing.sm,
+    backgroundColor: colors.background,
+  },
+  profileCardActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+  profileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  profileTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  profileTitleActive: {
+    color: colors.primaryDarkText,
+  },
+  profileSubtitle: {
+    fontSize: typography.micro,
+    color: colors.textSecondary,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  radioOuter: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioOuterActive: {
+    borderColor: colors.primary,
+  },
+  radioInner: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.primary,
+  },
   modeRow: {
     flexDirection: 'row',
-    backgroundColor: colors.surfaceDarkCard,
+    backgroundColor: colors.surfaceMuted,
     borderRadius: radii.md,
     padding: 4,
     marginBottom: spacing.md,
@@ -266,7 +401,7 @@ const styles = StyleSheet.create({
   },
   modeTab: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 40,
     borderRadius: radii.sm,
     alignItems: 'center',
     justifyContent: 'center',
@@ -276,7 +411,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   modeTabText: {
-    color: '#CBD5E1',
+    color: colors.textSecondary,
     fontSize: typography.caption,
     fontWeight: '700',
     textAlign: 'center',
@@ -284,15 +419,19 @@ const styles = StyleSheet.create({
   modeTabTextActive: {
     color: colors.textInverse,
   },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    padding: spacing.xl,
+  ngoGuidance: {
+    fontSize: typography.caption,
+    color: colors.textSecondary,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.sm,
+    borderRadius: radii.sm,
+    marginBottom: spacing.md,
+    lineHeight: 18,
   },
   hintText: {
-    fontSize: typography.caption,
+    fontSize: typography.micro,
     color: colors.textMuted,
     marginTop: spacing.md,
-    lineHeight: 18,
+    lineHeight: 16,
   },
 });

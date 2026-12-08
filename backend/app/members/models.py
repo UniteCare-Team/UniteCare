@@ -30,6 +30,7 @@ from app.members.enums import (
     MembershipStatus,
     SubmissionStatus,
     SubmissionUrgency,
+    VolunteerAssignmentStatus,
     VolunteerInvitationStatus,
 )
 
@@ -301,14 +302,14 @@ class GovernmentIDAccessLog(Base):
 
 
 class WorkerProfile(Base):
-    """Registration profile and unique system-generated member code for Volunteers and Independent Workers."""
+    """Registration profile and unique system-generated member code for Volunteers, Independent Workers, and Donors."""
 
     __tablename__ = "worker_profiles"
     __table_args__ = (
         Index("ix_worker_profiles_user_id", "user_id", unique=True),
         Index("ix_worker_profiles_member_code", "member_code", unique=True),
         CheckConstraint(
-            "account_category IN ('volunteer', 'independent_worker')",
+            "account_category IN ('volunteer', 'independent_worker', 'donor')",
             name="ck_worker_profiles_category_valid",
         ),
     )
@@ -321,10 +322,29 @@ class WorkerProfile(Base):
     account_category: Mapped[str] = mapped_column(
         String(32), nullable=False, default=AccountCategory.VOLUNTEER.value
     )
+    contact_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    profile_photo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    address_line: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location_locality: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    location_district: Mapped[str | None] = mapped_column(String(128), nullable=True)
     skills: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    qualifications: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     languages: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     availability: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    availability_locked: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    availability_lock_reason: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    manual_unavailable_reason: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
     experience_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    role_specific_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     location_city: Mapped[str | None] = mapped_column(String(128), nullable=True)
     location_state: Mapped[str | None] = mapped_column(String(128), nullable=True)
     location_postal_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -334,6 +354,105 @@ class WorkerProfile(Base):
     emergency_contact_phone: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        onupdate=_utcnow,
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+class VolunteerAssignment(Base):
+    """NGO-dispatched assignment for an approved volunteer with backend-enforced availability locking."""
+
+    __tablename__ = "volunteer_assignments"
+    __table_args__ = (
+        Index("ix_vol_assignments_user_status", "assigned_user_id", "status"),
+        Index("ix_vol_assignments_org_status", "organization_id", "status"),
+        Index("ix_vol_assignments_need_id", "need_id"),
+        CheckConstraint(
+            "urgency IN ('low', 'medium', 'high', 'critical')",
+            name="ck_vol_assignments_urgency_valid",
+        ),
+        CheckConstraint(
+            "status IN ('pending_acceptance', 'accepted', 'in_progress', "
+            "'completed', 'declined', 'cancelled')",
+            name="ck_vol_assignments_status_valid",
+        ),
+        CheckConstraint(
+            "progress_percent >= 0 AND progress_percent <= 100",
+            name="ck_vol_assignments_progress_range",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("organization_branches.id", ondelete="SET NULL"), nullable=True
+    )
+    need_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("community_needs.id", ondelete="SET NULL"), nullable=True
+    )
+    assigned_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    assigned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    state_province: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    required_skills: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    urgency: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=SubmissionUrgency.MEDIUM.value
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+    )
+    scheduled_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    coordinator_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    coordinator_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    coordinator_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    progress_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    progress_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completion_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completion_evidence: Mapped[list[dict]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    declined_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    decline_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=_utcnow,
