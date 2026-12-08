@@ -47,6 +47,8 @@ from app.needs_officer.authorization import (
 )
 from app.needs_officer.catalog import (
     CATEGORY_SKILL_GROUPS,
+    SKILL_CATALOG_DEFINITIONS,
+    get_allowed_skills_for_category,
     validate_and_normalize_skills,
 )
 from app.needs_officer.enums import (
@@ -159,6 +161,7 @@ from app.needs_officer.schemas import (
     OverviewPriorityItem,
     SimilarityMatchDecisionRequest,
     SimilarityMatchItem,
+    SkillCatalogCategoryItem,
     SkillReferenceItem,
     SkillRequirementSchema,
     SourceSubmissionSummary,
@@ -1164,12 +1167,35 @@ class NeedsOfficerService:
                     category=group.category,
                     label=group.label,
                     skills=[
-                        SkillReferenceItem(code=s.code, label=s.label)
+                        SkillReferenceItem(
+                            code=s.code,
+                            label=s.label,
+                            description=s.description,
+                        )
                         for s in group.skills
                     ],
                 )
                 for group in CATEGORY_SKILL_GROUPS
-            ]
+            ],
+            skill_catalog=[
+                SkillCatalogCategoryItem(
+                    code=cat.code,
+                    label=cat.label,
+                    description=cat.description,
+                    need_category=cat.need_category,
+                    is_primary=cat.is_primary,
+                    is_cross_cutting=cat.is_cross_cutting,
+                    skills=[
+                        SkillReferenceItem(
+                            code=s.code,
+                            label=s.label,
+                            description=s.description,
+                        )
+                        for s in cat.skills
+                    ],
+                )
+                for cat in SKILL_CATALOG_DEFINITIONS
+            ],
         )
 
     # ------------------------------------------------------------------
@@ -4830,18 +4856,18 @@ class NeedsOfficerService:
             except ValueError as exc:
                 raise NeedsOfficerValidationError(str(exc)) from exc
         elif category_changed:
-            # Never silently preserve invalid skills from a previous category
-            allowed = {
-                s.code
-                for g in CATEGORY_SKILL_GROUPS
-                if g.category == effective_category
-                for s in g.skills
-            }
-            need.required_skills = [
-                item
-                for item in (need.required_skills or [])
-                if item.get("skill_code") in allowed
-            ]
+            # Prune legacy skills that have no explicit cross-category code or belong to the old primary category
+            old_cat_code = need.category
+            allowed_for_new = get_allowed_skills_for_category(effective_category)
+            pruned: list[dict[str, Any]] = []
+            for item in need.required_skills or []:
+                item_cat = item.get("category_code")
+                if item_cat and item_cat != old_cat_code:
+                    # Explicitly scoped multi-category skill from another category: preserve it
+                    pruned.append(item)
+                elif item.get("skill_code") in allowed_for_new:
+                    pruned.append(item)
+            need.required_skills = pruned
 
         if payload.title is not None:
             need.title = payload.title.strip()

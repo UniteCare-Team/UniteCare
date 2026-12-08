@@ -682,32 +682,31 @@ describe('WP7 Needs Officer Workspace Frontend', () => {
       </Wrapper>
     );
 
-    // Wait for catalog load
+    // Wait for catalog load (primary categories render immediately)
     await waitFor(() => {
-      assert.ok(screen.getByText('Relief Distribution'));
+      assert.ok(screen.getByTestId('required-categories-skills-section'));
+      assert.ok(screen.getByTestId('skill-category-tab-healthcare'));
     });
 
-    // Enter title & add disaster_relief skill
+    // Enter title & select skills across multiple categories with explicit counts
     fireEvent.change(screen.getByTestId('draft-title-input'), {
       target: { value: 'Emergency Relief Kits' },
     });
-    fireEvent.change(screen.getByTestId('draft-skill-select'), {
-      target: { value: 'relief_distribution' },
-    });
-    fireEvent.change(screen.getByTestId('draft-skill-min-people'), {
+    // Expand additional categories and pick Disaster Relief -> Relief Distribution
+    fireEvent.click(screen.getByTestId('toggle-additional-categories-btn'));
+    fireEvent.click(screen.getByTestId('skill-category-tab-disaster_relief'));
+    fireEvent.click(screen.getByTestId('skill-toggle-relief_distribution'));
+    fireEvent.change(screen.getByTestId('skill-count-input-relief_distribution'), {
       target: { value: '5' },
     });
-    fireEvent.click(screen.getByTestId('draft-add-skill-btn'));
     assert.ok(screen.getByTestId('selected-skill-relief_distribution'));
 
-    // Switch category -> invalid previous skill must be pruned with notice!
+    // Switching primary category preserves multi-category selections without wiping them
     fireEvent.change(screen.getByTestId('draft-category-select'), {
       target: { value: 'healthcare' },
     });
-    await waitFor(() => {
-      assert.equal(screen.queryByTestId('selected-skill-relief_distribution'), null);
-      assert.ok(screen.getByTestId('category-pruned-notice'));
-    });
+    assert.ok(screen.getByTestId('selected-skill-relief_distribution'));
+    assert.equal(screen.getByTestId('total-skilled-people-count').textContent, '5');
 
     // Toggle Manpower Yes -> enter number -> toggle No -> input disappears & cleared
     fireEvent.click(screen.getByTestId('draft-manpower-yes'));

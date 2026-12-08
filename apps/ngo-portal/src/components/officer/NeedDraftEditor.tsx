@@ -7,6 +7,8 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  Eye,
+  Flame,
   Loader2,
   Lock,
   Plus,
@@ -15,17 +17,17 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
-  type CategorySkillsReferenceItem,
   type NeedCategory,
   type NeedDraftAiAssistResponse,
   type NeedDraftDetail,
   type NeedResourceRequirement,
   type NeedUrgency,
-  type SkillRequirementInput,
+  type SkillCatalogCategoryItem,
   type SourceSubmissionSummary,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
@@ -33,11 +35,24 @@ import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
   CATEGORY_LABELS,
   MISSING_FIELD_LABELS,
-  URGENCY_LABELS,
   WORKFLOW_STATUS_LABELS,
   WORKFLOW_STATUS_STYLES,
   formatOfficerDate,
 } from '@/components/officer/officer-utils';
+import { UrgencySlider } from '@/components/officer/UrgencySlider';
+import { CategorySkillSelector } from '@/components/officer/CategorySkillSelector';
+import {
+  DEFAULT_SKILL_CATALOG,
+  type SelectedSkillDraftItem,
+  URGENCY_SCALE,
+  computeTotalSkilledPeople,
+  findCategoryForSkill,
+  getSelectedCategoriesSummary,
+  getUrgencyScaleLevel,
+  hydrateSelectedSkills,
+  resolveSkillCatalog,
+  validateSkillCountInput,
+} from '@/components/officer/skill-catalog-config';
 
 export interface NeedDraftEditorProps {
   mode: 'create' | 'edit';
@@ -57,10 +72,12 @@ export function NeedDraftEditor({
   const router = useRouter();
   const { context, selectedBranchId, refreshCounts } = useOfficerWorkspace();
 
-  const [catalog, setCatalog] = useState<CategorySkillsReferenceItem[]>([]);
+  const [skillCatalog, setSkillCatalog] = useState<SkillCatalogCategoryItem[]>([
+    ...DEFAULT_SKILL_CATALOG,
+  ]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  // Exact 8 formal Need fields
+  // Formal Need Draft fields
   const [title, setTitle] = useState(initialDraft?.title || '');
   const [description, setDescription] = useState(initialDraft?.description || '');
   const [addressLine, setAddressLine] = useState(initialDraft?.address_line || '');
@@ -71,11 +88,20 @@ export function NeedDraftEditor({
   const [countryCode, setCountryCode] = useState(initialDraft?.country_code || 'IN');
   const [urgency, setUrgency] = useState<NeedUrgency>(initialDraft?.urgency || 'medium');
   const [category, setCategory] = useState<NeedCategory>(
-    initialDraft?.category || 'disaster_relief'
+    initialDraft?.category || 'healthcare'
   );
-  const [skills, setSkills] = useState<SkillRequirementInput[]>(
-    initialDraft?.required_skills || []
+  const [primaryCategoryManuallySet, setPrimaryCategoryManuallySet] = useState<boolean>(
+    Boolean(initialDraft?.category)
   );
+  const [selectedSkills, setSelectedSkills] = useState<SelectedSkillDraftItem[]>(() =>
+    hydrateSelectedSkills(
+      initialDraft?.required_skills,
+      initialDraft?.category || 'healthcare',
+      [...DEFAULT_SKILL_CATALOG]
+    )
+  );
+  const [showSkillValidation, setShowSkillValidation] = useState(false);
+
   const [manpowerRequired, setManpowerRequired] = useState<boolean>(
     initialDraft?.manpower_required ?? false
   );
@@ -107,14 +133,9 @@ export function NeedDraftEditor({
   const [aiAssistResult, setAiAssistResult] = useState<NeedDraftAiAssistResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
-  // Compact Final Review confirmation before submission
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  // Need Draft Preview & Final Officer Review Modal
+  const [reviewModalMode, setReviewModalMode] = useState<'closed' | 'preview' | 'submit'>('closed');
   const [humanConfirmedReview, setHumanConfirmedReview] = useState(false);
-
-  // Skill picker local state
-  const [skillToAdd, setSkillToAdd] = useState('');
-  const [skillMinPeople, setSkillMinPeople] = useState('1');
-  const [categoryPrunedNotice, setCategoryPrunedNotice] = useState<string | null>(null);
 
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -129,7 +150,25 @@ export function NeedDraftEditor({
       .getCategoriesSkillsCatalog()
       .then((res) => {
         if (!active) return;
-        setCatalog(res.categories);
+        const resolvedCatalog = resolveSkillCatalog(res);
+        setSkillCatalog(resolvedCatalog);
+        // Enrich hydrated skill labels/categories without overwriting entered counts
+        setSelectedSkills((prev) =>
+          prev.map((item) => {
+            const meta = findCategoryForSkill(
+              item.skill_code,
+              resolvedCatalog,
+              item.category_code
+            );
+            return {
+              ...item,
+              category_code: item.category_code || meta.category_code,
+              category_label: meta.category_label || item.category_label,
+              skill_label: item.skill_label || meta.skill_label || item.skill_code,
+              description: item.description || meta.description,
+            };
+          })
+        );
       })
       .catch((err) => {
         if (!active) return;
@@ -151,84 +190,63 @@ export function NeedDraftEditor({
     return () => window.removeEventListener('beforeunload', handler);
   }, [isDirty]);
 
-  const activeCategoryConfig = useMemo(
-    () => catalog.find((c) => c.category === category) || null,
-    [catalog, category]
-  );
-
-  const allowedSkillsForCategory = useMemo(
-    () => activeCategoryConfig?.skills || [],
-    [activeCategoryConfig]
-  );
-
-  const handleCategoryChange = (nextCategory: NeedCategory) => {
+  const handlePrimaryCategoryChange = (nextCategory: NeedCategory) => {
     setCategory(nextCategory);
+    setPrimaryCategoryManuallySet(true);
     setIsDirty(true);
-    setSkillToAdd('');
-    const nextAllowed = new Set(
-      (catalog.find((c) => c.category === nextCategory)?.skills || []).map((s) => s.code)
-    );
-    if (catalog.length > 0 && skills.length > 0) {
-      const kept = skills.filter((s) => nextAllowed.has(s.skill_code));
-      if (kept.length !== skills.length) {
-        setSkills(kept);
-        setCategoryPrunedNotice(
-          `Removed ${skills.length - kept.length} skill(s) from the previous category because they do not belong to ${nextCategory.replace(/_/g, ' ')}.`
-        );
-      } else {
-        setCategoryPrunedNotice(null);
-      }
-    }
   };
 
-  const handleAddSkill = () => {
-    const chosenCode = skillToAdd || allowedSkillsForCategory[0]?.code;
-    if (!chosenCode) return;
-    if (skills.some((s) => s.skill_code === chosenCode)) {
-      setInlineErrors((prev) => ({
+  const handleToggleSkill = (cat: SkillCatalogCategoryItem, skillCode: string) => {
+    const skillDef = cat.skills.find((s) => s.code === skillCode);
+    if (!skillDef) return;
+
+    const alreadySelected = selectedSkills.some((s) => s.skill_code === skillCode);
+    if (alreadySelected) {
+      setSelectedSkills((prev) => prev.filter((s) => s.skill_code !== skillCode));
+    } else {
+      // Auto-align Primary Need Category on first domain skill selection if officer has not explicitly set one
+      if (selectedSkills.length === 0 && !primaryCategoryManuallySet && cat.need_category) {
+        setCategory(cat.need_category);
+      }
+      setSelectedSkills((prev) => [
         ...prev,
-        skills: 'That skill is already added.',
-      }));
-      return;
+        {
+          category_code: cat.code,
+          category_label: cat.label,
+          skill_code: skillDef.code,
+          skill_label: skillDef.label,
+          description: skillDef.description,
+          // Never assign an arbitrary default count; explicitly prompt officer for required skilled people
+          countInput: '',
+        },
+      ]);
     }
-    const parsed = Number(skillMinPeople);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      setInlineErrors((prev) => ({
-        ...prev,
-        skills: 'Minimum people must be a non-negative whole number.',
-      }));
-      return;
-    }
-    const ref = allowedSkillsForCategory.find((s) => s.code === chosenCode);
-    setSkills((prev) => [
-      ...prev,
-      {
-        skill_code: chosenCode,
-        skill_label: ref?.label || chosenCode,
-        min_people: parsed,
-      },
-    ]);
-    setSkillToAdd('');
-    setSkillMinPeople('1');
     setIsDirty(true);
     setInlineErrors((prev) => {
+      if (!prev.skills) return prev;
       const next = { ...prev };
       delete next.skills;
       return next;
     });
   };
 
-  const handleUpdateSkillCount = (code: string, rawVal: string) => {
-    const parsed = rawVal === '' ? 0 : Number(rawVal);
-    if (!Number.isInteger(parsed) || parsed < 0) return;
-    setSkills((prev) =>
-      prev.map((s) => (s.skill_code === code ? { ...s, min_people: parsed } : s))
+  const handleChangeSkillCount = (skillCode: string, rawVal: string) => {
+    setSelectedSkills((prev) =>
+      prev.map((item) =>
+        item.skill_code === skillCode ? { ...item, countInput: rawVal } : item
+      )
     );
     setIsDirty(true);
+    setInlineErrors((prev) => {
+      if (!prev.skills) return prev;
+      const next = { ...prev };
+      delete next.skills;
+      return next;
+    });
   };
 
-  const handleRemoveSkill = (code: string) => {
-    setSkills((prev) => prev.filter((s) => s.skill_code !== code));
+  const handleRemoveSkill = (skillCode: string) => {
+    setSelectedSkills((prev) => prev.filter((item) => item.skill_code !== skillCode));
     setIsDirty(true);
   };
 
@@ -258,6 +276,18 @@ export function NeedDraftEditor({
     setIsDirty(true);
   };
 
+  const totalSkilledPeople = useMemo(
+    () => computeTotalSkilledPeople(selectedSkills),
+    [selectedSkills]
+  );
+
+  const selectedCategorySummaries = useMemo(
+    () => getSelectedCategoriesSummary(selectedSkills),
+    [selectedSkills]
+  );
+
+  const currentUrgencyLevel = useMemo(() => getUrgencyScaleLevel(urgency), [urgency]);
+
   const missingFields = useMemo(() => {
     const missing: string[] = [];
     if (title.trim().length < 3) missing.push('title');
@@ -267,6 +297,11 @@ export function NeedDraftEditor({
     if (stateProvince.trim().length < 2) missing.push('state_province');
     if (!urgency) missing.push('urgency');
     if (!category) missing.push('category');
+    if (
+      selectedSkills.some((s) => validateSkillCountInput(s.countInput).status !== 'valid')
+    ) {
+      missing.push('skill_counts');
+    }
     if (manpowerRequired) {
       const n = Number(minManpower);
       if (!minManpower || !Number.isInteger(n) || n < 1) {
@@ -286,6 +321,7 @@ export function NeedDraftEditor({
     stateProvince,
     urgency,
     category,
+    selectedSkills,
     manpowerRequired,
     minManpower,
     contactName,
@@ -298,6 +334,27 @@ export function NeedDraftEditor({
     if (title.trim().length < 3) {
       errs.title = 'Title is required (at least 3 characters).';
     }
+
+    // Validate skill counts:
+    // - Always reject invalid/negative/zero/decimal entries even when saving a draft.
+    // - Require every selected skill to have an explicit positive whole number before submission.
+    let skillErrorFound: string | null = null;
+    for (const s of selectedSkills) {
+      const check = validateSkillCountInput(s.countInput);
+      if (check.status === 'invalid') {
+        skillErrorFound = `Skill "${s.skill_label}": ${check.message}`;
+        break;
+      }
+      if (forSubmission && check.status === 'empty') {
+        skillErrorFound = `Enter required skilled people (at least 1) for "${s.skill_label}" before submitting.`;
+        break;
+      }
+    }
+    if (skillErrorFound) {
+      errs.skills = skillErrorFound;
+      setShowSkillValidation(true);
+    }
+
     if (forSubmission) {
       if (description.trim().length < 10) {
         errs.description = 'Description is required (at least 10 characters).';
@@ -316,11 +373,6 @@ export function NeedDraftEditor({
         if (!minManpower || !Number.isInteger(parsed) || parsed < 1) {
           errs.min_manpower_required =
             'Minimum manpower required must be a whole number of at least 1.';
-        }
-      }
-      for (const s of skills) {
-        if (!Number.isInteger(s.min_people) || s.min_people < 1) {
-          errs.skills = `Skill "${s.skill_label || s.skill_code}" requires at least 1 person before submitting.`;
         }
       }
       if (!contactName.trim() || (!contactPhone.trim() && !contactEmail.trim())) {
@@ -347,11 +399,16 @@ export function NeedDraftEditor({
     country_code: countryCode.trim().toUpperCase() || 'IN',
     urgency,
     category,
-    required_skills: skills.map((s) => ({
-      skill_code: s.skill_code,
-      skill_label: s.skill_label,
-      min_people: s.min_people,
-    })),
+    required_skills: selectedSkills.map((s) => {
+      const check = validateSkillCountInput(s.countInput);
+      return {
+        category_code: s.category_code,
+        category_label: s.category_label,
+        skill_code: s.skill_code,
+        skill_label: s.skill_label,
+        min_people: check.status === 'valid' ? check.value : 0,
+      };
+    }),
     required_resources: requiredResources
       .filter((r) => r.name.trim().length > 0)
       .map((r) => ({
@@ -380,6 +437,27 @@ export function NeedDraftEditor({
     }
     return Array.from(ids);
   }, [initialSubmissionIds, sourceSubs]);
+
+  const sourceBeneficiaryTotals = useMemo(() => {
+    let families = 0;
+    let people = 0;
+    let hasFamilies = false;
+    let hasPeople = false;
+    for (const s of sourceSubs) {
+      if (typeof s.affected_families_count === 'number') {
+        families += s.affected_families_count;
+        hasFamilies = true;
+      }
+      if (typeof s.affected_people_count === 'number') {
+        people += s.affected_people_count;
+        hasPeople = true;
+      }
+    }
+    return {
+      families: hasFamilies ? families : null,
+      people: hasPeople ? people : null,
+    };
+  }, [sourceSubs]);
 
   const canUseAiAssist = Boolean(effectiveGroupId || effectiveSourceIds.length > 0);
   const uncertainFields = useMemo(() => {
@@ -430,7 +508,8 @@ export function NeedDraftEditor({
       });
       setTitle(suggestion.suggested_title);
       setDescription(suggestion.problem_summary);
-      handleCategoryChange(suggestion.category);
+      setCategory(suggestion.category);
+      setPrimaryCategoryManuallySet(true);
       setUrgency(suggestion.urgency);
       if (suggestion.locality) setLocality(suggestion.locality);
       if (suggestion.city) setCity(suggestion.city);
@@ -478,6 +557,12 @@ export function NeedDraftEditor({
     }
   };
 
+  const handleOpenPreview = () => {
+    setBannerError(null);
+    setHumanConfirmedReview(false);
+    setReviewModalMode('preview');
+  };
+
   const handleSubmitForApproval = () => {
     setBannerError(null);
     setBannerSuccess(null);
@@ -486,7 +571,17 @@ export function NeedDraftEditor({
       return;
     }
     setHumanConfirmedReview(false);
-    setReviewModalOpen(true);
+    setReviewModalMode('submit');
+  };
+
+  const handleProceedFromPreviewToSubmit = () => {
+    if (!validateForm(true)) {
+      setReviewModalMode('closed');
+      setBannerError('Please complete the highlighted required fields before submitting.');
+      return;
+    }
+    setHumanConfirmedReview(false);
+    setReviewModalMode('submit');
   };
 
   const executeSubmitForApproval = async () => {
@@ -502,7 +597,7 @@ export function NeedDraftEditor({
       }
       if (!needId) return;
       await apiClient.needsOfficer.submitDraft(needId);
-      setReviewModalOpen(false);
+      setReviewModalMode('closed');
       setIsDirty(false);
       await refreshCounts();
       router.push(`/officer/approvals/${needId}`);
@@ -514,6 +609,13 @@ export function NeedDraftEditor({
       setSubmitting(false);
     }
   };
+
+  const primaryCategoryLabel = useMemo(() => {
+    const match = skillCatalog.find(
+      (c) => c.need_category === category || c.code === category
+    );
+    return match?.label || CATEGORY_LABELS[category] || category;
+  }, [category, skillCatalog]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -821,160 +923,29 @@ export function NeedDraftEditor({
           </div>
         </section>
 
-        {/* Section 4 & 5: Urgency & Category */}
-        <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4 text-xs">
-          <h2 className="text-sm font-bold text-slate-900">4. Urgency &amp; 5. Category</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="need-urgency" className="block font-semibold text-slate-700 mb-1">
-                4. Urgency <span className="text-rose-600">*</span>
-              </label>
-              <select
-                id="need-urgency"
-                data-testid="draft-urgency-select"
-                value={urgency}
-                onChange={(e) => {
-                  setUrgency(e.target.value as NeedUrgency);
-                  setIsDirty(true);
-                }}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-              >
-                {(Object.keys(URGENCY_LABELS) as NeedUrgency[]).map((u) => (
-                  <option key={u} value={u}>
-                    {URGENCY_LABELS[u]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="need-category" className="block font-semibold text-slate-700 mb-1">
-                5. Category <span className="text-rose-600">*</span>
-              </label>
-              <select
-                id="need-category"
-                data-testid="draft-category-select"
-                value={category}
-                onChange={(e) => handleCategoryChange(e.target.value as NeedCategory)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-              >
-                {catalog.length > 0 ? (
-                  catalog.map((c) => (
-                    <option key={c.category} value={c.category}>
-                      {c.label}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    <option value="disaster_relief">Disaster Relief</option>
-                    <option value="healthcare">Healthcare</option>
-                    <option value="education">Education</option>
-                    <option value="child_welfare">Child Welfare</option>
-                    <option value="community_development">Community Development</option>
-                    <option value="food_and_nutrition">Food &amp; Nutrition</option>
-                    <option value="housing_and_shelter">Housing &amp; Shelter</option>
-                    <option value="environment">Environment &amp; WASH</option>
-                    <option value="other">Other</option>
-                  </>
-                )}
-              </select>
-            </div>
-          </div>
-          {categoryPrunedNotice && (
-            <div
-              data-testid="category-pruned-notice"
-              className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900"
-            >
-              {categoryPrunedNotice}
-            </div>
-          )}
+        {/* Section 4: Visual Urgency Slider */}
+        <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3 text-xs">
+          <UrgencySlider
+            value={urgency}
+            onChange={(nextUrgency) => {
+              setUrgency(nextUrgency);
+              setIsDirty(true);
+            }}
+          />
         </section>
 
-        {/* Section 6: Skills Required (Category-filtered) */}
-        <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4 text-xs">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">6. Skills Required</h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Skills shown are filtered by the selected Category ({activeCategoryConfig?.label || category}).
-            </p>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2">
-            <select
-              aria-label="Select skill for chosen category"
-              data-testid="draft-skill-select"
-              value={skillToAdd}
-              onChange={(e) => setSkillToAdd(e.target.value)}
-              className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white"
-            >
-              <option value="">Select skill...</option>
-              {allowedSkillsForCategory.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              aria-label="Minimum people for skill"
-              data-testid="draft-skill-min-people"
-              min={0}
-              step={1}
-              value={skillMinPeople}
-              onChange={(e) => setSkillMinPeople(e.target.value)}
-              placeholder="Min people"
-              className="w-28 px-3 py-2 rounded-lg border border-slate-300"
-            />
-            <button
-              type="button"
-              onClick={handleAddSkill}
-              data-testid="draft-add-skill-btn"
-              className="inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Skill
-            </button>
-          </div>
-
-          {inlineErrors.skills && (
-            <p className="text-rose-600 text-[11px]">{inlineErrors.skills}</p>
-          )}
-
-          {skills.length === 0 ? (
-            <p className="text-slate-400">No specific skills selected yet.</p>
-          ) : (
-            <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {skills.map((s) => (
-                <li
-                  key={s.skill_code}
-                  data-testid={`selected-skill-${s.skill_code}`}
-                  className="p-2.5 flex items-center justify-between gap-2"
-                >
-                  <span className="font-semibold text-slate-800">
-                    {s.skill_label || s.skill_code}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <label className="text-[11px] text-slate-500">Min people:</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={s.min_people}
-                      onChange={(e) => handleUpdateSkillCount(s.skill_code, e.target.value)}
-                      className="w-20 px-2 py-1 rounded border border-slate-300"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveSkill(s.skill_code)}
-                      aria-label={`Remove ${s.skill_label || s.skill_code}`}
-                      className="p-1 text-slate-400 hover:text-rose-600"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        {/* Section 5: Unified Required Categories & Skills Two-Panel Selector */}
+        <CategorySkillSelector
+          catalog={skillCatalog}
+          primaryCategory={category}
+          onPrimaryCategoryChange={handlePrimaryCategoryChange}
+          selectedSkills={selectedSkills}
+          onToggleSkill={handleToggleSkill}
+          onChangeSkillCount={handleChangeSkillCount}
+          onRemoveSkill={handleRemoveSkill}
+          showValidationErrors={showSkillValidation}
+          sectionError={inlineErrors.skills || null}
+        />
 
         {/* Supplies / Resource Quantities & Units (Officer Editable) */}
         <section
@@ -984,10 +955,11 @@ export function NeedDraftEditor({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Recommended Quantities &amp; Units
+                6. Recommended Supply Quantities &amp; Units
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Verify and adjust exact items, quantities, and units before approval.
+                Verify and adjust material items, quantities, and units before approval (distinct
+                from skilled people required above).
               </p>
             </div>
             {uncertainFields.has('recommended_resources') && (
@@ -1087,9 +1059,14 @@ export function NeedDraftEditor({
           )}
         </section>
 
-        {/* Section 7: Manpower Required? */}
+        {/* Section 7: General Manpower Required? */}
         <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3 text-xs">
-          <h2 className="text-sm font-bold text-slate-900">7. Manpower Required?</h2>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">7. General Manpower Required?</h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Optional overall volunteer headcount requirement in addition to per-skill counts.
+            </p>
+          </div>
           <div className="flex items-center gap-4">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -1274,7 +1251,17 @@ export function NeedDraftEditor({
           >
             Back to Drafts
           </Link>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={saving || submitting}
+              onClick={handleOpenPreview}
+              data-testid="preview-need-draft-btn"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold disabled:opacity-50"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Preview Draft</span>
+            </button>
             <button
               type="submit"
               disabled={saving || submitting}
@@ -1306,7 +1293,7 @@ export function NeedDraftEditor({
         </div>
       </form>
 
-      {/* Right Column: Missing Information Checklist & Source Evidence */}
+      {/* Right Column: Live Summary, Readiness Check & Source Evidence */}
       <div className="space-y-5">
         <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2.5 text-xs">
           <h2 className="text-sm font-bold text-slate-900">Readiness Check</h2>
@@ -1327,6 +1314,35 @@ export function NeedDraftEditor({
               </ul>
             </div>
           )}
+        </section>
+
+        <section
+          data-testid="sidebar-draft-snapshot"
+          className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3 text-xs"
+        >
+          <h2 className="text-sm font-bold text-slate-900">Draft Snapshot</h2>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Urgency</span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${currentUrgencyLevel.badgeClass}`}
+            >
+              {currentUrgencyLevel.label}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Primary Category</span>
+            <span className="font-semibold text-slate-800 text-right">
+              {primaryCategoryLabel}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-500">Selected Skills</span>
+            <span className="font-semibold text-slate-800">{selectedSkills.length}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <span className="text-slate-600 font-semibold">Total Skilled People</span>
+            <span className="font-bold text-teal-800 text-sm">{totalSkilledPeople}</span>
+          </div>
         </section>
 
         <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3 text-xs">
@@ -1362,25 +1378,31 @@ export function NeedDraftEditor({
         </section>
       </div>
 
-      {/* Compact Final Officer Review Modal before Submission */}
-      {reviewModalOpen && (
+      {/* Need Draft Preview & Final Officer Review Modal */}
+      {reviewModalMode !== 'closed' && (
         <div
           role="dialog"
           aria-modal="true"
           data-testid="final-review-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
         >
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden text-xs">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl overflow-hidden text-xs">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-teal-700" />
+                {reviewModalMode === 'submit' ? (
+                  <ShieldCheck className="w-4 h-4 text-teal-700" />
+                ) : (
+                  <Eye className="w-4 h-4 text-teal-700" />
+                )}
                 <h2 className="text-sm font-bold text-slate-900">
-                  Officer Final Review Before Submission
+                  {reviewModalMode === 'submit'
+                    ? 'Officer Final Review Before Submission'
+                    : 'Need Draft Preview'}
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setReviewModalOpen(false)}
+                onClick={() => setReviewModalMode('closed')}
                 aria-label="Close review modal"
                 className="p-1 text-slate-400 hover:text-slate-700"
               >
@@ -1388,54 +1410,194 @@ export function NeedDraftEditor({
               </button>
             </div>
 
-            <div className="p-5 space-y-3 max-h-[75vh] overflow-y-auto">
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-                <p className="font-bold text-slate-900">{title}</p>
-                <p className="text-slate-600 line-clamp-3">{description}</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="p-2.5 rounded-lg border border-slate-200">
-                  <p className="text-[11px] text-slate-500">Category</p>
-                  <p className="font-semibold text-slate-900">
-                    {CATEGORY_LABELS[category] || category}
-                  </p>
-                </div>
-                <div className="p-2.5 rounded-lg border border-slate-200">
-                  <p className="text-[11px] text-slate-500">Priority</p>
-                  <p className="font-semibold text-slate-900">{URGENCY_LABELS[urgency]}</p>
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-lg border border-slate-200">
-                <p className="text-[11px] text-slate-500">Location</p>
-                <p className="font-semibold text-slate-900">
-                  {[locality || addressLine, city, stateProvince].filter(Boolean).join(', ')}
+            <div className="p-5 space-y-3.5 max-h-[78vh] overflow-y-auto">
+              {/* Title & Description */}
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+                <p className="font-bold text-sm text-slate-900">
+                  {title.trim() || 'Untitled Need Draft'}
+                </p>
+                <p className="text-slate-700 whitespace-pre-line leading-relaxed">
+                  {description.trim() || 'No description entered yet.'}
                 </p>
               </div>
 
-              <div className="p-2.5 rounded-lg border border-slate-200">
-                <p className="text-[11px] text-slate-500 mb-1">
-                  Quantities &amp; Units ({requiredResources.length})
-                </p>
-                {requiredResources.length === 0 ? (
-                  <p className="text-slate-600">No supply quantities specified.</p>
-                ) : (
-                  <ul className="list-disc pl-4 text-slate-800 space-y-0.5">
-                    {requiredResources.map((r, i) => (
-                      <li key={i}>
-                        {r.name}: <strong>{r.quantity}</strong> {r.unit}
-                      </li>
+              {/* Visual Urgency Level & Location */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-lg border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-slate-500">Urgency Level</p>
+                    <span
+                      data-testid="preview-urgency-badge"
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${currentUrgencyLevel.badgeClass}`}
+                    >
+                      {currentUrgencyLevel.value === 'critical' && (
+                        <Flame className="w-3 h-3" />
+                      )}
+                      {currentUrgencyLevel.label}
+                    </span>
+                  </div>
+                  {/* Visual 4-segment urgency indicator */}
+                  <div className="grid grid-cols-4 gap-1" aria-hidden="true">
+                    {URGENCY_SCALE.map((stop) => (
+                      <div
+                        key={stop.value}
+                        className={`h-1.5 rounded-full ${
+                          stop.index <= currentUrgencyLevel.index
+                            ? currentUrgencyLevel.accentBgClass
+                            : 'bg-slate-200'
+                        }`}
+                      />
                     ))}
+                  </div>
+                  <p className="text-[11px] text-slate-600">{currentUrgencyLevel.description}</p>
+                </div>
+
+                <div className="p-3 rounded-lg border border-slate-200 space-y-1">
+                  <p className="text-[11px] font-semibold text-slate-500">Location</p>
+                  <p className="font-semibold text-slate-900">
+                    {[addressLine, locality, city, district, stateProvince, countryCode]
+                      .filter(Boolean)
+                      .join(', ') || 'Location not specified yet'}
+                  </p>
+                  {contactName && (
+                    <p className="text-[11px] text-slate-500 pt-1">
+                      NGO Contact: <strong className="text-slate-700">{contactName}</strong>
+                      {contactPhone ? ` • ${contactPhone}` : ''}
+                      {contactEmail ? ` • ${contactEmail}` : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Selected Categories & Skills with Individual + Total Skilled People Counts */}
+              <div
+                data-testid="preview-selected-skills"
+                className="p-3.5 rounded-lg border border-slate-200 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-semibold text-slate-500">
+                      Required Categories &amp; Skills
+                    </p>
+                    <div
+                      data-testid="preview-selected-categories"
+                      className="flex flex-wrap items-center gap-1.5 mt-1"
+                    >
+                      <span className="px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-900 text-[10px] font-semibold">
+                        Primary: {primaryCategoryLabel}
+                      </span>
+                      {selectedCategorySummaries.map((cat) => (
+                        <span
+                          key={cat.code}
+                          className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-semibold"
+                        >
+                          {cat.label} ({cat.skillCount})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="px-3 py-1.5 rounded-lg bg-teal-50/70 border border-teal-200 text-right">
+                    <span className="block text-[10px] uppercase tracking-wide font-semibold text-teal-800">
+                      Total Skilled People Required
+                    </span>
+                    <span
+                      data-testid="preview-total-skilled-people"
+                      className="text-sm font-bold text-teal-950 flex items-center justify-end gap-1"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      {totalSkilledPeople}
+                    </span>
+                  </div>
+                </div>
+
+                {selectedSkills.length === 0 ? (
+                  <p className="text-slate-600">No specialized skills selected.</p>
+                ) : (
+                  <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-slate-50/40">
+                    {selectedSkills.map((item) => {
+                      const check = validateSkillCountInput(item.countInput);
+                      return (
+                        <li
+                          key={item.skill_code}
+                          className="px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-semibold text-slate-900">
+                              {item.skill_label}
+                            </span>
+                            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                              {item.category_label}
+                            </span>
+                          </div>
+                          {check.status === 'valid' ? (
+                            <span className="font-bold text-slate-900">
+                              {check.value} skilled{' '}
+                              {check.value === 1 ? 'person' : 'people'}
+                            </span>
+                          ) : (
+                            <span className="text-rose-600 font-semibold">
+                              Count required
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
 
-              <div className="p-2.5 rounded-lg border border-slate-200">
-                <p className="text-[11px] text-slate-500">Evidence &amp; Source Reports</p>
-                <p className="font-semibold text-slate-900">
-                  {sourceSubs.length} linked Field Submission(s)
-                </p>
+              {/* Supply Quantities & Beneficiaries / Source Evidence */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-lg border border-slate-200">
+                  <p className="text-[11px] font-semibold text-slate-500 mb-1">
+                    Supply Quantities &amp; Units ({requiredResources.length})
+                  </p>
+                  {requiredResources.length === 0 ? (
+                    <p className="text-slate-600">No supply quantities specified.</p>
+                  ) : (
+                    <ul className="list-disc pl-4 text-slate-800 space-y-0.5">
+                      {requiredResources.map((r, i) => (
+                        <li key={i}>
+                          {r.name}: <strong>{r.quantity}</strong> {r.unit}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div
+                  data-testid="preview-beneficiaries-summary"
+                  className="p-3 rounded-lg border border-slate-200 space-y-1"
+                >
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    Evidence &amp; Beneficiaries (Separate from Skilled People)
+                  </p>
+                  <p className="font-semibold text-slate-900">
+                    {sourceSubs.length} linked Field Submission(s)
+                  </p>
+                  {(sourceBeneficiaryTotals.families != null ||
+                    sourceBeneficiaryTotals.people != null) && (
+                    <p className="text-[11px] text-slate-600">
+                      Reported beneficiaries:{' '}
+                      {sourceBeneficiaryTotals.families != null
+                        ? `${sourceBeneficiaryTotals.families} families`
+                        : ''}
+                      {sourceBeneficiaryTotals.families != null &&
+                      sourceBeneficiaryTotals.people != null
+                        ? ' • '
+                        : ''}
+                      {sourceBeneficiaryTotals.people != null
+                        ? `${sourceBeneficiaryTotals.people} people`
+                        : ''}
+                    </p>
+                  )}
+                  {manpowerRequired && minManpower && (
+                    <p className="text-[11px] text-slate-600">
+                      General manpower target: <strong>{minManpower}</strong>
+                    </p>
+                  )}
+                </div>
               </div>
 
               {aiProvenance && (
@@ -1454,40 +1616,77 @@ export function NeedDraftEditor({
                 </div>
               )}
 
-              <label className="flex items-start gap-2 pt-2 border-t border-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  data-testid="final-review-confirm-checkbox"
-                  checked={humanConfirmedReview}
-                  onChange={(e) => setHumanConfirmedReview(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300 text-teal-600"
-                />
-                <span className="text-slate-800">
-                  I confirm I have reviewed the summary, location, quantities, priority, and source
-                  evidence, and submit this Need to the Approval Queue for publication to NGO Active
-                  Needs.
-                </span>
-              </label>
+              {reviewModalMode === 'submit' ? (
+                <>
+                  <label className="flex items-start gap-2 pt-2 border-t border-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="final-review-confirm-checkbox"
+                      checked={humanConfirmedReview}
+                      onChange={(e) => setHumanConfirmedReview(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-teal-600"
+                    />
+                    <span className="text-slate-800">
+                      I confirm I have reviewed the summary, location, urgency, required categories
+                      &amp; skilled people counts, supply quantities, and source evidence, and
+                      submit this Need to the Approval Queue for publication to NGO Active Needs.
+                    </span>
+                  </label>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setReviewModalOpen(false)}
-                  className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold"
-                >
-                  Back to Edit
-                </button>
-                <button
-                  type="button"
-                  disabled={!humanConfirmedReview || submitting}
-                  onClick={executeSubmitForApproval}
-                  data-testid="confirm-final-submit-btn"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-50"
-                >
-                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Confirm &amp; Submit for Approval
-                </button>
-              </div>
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      data-testid="preview-back-to-edit-btn"
+                      onClick={() => setReviewModalMode('closed')}
+                      className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold"
+                    >
+                      Back to Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!humanConfirmedReview || submitting}
+                      onClick={executeSubmitForApproval}
+                      data-testid="confirm-final-submit-btn"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-50"
+                    >
+                      {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Confirm &amp; Submit for Approval
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                  {missingFields.length > 0 ? (
+                    <span className="text-[11px] text-amber-800 font-medium">
+                      {missingFields.length} required item{missingFields.length === 1 ? '' : 's'}{' '}
+                      still needed before submission.
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-emerald-700 font-semibold">
+                      All required fields completed.
+                    </span>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="preview-back-to-edit-btn"
+                      onClick={() => setReviewModalMode('closed')}
+                      className="px-3 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold"
+                    >
+                      Back to Edit
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="preview-proceed-to-submit-btn"
+                      onClick={handleProceedFromPreviewToSubmit}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Proceed to Submit
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

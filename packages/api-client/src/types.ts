@@ -1437,6 +1437,7 @@ export interface OfficerContextResponse {
 export interface SkillReferenceItem {
   code: string;
   label: string;
+  description?: string;
 }
 
 export interface CategorySkillsReferenceItem {
@@ -1445,8 +1446,19 @@ export interface CategorySkillsReferenceItem {
   skills: SkillReferenceItem[];
 }
 
+export interface SkillCatalogCategoryItem {
+  code: string;
+  label: string;
+  description: string;
+  need_category?: NeedCategory | null;
+  is_primary: boolean;
+  is_cross_cutting: boolean;
+  skills: SkillReferenceItem[];
+}
+
 export interface CategorySkillsCatalogResponse {
   categories: CategorySkillsReferenceItem[];
+  skill_catalog?: SkillCatalogCategoryItem[];
 }
 
 export interface OfficerAuditLogItem {
@@ -1979,6 +1991,8 @@ export interface AssessmentGroupDetail extends AssessmentGroupListItem {
 }
 
 export interface SkillRequirementInput {
+  category_code?: string | null;
+  category_label?: string | null;
   skill_code: string;
   skill_label?: string | null;
   min_people: number;
