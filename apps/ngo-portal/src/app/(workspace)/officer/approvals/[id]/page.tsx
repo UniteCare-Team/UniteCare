@@ -324,7 +324,17 @@ export default function OfficerApprovalDetailPage({
           )}
 
           <div className="pt-3 border-t border-slate-100">
-            <span className="text-slate-400 block mb-1.5">Skills &amp; Minimum People Required</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <span className="text-slate-400">
+                Required Categories, Skills &amp; Skilled People
+              </span>
+              {detail.required_skills.length > 0 && (
+                <span className="text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
+                  Total skilled people:{' '}
+                  {detail.required_skills.reduce((sum, item) => sum + (item.min_people || 0), 0)}
+                </span>
+              )}
+            </div>
             {detail.required_skills.length === 0 ? (
               <p className="text-slate-500">No specialized skills listed.</p>
             ) : (
@@ -332,9 +342,16 @@ export default function OfficerApprovalDetailPage({
                 {detail.required_skills.map((s) => (
                   <span
                     key={s.skill_code}
-                    className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 font-semibold text-slate-800"
+                    className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 font-semibold text-slate-800 inline-flex items-center gap-1.5"
                   >
-                    {s.skill_label || s.skill_code}: {s.min_people} min
+                    {s.category_label && (
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-medium text-slate-500">
+                        {s.category_label}
+                      </span>
+                    )}
+                    <span>
+                      {s.skill_label || s.skill_code}: {s.min_people} min
+                    </span>
                   </span>
                 ))}
               </div>

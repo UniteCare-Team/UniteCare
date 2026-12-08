@@ -161,6 +161,7 @@ export const MISSING_FIELD_LABELS: Record<string, string> = {
   state_province: 'State / Province',
   urgency: 'Urgency',
   category: 'Category',
+  skill_counts: 'Required skilled people count for selected skills',
   min_manpower_required: 'Minimum manpower required',
   contact_details: 'Contact details (name + phone/email)',
 };

@@ -93,6 +93,7 @@ class OfficerContextResponse(BaseModel):
 class SkillReferenceItem(BaseModel):
     code: str
     label: str
+    description: str = ""
 
 
 class CategorySkillsReferenceItem(BaseModel):
@@ -101,8 +102,19 @@ class CategorySkillsReferenceItem(BaseModel):
     skills: list[SkillReferenceItem]
 
 
+class SkillCatalogCategoryItem(BaseModel):
+    code: str
+    label: str
+    description: str = ""
+    need_category: NeedCategory | None = None
+    is_primary: bool = False
+    is_cross_cutting: bool = False
+    skills: list[SkillReferenceItem]
+
+
 class CategorySkillsCatalogResponse(BaseModel):
     categories: list[CategorySkillsReferenceItem]
+    skill_catalog: list[SkillCatalogCategoryItem] = Field(default_factory=list)
 
 
 # =============================================================================
@@ -772,6 +784,8 @@ class AssessmentGroupDetailResponse(AssessmentGroupListItem):
 class SkillRequirementSchema(BaseModel):
     skill_code: str = Field(..., min_length=1, max_length=80)
     skill_label: str | None = Field(default=None, max_length=150)
+    category_code: str | None = Field(default=None, max_length=80)
+    category_label: str | None = Field(default=None, max_length=150)
     min_people: int = Field(..., ge=0, le=100000)
 
 
