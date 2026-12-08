@@ -47,6 +47,7 @@ export type AndroidReleaseResolution =
       fileSizeBytes: number;
       fileSizeFormatted: string;
       downloadUrl: string;
+      stableDownloadUrl: string;
       checksumUrl: string | null;
       releasePageUrl: string;
       publishedAt: string | null;
@@ -73,7 +74,7 @@ export function extractVersionFromTag(tagName: string): string {
 export function parseAndroidReleasePayload(
   payload: GitHubReleasePayload | null | undefined
 ): AndroidReleaseResolution {
-  if (!payload || payload.draft) {
+  if (!payload || payload.draft || payload.prerelease) {
     return {
       status: 'pending_release',
       reason: 'No signed Android APK release has been published yet.',
@@ -114,6 +115,11 @@ export function parseAndroidReleasePayload(
   );
 
   const tagName = (payload.tag_name || 'v1.0.0').trim();
+  const downloadUrl =
+    apkAsset.name === EXPECTED_APK_ASSET_NAME
+      ? GITHUB_LATEST_APK_STABLE_URL
+      : apkAsset.browser_download_url;
+
   return {
     status: 'available',
     version: extractVersionFromTag(tagName),
@@ -122,7 +128,8 @@ export function parseAndroidReleasePayload(
     fileName: apkAsset.name,
     fileSizeBytes: apkAsset.size,
     fileSizeFormatted: formatApkSize(apkAsset.size),
-    downloadUrl: apkAsset.browser_download_url,
+    downloadUrl,
+    stableDownloadUrl: GITHUB_LATEST_APK_STABLE_URL,
     checksumUrl: checksumAsset?.browser_download_url ?? null,
     releasePageUrl: payload.html_url || GITHUB_RELEASES_PAGE_URL,
     publishedAt: payload.published_at ?? null,

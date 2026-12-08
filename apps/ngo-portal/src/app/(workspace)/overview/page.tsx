@@ -19,6 +19,7 @@ import {
   Loader2,
   ShieldCheck,
   Users,
+  Inbox,
 } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
@@ -648,6 +649,25 @@ export default function OverviewPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {canAccessNeedPool && (
+              <Link
+                href="/needs/reporter-submissions"
+                data-testid="quick-action-reporter-submissions"
+                className="group p-4 rounded-xl border border-slate-200 hover:border-teal-300 hover:bg-teal-50/40 transition-colors flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-center justify-between">
+                  <Inbox className="w-5 h-5 text-indigo-600" />
+                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-teal-600 transition-colors" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-slate-900">Reporter Submissions</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Review and accept Independent Field Reporter submissions.
+                  </p>
+                </div>
+              </Link>
+            )}
+
             {canAccessNeedPool && (
               <Link
                 href="/needs/pool"

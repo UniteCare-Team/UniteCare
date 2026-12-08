@@ -32,6 +32,7 @@ export const WORKSPACE_ROUTES = [
   '/officer',
   '/needs',
   '/needs/pool',
+  '/needs/reporter-submissions',
   '/needs/active',
   '/achievements',
   '/membership-requests',

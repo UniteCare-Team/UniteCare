@@ -270,13 +270,16 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: spacing.sm,
     marginBottom: spacing.lg,
   },
   metaText: {
     fontSize: typography.caption,
     color: colors.textMuted,
+    flexShrink: 1,
   },
   resendBtn: {
     minHeight: 36,

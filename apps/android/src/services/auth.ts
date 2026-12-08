@@ -136,6 +136,43 @@ export function normalizeExplicitInternationalPhone(rawPhone: string): string {
   return rawPhone.trim().replace(/[\s\-()]/g, '');
 }
 
+export interface PhoneCountryOption {
+  code: string;
+  label: string;
+  shortLabel: string;
+  sample: string;
+}
+
+export const PHONE_COUNTRY_OPTIONS: readonly PhoneCountryOption[] = [
+  { code: '+91', label: 'India (+91)', shortLabel: 'IN +91', sample: '98765 43210' },
+  { code: '+880', label: 'Bangladesh (+880)', shortLabel: 'BD +880', sample: '1712 345678' },
+  { code: '+977', label: 'Nepal (+977)', shortLabel: 'NP +977', sample: '980 1234567' },
+  { code: '+1', label: 'US / Canada (+1)', shortLabel: 'US +1', sample: '555 019 2831' },
+  { code: '+44', label: 'United Kingdom (+44)', shortLabel: 'UK +44', sample: '7700 900077' },
+  { code: 'other', label: 'Other (+Code)', shortLabel: 'Other +', sample: '+65 9123 4567' },
+] as const;
+
+/**
+ * Composes an international E.164 phone number from a selected country code
+ * (or explicit '+' prefix when `countryCode === 'other'` or user pastes a '+' number).
+ */
+export function composePhoneWithCountryCode(
+  countryCode: string,
+  rawInput: string
+): string {
+  const cleaned = normalizeExplicitInternationalPhone(rawInput);
+  if (!cleaned) return '';
+  if (cleaned.startsWith('+')) {
+    return cleaned;
+  }
+  if (countryCode === 'other' || !countryCode.startsWith('+')) {
+    return cleaned;
+  }
+  const digits = cleaned.replace(/^0+/, '').replace(/\D/g, '');
+  if (!digits) return '';
+  return `${countryCode}${digits}`;
+}
+
 export function classifyAuthError(err: unknown): ClassifiedAuthError {
   if (err instanceof UnauthorizedError) {
     return {

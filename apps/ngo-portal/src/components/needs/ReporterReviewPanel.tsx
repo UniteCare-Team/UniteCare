@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useContext, useState } from 'react';
 import Link from 'next/link';
+import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import {
   AlertTriangle,
   ArrowRight,
@@ -36,6 +37,7 @@ export interface ReporterReviewPanelProps {
   error: string | null;
   onRefresh: () => Promise<void>;
   onActionSuccess: (message: string) => void;
+  onAcceptedNavigate?: (needId: string) => void;
 }
 
 type ModalAction =
@@ -51,7 +53,9 @@ export function ReporterReviewPanel({
   error,
   onRefresh,
   onActionSuccess,
+  onAcceptedNavigate,
 }: ReporterReviewPanelProps) {
+  const router = useContext(AppRouterContext);
   const [modalAction, setModalAction] = useState<ModalAction>(null);
   const [noteInput, setNoteInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -92,12 +96,22 @@ export function ReporterReviewPanel({
           `Rejected "${modalAction.need.title}". It will not enter the Verified Needs Pool.`
         );
       } else if (modalAction.kind === 'accept') {
-        await apiClient.needs.accept(modalAction.need.id, {
+        const acceptedNeed = await apiClient.needs.accept(modalAction.need.id, {
           notes: trimmed || null,
         });
+        const acceptedId = acceptedNeed?.id || modalAction.need.id;
         onActionSuccess(
-          `Accepted exclusive operational responsibility for "${modalAction.need.title}". It is now active in My Active Needs.`
+          `Accepted exclusive operational responsibility for "${modalAction.need.title}". Opening operational view...`
         );
+        setModalAction(null);
+        setNoteInput('');
+        await onRefresh();
+        if (onAcceptedNavigate) {
+          onAcceptedNavigate(acceptedId);
+        } else {
+          router?.push(`/needs/${acceptedId}`);
+        }
+        return;
       } else if (modalAction.kind === 'release') {
         await apiClient.needs.release(modalAction.need.id, {
           reason: trimmed,

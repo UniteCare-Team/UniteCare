@@ -15,6 +15,7 @@ import {
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/lib/auth-context';
 import { Locale } from '@unitecare/api-client';
+import { BrandIconBadge } from '@/components/BrandLogo';
 
 export default function ApplicantLayout({
   children,
@@ -77,9 +78,7 @@ export default function ApplicantLayout({
           {/* Brand & Portal Type */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <Link href="/" className="flex items-center gap-2 sm:gap-2.5 group shrink-0">
-              <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shadow-md shadow-teal-900/30 group-hover:bg-teal-500 transition-colors">
-                <ShieldCheck className="w-5 h-5 text-white" />
-              </div>
+              <BrandIconBadge size="sm" />
               <div>
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-sm sm:text-base tracking-tight text-white">UniteCare</span>

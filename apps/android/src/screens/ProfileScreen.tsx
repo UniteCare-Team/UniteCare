@@ -40,7 +40,7 @@ import { formatRoleLabel } from '../services/capabilities';
 import { isValidE164Phone, normalizeExplicitInternationalPhone } from '../services/auth';
 import { ExpoAttachmentFileReader, pickPhotoFromLibrary } from '../services/attachments';
 import { tDynamic } from '../localization/i18n';
-import { colors, radii, spacing, typography } from '../theme/tokens';
+import { colors, lineHeights, radii, spacing, typography } from '../theme/tokens';
 
 function parseCommaList(raw: string): string[] {
   return raw
@@ -351,6 +351,42 @@ export function ProfileScreen() {
     }
   };
 
+  const locationSummary = [
+    user.profile.addressLine,
+    user.profile.locationLocality,
+    user.profile.locationCity,
+    user.profile.locationDistrict,
+    user.profile.locationState,
+    user.profile.locationPostalCode,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const emergencySummary = [
+    user.profile.emergencyContactName,
+    user.profile.emergencyContactPhone,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const optionalChecks: boolean[] = [
+    Boolean(user.email),
+    Boolean(locationSummary),
+    user.profile.languages.length > 0,
+    ...(isDonorOnly
+      ? [Boolean(user.profile.roleSpecificNotes)]
+      : [
+          user.profile.skills.length > 0,
+          user.profile.qualifications.length > 0,
+          Boolean(user.profile.experienceSummary),
+          Boolean(user.profile.availability),
+          Boolean(emergencySummary),
+        ]),
+  ];
+  const completedOptionalCount = optionalChecks.filter(Boolean).length;
+  const totalOptionalCount = optionalChecks.length;
+  const hasIndependentCapability = user.availableCapabilities.includes('independent');
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView
@@ -359,7 +395,15 @@ export function ProfileScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={() => void refreshProfile()} />
         }
       >
-        <Text style={styles.screenTitle}>{t('profileTitle')}</Text>
+        <View style={styles.screenHeader}>
+          <Text style={styles.screenTitle}>{t('profileTitle')}</Text>
+          {!editingProfile && completedOptionalCount < totalOptionalCount ? (
+            <StatusBadge
+              label={`${completedOptionalCount}/${totalOptionalCount} Details Added`}
+              tone="info"
+            />
+          ) : null}
+        </View>
 
         {user.isRestricted ? (
           <AlertBanner
@@ -376,15 +420,74 @@ export function ProfileScreen() {
               available={user.availableCapabilities}
               volunteerLabel={t('capabilityVolunteer')}
               independentLabel={t('capabilityIndependent')}
-              donorLabel="Donor"
+              donorLabel={t('capabilityDonor')}
               onSwitch={(cap) => void switchCapability(cap)}
             />
           </SectionCard>
         ) : null}
 
-        {/* Account & Editable Profile Card */}
+        {/* Volunteer Availability Control — prioritized above account details for operational volunteers */}
+        {user.availableCapabilities.includes('volunteer') ? (
+          <SectionCard
+            title="Volunteer Availability"
+            rightElement={
+              <StatusBadge
+                label={
+                  user.profile.availabilityLocked
+                    ? 'LOCKED'
+                    : user.profile.isAvailable
+                      ? 'AVAILABLE'
+                      : 'UNAVAILABLE'
+                }
+                tone={
+                  user.profile.availabilityLocked
+                    ? 'warning'
+                    : user.profile.isAvailable
+                      ? 'success'
+                      : 'neutral'
+                }
+              />
+            }
+          >
+            {availabilityFeedback ? (
+              <AlertBanner
+                tone={availabilityFeedback.tone}
+                message={availabilityFeedback.text}
+              />
+            ) : null}
+
+            <View style={styles.availabilityRow}>
+              <View style={styles.availabilityTextWrap}>
+                <Text style={styles.availabilityTitle}>
+                  {user.profile.availabilityLocked
+                    ? 'Locked on active assignment'
+                    : user.profile.isAvailable
+                      ? 'Available for Assignments'
+                      : 'Currently Unavailable'}
+                </Text>
+                {user.profile.availabilityLocked ? (
+                  <Text style={styles.availabilitySub}>
+                    {user.profile.availabilityLockReason ||
+                      'Availability is locked while you complete an accepted assignment.'}
+                  </Text>
+                ) : null}
+              </View>
+              <Switch
+                accessibilityLabel="Volunteer availability toggle"
+                value={user.profile.isAvailable}
+                disabled={
+                  availabilityBusy || user.profile.availabilityLocked || user.isRestricted
+                }
+                onValueChange={(next) => void handleToggleAvailability(next)}
+                trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              />
+            </View>
+          </SectionCard>
+        ) : null}
+
+        {/* Personal & Contact / Edit Profile Card */}
         <SectionCard
-          title={t('accountSection')}
+          title={editingProfile ? 'Edit Profile' : t('personalContactSection')}
           rightElement={
             <StatusBadge
               label={user.accountStatus.toUpperCase()}
@@ -408,75 +511,19 @@ export function ProfileScreen() {
                   <View style={styles.avatarMeta}>
                     <Text style={styles.avatarName}>{user.fullName}</Text>
                     <Text style={styles.avatarSub}>
-                      {displayRoles.map(formatRoleLabel).join(', ') || 'UniteCare Member'}
+                      {displayRoles.map(formatRoleLabel).join(' · ') || 'UniteCare Member'}
                     </Text>
                   </View>
                 </View>
               ) : null}
 
               <InfoRow label={t('fullName')} value={user.fullName} />
-              <InfoRow label={t('phone')} value={user.phone || '—'} />
-              <InfoRow label={t('email')} value={user.email || '—'} />
-              <InfoRow
-                label={t('roles')}
-                value={displayRoles.map(formatRoleLabel).join(', ') || '—'}
-              />
-              <InfoRow
-                label="Location"
-                value={
-                  [
-                    user.profile.addressLine,
-                    user.profile.locationLocality,
-                    user.profile.locationCity,
-                    user.profile.locationDistrict,
-                    user.profile.locationState,
-                    user.profile.locationPostalCode,
-                  ]
-                    .filter(Boolean)
-                    .join(', ') || '—'
-                }
-              />
-              {!isDonorOnly ? (
-                <>
-                  <InfoRow
-                    label="Skills"
-                    value={user.profile.skills.join(', ') || '—'}
-                  />
-                  <InfoRow
-                    label="Qualifications"
-                    value={user.profile.qualifications.join(', ') || '—'}
-                  />
-                  <InfoRow
-                    label="Experience"
-                    value={user.profile.experienceSummary || '—'}
-                  />
-                  <InfoRow
-                    label="Availability Pref."
-                    value={user.profile.availability || '—'}
-                  />
-                  {user.profile.emergencyContactName || user.profile.emergencyContactPhone ? (
-                    <InfoRow
-                      label="Emergency Contact"
-                      value={[
-                        user.profile.emergencyContactName,
-                        user.profile.emergencyContactPhone,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    />
-                  ) : null}
-                </>
+              {user.phone ? <InfoRow label={t('phone')} value={user.phone} /> : null}
+              {user.email ? <InfoRow label={t('email')} value={user.email} /> : null}
+              {!isDonorOnly && emergencySummary ? (
+                <InfoRow label="Emergency Contact" value={emergencySummary} />
               ) : null}
-              <InfoRow
-                label="Languages"
-                value={user.profile.languages.join(', ') || '—'}
-              />
-              {user.profile.roleSpecificNotes ? (
-                <InfoRow
-                  label={isDonorOnly ? 'Support Focus' : 'Role Notes'}
-                  value={user.profile.roleSpecificNotes}
-                />
-              ) : null}
+              {locationSummary ? <InfoRow label="Location" value={locationSummary} /> : null}
 
               {!user.isRestricted ? (
                 <View style={styles.actionGap}>
@@ -669,7 +716,7 @@ export function ProfileScreen() {
 
           {!user.isRestricted && !editingProfile ? (
             !showPhoneForm ? (
-              <View style={styles.actionGap}>
+              <View style={styles.secondaryActionGap}>
                 <MobileButton
                   label={t('updatePhone')}
                   variant="outline"
@@ -685,7 +732,7 @@ export function ProfileScreen() {
                   label={t('newPhone')}
                   value={newPhone}
                   onChangeText={setNewPhone}
-                  placeholder={t('phonePlaceholder')}
+                  placeholder="+91 98765 43210"
                   keyboardType="phone-pad"
                   autoCapitalize="none"
                 />
@@ -744,58 +791,63 @@ export function ProfileScreen() {
           ) : null}
         </SectionCard>
 
-        {/* Volunteer Availability Control (for Volunteers & Field Workers) */}
-        {user.availableCapabilities.includes('volunteer') ? (
+        {/* Volunteer Credentials / Support & Preferences (View Mode) */}
+        {!editingProfile ? (
           <SectionCard
-            title="Volunteer Availability"
-            rightElement={
-              <StatusBadge
-                label={
-                  user.profile.availabilityLocked
-                    ? 'LOCKED · ON ASSIGNMENT'
-                    : user.profile.isAvailable
-                      ? 'AVAILABLE'
-                      : 'UNAVAILABLE'
-                }
-                tone={
-                  user.profile.availabilityLocked
-                    ? 'warning'
-                    : user.profile.isAvailable
-                      ? 'success'
-                      : 'neutral'
-                }
-              />
+            title={
+              isDonorOnly
+                ? t('supportPreferencesSection')
+                : t('volunteerCredentialsSection')
             }
           >
-            {availabilityFeedback ? (
-              <AlertBanner
-                tone={availabilityFeedback.tone}
-                message={availabilityFeedback.text}
+            {displayRoles.length > 0 ? (
+              <ChipGroup
+                label={t('roles')}
+                items={displayRoles.map(formatRoleLabel)}
+                tone="primary"
               />
             ) : null}
 
-            <View style={styles.availabilityRow}>
-              <View style={styles.availabilityTextWrap}>
-                <Text style={styles.availabilityTitle}>
-                  {user.profile.isAvailable ? 'Available for Assignments' : 'Currently Unavailable'}
-                </Text>
-                <Text style={styles.availabilitySub}>
-                  {user.profile.availabilityLocked
-                    ? user.profile.availabilityLockReason ||
-                      'Availability is temporarily locked while you complete an accepted assignment.'
-                    : 'Toggle whether your NGO coordinators can dispatch new field assignments to you.'}
-                </Text>
-              </View>
-              <Switch
-                accessibilityLabel="Volunteer availability toggle"
-                value={user.profile.isAvailable}
-                disabled={
-                  availabilityBusy || user.profile.availabilityLocked || user.isRestricted
-                }
-                onValueChange={(next) => void handleToggleAvailability(next)}
-                trackColor={{ false: colors.borderStrong, true: colors.primary }}
+            {hasIndependentCapability ? (
+              <Text style={styles.roleNote}>
+                Active switcher mode “{t('capabilityIndependent')}” uses your granted independent capability
+                {displayRoles.some((r) => r === 'independent_social_worker' || r === 'field_reporter')
+                  ? ` (${displayRoles
+                      .filter((r) => r === 'independent_social_worker' || r === 'field_reporter')
+                      .map(formatRoleLabel)
+                      .join(', ')})`
+                  : ''}
+                .
+              </Text>
+            ) : null}
+
+            {!isDonorOnly ? (
+              <>
+                {user.profile.skills.length > 0 ? (
+                  <ChipGroup label="Skills" items={user.profile.skills} />
+                ) : null}
+                {user.profile.qualifications.length > 0 ? (
+                  <ChipGroup label="Qualifications" items={user.profile.qualifications} />
+                ) : null}
+                {user.profile.experienceSummary ? (
+                  <InfoRow label="Experience" value={user.profile.experienceSummary} />
+                ) : null}
+                {user.profile.availability ? (
+                  <InfoRow label="Availability Pref." value={user.profile.availability} />
+                ) : null}
+              </>
+            ) : null}
+
+            {user.profile.languages.length > 0 ? (
+              <ChipGroup label="Languages" items={user.profile.languages} />
+            ) : null}
+
+            {user.profile.roleSpecificNotes ? (
+              <InfoRow
+                label={isDonorOnly ? 'Support Focus' : 'Role Notes'}
+                value={user.profile.roleSpecificNotes}
               />
-            </View>
+            ) : null}
           </SectionCard>
         ) : null}
 
@@ -994,19 +1046,62 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+function ChipGroup({
+  label,
+  items,
+  tone = 'neutral',
+}: {
+  label: string;
+  items: string[];
+  tone?: 'neutral' | 'primary';
+}) {
+  return (
+    <View style={styles.chipGroupWrap}>
+      <Text style={styles.chipGroupLabel}>{label}</Text>
+      <View style={styles.chipWrap}>
+        {items.map((item) => (
+          <View
+            key={`${label}-${item}`}
+            style={[styles.valueChip, tone === 'primary' && styles.valueChipPrimary]}
+          >
+            <Text
+              style={[
+                styles.valueChipText,
+                tone === 'primary' && styles.valueChipTextPrimary,
+              ]}
+            >
+              {item}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
   },
   content: {
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxl,
+  },
+  screenHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginBottom: spacing.md,
   },
   screenTitle: {
     fontSize: typography.title,
+    lineHeight: lineHeights.title,
     fontWeight: '700',
     color: colors.textPrimary,
-    marginBottom: spacing.md,
   },
   avatarRow: {
     flexDirection: 'row',
@@ -1035,46 +1130,107 @@ const styles = StyleSheet.create({
   },
   avatarMeta: {
     flex: 1,
+    minWidth: 0,
   },
   avatarName: {
     fontSize: typography.subheading,
+    lineHeight: lineHeights.subheading,
     fontWeight: '700',
     color: colors.textPrimary,
   },
   avatarSub: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.textSecondary,
     marginTop: 2,
   },
   photoEditRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.md,
     marginBottom: spacing.md,
   },
   photoEditBtns: {
     flex: 1,
+    minWidth: 160,
     gap: spacing.xs,
   },
   infoRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
     paddingVertical: spacing.xs,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   infoLabel: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.textSecondary,
     fontWeight: '600',
+    minWidth: 96,
+    flexShrink: 1,
   },
   infoValue: {
     fontSize: typography.body,
+    lineHeight: lineHeights.body,
     color: colors.textPrimary,
     fontWeight: '600',
     textAlign: 'right',
+    flex: 1,
+    minWidth: 140,
     flexShrink: 1,
+  },
+  chipGroupWrap: {
+    paddingVertical: spacing.xs,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    gap: spacing.xs,
+  },
+  chipGroupLabel: {
+    fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  valueChip: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    maxWidth: '100%',
+  },
+  valueChipPrimary: {
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
+  },
+  valueChipText: {
+    fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    flexShrink: 1,
+  },
+  valueChipTextPrimary: {
+    color: colors.primaryDarkText,
+    fontWeight: '700',
+  },
+  roleNote: {
+    fontSize: typography.micro,
+    lineHeight: lineHeights.micro,
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
   },
   availabilityRow: {
     flexDirection: 'row',
@@ -1084,23 +1240,28 @@ const styles = StyleSheet.create({
   },
   availabilityTextWrap: {
     flex: 1,
+    minWidth: 0,
   },
   availabilityTitle: {
     fontSize: typography.body,
+    lineHeight: lineHeights.body,
     fontWeight: '700',
     color: colors.textPrimary,
   },
   availabilitySub: {
     fontSize: typography.caption,
+    lineHeight: lineHeights.caption,
     color: colors.textSecondary,
     marginTop: 2,
-    lineHeight: 18,
   },
   feedbackWrap: {
     marginTop: spacing.sm,
   },
   actionGap: {
     marginTop: spacing.md,
+  },
+  secondaryActionGap: {
+    marginTop: spacing.sm,
   },
   phoneForm: {
     marginTop: spacing.md,
@@ -1110,13 +1271,16 @@ const styles = StyleSheet.create({
   },
   rowBtns: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   half: {
     flex: 1,
+    minWidth: 110,
   },
   mutedText: {
     fontSize: typography.body,
+    lineHeight: lineHeights.body,
     color: colors.textMuted,
   },
   reqSection: {
@@ -1133,6 +1297,7 @@ const styles = StyleSheet.create({
   },
   reqRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: spacing.xs,
@@ -1140,6 +1305,7 @@ const styles = StyleSheet.create({
   },
   reqInfo: {
     flex: 1,
+    minWidth: 140,
   },
   reqOrg: {
     fontSize: typography.body,

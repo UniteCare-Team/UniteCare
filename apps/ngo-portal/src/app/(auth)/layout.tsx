@@ -2,9 +2,10 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ShieldCheck, Globe, ArrowLeft } from 'lucide-react';
+import { Globe, ArrowLeft } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { Locale } from '@unitecare/api-client';
+import { BrandIconBadge } from '@/components/BrandLogo';
 
 export default function AuthLayout({
   children,
@@ -20,9 +21,7 @@ export default function AuthLayout({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link href="/" className="flex items-center gap-2.5 group">
-              <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shadow-md shadow-teal-900/30 group-hover:bg-teal-500 transition-colors">
-                <ShieldCheck className="w-5 h-5 text-white" />
-              </div>
+              <BrandIconBadge size="sm" />
               <div>
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-base tracking-tight text-white">UniteCare</span>

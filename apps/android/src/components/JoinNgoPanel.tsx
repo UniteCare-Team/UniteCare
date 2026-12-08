@@ -304,12 +304,13 @@ const styles = StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
-    minHeight: 40,
+    minWidth: 0,
+    minHeight: 42,
     borderRadius: radii.sm,
     backgroundColor: colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs,
     paddingVertical: spacing.xs,
   },
   tabBtnActive: {
@@ -317,9 +318,11 @@ const styles = StyleSheet.create({
   },
   tabText: {
     fontSize: typography.micro,
+    lineHeight: 15,
     fontWeight: '700',
     color: colors.textSecondary,
     textAlign: 'center',
+    flexShrink: 1,
   },
   tabTextActive: {
     color: colors.textInverse,

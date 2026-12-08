@@ -71,5 +71,19 @@ export const typography = {
   micro: 11,
 } as const;
 
+export const lineHeights = {
+  title: 28,
+  heading: 24,
+  subheading: 21,
+  body: 20,
+  caption: 17,
+  micro: 15,
+} as const;
+
+export const breakpoints = {
+  compactWidth: 380,
+  wideWidth: 540,
+} as const;
+
 /** Minimum Android accessibility touch target height (48dp) */
 export const MIN_TOUCH_TARGET = 48;

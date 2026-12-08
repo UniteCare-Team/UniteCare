@@ -138,6 +138,7 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
@@ -145,6 +146,7 @@ const styles = StyleSheet.create({
   },
   titleWrap: {
     flex: 1,
+    minWidth: 120,
   },
   label: {
     fontSize: typography.caption,
@@ -193,10 +195,12 @@ const styles = StyleSheet.create({
   },
   stopsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   stopBtn: {
     flex: 1,
+    minWidth: 68,
     minHeight: MIN_TOUCH_TARGET - 6,
     borderRadius: radii.sm,
     borderWidth: 1,
@@ -205,14 +209,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
+    paddingVertical: 4,
   },
   stopBtnDisabled: {
     opacity: 0.55,
   },
   stopBtnText: {
     fontSize: typography.micro,
+    lineHeight: 15,
     fontWeight: '600',
     color: colors.textSecondary,
     textAlign: 'center',
+    flexShrink: 1,
   },
 });

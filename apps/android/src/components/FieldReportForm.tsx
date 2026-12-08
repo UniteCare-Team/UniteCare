@@ -1762,13 +1762,16 @@ const styles = StyleSheet.create({
   },
   rowBtns: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   half: {
     flex: 1,
+    minWidth: 110,
   },
   third: {
     flex: 1,
+    minWidth: 90,
   },
   resRow: {
     flexDirection: 'row',

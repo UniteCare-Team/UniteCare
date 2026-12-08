@@ -140,6 +140,7 @@ const styles = StyleSheet.create({
   },
   topBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: spacing.lg,
@@ -150,9 +151,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.textPrimary,
     flex: 1,
+    minWidth: 140,
   },
   reqRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: spacing.sm,
@@ -162,6 +165,7 @@ const styles = StyleSheet.create({
   },
   reqInfo: {
     flex: 1,
+    minWidth: 140,
   },
   reqOrg: {
     fontSize: typography.body,

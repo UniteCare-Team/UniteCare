@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Filter,
   CheckCircle2,
+  Inbox,
 } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
@@ -33,7 +34,6 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/context/LanguageContext';
 import { apiClient } from '@/lib/api';
-import { ReporterReviewPanel } from '@/components/needs/ReporterReviewPanel';
 import {
   NEED_CATEGORY_OPTIONS,
   NEED_URGENCY_OPTIONS,
@@ -59,12 +59,6 @@ export default function NeedPoolPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Active tab: Verified Needs Pool vs Independent Reporter Submissions Review Queue
-  const [activeTab, setActiveTab] = useState<'pool' | 'reporter_review'>('pool');
-  const [reporterItems, setReporterItems] = useState<NeedPoolItem[]>([]);
-  const [reporterPendingCount, setReporterPendingCount] = useState(0);
-  const [reporterLoading, setReporterLoading] = useState(false);
-  const [reporterError, setReporterError] = useState<string | null>(null);
   const [availableOnly, setAvailableOnly] = useState(false);
   const [acceptingPoolNeedId, setAcceptingPoolNeedId] = useState<string | null>(null);
 
@@ -109,28 +103,6 @@ export default function NeedPoolPage() {
     appliedSearch.trim() || categoryFilter || urgencyFilter || statusFilter || availableOnly
   );
 
-  const loadReporterQueue = useCallback(async () => {
-    if (typeof apiClient.needs.listReporterSubmissions !== 'function') {
-      return;
-    }
-    setReporterLoading(true);
-    setReporterError(null);
-    try {
-      const res = await apiClient.needs.listReporterSubmissions({ limit: 50 });
-      setReporterItems(res.items || []);
-      setReporterPendingCount(res.pending_verification_count ?? 0);
-    } catch (err) {
-      setReporterError(
-        getSafeUserErrorMessage(
-          err,
-          'Unable to load Independent Reporter submissions right now.'
-        )
-      );
-    } finally {
-      setReporterLoading(false);
-    }
-  }, []);
-
   const loadPool = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -162,16 +134,12 @@ export default function NeedPoolPage() {
     loadPool();
   }, [loadPool]);
 
-  useEffect(() => {
-    loadReporterQueue();
-  }, [loadReporterQueue]);
-
   const handleRefreshAll = useCallback(async () => {
-    await Promise.all([loadPool(), loadReporterQueue()]);
+    await loadPool();
     if (refreshDashboard) {
       await refreshDashboard();
     }
-  }, [loadPool, loadReporterQueue, refreshDashboard]);
+  }, [loadPool, refreshDashboard]);
 
   const handleAcceptPoolNeed = async (need: NeedPoolItem) => {
     setAcceptingPoolNeedId(need.id);
@@ -411,6 +379,14 @@ export default function NeedPoolPage() {
             <span>{t.refresh || 'Refresh'}</span>
           </button>
           <Link
+            href="/needs/reporter-submissions"
+            data-testid="need-pool-reporter-inbox-link"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-sm"
+          >
+            <Inbox className="w-3.5 h-3.5 text-teal-600" />
+            <span>Reporter Submissions</span>
+          </Link>
+          <Link
             href="/needs/active"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-sm"
           >
@@ -456,73 +432,6 @@ export default function NeedPoolPage() {
         </div>
       )}
 
-      {/* Tab Switcher: Verified Needs Pool vs Independent Reporter Submissions Review Queue */}
-      <div
-        role="tablist"
-        aria-label="Needs Pool views"
-        className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'pool'}
-          data-testid="tab-verified-needs-pool"
-          onClick={() => setActiveTab('pool')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-            activeTab === 'pool'
-              ? 'bg-teal-600 text-white shadow-xs'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Verified Needs Pool</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-              activeTab === 'pool' ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-700'
-            }`}
-          >
-            {total}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'reporter_review'}
-          data-testid="tab-reporter-submissions"
-          onClick={() => {
-            setActiveTab('reporter_review');
-            void loadReporterQueue();
-          }}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
-            activeTab === 'reporter_review'
-              ? 'bg-teal-600 text-white shadow-xs'
-              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Independent Reporter Submissions</span>
-          {reporterPendingCount > 0 && (
-            <span
-              data-testid="reporter-pending-count-badge"
-              className="px-1.5 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-900 border border-amber-300"
-            >
-              {reporterPendingCount} pending
-            </span>
-          )}
-        </button>
-      </div>
-
-      {activeTab === 'reporter_review' ? (
-        <ReporterReviewPanel
-          items={reporterItems}
-          loading={reporterLoading}
-          error={reporterError}
-          onRefresh={handleRefreshAll}
-          onActionSuccess={(msg) => setActionSuccess(msg)}
-        />
-      ) : (
-        <>
       {/* Search and Filter Bar */}
       <form
         onSubmit={handleSearchSubmit}
@@ -925,8 +834,6 @@ export default function NeedPoolPage() {
             );
           })}
         </div>
-      )}
-        </>
       )}
 
       {/* Request Collaboration Modal */}

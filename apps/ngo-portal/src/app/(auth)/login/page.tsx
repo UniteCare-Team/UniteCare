@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useLanguage } from '@/context/LanguageContext';
+import { BrandIconBadge, UNITECARE_SLOGAN } from '@/components/BrandLogo';
 import { useAuth } from '@/lib/auth-context';
 import { apiClient } from '@/lib/api';
 import {
@@ -578,16 +579,17 @@ function LoginFormContent() {
     <div className="w-full max-w-xl bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden font-sans">
       {/* Brand Header */}
       <div className="bg-slate-900 px-6 sm:px-8 py-6 text-white text-center">
-        <Link href="/" className="inline-flex items-center gap-2 group mb-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-600 flex items-center justify-center text-white shadow-md shadow-teal-900/40 group-hover:bg-teal-500 transition-colors">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
+        <Link href="/" className="inline-flex items-center gap-2.5 group mb-3">
+          <BrandIconBadge size="md" />
           <span className="font-extrabold text-lg tracking-tight text-white">UniteCare</span>
         </Link>
         <h1 className="text-xl font-bold tracking-tight text-white">
           NGO Portal Sign In
         </h1>
-        <p className="text-xs text-slate-300 mt-1 max-w-md mx-auto">
+        <p className="text-xs text-teal-300/90 font-medium mt-1">
+          {UNITECARE_SLOGAN}
+        </p>
+        <p className="text-xs text-slate-300 mt-1.5 max-w-md mx-auto">
           Select your NGO account category below to sign in with your approved authentication method.
         </p>
       </div>
