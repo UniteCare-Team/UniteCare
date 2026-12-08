@@ -1364,6 +1364,13 @@ class NeedsOfficerService:
         resolved_category = payload.category or _infer_submission_category(
             payload.title, payload.description
         )
+        additional_cats = list(
+            dict.fromkeys(
+                c.value
+                for c in (payload.additional_categories or [])
+                if c.value != resolved_category.value
+            )
+        )
         submission = FieldSubmission(
             organization_id=ctx.organization_id,
             branch_id=branch_id,
@@ -1390,6 +1397,12 @@ class NeedsOfficerService:
             ),
             urgency=payload.urgency.value,
             category=resolved_category.value,
+            additional_categories=additional_cats or None,
+            geo_latitude=payload.geo_latitude,
+            geo_longitude=payload.geo_longitude,
+            geo_accuracy_meters=payload.geo_accuracy_meters,
+            geo_captured_at=_ensure_utc(payload.geo_captured_at),
+            observed_at=_ensure_utc(payload.observed_at),
             verification_state=SubmissionVerificationState.UNVERIFIED.value,
             duplicate_review_state=DuplicateReviewState.PENDING_REVIEW.value,
             clinical_review_status=ClinicalReviewStatus.NOT_REQUIRED.value,
@@ -1429,10 +1442,19 @@ class NeedsOfficerService:
                 "state_province": payload.state_province,
                 "urgency": payload.urgency.value,
                 "category": resolved_category.value,
+                "additional_categories": additional_cats,
                 "affected_people_count": payload.affected_people_count,
                 "affected_families_count": payload.affected_families_count,
                 "beneficiary_family_info": payload.beneficiary_family_info,
                 "additional_feedback": payload.additional_feedback,
+                "geo_latitude": payload.geo_latitude,
+                "geo_longitude": payload.geo_longitude,
+                "geo_accuracy_meters": payload.geo_accuracy_meters,
+                "observed_at": (
+                    _ensure_utc(payload.observed_at).isoformat()
+                    if payload.observed_at
+                    else None
+                ),
                 "captured_at": _utcnow().isoformat(),
             },
             status=FieldSubmissionStatus.SUBMITTED.value,
@@ -1918,6 +1940,12 @@ class NeedsOfficerService:
             matching_updated_at=_ensure_utc(sub.matching_updated_at),
             suggested_match_count=self._count_suggested_matches(sub.id),
             intake_provenance=sub.intake_provenance,
+            additional_categories=list(sub.additional_categories or []),
+            geo_latitude=sub.geo_latitude,
+            geo_longitude=sub.geo_longitude,
+            geo_accuracy_meters=sub.geo_accuracy_meters,
+            geo_captured_at=_ensure_utc(sub.geo_captured_at),
+            observed_at=_ensure_utc(sub.observed_at),
             original_submission_snapshot=sub.original_submission_snapshot,
             similarity_matches=self._serialize_similarity_matches(sub.id),
             status=FieldSubmissionStatus(sub.status),
@@ -3737,9 +3765,17 @@ class NeedsOfficerService:
         """Secure backend AI/OCR extraction for volunteer forms (never exposes AI keys)."""
         ctx = self._authz.resolve(principal)
         enforce_unrestricted(ctx)
-        if not (ctx.can_submit_field_report or ctx.can_access_workspace):
+        user_roles = {g.role_code.value for g in principal.grants}
+        is_independent_reporter = bool(
+            user_roles & {"independent_social_worker", "field_reporter"}
+        )
+        if not (
+            ctx.can_submit_field_report
+            or ctx.can_access_workspace
+            or is_independent_reporter
+        ):
             raise NeedsOfficerAuthorizationError(
-                "An active verified NGO membership is required to use intake extraction."
+                "An active verified NGO membership or independent reporter role is required to use intake extraction."
             )
         if not payload.raw_text and not payload.file_content_base64:
             raise NeedsOfficerValidationError(

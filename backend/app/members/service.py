@@ -45,6 +45,7 @@ from app.members.enums import (
     MembershipStatus,
     SubmissionStatus,
     SubmissionUrgency,
+    VolunteerAssignmentStatus,
     VolunteerInvitationStatus,
 )
 from app.members.models import (
@@ -55,6 +56,7 @@ from app.members.models import (
     MemberAuditLog,
     OrganizationMembership,
     RecoveryAuthorization,
+    VolunteerAssignment,
     VolunteerInvitation,
     WorkerProfile,
 )
@@ -434,16 +436,95 @@ class MemberService:
     # Worker Profile & Member Code
     # ------------------------------------------------------------------
 
+    def _get_primary_email(self, user_id: UUID) -> str | None:
+        ident = (
+            self._session.execute(
+                select(UserIdentifier)
+                .where(
+                    UserIdentifier.user_id == user_id,
+                    UserIdentifier.identifier_type == IdentifierType.EMAIL.value,
+                )
+                .order_by(
+                    UserIdentifier.is_primary.desc(),
+                    UserIdentifier.is_verified.desc(),
+                )
+            )
+            .scalars()
+            .first()
+        )
+        return ident.normalized_value if ident else None
+
+    def _count_active_assignments(self, user_id: UUID) -> int:
+        return int(
+            self._session.scalar(
+                select(func.count(VolunteerAssignment.id)).where(
+                    VolunteerAssignment.assigned_user_id == user_id,
+                    VolunteerAssignment.status.in_(
+                        [
+                            VolunteerAssignmentStatus.ACCEPTED.value,
+                            VolunteerAssignmentStatus.IN_PROGRESS.value,
+                        ]
+                    ),
+                )
+            )
+            or 0
+        )
+
+    def _sync_availability_from_assignments(
+        self,
+        profile: WorkerProfile,
+        *,
+        user_id: UUID,
+        just_completed: bool = False,
+    ) -> dict[str, Any]:
+        active_count = self._count_active_assignments(user_id)
+        user = self._session.get(UserAccount, user_id)
+        is_restricted = user is not None and user.status == "restricted"
+
+        if active_count > 0:
+            profile.is_available = False
+            profile.availability_locked = True
+            profile.availability_lock_reason = "Availability is temporarily locked while you complete an accepted assignment."
+        else:
+            was_locked = bool(profile.availability_locked)
+            profile.availability_locked = False
+            profile.availability_lock_reason = None
+            if (
+                (just_completed or was_locked)
+                and not is_restricted
+                and not (profile.manual_unavailable_reason or "").strip()
+            ):
+                # Automatically turn availability ON unless the volunteer has an explicit
+                # independent reason for remaining unavailable.
+                profile.is_available = True
+
+        self._session.flush()
+        return {
+            "is_available": bool(profile.is_available),
+            "is_locked": bool(profile.availability_locked),
+            "lock_reason": profile.availability_lock_reason,
+            "manual_unavailable_reason": profile.manual_unavailable_reason,
+            "active_assignments_count": active_count,
+            "availability_preference": profile.availability,
+        }
+
     def ensure_worker_profile(
         self,
         *,
         user_id: UUID,
         account_category: AccountCategory,
         full_name: str | None = None,
+        contact_email: str | None = None,
+        profile_photo_url: str | None = None,
+        address_line: str | None = None,
+        location_locality: str | None = None,
+        location_district: str | None = None,
         skills: list[str] | None = None,
+        qualifications: list[str] | None = None,
         languages: list[str] | None = None,
         availability: str | None = None,
         experience_summary: str | None = None,
+        role_specific_notes: str | None = None,
         location_city: str | None = None,
         location_state: str | None = None,
         location_postal_code: str | None = None,
@@ -453,48 +534,133 @@ class MemberService:
         user = self._session.get(UserAccount, user_id)
         if user is None:
             raise MemberNotFoundError("User account not found.")
-        if full_name:
-            user.full_name = full_name.strip()
+        if full_name is not None:
+            cleaned_name = full_name.strip()
+            if len(cleaned_name) < 2:
+                raise MemberValidationError("Full name must be at least 2 characters.")
+            user.full_name = cleaned_name
+
+        if contact_email is not None and contact_email.strip():
+            cleaned_email = contact_email.strip().lower()
+            if "@" not in cleaned_email or "." not in cleaned_email.split("@")[-1]:
+                raise MemberValidationError("Please provide a valid email address.")
+            contact_email = cleaned_email
+        elif contact_email is not None:
+            contact_email = None
+
+        if profile_photo_url is not None and profile_photo_url.strip():
+            photo = profile_photo_url.strip()
+            if not photo.startswith(
+                (
+                    "data:image/jpeg;base64,",
+                    "data:image/png;base64,",
+                    "data:image/webp;base64,",
+                    "https://",
+                )
+            ):
+                raise MemberValidationError(
+                    "Profile photo must be a JPEG, PNG, or WEBP image."
+                )
+            profile_photo_url = photo
+        elif profile_photo_url is not None:
+            profile_photo_url = None
 
         profile = self._session.execute(
             select(WorkerProfile).where(WorkerProfile.user_id == user_id)
         ).scalar_one_or_none()
+
+        clean_skills = (
+            [s.strip() for s in skills if isinstance(s, str) and s.strip()]
+            if skills is not None
+            else None
+        )
+        clean_qualifications = (
+            [q.strip() for q in qualifications if isinstance(q, str) and q.strip()]
+            if qualifications is not None
+            else None
+        )
+        clean_languages = (
+            [
+                lang.strip()
+                for lang in languages
+                if isinstance(lang, str) and lang.strip()
+            ]
+            if languages is not None
+            else None
+        )
 
         if profile is None:
             profile = WorkerProfile(
                 user_id=user_id,
                 member_code=_generate_member_code("UC-USR"),
                 account_category=account_category.value,
-                skills=skills or [],
-                languages=languages or [],
-                availability=availability,
-                experience_summary=experience_summary,
-                location_city=location_city,
-                location_state=location_state,
-                location_postal_code=location_postal_code,
-                emergency_contact_name=emergency_contact_name,
-                emergency_contact_phone=emergency_contact_phone,
+                contact_email=contact_email,
+                profile_photo_url=profile_photo_url,
+                address_line=address_line.strip() if address_line else None,
+                location_locality=(
+                    location_locality.strip() if location_locality else None
+                ),
+                location_district=(
+                    location_district.strip() if location_district else None
+                ),
+                skills=clean_skills or [],
+                qualifications=clean_qualifications or [],
+                languages=clean_languages or [],
+                availability=availability.strip() if availability else None,
+                experience_summary=(
+                    experience_summary.strip() if experience_summary else None
+                ),
+                role_specific_notes=(
+                    role_specific_notes.strip() if role_specific_notes else None
+                ),
+                location_city=location_city.strip() if location_city else None,
+                location_state=location_state.strip() if location_state else None,
+                location_postal_code=(
+                    location_postal_code.strip() if location_postal_code else None
+                ),
+                emergency_contact_name=(
+                    emergency_contact_name.strip() if emergency_contact_name else None
+                ),
+                emergency_contact_phone=(
+                    emergency_contact_phone.strip() if emergency_contact_phone else None
+                ),
             )
             self._session.add(profile)
         else:
-            if skills is not None:
-                profile.skills = skills
-            if languages is not None:
-                profile.languages = languages
+            if contact_email is not None or contact_email == "":
+                profile.contact_email = contact_email or None
+            if profile_photo_url is not None or profile_photo_url == "":
+                profile.profile_photo_url = profile_photo_url or None
+            if address_line is not None:
+                profile.address_line = address_line.strip() or None
+            if location_locality is not None:
+                profile.location_locality = location_locality.strip() or None
+            if location_district is not None:
+                profile.location_district = location_district.strip() or None
+            if clean_skills is not None:
+                profile.skills = clean_skills
+            if clean_qualifications is not None:
+                profile.qualifications = clean_qualifications
+            if clean_languages is not None:
+                profile.languages = clean_languages
             if availability is not None:
-                profile.availability = availability
+                profile.availability = availability.strip() or None
             if experience_summary is not None:
-                profile.experience_summary = experience_summary
+                profile.experience_summary = experience_summary.strip() or None
+            if role_specific_notes is not None:
+                profile.role_specific_notes = role_specific_notes.strip() or None
             if location_city is not None:
-                profile.location_city = location_city
+                profile.location_city = location_city.strip() or None
             if location_state is not None:
-                profile.location_state = location_state
+                profile.location_state = location_state.strip() or None
             if location_postal_code is not None:
-                profile.location_postal_code = location_postal_code
+                profile.location_postal_code = location_postal_code.strip() or None
             if emergency_contact_name is not None:
-                profile.emergency_contact_name = emergency_contact_name
+                profile.emergency_contact_name = emergency_contact_name.strip() or None
             if emergency_contact_phone is not None:
-                profile.emergency_contact_phone = emergency_contact_phone
+                profile.emergency_contact_phone = (
+                    emergency_contact_phone.strip() or None
+                )
 
         self._session.flush()
         return profile
@@ -526,28 +692,62 @@ class MemberService:
             .all()
         )
 
+        active_assignments_count = self._count_active_assignments(user_id)
+        is_locked = active_assignments_count > 0 or bool(
+            profile.availability_locked if profile else False
+        )
+        lock_reason = (
+            "Availability is temporarily locked while you complete an accepted assignment."
+            if active_assignments_count > 0
+            else (profile.availability_lock_reason if profile and is_locked else None)
+        )
+        is_available = (
+            False
+            if active_assignments_count > 0
+            else (bool(profile.is_available) if profile else True)
+        )
+
         gov_doc = self._get_latest_gov_id(user_id)
+        primary_email = self._get_primary_email(user_id)
+        resolved_email = (
+            profile.contact_email if profile and profile.contact_email else None
+        ) or primary_email
         return {
             "user_id": user.id,
             "full_name": user.full_name,
             "phone": self._get_primary_phone(user_id),
+            "email": resolved_email,
+            "contact_email": profile.contact_email if profile else None,
+            "profile_photo_url": profile.profile_photo_url if profile else None,
+            "address_line": profile.address_line if profile else None,
+            "location_locality": profile.location_locality if profile else None,
+            "location_district": profile.location_district if profile else None,
             "account_status": user.status,
             "member_code": profile.member_code if profile else None,
             "account_category": profile.account_category if profile else None,
             "roles": sorted({g.role_code for g in grants}),
             "skills": profile.skills if profile else [],
+            "qualifications": profile.qualifications if profile else [],
             "languages": profile.languages if profile else [],
             "availability": profile.availability if profile else None,
+            "is_available": is_available,
+            "availability_locked": is_locked,
+            "availability_lock_reason": lock_reason,
+            "manual_unavailable_reason": (
+                profile.manual_unavailable_reason if profile else None
+            ),
+            "active_assignments_count": active_assignments_count,
             "experience_summary": profile.experience_summary if profile else None,
+            "role_specific_notes": profile.role_specific_notes if profile else None,
             "location_city": profile.location_city if profile else None,
             "location_state": profile.location_state if profile else None,
             "location_postal_code": profile.location_postal_code if profile else None,
-            "emergency_contact_name": profile.emergency_contact_name
-            if profile
-            else None,
-            "emergency_contact_phone": profile.emergency_contact_phone
-            if profile
-            else None,
+            "emergency_contact_name": (
+                profile.emergency_contact_name if profile else None
+            ),
+            "emergency_contact_phone": (
+                profile.emergency_contact_phone if profile else None
+            ),
             "government_id": self._serialize_gov_id(gov_doc) if gov_doc else None,
             "memberships": [self._serialize_membership(m) for m in memberships],
         }
@@ -1984,4 +2184,486 @@ class MemberService:
             "user_id": target_user_id,
             "recovery_token": raw_token,
             "expires_at": expires_at,
+        }
+
+    # ------------------------------------------------------------------
+    # Volunteer Availability & Task Assignments (Backend Source of Truth)
+    # ------------------------------------------------------------------
+
+    def _ensure_profile_for_availability(
+        self, principal: AuthenticatedPrincipal
+    ) -> WorkerProfile:
+        roles = {g.role_code.value for g in principal.grants}
+        if RoleCode.DONOR.value in roles and not (
+            roles
+            & {
+                RoleCode.VOLUNTEER.value,
+                RoleCode.INDEPENDENT_SOCIAL_WORKER.value,
+                RoleCode.FIELD_REPORTER.value,
+            }
+        ):
+            category = AccountCategory.DONOR
+        elif (
+            roles
+            & {
+                RoleCode.INDEPENDENT_SOCIAL_WORKER.value,
+                RoleCode.FIELD_REPORTER.value,
+            }
+            and RoleCode.VOLUNTEER.value not in roles
+        ):
+            category = AccountCategory.INDEPENDENT_WORKER
+        else:
+            category = AccountCategory.VOLUNTEER
+        return self.ensure_worker_profile(
+            user_id=principal.user_id,
+            account_category=category,
+        )
+
+    def _serialize_volunteer_assignment(
+        self, assignment: VolunteerAssignment
+    ) -> dict[str, Any]:
+        org = self._session.get(Organization, assignment.organization_id)
+        branch = (
+            self._session.get(OrganizationBranch, assignment.branch_id)
+            if assignment.branch_id
+            else None
+        )
+        return {
+            "id": assignment.id,
+            "organization_id": assignment.organization_id,
+            "organization_name": (org.display_name or org.name) if org else None,
+            "branch_id": assignment.branch_id,
+            "branch_name": branch.name if branch else None,
+            "need_id": assignment.need_id,
+            "assigned_user_id": assignment.assigned_user_id,
+            "assigned_by_user_id": assignment.assigned_by_user_id,
+            "title": assignment.title,
+            "description": assignment.description,
+            "instructions": assignment.instructions,
+            "location_text": assignment.location_text,
+            "city": assignment.city,
+            "state_province": assignment.state_province,
+            "required_skills": list(assignment.required_skills or []),
+            "urgency": assignment.urgency,
+            "status": assignment.status,
+            "scheduled_date": assignment.scheduled_date,
+            "due_at": assignment.due_at,
+            "coordinator_name": assignment.coordinator_name,
+            "coordinator_phone": assignment.coordinator_phone,
+            "coordinator_email": assignment.coordinator_email,
+            "progress_percent": assignment.progress_percent,
+            "progress_notes": assignment.progress_notes,
+            "completion_notes": assignment.completion_notes,
+            "completion_evidence": list(assignment.completion_evidence or []),
+            "accepted_at": assignment.accepted_at,
+            "started_at": assignment.started_at,
+            "completed_at": assignment.completed_at,
+            "declined_at": assignment.declined_at,
+            "decline_reason": assignment.decline_reason,
+            "created_at": assignment.created_at,
+            "updated_at": assignment.updated_at,
+        }
+
+    def get_my_availability(self, principal: AuthenticatedPrincipal) -> dict[str, Any]:
+        profile = self._ensure_profile_for_availability(principal)
+        return self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id
+        )
+
+    def update_my_availability(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        is_available: bool,
+        unavailable_reason: str | None = None,
+        availability_preference: str | None = None,
+    ) -> dict[str, Any]:
+        if principal.is_restricted:
+            raise MemberForbiddenError(
+                "Restricted accounts cannot modify availability status."
+            )
+        profile = self._ensure_profile_for_availability(principal)
+        active_count = self._count_active_assignments(principal.user_id)
+        if active_count > 0:
+            self._sync_availability_from_assignments(profile, user_id=principal.user_id)
+            raise MemberConflictError(
+                "Availability is temporarily locked while you complete an accepted assignment."
+            )
+
+        profile.is_available = bool(is_available)
+        profile.availability_locked = False
+        profile.availability_lock_reason = None
+        if is_available:
+            profile.manual_unavailable_reason = None
+        else:
+            profile.manual_unavailable_reason = (
+                unavailable_reason.strip()
+                if unavailable_reason and unavailable_reason.strip()
+                else None
+            )
+        if availability_preference is not None:
+            profile.availability = availability_preference.strip() or None
+
+        self._session.flush()
+        return self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id
+        )
+
+    def _assert_can_dispatch_assignments(
+        self,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        branch_id: UUID | None,
+    ) -> None:
+        if not principal.is_active or principal.is_restricted:
+            raise MemberForbiddenError("Account cannot dispatch assignments.")
+        dispatch_roles = {
+            RoleCode.PLATFORM_ADMIN.value,
+            RoleCode.NGO_OWNER.value,
+            RoleCode.NGO_HQ_ADMIN.value,
+            RoleCode.BRANCH_ADMIN.value,
+            RoleCode.DEPARTMENT_OPERATIONS_MANAGER.value,
+            RoleCode.NEEDS_OFFICER.value,
+            RoleCode.FIELD_COORDINATOR.value,
+        }
+        grants = (
+            self._session.execute(
+                select(UserRoleGrant).where(
+                    UserRoleGrant.user_id == principal.user_id,
+                    UserRoleGrant.revoked_at.is_(None),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for grant in grants:
+            if grant.role_code == RoleCode.PLATFORM_ADMIN.value:
+                return
+            if grant.role_code not in dispatch_roles:
+                continue
+            if (
+                grant.scope_type == ScopeType.ORGANIZATION.value
+                and grant.scope_id == organization_id
+            ):
+                return
+            if grant.scope_type == ScopeType.BRANCH.value and grant.scope_id:
+                branch = self._session.get(OrganizationBranch, grant.scope_id)
+                if (
+                    branch
+                    and branch.organization_id == organization_id
+                    and (branch_id is None or branch_id == branch.id)
+                ):
+                    return
+        raise MemberForbiddenError(
+            "You do not have permission to dispatch assignments for this organization."
+        )
+
+    def create_volunteer_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        assigned_user_id: UUID,
+        title: str,
+        description: str,
+        branch_id: UUID | None = None,
+        need_id: UUID | None = None,
+        instructions: str | None = None,
+        location_text: str | None = None,
+        city: str | None = None,
+        state_province: str | None = None,
+        required_skills: list[str] | None = None,
+        urgency: SubmissionUrgency = SubmissionUrgency.MEDIUM,
+        scheduled_date: datetime | None = None,
+        due_at: datetime | None = None,
+        coordinator_name: str | None = None,
+        coordinator_phone: str | None = None,
+        coordinator_email: str | None = None,
+    ) -> dict[str, Any]:
+        self._assert_can_dispatch_assignments(principal, organization_id, branch_id)
+
+        membership = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == assigned_user_id,
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+            )
+        ).scalar_one_or_none()
+        if membership is None:
+            raise MemberValidationError(
+                "Target user does not hold an active membership in this organization."
+            )
+
+        assignment = VolunteerAssignment(
+            organization_id=organization_id,
+            branch_id=branch_id or membership.branch_id,
+            need_id=need_id,
+            assigned_user_id=assigned_user_id,
+            assigned_by_user_id=principal.user_id,
+            title=title.strip(),
+            description=description.strip(),
+            instructions=instructions.strip() if instructions else None,
+            location_text=location_text.strip() if location_text else None,
+            city=city.strip() if city else None,
+            state_province=state_province.strip() if state_province else None,
+            required_skills=[
+                s.strip()
+                for s in (required_skills or [])
+                if isinstance(s, str) and s.strip()
+            ],
+            urgency=urgency.value
+            if isinstance(urgency, SubmissionUrgency)
+            else str(urgency),
+            status=VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+            scheduled_date=scheduled_date,
+            due_at=due_at,
+            coordinator_name=coordinator_name.strip() if coordinator_name else None,
+            coordinator_phone=coordinator_phone.strip() if coordinator_phone else None,
+            coordinator_email=coordinator_email.strip() if coordinator_email else None,
+        )
+        self._session.add(assignment)
+        self._session.flush()
+        return self._serialize_volunteer_assignment(assignment)
+
+    def list_my_volunteer_assignments(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        status_filter: str | None = None,
+    ) -> dict[str, Any]:
+        stmt = (
+            select(VolunteerAssignment)
+            .where(VolunteerAssignment.assigned_user_id == principal.user_id)
+            .order_by(VolunteerAssignment.created_at.desc())
+        )
+        if status_filter and status_filter != "all":
+            stmt = stmt.where(VolunteerAssignment.status == status_filter)
+        rows = self._session.execute(stmt).scalars().all()
+
+        profile = self._ensure_profile_for_availability(principal)
+        availability = self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id
+        )
+        return {
+            "items": [self._serialize_volunteer_assignment(row) for row in rows],
+            "total": len(rows),
+            "availability": availability,
+        }
+
+    def _load_my_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        assignment_id: UUID,
+        for_update: bool = False,
+    ) -> VolunteerAssignment:
+        stmt = select(VolunteerAssignment).where(
+            VolunteerAssignment.id == assignment_id
+        )
+        if (
+            for_update
+            and self._session.bind
+            and self._session.bind.dialect.name == "postgresql"
+        ):
+            stmt = stmt.with_for_update()
+        assignment = self._session.execute(stmt).scalar_one_or_none()
+        if assignment is None:
+            raise MemberNotFoundError("Assignment not found.")
+        if assignment.assigned_user_id != principal.user_id:
+            raise MemberForbiddenError(
+                "You are not authorized to access or modify another volunteer's assignment."
+            )
+        return assignment
+
+    def get_my_volunteer_assignment(
+        self, *, principal: AuthenticatedPrincipal, assignment_id: UUID
+    ) -> dict[str, Any]:
+        assignment = self._load_my_assignment(
+            principal=principal, assignment_id=assignment_id
+        )
+        return self._serialize_volunteer_assignment(assignment)
+
+    def accept_my_assignment(
+        self, *, principal: AuthenticatedPrincipal, assignment_id: UUID
+    ) -> dict[str, Any]:
+        if principal.is_restricted:
+            raise MemberForbiddenError("Restricted accounts cannot accept assignments.")
+        assignment = self._load_my_assignment(
+            principal=principal, assignment_id=assignment_id, for_update=True
+        )
+        if assignment.status != VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value:
+            raise MemberConflictError(
+                f"Assignment cannot be accepted from status '{assignment.status}'."
+            )
+        active_mem = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == principal.user_id,
+                OrganizationMembership.organization_id == assignment.organization_id,
+                OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+            )
+        ).scalar_one_or_none()
+        if active_mem is None:
+            raise MemberForbiddenError(
+                "Active membership in the issuing NGO is required to accept this assignment."
+            )
+
+        now = _utcnow()
+        assignment.status = VolunteerAssignmentStatus.ACCEPTED.value
+        assignment.accepted_at = now
+        self._session.flush()
+
+        profile = self._ensure_profile_for_availability(principal)
+        availability = self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id
+        )
+        return {
+            "assignment": self._serialize_volunteer_assignment(assignment),
+            "availability": availability,
+        }
+
+    def decline_my_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        assignment_id: UUID,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        if principal.is_restricted:
+            raise MemberForbiddenError("Restricted accounts cannot modify assignments.")
+        assignment = self._load_my_assignment(
+            principal=principal, assignment_id=assignment_id, for_update=True
+        )
+        if assignment.status != VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value:
+            raise MemberConflictError(
+                f"Assignment cannot be declined from status '{assignment.status}'."
+            )
+
+        assignment.status = VolunteerAssignmentStatus.DECLINED.value
+        assignment.declined_at = _utcnow()
+        assignment.decline_reason = (
+            reason.strip() if reason and reason.strip() else None
+        )
+        self._session.flush()
+
+        profile = self._ensure_profile_for_availability(principal)
+        availability = self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id
+        )
+        return {
+            "assignment": self._serialize_volunteer_assignment(assignment),
+            "availability": availability,
+        }
+
+    def update_my_assignment_progress(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        assignment_id: UUID,
+        new_status: VolunteerAssignmentStatus | None = None,
+        progress_percent: int | None = None,
+        progress_notes: str | None = None,
+    ) -> dict[str, Any]:
+        if principal.is_restricted:
+            raise MemberForbiddenError(
+                "Restricted accounts cannot update assignment progress."
+            )
+        assignment = self._load_my_assignment(
+            principal=principal, assignment_id=assignment_id, for_update=True
+        )
+        if assignment.status not in {
+            VolunteerAssignmentStatus.ACCEPTED.value,
+            VolunteerAssignmentStatus.IN_PROGRESS.value,
+        }:
+            raise MemberConflictError(
+                f"Progress can only be updated on accepted or in-progress assignments (current: '{assignment.status}')."
+            )
+        if new_status is not None:
+            if new_status == VolunteerAssignmentStatus.COMPLETED:
+                raise MemberValidationError(
+                    "Use the dedicated complete endpoint to mark an assignment completed."
+                )
+            if new_status not in {
+                VolunteerAssignmentStatus.ACCEPTED,
+                VolunteerAssignmentStatus.IN_PROGRESS,
+            }:
+                raise MemberValidationError(
+                    f"Invalid progress status transition to '{new_status.value}'."
+                )
+            assignment.status = new_status.value
+            if (
+                new_status == VolunteerAssignmentStatus.IN_PROGRESS
+                and assignment.started_at is None
+            ):
+                assignment.started_at = _utcnow()
+        elif assignment.status == VolunteerAssignmentStatus.ACCEPTED.value:
+            assignment.status = VolunteerAssignmentStatus.IN_PROGRESS.value
+            if assignment.started_at is None:
+                assignment.started_at = _utcnow()
+
+        if progress_percent is not None:
+            assignment.progress_percent = max(0, min(100, int(progress_percent)))
+        if progress_notes is not None:
+            assignment.progress_notes = progress_notes.strip() or None
+
+        self._session.flush()
+        profile = self._ensure_profile_for_availability(principal)
+        availability = self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id
+        )
+        return {
+            "assignment": self._serialize_volunteer_assignment(assignment),
+            "availability": availability,
+        }
+
+    def complete_my_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        assignment_id: UUID,
+        completion_notes: str | None = None,
+        completion_evidence: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        if principal.is_restricted:
+            raise MemberForbiddenError(
+                "Restricted accounts cannot complete assignments."
+            )
+        assignment = self._load_my_assignment(
+            principal=principal, assignment_id=assignment_id, for_update=True
+        )
+        if assignment.status not in {
+            VolunteerAssignmentStatus.ACCEPTED.value,
+            VolunteerAssignmentStatus.IN_PROGRESS.value,
+        }:
+            raise MemberConflictError(
+                f"Assignment cannot be completed from status '{assignment.status}'."
+            )
+
+        now = _utcnow()
+        assignment.status = VolunteerAssignmentStatus.COMPLETED.value
+        assignment.completed_at = now
+        assignment.progress_percent = 100
+        if completion_notes is not None:
+            assignment.completion_notes = completion_notes.strip() or None
+        if completion_evidence:
+            normalized_ev = []
+            for item in completion_evidence:
+                entry = dict(item)
+                if not entry.get("uploaded_at"):
+                    entry["uploaded_at"] = now.isoformat()
+                elif isinstance(entry["uploaded_at"], datetime):
+                    entry["uploaded_at"] = entry["uploaded_at"].isoformat()
+                normalized_ev.append(entry)
+            assignment.completion_evidence = [
+                *(assignment.completion_evidence or []),
+                *normalized_ev,
+            ]
+        self._session.flush()
+
+        profile = self._ensure_profile_for_availability(principal)
+        availability = self._sync_availability_from_assignments(
+            profile, user_id=principal.user_id, just_completed=True
+        )
+        return {
+            "assignment": self._serialize_volunteer_assignment(assignment),
+            "availability": availability,
         }

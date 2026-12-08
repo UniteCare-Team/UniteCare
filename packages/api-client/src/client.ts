@@ -46,6 +46,10 @@ import type {
   AssessmentGroupDetail,
   AssessmentGroupListResponse,
   AssessmentGroupStatus,
+  AssignmentCompleteInput,
+  AssignmentProgressUpdateInput,
+  AvailabilityStatusResponse,
+  AvailabilityUpdateInput,
   Branch,
   BranchCapabilities,
   BranchCreateInput,
@@ -172,6 +176,11 @@ import type {
   RecoveryAuthorizeRequest,
   RecoveryAuthorizeResponse,
   UserProfileDTO,
+  VolunteerTaskAssignmentActionResponse,
+  VolunteerTaskAssignmentCreateInput,
+  VolunteerTaskAssignmentDTO,
+  VolunteerTaskAssignmentListResponse,
+  WorkerProfileUpdateInput,
   VolunteerApplicationStatus,
   BackgroundCheckStatus,
   EligibleVolunteerNgoDTO,
@@ -3010,6 +3019,93 @@ export class ApiClient {
 
     getMyProfile: (): Promise<UserProfileDTO> => {
       return this.request<UserProfileDTO>('/me/profile');
+    },
+
+    updateMyProfile: (payload: WorkerProfileUpdateInput): Promise<UserProfileDTO> => {
+      return this.request<UserProfileDTO>('/me/profile', 'PATCH', payload);
+    },
+
+    getMyAvailability: (): Promise<AvailabilityStatusResponse> => {
+      return this.request<AvailabilityStatusResponse>('/me/availability');
+    },
+
+    updateMyAvailability: (
+      payload: AvailabilityUpdateInput
+    ): Promise<AvailabilityStatusResponse> => {
+      return this.request<AvailabilityStatusResponse>('/me/availability', 'PATCH', payload);
+    },
+
+    listMyVolunteerAssignments: (
+      statusFilter?: string
+    ): Promise<VolunteerTaskAssignmentListResponse> => {
+      const qs =
+        statusFilter && statusFilter !== 'all'
+          ? `?status=${encodeURIComponent(statusFilter)}`
+          : '';
+      return this.request<VolunteerTaskAssignmentListResponse>(
+        `/me/volunteer-assignments${qs}`
+      );
+    },
+
+    getMyVolunteerAssignment: (
+      assignmentId: string
+    ): Promise<VolunteerTaskAssignmentDTO> => {
+      return this.request<VolunteerTaskAssignmentDTO>(
+        `/me/volunteer-assignments/${assignmentId}`
+      );
+    },
+
+    acceptMyAssignment: (
+      assignmentId: string
+    ): Promise<VolunteerTaskAssignmentActionResponse> => {
+      return this.request<VolunteerTaskAssignmentActionResponse>(
+        `/me/volunteer-assignments/${assignmentId}/accept`,
+        'POST'
+      );
+    },
+
+    declineMyAssignment: (
+      assignmentId: string,
+      reason?: string | null
+    ): Promise<VolunteerTaskAssignmentActionResponse> => {
+      return this.request<VolunteerTaskAssignmentActionResponse>(
+        `/me/volunteer-assignments/${assignmentId}/decline`,
+        'POST',
+        { reason: reason ?? null }
+      );
+    },
+
+    updateMyAssignmentProgress: (
+      assignmentId: string,
+      payload: AssignmentProgressUpdateInput
+    ): Promise<VolunteerTaskAssignmentActionResponse> => {
+      return this.request<VolunteerTaskAssignmentActionResponse>(
+        `/me/volunteer-assignments/${assignmentId}/progress`,
+        'PATCH',
+        payload
+      );
+    },
+
+    completeMyAssignment: (
+      assignmentId: string,
+      payload: AssignmentCompleteInput
+    ): Promise<VolunteerTaskAssignmentActionResponse> => {
+      return this.request<VolunteerTaskAssignmentActionResponse>(
+        `/me/volunteer-assignments/${assignmentId}/complete`,
+        'POST',
+        payload
+      );
+    },
+
+    createOrganizationAssignment: (
+      organizationId: string,
+      payload: VolunteerTaskAssignmentCreateInput
+    ): Promise<VolunteerTaskAssignmentDTO> => {
+      return this.request<VolunteerTaskAssignmentDTO>(
+        `/organizations/${organizationId}/assignments`,
+        'POST',
+        payload
+      );
     },
 
     listMyInvitations: (): Promise<VolunteerInvitationDTO[]> => {

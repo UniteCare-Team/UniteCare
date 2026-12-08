@@ -394,6 +394,16 @@ class FieldSubmission(Base):
     intake_provenance: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True
     )
+    additional_categories: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    geo_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_accuracy_meters: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_captured_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

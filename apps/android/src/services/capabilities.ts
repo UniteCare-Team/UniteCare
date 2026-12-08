@@ -21,7 +21,7 @@ import type {
   VolunteerInvitationDTO,
 } from '@unitecare/api-client';
 
-export type MobileCapability = 'volunteer' | 'independent';
+export type MobileCapability = 'volunteer' | 'independent' | 'donor';
 
 export type AccountStanding =
   | 'active'
@@ -80,6 +80,30 @@ export interface ResolvedMembershipInfo {
   volunteerAvailability: string | null;
 }
 
+export interface ResolvedEditableProfile {
+  contactEmail: string | null;
+  profilePhotoUrl: string | null;
+  addressLine: string | null;
+  locationLocality: string | null;
+  locationCity: string | null;
+  locationDistrict: string | null;
+  locationState: string | null;
+  locationPostalCode: string | null;
+  skills: string[];
+  qualifications: string[];
+  languages: string[];
+  availability: string | null;
+  isAvailable: boolean;
+  availabilityLocked: boolean;
+  availabilityLockReason: string | null;
+  manualUnavailableReason: string | null;
+  activeAssignmentsCount: number;
+  experienceSummary: string | null;
+  roleSpecificNotes: string | null;
+  emergencyContactName: string | null;
+  emergencyContactPhone: string | null;
+}
+
 export interface ResolvedUserCapabilities {
   userId: string;
   fullName: string;
@@ -89,6 +113,8 @@ export interface ResolvedUserCapabilities {
   isRestricted: boolean;
   standing: AccountStanding;
   roles: string[];
+  /** Roles safe to display in the volunteer-facing mobile UI (excludes NGO Owner). */
+  mobileDisplayRoles: string[];
   availableCapabilities: MobileCapability[];
   defaultCapability: MobileCapability | null;
   canSwitchCapabilities: boolean;
@@ -97,6 +123,7 @@ export interface ResolvedUserCapabilities {
   canViewNeedsPool: boolean;
   canAccessOfficerSubmissionsList: boolean;
   membership: ResolvedMembershipInfo;
+  profile: ResolvedEditableProfile;
   session: SessionMetadata;
   dashboard: NgoDashboardResponse | null;
 }
@@ -183,6 +210,7 @@ export function resolveUserCapabilities(
       roles.some((r) => NGO_FIELD_ROLES.has(r)));
 
   const hasIndependentRole = roles.some((r) => INDEPENDENT_ROLES.has(r));
+  const hasDonorRole = roles.includes('donor');
 
   const availableCapabilities: MobileCapability[] = [];
   if (hasActiveVerifiedNgo) {
@@ -190,6 +218,9 @@ export function resolveUserCapabilities(
   }
   if (hasIndependentRole) {
     availableCapabilities.push('independent');
+  }
+  if (hasDonorRole) {
+    availableCapabilities.push('donor');
   }
 
   const sortedRequests = [...membershipRequests].sort(
@@ -264,12 +295,18 @@ export function resolveUserCapabilities(
   return {
     userId: session.user_id || officerContext.user_id,
     fullName,
-    email: officerContext.user_email ?? dashboard?.user?.email ?? null,
+    email:
+      userProfile?.contact_email ??
+      userProfile?.email ??
+      officerContext.user_email ??
+      dashboard?.user?.email ??
+      null,
     phone: userProfile?.phone ?? officerContext.user_phone ?? dashboard?.user?.phone ?? null,
     accountStatus: isRestricted ? 'restricted' : rawAccountStatus,
     isRestricted,
     standing,
     roles,
+    mobileDisplayRoles: getMobileDisplayRoles(roles),
     availableCapabilities,
     defaultCapability,
     canSwitchCapabilities: availableCapabilities.length > 1,
@@ -277,6 +314,29 @@ export function resolveUserCapabilities(
     canSubmitIndependentNeed,
     canViewNeedsPool,
     canAccessOfficerSubmissionsList,
+    profile: {
+      contactEmail: userProfile?.contact_email ?? userProfile?.email ?? null,
+      profilePhotoUrl: userProfile?.profile_photo_url ?? null,
+      addressLine: userProfile?.address_line ?? null,
+      locationLocality: userProfile?.location_locality ?? null,
+      locationCity: userProfile?.location_city ?? null,
+      locationDistrict: userProfile?.location_district ?? null,
+      locationState: userProfile?.location_state ?? null,
+      locationPostalCode: userProfile?.location_postal_code ?? null,
+      skills: userProfile?.skills ?? [],
+      qualifications: userProfile?.qualifications ?? [],
+      languages: userProfile?.languages ?? [],
+      availability: userProfile?.availability ?? null,
+      isAvailable: userProfile?.is_available ?? true,
+      availabilityLocked: userProfile?.availability_locked ?? false,
+      availabilityLockReason: userProfile?.availability_lock_reason ?? null,
+      manualUnavailableReason: userProfile?.manual_unavailable_reason ?? null,
+      activeAssignmentsCount: userProfile?.active_assignments_count ?? 0,
+      experienceSummary: userProfile?.experience_summary ?? null,
+      roleSpecificNotes: userProfile?.role_specific_notes ?? null,
+      emergencyContactName: userProfile?.emergency_contact_name ?? null,
+      emergencyContactPhone: userProfile?.emergency_contact_phone ?? null,
+    },
     membership: {
       organizationId: resolvedOrgId,
       organizationName:
@@ -335,16 +395,24 @@ export function selectAuthorizedCapability(
   return capabilities.defaultCapability;
 }
 
+/**
+ * Filter backend roles for display in the volunteer-facing mobile application.
+ * Removes `ngo_owner` from volunteer-facing mobile presentation without altering
+ * backend organizational ownership or NGO Portal governance permissions.
+ */
+export function getMobileDisplayRoles(roles: string[]): string[] {
+  return roles.filter((role) => role !== 'ngo_owner');
+}
+
 export function formatRoleLabel(roleCode: string): string {
   const map: Record<string, string> = {
     volunteer: 'NGO Volunteer',
-    field_coordinator: 'Field Coordinator',
+    field_coordinator: 'NGO Field Worker / Coordinator',
     needs_officer: 'Needs Officer',
     independent_social_worker: 'Independent Social Worker',
-    field_reporter: 'Field Reporter',
+    field_reporter: 'Independent Field Reporter',
     branch_admin: 'Branch Admin',
     ngo_hq_admin: 'NGO HQ Admin',
-    ngo_owner: 'NGO Owner',
     department_operations_manager: 'Operations Manager',
     finance_manager: 'Finance Manager',
     donor: 'Donor',

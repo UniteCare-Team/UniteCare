@@ -34,10 +34,11 @@ import {
   MobileButton,
   SectionCard,
 } from '../../components/MobileUI';
+import { UrgencySlider } from '../../components/UrgencySlider';
 import {
   detectPotentialBeneficiaryPii,
+  mergeAiExtractedFields,
   NEED_CATEGORY_OPTIONS,
-  NEED_URGENCY_OPTIONS,
   validateDraftForSubmission,
   type LocalFieldReportRecord,
 } from '../../services/offlineReports';
@@ -55,8 +56,13 @@ export function ReportNeedScreen({
   onSubmitted,
 }: ReportNeedScreenProps) {
   const { user } = useAuth();
-  const { saveDraft, submitReport } = useReports();
+  const { saveDraft, submitReport, extractIntake } = useReports();
   const { t } = useLocale();
+
+  const [aiAssistEnabled, setAiAssistEnabled] = useState(false);
+  const [aiNotes, setAiNotes] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiPrefilled, setAiPrefilled] = useState<string[]>([]);
 
   const [editingLocalId, setEditingLocalId] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState('');
@@ -210,6 +216,64 @@ export function ReportNeedScreen({
     }
   };
 
+  const handleExtractIndependentNotes = async () => {
+    if (!aiNotes.trim()) {
+      setError('Paste field notes or survey text to extract suggestions.');
+      return;
+    }
+    setError(null);
+    setSuccess(null);
+    setAiLoading(true);
+    try {
+      const res = await extractIntake({ raw_text: aiNotes.trim() });
+      const merged = mergeAiExtractedFields(
+        {
+          title,
+          description,
+          locality,
+          pinCode: '',
+          wardOrGp: '',
+          landmark: '',
+          addressLine: '',
+          city,
+          district,
+          stateProvince,
+          contactName: '',
+          contactPhone: '',
+          contactEmail: '',
+          peopleCount: '',
+          familiesCount: '',
+          beneficiaryFamilyInfo: '',
+          additionalFeedback: '',
+          category,
+          urgency,
+        },
+        res.suggested_fields || {},
+        false
+      );
+      setTitle(merged.nextState.title);
+      setDescription(merged.nextState.description);
+      setCategory(merged.nextState.category);
+      setUrgency(merged.nextState.urgency);
+      setLocality(merged.nextState.locality);
+      setCity(merged.nextState.city);
+      setDistrict(merged.nextState.district);
+      setStateProvince(merged.nextState.stateProvince);
+      setAiPrefilled(merged.prefilledFields);
+      setSuccess(
+        'AI suggestions applied to empty fields. Review and edit every value before submitting.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'AI extraction unavailable right now; please enter fields manually.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const piiWarning = detectPotentialBeneficiaryPii(`${title} ${description}`);
 
   return (
@@ -237,11 +301,48 @@ export function ReportNeedScreen({
             />
           ) : null}
 
+          <SectionCard
+            title="AI-Assisted Form Filling"
+            subtitle="Extract editable suggestions from survey notes without overwriting fields you already typed."
+            rightElement={
+              <Switch
+                accessibilityLabel="Enable AI-Assisted Form Filling"
+                value={aiAssistEnabled}
+                onValueChange={setAiAssistEnabled}
+                trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              />
+            }
+          >
+            {aiAssistEnabled ? (
+              <View>
+                <FormField
+                  label="Paste Survey Notes / Observation Text"
+                  value={aiNotes}
+                  onChangeText={setAiNotes}
+                  placeholder="Paste field notes here..."
+                  multiline
+                  numberOfLines={3}
+                  editable={!aiLoading}
+                />
+                <MobileButton
+                  label={aiLoading ? 'Extracting...' : 'Extract Editable Suggestions'}
+                  variant="outline"
+                  loading={aiLoading}
+                  disabled={!aiNotes.trim()}
+                  onPress={() => void handleExtractIndependentNotes()}
+                />
+              </View>
+            ) : null}
+          </SectionCard>
+
           <SectionCard>
             <FormField
               label={t('fieldTitle')}
               value={title}
               onChangeText={setTitle}
+              helperText={
+                aiPrefilled.includes('title') ? 'AI Suggested — please verify' : undefined
+              }
               maxLength={200}
             />
             <ChipSelector
@@ -250,11 +351,11 @@ export function ReportNeedScreen({
               onSelect={setCategory}
               options={NEED_CATEGORY_OPTIONS}
             />
-            <ChipSelector
+            <UrgencySlider
               label={t('fieldUrgency')}
-              selected={urgency}
-              onSelect={setUrgency}
-              options={NEED_URGENCY_OPTIONS}
+              value={urgency}
+              onChange={setUrgency}
+              aiSuggested={aiPrefilled.includes('urgency')}
             />
             <FormField
               label={t('fieldDescription')}

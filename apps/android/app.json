@@ -20,10 +20,12 @@
         "backgroundColor": "#0f172a"
       },
       "package": "org.unitecare.mobile",
-      "blockedPermissions": [
-        "android.permission.ACCESS_BACKGROUND_LOCATION",
+      "permissions": [
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION"
       ]
     },
     "plugins": [

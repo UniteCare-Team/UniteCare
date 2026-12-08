@@ -187,7 +187,11 @@ def test_alembic_single_head_and_ancestry() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0016_unified_similarity_and_intake"]
+    assert heads == ["0017_mobile_profile_assignments_and_gps"]
+
+    rev_0017 = script.get_revision("0017_mobile_profile_assignments_and_gps")
+    assert rev_0017 is not None
+    assert rev_0017.down_revision == "0016_unified_similarity_and_intake"
 
     rev_0016 = script.get_revision("0016_unified_similarity_and_intake")
     assert rev_0016 is not None

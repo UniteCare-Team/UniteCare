@@ -630,13 +630,19 @@ def register_with_otp(
         or payload.languages
     ):
         member_svc = MemberService(db)
-        category = (
-            AccountCategory.INDEPENDENT_WORKER
-            if payload.account_category == AccountCategory.INDEPENDENT_WORKER.value
+        if (
+            payload.account_category == AccountCategory.DONOR.value
+            or payload.role_code == RoleCode.DONOR
+        ):
+            category = AccountCategory.DONOR
+        elif (
+            payload.account_category == AccountCategory.INDEPENDENT_WORKER.value
             or payload.role_code
             in (RoleCode.INDEPENDENT_SOCIAL_WORKER, RoleCode.FIELD_REPORTER)
-            else AccountCategory.VOLUNTEER
-        )
+        ):
+            category = AccountCategory.INDEPENDENT_WORKER
+        else:
+            category = AccountCategory.VOLUNTEER
         try:
             profile = member_svc.ensure_worker_profile(
                 user_id=user.id,

@@ -1731,6 +1731,12 @@ export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   duplicate_candidates?: DuplicateCandidateItem[];
   similarity_matches?: SimilarityMatchItem[];
   intake_provenance?: Record<string, unknown> | null;
+  additional_categories?: string[];
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_accuracy_meters?: number | null;
+  geo_captured_at?: string | null;
+  observed_at?: string | null;
   original_submission_snapshot?: Record<string, unknown> | null;
   merged_duplicates?: FieldSubmissionListItem[];
   linked_work_order?: WorkOrderSummaryResponse | null;
@@ -1821,6 +1827,12 @@ export interface FieldSubmissionCreateInput {
   is_follow_up?: boolean;
   linked_need_id?: string | null;
   category?: NeedCategory | null;
+  additional_categories?: NeedCategory[];
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_accuracy_meters?: number | null;
+  geo_captured_at?: string | null;
+  observed_at?: string | null;
   beneficiary_contact_name?: string | null;
   beneficiary_contact_phone?: string | null;
   beneficiary_contact_email?: string | null;
@@ -2511,14 +2523,27 @@ export interface UserProfileDTO {
   user_id: string;
   full_name?: string | null;
   phone?: string | null;
+  email?: string | null;
+  contact_email?: string | null;
+  profile_photo_url?: string | null;
+  address_line?: string | null;
+  location_locality?: string | null;
+  location_district?: string | null;
   account_status: string;
   member_code?: string | null;
-  account_category?: 'volunteer' | 'independent_worker' | null;
+  account_category?: 'volunteer' | 'independent_worker' | 'donor' | null;
   roles: string[];
   skills: string[];
+  qualifications?: string[];
   languages: string[];
   availability?: string | null;
+  is_available?: boolean;
+  availability_locked?: boolean;
+  availability_lock_reason?: string | null;
+  manual_unavailable_reason?: string | null;
+  active_assignments_count?: number;
   experience_summary?: string | null;
+  role_specific_notes?: string | null;
   location_city?: string | null;
   location_state?: string | null;
   location_postal_code?: string | null;
@@ -2526,6 +2551,134 @@ export interface UserProfileDTO {
   emergency_contact_phone?: string | null;
   government_id?: GovernmentIDMetadataDTO | null;
   memberships: MemberSummaryDTO[];
+}
+
+export interface WorkerProfileUpdateInput {
+  full_name?: string | null;
+  contact_email?: string | null;
+  profile_photo_url?: string | null;
+  address_line?: string | null;
+  location_locality?: string | null;
+  location_city?: string | null;
+  location_district?: string | null;
+  location_state?: string | null;
+  location_postal_code?: string | null;
+  skills?: string[] | null;
+  qualifications?: string[] | null;
+  languages?: string[] | null;
+  availability?: string | null;
+  experience_summary?: string | null;
+  role_specific_notes?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_phone?: string | null;
+}
+
+export interface AvailabilityStatusResponse {
+  is_available: boolean;
+  is_locked: boolean;
+  lock_reason?: string | null;
+  manual_unavailable_reason?: string | null;
+  active_assignments_count: number;
+  availability_preference?: string | null;
+}
+
+export interface AvailabilityUpdateInput {
+  is_available: boolean;
+  unavailable_reason?: string | null;
+  availability_preference?: string | null;
+}
+
+export type VolunteerAssignmentStatus =
+  | 'pending_acceptance'
+  | 'accepted'
+  | 'in_progress'
+  | 'completed'
+  | 'declined'
+  | 'cancelled';
+
+export interface AssignmentCompletionEvidenceItem {
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  caption?: string | null;
+  uploaded_at?: string | null;
+}
+
+export interface VolunteerTaskAssignmentDTO {
+  id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  need_id?: string | null;
+  assigned_user_id: string;
+  assigned_by_user_id?: string | null;
+  title: string;
+  description: string;
+  instructions?: string | null;
+  location_text?: string | null;
+  city?: string | null;
+  state_province?: string | null;
+  required_skills: string[];
+  urgency: NeedUrgency;
+  status: VolunteerAssignmentStatus;
+  scheduled_date?: string | null;
+  due_at?: string | null;
+  coordinator_name?: string | null;
+  coordinator_phone?: string | null;
+  coordinator_email?: string | null;
+  progress_percent: number;
+  progress_notes?: string | null;
+  completion_notes?: string | null;
+  completion_evidence: AssignmentCompletionEvidenceItem[];
+  accepted_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  declined_at?: string | null;
+  decline_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VolunteerTaskAssignmentActionResponse {
+  assignment: VolunteerTaskAssignmentDTO;
+  availability: AvailabilityStatusResponse;
+}
+
+export interface VolunteerTaskAssignmentListResponse {
+  items: VolunteerTaskAssignmentDTO[];
+  total: number;
+  availability: AvailabilityStatusResponse;
+}
+
+export interface VolunteerTaskAssignmentCreateInput {
+  assigned_user_id: string;
+  branch_id?: string | null;
+  need_id?: string | null;
+  title: string;
+  description: string;
+  instructions?: string | null;
+  location_text?: string | null;
+  city?: string | null;
+  state_province?: string | null;
+  required_skills?: string[];
+  urgency?: NeedUrgency;
+  scheduled_date?: string | null;
+  due_at?: string | null;
+  coordinator_name?: string | null;
+  coordinator_phone?: string | null;
+  coordinator_email?: string | null;
+}
+
+export interface AssignmentProgressUpdateInput {
+  status?: VolunteerAssignmentStatus | null;
+  progress_percent?: number | null;
+  progress_notes?: string | null;
+}
+
+export interface AssignmentCompleteInput {
+  completion_notes?: string | null;
+  completion_evidence?: AssignmentCompletionEvidenceItem[];
 }
 
 export interface EligibleVolunteerBranchDTO {

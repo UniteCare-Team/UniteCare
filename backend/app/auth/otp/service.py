@@ -653,10 +653,14 @@ class OTPService:
                 f"Clients cannot self-assign privileged role '{resolved_role.value}'."
             )
 
-        # Scope restrictions for independent roles
+        # Scope restrictions for independent / donor roles
         if (
             resolved_role
-            in (RoleCode.INDEPENDENT_SOCIAL_WORKER, RoleCode.FIELD_REPORTER)
+            in (
+                RoleCode.INDEPENDENT_SOCIAL_WORKER,
+                RoleCode.FIELD_REPORTER,
+                RoleCode.DONOR,
+            )
             and resolved_scope != ScopeType.PLATFORM
         ):
             raise ValueError(

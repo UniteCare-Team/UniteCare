@@ -412,12 +412,14 @@ export function CapabilitySwitcherBar({
   available,
   volunteerLabel,
   independentLabel,
+  donorLabel = 'Donor',
   onSwitch,
 }: {
   active: MobileCapability;
   available: MobileCapability[];
   volunteerLabel: string;
   independentLabel: string;
+  donorLabel?: string;
   onSwitch: (cap: MobileCapability) => void;
 }) {
   if (available.length < 2) return null;
@@ -426,7 +428,12 @@ export function CapabilitySwitcherBar({
     <View style={styles.capBar} accessibilityRole="tablist">
       {available.map((cap) => {
         const selected = cap === active;
-        const label = cap === 'volunteer' ? volunteerLabel : independentLabel;
+        const label =
+          cap === 'volunteer'
+            ? volunteerLabel
+            : cap === 'donor'
+              ? donorLabel
+              : independentLabel;
         return (
           <Pressable
             key={cap}

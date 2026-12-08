@@ -25,6 +25,11 @@ from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
 from app.members.encryption import GovernmentIDStorageError
 from app.members.schemas import (
+    AssignmentCompleteRequest,
+    AssignmentDeclineRequest,
+    AssignmentProgressUpdateRequest,
+    AvailabilityStatusResponse,
+    AvailabilityUpdateRequest,
     FieldSubmissionCreateRequest,
     FieldSubmissionResponse,
     FieldSubmissionReviewRequest,
@@ -44,6 +49,10 @@ from app.members.schemas import (
     VolunteerInvitationCreateRequest,
     VolunteerInvitationRedeemRequest,
     VolunteerInvitationResponse,
+    VolunteerTaskAssignmentActionResponse,
+    VolunteerTaskAssignmentCreateRequest,
+    VolunteerTaskAssignmentListResponse,
+    VolunteerTaskAssignmentResponse,
     WorkerProfileUpdateRequest,
 )
 from app.members.service import (
@@ -108,11 +117,14 @@ def update_my_profile(
         from app.members.enums import AccountCategory
 
         roles = {g.role_code.value for g in principal.grants}
-        category = (
-            AccountCategory.INDEPENDENT_WORKER
-            if roles & {"independent_social_worker", "field_reporter"}
-            else AccountCategory.VOLUNTEER
-        )
+        if "donor" in roles and not (
+            roles & {"volunteer", "independent_social_worker", "field_reporter"}
+        ):
+            category = AccountCategory.DONOR
+        elif roles & {"independent_social_worker", "field_reporter"}:
+            category = AccountCategory.INDEPENDENT_WORKER
+        else:
+            category = AccountCategory.VOLUNTEER
         service.ensure_worker_profile(
             user_id=principal.user_id,
             account_category=category,
@@ -120,6 +132,232 @@ def update_my_profile(
         )
         db.commit()
         return UserProfileResponse(**service.get_user_profile(principal.user_id))
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.get(
+    "/me/availability",
+    response_model=AvailabilityStatusResponse,
+    summary="Get authenticated volunteer's authoritative availability and assignment lock status",
+)
+def get_my_availability(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AvailabilityStatusResponse:
+    try:
+        data = service.get_my_availability(principal)
+        db.commit()
+        return AvailabilityStatusResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.patch(
+    "/me/availability",
+    response_model=AvailabilityStatusResponse,
+    summary="Update volunteer availability (rejected when locked by active accepted assignment)",
+)
+def update_my_availability(
+    payload: AvailabilityUpdateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AvailabilityStatusResponse:
+    try:
+        data = service.update_my_availability(
+            principal=principal,
+            is_available=payload.is_available,
+            unavailable_reason=payload.unavailable_reason,
+            availability_preference=payload.availability_preference,
+        )
+        db.commit()
+        return AvailabilityStatusResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.get(
+    "/me/volunteer-assignments",
+    response_model=VolunteerTaskAssignmentListResponse,
+    summary="List NGO-dispatched assignments for the authenticated volunteer",
+)
+def list_my_volunteer_assignments(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+) -> VolunteerTaskAssignmentListResponse:
+    try:
+        data = service.list_my_volunteer_assignments(
+            principal=principal, status_filter=status_filter
+        )
+        db.commit()
+        return VolunteerTaskAssignmentListResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.get(
+    "/me/volunteer-assignments/{assignment_id}",
+    response_model=VolunteerTaskAssignmentResponse,
+    summary="Get details for a specific assignment assigned to the authenticated volunteer",
+)
+def get_my_volunteer_assignment(
+    assignment_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+) -> VolunteerTaskAssignmentResponse:
+    try:
+        data = service.get_my_volunteer_assignment(
+            principal=principal, assignment_id=assignment_id
+        )
+        return VolunteerTaskAssignmentResponse(**data)
+    except MemberDomainError as exc:
+        _raise_http(exc)
+
+
+@router.post(
+    "/me/volunteer-assignments/{assignment_id}/accept",
+    response_model=VolunteerTaskAssignmentActionResponse,
+    summary="Accept an NGO assignment and automatically lock volunteer availability OFF",
+)
+def accept_my_volunteer_assignment(
+    assignment_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentActionResponse:
+    try:
+        data = service.accept_my_assignment(
+            principal=principal, assignment_id=assignment_id
+        )
+        db.commit()
+        return VolunteerTaskAssignmentActionResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.post(
+    "/me/volunteer-assignments/{assignment_id}/decline",
+    response_model=VolunteerTaskAssignmentActionResponse,
+    summary="Decline a pending NGO assignment",
+)
+def decline_my_volunteer_assignment(
+    assignment_id: UUID,
+    payload: AssignmentDeclineRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentActionResponse:
+    try:
+        data = service.decline_my_assignment(
+            principal=principal,
+            assignment_id=assignment_id,
+            reason=payload.reason,
+        )
+        db.commit()
+        return VolunteerTaskAssignmentActionResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.patch(
+    "/me/volunteer-assignments/{assignment_id}/progress",
+    response_model=VolunteerTaskAssignmentActionResponse,
+    summary="Update progress on an accepted or in-progress volunteer assignment",
+)
+def update_my_volunteer_assignment_progress(
+    assignment_id: UUID,
+    payload: AssignmentProgressUpdateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentActionResponse:
+    try:
+        data = service.update_my_assignment_progress(
+            principal=principal,
+            assignment_id=assignment_id,
+            new_status=payload.status,
+            progress_percent=payload.progress_percent,
+            progress_notes=payload.progress_notes,
+        )
+        db.commit()
+        return VolunteerTaskAssignmentActionResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.post(
+    "/me/volunteer-assignments/{assignment_id}/complete",
+    response_model=VolunteerTaskAssignmentActionResponse,
+    summary="Complete an accepted assignment and unlock availability when no other active assignments remain",
+)
+def complete_my_volunteer_assignment(
+    assignment_id: UUID,
+    payload: AssignmentCompleteRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentActionResponse:
+    try:
+        data = service.complete_my_assignment(
+            principal=principal,
+            assignment_id=assignment_id,
+            completion_notes=payload.completion_notes,
+            completion_evidence=[e.model_dump() for e in payload.completion_evidence],
+        )
+        db.commit()
+        return VolunteerTaskAssignmentActionResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.post(
+    "/organizations/{organization_id}/assignments",
+    response_model=VolunteerTaskAssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Dispatch a volunteer assignment to an active member of this organization",
+)
+def create_organization_volunteer_assignment(
+    organization_id: UUID,
+    payload: VolunteerTaskAssignmentCreateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentResponse:
+    try:
+        data = service.create_volunteer_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assigned_user_id=payload.assigned_user_id,
+            branch_id=payload.branch_id,
+            need_id=payload.need_id,
+            title=payload.title,
+            description=payload.description,
+            instructions=payload.instructions,
+            location_text=payload.location_text,
+            city=payload.city,
+            state_province=payload.state_province,
+            required_skills=payload.required_skills,
+            urgency=payload.urgency,
+            scheduled_date=payload.scheduled_date,
+            due_at=payload.due_at,
+            coordinator_name=payload.coordinator_name,
+            coordinator_phone=payload.coordinator_phone,
+            coordinator_email=payload.coordinator_email,
+        )
+        db.commit()
+        return VolunteerTaskAssignmentResponse(**data)
     except MemberDomainError as exc:
         db.rollback()
         _raise_http(exc)

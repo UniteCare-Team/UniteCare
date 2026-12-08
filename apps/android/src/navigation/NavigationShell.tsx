@@ -29,6 +29,7 @@ import { IndependentHomeScreen } from '../screens/independent/IndependentHomeScr
 import { ReportNeedScreen } from '../screens/independent/ReportNeedScreen';
 import { IndependentMyReportsScreen } from '../screens/independent/IndependentMyReportsScreen';
 import { IndependentOpportunitiesScreen } from '../screens/independent/IndependentOpportunitiesScreen';
+import { DonorHomeScreen } from '../screens/donor/DonorHomeScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 import type { IndependentRegistrationRole } from '../services/auth';
 import type { LocalFieldReportRecord } from '../services/offlineReports';
@@ -50,8 +51,14 @@ type IndependentTabParamList = {
   IndependentProfile: undefined;
 };
 
+type DonorTabParamList = {
+  DonorHome: undefined;
+  DonorProfile: undefined;
+};
+
 const VolunteerTabs = createBottomTabNavigator<VolunteerTabParamList>();
 const IndependentTabs = createBottomTabNavigator<IndependentTabParamList>();
+const DonorTabs = createBottomTabNavigator<DonorTabParamList>();
 
 type AuthStep =
   | { name: 'login' }
@@ -267,6 +274,58 @@ function IndependentNavigator() {
   );
 }
 
+function DonorNavigator() {
+  const { t } = useLocale();
+
+  return (
+    <DonorTabs.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textMuted,
+        tabBarStyle: {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+          height: 64,
+          paddingBottom: 8,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
+        },
+      }}
+    >
+      <DonorTabs.Screen
+        name="DonorHome"
+        options={{
+          title: t('tabHome'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="heart-outline" size={size} color={color} />
+          ),
+        }}
+      >
+        {({ navigation }) => (
+          <DonorHomeScreen
+            onOpenProfile={() => navigation.navigate('DonorProfile')}
+          />
+        )}
+      </DonorTabs.Screen>
+
+      <DonorTabs.Screen
+        name="DonorProfile"
+        component={ProfileScreen}
+        options={{
+          title: t('tabProfile'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person-outline" size={size} color={color} />
+          ),
+        }}
+      />
+    </DonorTabs.Navigator>
+  );
+}
+
 export function NavigationShell() {
   const {
     phase,
@@ -345,6 +404,8 @@ export function NavigationShell() {
     <NavigationContainer>
       {activeCapability === 'volunteer' ? (
         <VolunteerNavigator />
+      ) : activeCapability === 'donor' ? (
+        <DonorNavigator />
       ) : (
         <IndependentNavigator />
       )}
