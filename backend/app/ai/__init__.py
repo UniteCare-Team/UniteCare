@@ -7,6 +7,8 @@ from app.ai.enums import (
     ContextVerificationStatus,
     CooldownState,
     DataClassification,
+    EvidenceStrength,
+    MatchEligibilityState,
     Modality,
     TaskIdentifier,
 )
@@ -69,6 +71,8 @@ __all__ = [
     "CooldownManager",
     "CooldownState",
     "DataClassification",
+    "EvidenceStrength",
+    "MatchEligibilityState",
     "MatchingVerificationInput",
     "MatchingVerificationOutput",
     "Modality",

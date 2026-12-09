@@ -40,6 +40,32 @@ class ContextVerificationStatus(StrEnum):
     NEEDS_HUMAN_REVIEW = "needs_human_review"
 
 
+class EvidenceStrength(StrEnum):
+    """Qualitative evidence-strength classification (avoids false numeric calibration)."""
+
+    STRONG = "strong"
+    MODERATE = "moderate"
+    WEAK = "weak"
+    INSUFFICIENT = "insufficient"
+
+
+class MatchEligibilityState(StrEnum):
+    """Explicit lifecycle state for candidate matching and AI context verification."""
+
+    CANDIDATE_RETRIEVED = "candidate_retrieved"
+    CANDIDATE_RANKED = "candidate_ranked"
+    VERIFICATION_PENDING = "verification_pending"
+    VERIFICATION_SUPPORTED = "verification_supported"
+    VERIFICATION_UNSUPPORTED = "verification_unsupported"
+    VERIFICATION_INSUFFICIENT = "verification_insufficient"
+    VERIFICATION_CONFLICTING = "verification_conflicting"
+    VERIFICATION_UNAVAILABLE = "verification_unavailable"
+    HUMAN_REVIEW_REQUIRED = "human_review_required"
+    HUMAN_CONFIRMED = "human_confirmed"
+    HUMAN_REJECTED = "human_rejected"
+    STALE = "stale"
+
+
 class AIProviderId(StrEnum):
     """Logical provider identifiers supported by the gateway abstraction."""
 

@@ -2036,6 +2036,20 @@ export interface SimilarityMatchItem {
   decision_state: SimilarityDecisionState;
   decided_at?: string | null;
   decision_notes?: string | null;
+  match_eligibility_state?: string;
+  is_ai_supported_match?: boolean;
+  presentation_label?: string;
+  human_review_required?: boolean;
+  ai_verification_status?: string | null;
+  ai_verification_stale?: boolean;
+  ai_verified_at?: string | null;
+  ai_verification_explanation?: string | null;
+  ai_supporting_factors?: string[];
+  ai_conflicting_signals?: string[];
+  ai_limitations?: string[];
+  ai_missing_context?: string[];
+  ai_evidence_strength?: string | null;
+  ai_verification_provenance?: Record<string, unknown> | null;
 }
 
 export interface MatchingEngineStatusResponse {
@@ -2048,6 +2062,7 @@ export interface MatchingEngineStatusResponse {
   finalized_group_alerts_count: number;
   last_completed_at?: string | null;
   semantic_matching_enabled: boolean;
+  ai_matching_verification_enabled?: boolean;
   ai_provider: string;
 }
 

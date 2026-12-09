@@ -44,6 +44,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.ai.enums import ContextVerificationStatus, MatchEligibilityState
 from app.database.base import Base
 from app.needs.enums import NeedCategory, NeedUrgency
 from app.needs_officer.enums import (
@@ -86,6 +87,17 @@ _GROUP_ORIGIN_VALUES = ", ".join(f"'{o.value}'" for o in GroupOrigin)
 _MATCHING_STATUS_VALUES = ", ".join(f"'{m.value}'" for m in MatchingStatus)
 _SIMILARITY_BAND_VALUES = ", ".join(f"'{b.value}'" for b in SimilarityConfidenceBand)
 _SIMILARITY_DECISION_VALUES = ", ".join(f"'{d.value}'" for d in SimilarityDecisionState)
+_AI_VERIFICATION_STATUS_VALUES = ", ".join(
+    f"'{s}'"
+    for s in (
+        *(c.value for c in ContextVerificationStatus),
+        "unavailable",
+        "pending",
+    )
+)
+_MATCH_ELIGIBILITY_STATE_VALUES = ", ".join(
+    f"'{s.value}'" for s in MatchEligibilityState
+)
 _MATCHING_JOB_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in MatchingJobStatus)
 _GROUP_REL_VALUES = ", ".join(f"'{r.value}'" for r in GroupSubmissionRelation)
 _SOURCE_LINK_VALUES = ", ".join(f"'{t.value}'" for t in NeedSourceLinkType)
@@ -1026,7 +1038,24 @@ class SubmissionSimilarityMatch(Base):
             "similarity_score >= 0.0 AND similarity_score <= 1.0",
             name="ck_similarity_match_score_range",
         ),
+        CheckConstraint(
+            f"match_eligibility_state IN ({_MATCH_ELIGIBILITY_STATE_VALUES})",
+            name="ck_similarity_match_eligibility_valid",
+        ),
+        CheckConstraint(
+            f"ai_verification_status IS NULL OR ai_verification_status IN ({_AI_VERIFICATION_STATUS_VALUES})",
+            name="ck_similarity_match_ai_status_valid",
+        ),
         Index("ix_similarity_matches_org", "organization_id", "decision_state"),
+        Index(
+            "ix_similarity_matches_org_eligibility",
+            "organization_id",
+            "match_eligibility_state",
+        ),
+        Index(
+            "ix_similarity_matches_verification_status",
+            "ai_verification_status",
+        ),
         Index("ix_similarity_matches_source", "source_submission_id"),
         Index("ix_similarity_matches_target", "target_submission_id"),
         Index("ix_similarity_matches_target_group", "target_group_id"),
@@ -1087,6 +1116,30 @@ class SubmissionSimilarityMatch(Base):
         DateTime(timezone=True), nullable=True
     )
     decision_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Phase 3: Task-specific AI context verification, eligibility lifecycle & provenance
+    ai_verification_status: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    match_eligibility_state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=MatchEligibilityState.CANDIDATE_RANKED.value,
+        server_default=text(f"'{MatchEligibilityState.CANDIDATE_RANKED.value}'"),
+    )
+    ai_context_fingerprint: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    ai_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ai_verification_result: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    ai_verification_provenance: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

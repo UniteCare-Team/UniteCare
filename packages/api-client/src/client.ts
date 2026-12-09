@@ -1462,6 +1462,13 @@ export class ApiClient {
       );
     },
 
+    verifySimilarityMatch: async (matchId: string): Promise<SimilarityMatchItem> => {
+      return this.request<SimilarityMatchItem>(
+        `/needs-officer/matches/${matchId}/verify`,
+        'POST'
+      );
+    },
+
     getMatchingStatus: async (branchId?: string): Promise<MatchingEngineStatusResponse> => {
       return this.request<MatchingEngineStatusResponse>(
         '/needs-officer/matching/status',

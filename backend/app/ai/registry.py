@@ -392,9 +392,19 @@ def build_default_task_registry() -> TaskRegistry:
                 AIProviderId.MOCK,
             ),
             prompt_template=(
-                "Assess the anonymized candidate pair independently. Do not blindly agree "
-                "with deterministic scores. Return verification_status as one of: "
-                "supported, unsupported, insufficient_context, conflicting_context, needs_human_review."
+                "Independently verify whether the two anonymized community need reports "
+                "contextually represent the same or compatible operational need. "
+                "Do NOT blindly agree with or repeat deterministic similarity scores. "
+                "Evaluate category, resource type/quantity/unit compatibility, urgency, "
+                "location and time compatibility, branch/operational scope, status, "
+                "missing context, duplicate/overlap concerns, and any contradictory details. "
+                "Never invent missing facts. Return strict JSON with verification_status "
+                "in [supported, unsupported, insufficient_context, conflicting_context, needs_human_review], "
+                "evidence_strength in [strong, moderate, weak, insufficient], "
+                "resource_compatibility in [compatible, incompatible, uncertain, missing], "
+                "location_time_compatibility in [compatible, incompatible, uncertain], "
+                "supporting_factors, conflicting_signals, limitations, missing_context, "
+                "duplicate_or_overlap_concerns, and human_review_required=true."
             ),
             max_input_bytes=16384,
             max_output_tokens=768,

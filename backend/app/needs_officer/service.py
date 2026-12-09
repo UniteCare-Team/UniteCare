@@ -632,6 +632,96 @@ class NeedsOfficerService:
             or 0
         )
 
+    def _build_similarity_match_item(
+        self,
+        r: SubmissionSimilarityMatch,
+        *,
+        src_sub: FieldSubmission | None,
+        tgt_sub: FieldSubmission | None,
+        other: FieldSubmission,
+    ) -> SimilarityMatchItem:
+        from app.needs_officer.matching_verification import evaluate_match_eligibility
+
+        cfg = get_settings()
+        if src_sub is not None and tgt_sub is not None:
+            decision = evaluate_match_eligibility(
+                match=r,
+                sub_a=src_sub,
+                sub_b=tgt_sub,
+                settings=cfg,
+            )
+            eligibility_state = decision.eligibility_state.value
+            is_ai_supported = decision.is_ai_supported_match
+            presentation_label = decision.presentation_label
+            human_review_req = decision.human_review_required
+            is_stale = decision.is_stale
+            validated = decision.validated_output
+        else:
+            eligibility_state = r.match_eligibility_state or "candidate_ranked"
+            is_ai_supported = False
+            presentation_label = "Unverified Candidate (Deterministic)"
+            human_review_req = True
+            is_stale = False
+            validated = None
+
+        return SimilarityMatchItem(
+            id=r.id,
+            source_submission_id=r.source_submission_id,
+            target_submission_id=r.target_submission_id,
+            other_submission_id=other.id,
+            other_submission_title=other.title,
+            other_submission_locality=other.locality,
+            other_submission_pin_code=other.pin_code,
+            other_submission_landmark=other.landmark,
+            other_submission_category=NeedCategory(
+                other.category or NeedCategory.OTHER.value
+            ),
+            other_submission_urgency=NeedUrgency(
+                other.urgency or NeedUrgency.MEDIUM.value
+            ),
+            other_submission_status=FieldSubmissionStatus(other.status),
+            other_submitted_at=_ensure_utc(other.submitted_at),
+            target_group_id=r.target_group_id,
+            similarity_score=r.similarity_score,
+            confidence_band=SimilarityConfidenceBand(r.confidence_band),
+            layer_scores=r.layer_scores or {},
+            explanations=list(r.explanations or []),
+            conflicts=list(r.conflicts or []),
+            decision_state=SimilarityDecisionState(r.decision_state),
+            decided_at=_ensure_utc(r.decided_at),
+            decision_notes=r.decision_notes,
+            match_eligibility_state=eligibility_state,
+            is_ai_supported_match=is_ai_supported,
+            presentation_label=presentation_label,
+            human_review_required=human_review_req,
+            ai_verification_status=r.ai_verification_status,
+            ai_verification_stale=is_stale,
+            ai_verified_at=_ensure_utc(r.ai_verified_at),
+            ai_verification_explanation=(
+                validated.explanation if validated and not is_stale else None
+            ),
+            ai_supporting_factors=(
+                list(validated.supporting_factors) if validated and not is_stale else []
+            ),
+            ai_conflicting_signals=(
+                list(validated.conflicting_signals)
+                if validated and not is_stale
+                else []
+            ),
+            ai_limitations=(
+                list(validated.limitations) if validated and not is_stale else []
+            ),
+            ai_missing_context=(
+                list(validated.missing_context) if validated and not is_stale else []
+            ),
+            ai_evidence_strength=(
+                validated.evidence_strength.value
+                if validated and validated.evidence_strength and not is_stale
+                else None
+            ),
+            ai_verification_provenance=r.ai_verification_provenance,
+        )
+
     def _serialize_similarity_matches(
         self, submission_id: UUID
     ) -> list[SimilarityMatchItem]:
@@ -650,16 +740,15 @@ class NeedsOfficerService:
         )
         if not rows:
             return []
-        other_ids = {
-            r.target_submission_id
-            if r.source_submission_id == submission_id
-            else r.source_submission_id
-            for r in rows
-        }
-        other_subs = {
+        all_sub_ids = (
+            {submission_id}
+            | {r.source_submission_id for r in rows}
+            | {r.target_submission_id for r in rows}
+        )
+        subs_map = {
             s.id: s
             for s in self._session.scalars(
-                select(FieldSubmission).where(FieldSubmission.id.in_(other_ids))
+                select(FieldSubmission).where(FieldSubmission.id.in_(all_sub_ids))
             ).all()
         }
         items: list[SimilarityMatchItem] = []
@@ -669,36 +758,15 @@ class NeedsOfficerService:
                 if r.source_submission_id == submission_id
                 else r.source_submission_id
             )
-            other = other_subs.get(other_id)
+            other = subs_map.get(other_id)
             if other is None:
                 continue
             items.append(
-                SimilarityMatchItem(
-                    id=r.id,
-                    source_submission_id=r.source_submission_id,
-                    target_submission_id=r.target_submission_id,
-                    other_submission_id=other.id,
-                    other_submission_title=other.title,
-                    other_submission_locality=other.locality,
-                    other_submission_pin_code=other.pin_code,
-                    other_submission_landmark=other.landmark,
-                    other_submission_category=NeedCategory(
-                        other.category or NeedCategory.OTHER.value
-                    ),
-                    other_submission_urgency=NeedUrgency(
-                        other.urgency or NeedUrgency.MEDIUM.value
-                    ),
-                    other_submission_status=FieldSubmissionStatus(other.status),
-                    other_submitted_at=_ensure_utc(other.submitted_at),
-                    target_group_id=r.target_group_id,
-                    similarity_score=r.similarity_score,
-                    confidence_band=SimilarityConfidenceBand(r.confidence_band),
-                    layer_scores=r.layer_scores or {},
-                    explanations=list(r.explanations or []),
-                    conflicts=list(r.conflicts or []),
-                    decision_state=SimilarityDecisionState(r.decision_state),
-                    decided_at=_ensure_utc(r.decided_at),
-                    decision_notes=r.decision_notes,
+                self._build_similarity_match_item(
+                    r,
+                    src_sub=subs_map.get(r.source_submission_id),
+                    tgt_sub=subs_map.get(r.target_submission_id),
+                    other=other,
                 )
             )
         return items
@@ -748,32 +816,11 @@ class NeedsOfficerService:
             if other is None:
                 continue
             items.append(
-                SimilarityMatchItem(
-                    id=r.id,
-                    source_submission_id=r.source_submission_id,
-                    target_submission_id=r.target_submission_id,
-                    other_submission_id=other.id,
-                    other_submission_title=other.title,
-                    other_submission_locality=other.locality,
-                    other_submission_pin_code=other.pin_code,
-                    other_submission_landmark=other.landmark,
-                    other_submission_category=NeedCategory(
-                        other.category or NeedCategory.OTHER.value
-                    ),
-                    other_submission_urgency=NeedUrgency(
-                        other.urgency or NeedUrgency.MEDIUM.value
-                    ),
-                    other_submission_status=FieldSubmissionStatus(other.status),
-                    other_submitted_at=_ensure_utc(other.submitted_at),
-                    target_group_id=r.target_group_id,
-                    similarity_score=r.similarity_score,
-                    confidence_band=SimilarityConfidenceBand(r.confidence_band),
-                    layer_scores=r.layer_scores or {},
-                    explanations=list(r.explanations or []),
-                    conflicts=list(r.conflicts or []),
-                    decision_state=SimilarityDecisionState(r.decision_state),
-                    decided_at=_ensure_utc(r.decided_at),
-                    decision_notes=r.decision_notes,
+                self._build_similarity_match_item(
+                    r,
+                    src_sub=subs_map.get(r.source_submission_id),
+                    tgt_sub=subs_map.get(r.target_submission_id),
+                    other=other,
                 )
             )
         return items
@@ -3879,7 +3926,12 @@ class NeedsOfficerService:
                 changed_fields.append(field_name)
 
         if changed_fields:
+            from app.needs_officer.matching_verification import (
+                invalidate_stale_matches_for_submission,
+            )
+
             sub.matching_status = MatchingStatus.STALE.value
+            invalidate_stale_matches_for_submission(self._session, sub.id)
             self._session.flush()
             job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
             self.pending_matching_job_ids.append(job.id)
@@ -4233,11 +4285,23 @@ class NeedsOfficerService:
             entity_label="similarity match",
         )
 
+        from app.ai.enums import MatchEligibilityState
+
         prev_state = match.decision_state
         match.decision_state = payload.decision.value
         match.decided_by_user_id = principal.user_id
         match.decided_at = _utcnow()
         match.decision_notes = payload.notes.strip() if payload.notes else None
+        if payload.decision in (
+            SimilarityDecisionState.CONFIRMED_SAME_NEED,
+            SimilarityDecisionState.CONFIRMED_DUPLICATE,
+        ):
+            match.match_eligibility_state = MatchEligibilityState.HUMAN_CONFIRMED.value
+        elif payload.decision in (
+            SimilarityDecisionState.REJECTED,
+            SimilarityDecisionState.RELATED_BUT_SEPARATE,
+        ):
+            match.match_eligibility_state = MatchEligibilityState.HUMAN_REJECTED.value
         self._session.flush()
 
         # If officer marks confirmed duplicate, update target submission duplicate state non-destructively
@@ -4272,6 +4336,69 @@ class NeedsOfficerService:
             if item.id == match.id:
                 return item
         raise NeedsOfficerNotFoundError("Similarity match record was not found.")
+
+    def verify_similarity_match(
+        self,
+        principal: AuthenticatedPrincipal,
+        match_id: UUID,
+    ) -> SimilarityMatchItem:
+        """Run task-specific AI context verification on a candidate match via UnifiedAIGateway."""
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.matching_verification import verify_candidate_match
+
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+
+        match = self._session.get(SubmissionSimilarityMatch, match_id)
+        if match is None:
+            raise NeedsOfficerNotFoundError("Similarity match record was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=match.organization_id,
+            entity_branch_id=match.branch_id,
+            entity_label="similarity match",
+        )
+        src_sub = self._repo.get_submission_by_id(match.source_submission_id)
+        tgt_sub = self._repo.get_submission_by_id(match.target_submission_id)
+        if src_sub is None or tgt_sub is None:
+            raise NeedsOfficerNotFoundError(
+                "Source or target submission for similarity match was not found."
+            )
+
+        user_pref = resolve_user_ai_assist_enabled(self._session, principal.user_id)
+        decision = verify_candidate_match(
+            self._session,
+            match,
+            src_sub,
+            tgt_sub,
+            settings=get_settings(),
+            user_ai_assist_enabled=user_pref,
+            correlation_id=f"officer-verify-{str(match.id)[:8]}",
+        )
+        prov = match.ai_verification_provenance or {}
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=match.source_submission_id,
+            action="similarity.context_verification_evaluated",
+            branch_id=match.branch_id,
+            details={
+                "match_id": str(match.id),
+                "target_submission_id": str(match.target_submission_id),
+                "eligibility_state": decision.eligibility_state.value,
+                "is_ai_supported_match": decision.is_ai_supported_match,
+                "ai_verification_status": match.ai_verification_status,
+                "provider_id": prov.get("provider_id"),
+                "model_id": prov.get("model_id"),
+            },
+        )
+        return self._build_similarity_match_item(
+            match,
+            src_sub=src_sub,
+            tgt_sub=tgt_sub,
+            other=tgt_sub,
+        )
 
     def get_matching_status(
         self,
@@ -4373,6 +4500,9 @@ class NeedsOfficerService:
             finalized_group_alerts_count=finalized_alerts,
             last_completed_at=_ensure_utc(last_completed),
             semantic_matching_enabled=cfg.semantic_matching_enabled,
+            ai_matching_verification_enabled=bool(
+                cfg.ai_enabled and cfg.ai_matching_verification_enabled
+            ),
             ai_provider=cfg.ai_provider,
         )
 

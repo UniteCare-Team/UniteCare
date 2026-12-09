@@ -28,13 +28,13 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout while pr
 
 ---
 
-## Phase 3 (Next — Requires Controlled Approval): Need Matching & AI Context Verification
-- Wire `TaskIdentifier.NEED_MATCHING_VERIFICATION` into `backend/app/needs_officer/matching_worker.py` **after** deterministic candidate retrieval:
-  1. Deterministic 4-layer engine retrieves and scores candidate pairs.
-  2. Privacy-minimized candidate context (`MatchingVerificationInput`) is dispatched to `UnifiedAIGateway.verify_matching_candidates(...)`.
-  3. AI independently evaluates and returns `ContextVerificationStatus` (`supported`, `unsupported`, `insufficient_context`, `conflicting_context`, `needs_human_review`) plus supporting factors and limitations.
-  4. Backend validates the output schema; only `supported` results with `human_review_required=True` may be presented as AI-assisted matches (mock bypass strictly forbidden).
-  5. Needs Officers remain solely responsible for confirming or rejecting matches.
+## Phase 3 (Completed — Disabled by Default Pending Operational Approval): Need Matching & AI Context Verification
+- Audited existing 4-layer matching & Needs Officer workflows (`docs/ai/PHASE_3_MATCHING_AUDIT.md`).
+- Extended `MatchingCandidateSummary`, `MatchingVerificationInput`, and `MatchingVerificationOutput` with qualitative `EvidenceStrength`, `MatchEligibilityState`, resource/location/time compatibility, missing context, and anti-rubber-stamp checks.
+- Implemented centralized deterministic match eligibility policy, hard exclusions, privacy-safe context minimization, gateway-backed `verify_candidate_match`, and live source-fingerprint + TTL staleness invalidation (`backend/app/needs_officer/matching_verification.py`).
+- Added purely additive, reversible Alembic migration `0021_ai_matching_context_verification` on `submission_similarity_matches`, authorized `POST /api/v1/needs-officer/matches/{match_id}/verify`, and honest unverified vs AI-supported badges in the NGO Portal.
+- Added dedicated `UNITECARE_AI_MATCHING_VERIFICATION_ENABLED=false` feature flag so production AI matching stays OFF by default until explicit operational approval.
+- See `docs/ai/PHASE_3_COMPLETION_REPORT.md` for full verification details.
 
 ---
 
