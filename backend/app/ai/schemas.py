@@ -13,6 +13,7 @@ from app.ai.enums import (
     ContextVerificationStatus,
     CooldownState,
     DataClassification,
+    EvidenceStrength,
     Modality,
 )
 
@@ -138,7 +139,17 @@ class MatchingCandidateSummary(BaseModel):
     pin_code: str | None = Field(default=None, max_length=16)
     ward_or_gp: str | None = Field(default=None, max_length=120)
     landmark: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=100)
+    district: str | None = Field(default=None, max_length=100)
+    branch_scope_ref: str | None = Field(default=None, max_length=64)
+    submission_status: str | None = Field(default=None, max_length=32)
+    affected_families_count: int | None = Field(default=None, ge=0)
+    affected_people_count: int | None = Field(default=None, ge=0)
+    submitted_date_utc: str | None = Field(default=None, max_length=32)
     summary_text: str = Field(..., min_length=3, max_length=2000)
+    resource_signals: list[str] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+    duplicate_indicator: str | None = Field(default=None, max_length=64)
     deterministic_score: float = Field(..., ge=0.0, le=1.0)
     deterministic_signals: list[str] = Field(default_factory=list)
     deterministic_conflicts: list[str] = Field(default_factory=list)
@@ -150,6 +161,10 @@ class MatchingVerificationInput(BaseModel):
     source_candidate: MatchingCandidateSummary
     target_candidate: MatchingCandidateSummary
     algorithm_band: str = Field(..., min_length=1, max_length=64)
+    same_organization: bool = True
+    same_branch_scope: bool | None = None
+    time_delta_days: float | None = Field(default=None, ge=0.0)
+    context_fingerprint: str | None = Field(default=None, max_length=64)
 
 
 class MatchingVerificationOutput(BaseModel):
@@ -159,19 +174,31 @@ class MatchingVerificationOutput(BaseModel):
     """
 
     verification_status: ContextVerificationStatus
+    candidate_reference: str | None = Field(default=None, max_length=128)
     explanation: str = Field(..., min_length=5, max_length=2000)
     supporting_factors: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
     conflicting_signals: list[str] = Field(default_factory=list)
+    missing_context: list[str] = Field(default_factory=list)
+    resource_compatibility: str | None = Field(default=None, max_length=32)
+    location_time_compatibility: str | None = Field(default=None, max_length=32)
+    duplicate_or_overlap_concerns: list[str] = Field(default_factory=list)
+    evidence_strength: EvidenceStrength | None = None
     human_review_required: bool = True
 
     def is_presentable_as_ai_supported_match(self) -> bool:
-        """Only explicitly supported results with human_review_required may be surfaced as supported."""
-        return (
-            self.verification_status == ContextVerificationStatus.SUPPORTED
-            and self.human_review_required is True
-            and bool(self.explanation.strip())
-        )
+        """Only explicitly supported results with contextual evidence and human_review_required may be surfaced as supported."""
+        if (
+            self.verification_status != ContextVerificationStatus.SUPPORTED
+            or self.human_review_required is not True
+            or not self.explanation.strip()
+        ):
+            return False
+        if (self.resource_compatibility or "").strip().lower() == "incompatible":
+            return False
+        if (self.location_time_compatibility or "").strip().lower() == "incompatible":
+            return False
+        return self.evidence_strength != EvidenceStrength.INSUFFICIENT
 
 
 class ClusteringVerificationInput(BaseModel):

@@ -23,6 +23,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
+from app.ai.enums import MatchEligibilityState
 from app.core.config import Settings, get_settings
 from app.needs_officer.enums import (
     AssessmentGroupStatus,
@@ -37,6 +38,10 @@ from app.needs_officer.enums import (
 from app.needs_officer.matching import (
     build_normalized_matching_data,
     evaluate_submission_pair,
+)
+from app.needs_officer.matching_verification import (
+    compute_match_context_fingerprint,
+    verify_candidate_match,
 )
 from app.needs_officer.models import (
     AssessmentGroup,
@@ -405,6 +410,7 @@ def process_submission_matching(
     matches_created_or_updated = 0
     clusters_touched = 0
     finalized_alerts = 0
+    ai_verifications_run = 0
 
     for cand, pg_lm_sim, pg_loc_sim in candidates:
         norm_b = cand.normalized_matching_data
@@ -458,6 +464,7 @@ def process_submission_matching(
                 explanations=evaluation.explanations,
                 conflicts=evaluation.conflicts,
                 decision_state=SimilarityDecisionState.SUGGESTED.value,
+                match_eligibility_state=MatchEligibilityState.CANDIDATE_RANKED.value,
             )
             session.add(match_row)
             session.flush()
@@ -470,7 +477,44 @@ def process_submission_matching(
             match_row.conflicts = evaluation.conflicts
             if finalized_group_id is not None and match_row.target_group_id is None:
                 match_row.target_group_id = finalized_group_id
+            # Invalidate prior AI verification immediately if source context changed
+            current_fp = compute_match_context_fingerprint(submission, cand)
+            if (
+                match_row.ai_context_fingerprint
+                and match_row.ai_context_fingerprint != current_fp
+                and match_row.decision_state == SimilarityDecisionState.SUGGESTED.value
+            ):
+                match_row.match_eligibility_state = MatchEligibilityState.STALE.value
             session.flush()
+
+        # Phase 3: Task-specific AI context verification (disabled by default via feature flags)
+        if (
+            cfg.ai_enabled
+            and cfg.ai_matching_verification_enabled
+            and match_row.decision_state == SimilarityDecisionState.SUGGESTED.value
+            and ai_verifications_run
+            < cfg.ai_matching_verification_max_candidates_per_job
+        ):
+            current_fp = compute_match_context_fingerprint(submission, cand)
+            needs_verification = (
+                match_row.ai_context_fingerprint != current_fp
+                or match_row.match_eligibility_state
+                in (
+                    MatchEligibilityState.CANDIDATE_RANKED.value,
+                    MatchEligibilityState.STALE.value,
+                    MatchEligibilityState.VERIFICATION_PENDING.value,
+                )
+            )
+            if needs_verification:
+                verify_candidate_match(
+                    session,
+                    match_row,
+                    submission,
+                    cand,
+                    evaluation=evaluation,
+                    settings=cfg,
+                )
+                ai_verifications_run += 1
 
         matches_created_or_updated += 1
 
@@ -508,6 +552,7 @@ def process_submission_matching(
         "matches_found": matches_created_or_updated,
         "clusters_touched": clusters_touched,
         "finalized_group_alerts": finalized_alerts,
+        "ai_verifications_run": ai_verifications_run,
     }
 
 

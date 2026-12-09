@@ -1170,3 +1170,70 @@ test('ApiClient fetchBinary forwards auth credentials, handles binary PDF/images
     (err: any) => err instanceof UpstreamChallengeError
   );
 });
+
+test('ApiClient supports Phase 3 verifySimilarityMatch and ai.getStatus endpoints', async () => {
+  const calls: Array<{ url: string; method: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({ url: String(input), method: init?.method || 'GET' });
+    if (String(input).endsWith('/ai/status')) {
+      return new Response(
+        JSON.stringify({
+          ai_enabled: false,
+          user_ai_assist_enabled: true,
+          effective_ai_available: false,
+          external_ai_available: false,
+          zero_billing_enforced: true,
+          allow_paid_models: false,
+          allow_billing_upgrade: false,
+          allow_automatic_credit_purchase: false,
+          environment: 'test',
+          multi_instance_accounting_scope: 'database_persistent',
+          configured_provider_categories: [],
+          providers: [],
+          tasks: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'match-1',
+        source_submission_id: 'sub-1',
+        target_submission_id: 'sub-2',
+        other_submission_id: 'sub-2',
+        other_submission_title: 'Ward 4 Water Need',
+        other_submission_category: 'environment',
+        other_submission_urgency: 'high',
+        other_submission_status: 'submitted',
+        similarity_score: 0.84,
+        confidence_band: 'high_similarity',
+        layer_scores: {},
+        explanations: ['Same PIN code'],
+        conflicts: [],
+        decision_state: 'suggested',
+        match_eligibility_state: 'candidate_ranked',
+        is_ai_supported_match: false,
+        presentation_label: 'Unverified Candidate (Deterministic)',
+        human_review_required: true,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const status = await client.ai.getStatus();
+  assert.equal(status.ai_enabled, false);
+  assert.equal(calls[0].url, 'https://api.unitecare.test/api/v1/ai/status');
+  assert.equal(calls[0].method, 'GET');
+
+  const verified = await client.needsOfficer.verifySimilarityMatch('match-1');
+  assert.equal(verified.is_ai_supported_match, false);
+  assert.equal(verified.presentation_label, 'Unverified Candidate (Deterministic)');
+  assert.equal(calls[1].url, 'https://api.unitecare.test/api/v1/needs-officer/matches/match-1/verify');
+  assert.equal(calls[1].method, 'POST');
+});

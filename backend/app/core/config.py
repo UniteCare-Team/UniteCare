@@ -423,6 +423,31 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices("UNITECARE_AI_ENABLED", "AI_ENABLED"),
     )
+    ai_matching_verification_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MATCHING_VERIFICATION_ENABLED",
+            "AI_MATCHING_VERIFICATION_ENABLED",
+        ),
+    )
+    ai_matching_verification_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MATCHING_VERIFICATION_TTL_HOURS",
+            "AI_MATCHING_VERIFICATION_TTL_HOURS",
+        ),
+    )
+    ai_matching_verification_max_candidates_per_job: int = Field(
+        default=5,
+        ge=1,
+        le=25,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MATCHING_VERIFICATION_MAX_CANDIDATES_PER_JOB",
+            "AI_MATCHING_VERIFICATION_MAX_CANDIDATES_PER_JOB",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(

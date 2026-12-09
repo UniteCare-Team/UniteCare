@@ -77,6 +77,7 @@ def _default_structured_payload(
         )
         return {
             "verification_status": verification_status.value,
+            "candidate_reference": f"{src_ref}::{tgt_ref}",
             "explanation": (
                 f"Mock context assessment for candidates {src_ref} and {tgt_ref}: "
                 "requires officer review against local field context."
@@ -86,6 +87,11 @@ def _default_structured_payload(
                 "Mock provider output; not valid for production verification"
             ],
             "conflicting_signals": [],
+            "missing_context": [],
+            "resource_compatibility": "uncertain",
+            "location_time_compatibility": "compatible",
+            "duplicate_or_overlap_concerns": [],
+            "evidence_strength": "moderate",
             "human_review_required": True,
         }
 

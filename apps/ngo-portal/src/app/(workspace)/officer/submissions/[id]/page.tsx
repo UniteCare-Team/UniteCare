@@ -233,6 +233,22 @@ export default function OfficerSubmissionDetailPage({
                         >
                           {CONFIDENCE_BAND_LABELS[m.confidence_band]}
                         </span>
+                        <span
+                          data-testid={`match-eligibility-badge-${m.id}`}
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                            m.match_eligibility_state === 'human_confirmed'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : m.is_ai_supported_match && !m.ai_verification_stale
+                                ? 'bg-teal-50 border-teal-200 text-teal-900'
+                                : m.match_eligibility_state === 'verification_conflicting' ||
+                                    m.match_eligibility_state === 'verification_unsupported' ||
+                                    m.ai_verification_stale
+                                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                  : 'bg-slate-100 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {m.presentation_label || 'Unverified Candidate (Deterministic)'}
+                        </span>
                         <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-medium text-slate-600">
                           {m.decision_state.replace(/_/g, ' ')}
                         </span>
@@ -246,6 +262,31 @@ export default function OfficerSubmissionDetailPage({
                         <p className="text-[11px] text-amber-800">
                           Differences: {m.conflicts.join(' • ')}
                         </p>
+                      )}
+                      {m.ai_verification_explanation && !m.ai_verification_stale && (
+                        <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-700 space-y-0.5">
+                          <p>
+                            <span className="font-semibold text-slate-800">
+                              AI Context Check:
+                            </span>{' '}
+                            {m.ai_verification_explanation}
+                          </p>
+                          {m.ai_supporting_factors && m.ai_supporting_factors.length > 0 && (
+                            <p className="text-teal-800">
+                              Supporting: {m.ai_supporting_factors.join(' • ')}
+                            </p>
+                          )}
+                          {m.ai_conflicting_signals && m.ai_conflicting_signals.length > 0 && (
+                            <p className="text-amber-800">
+                              Context conflicts: {m.ai_conflicting_signals.join(' • ')}
+                            </p>
+                          )}
+                          {m.ai_limitations && m.ai_limitations.length > 0 && (
+                            <p className="text-slate-500">
+                              Limitations: {m.ai_limitations.join(' • ')}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                     {m.decision_state === 'suggested' && (

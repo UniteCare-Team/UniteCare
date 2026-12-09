@@ -985,6 +985,28 @@ def decide_similarity_match(
         raise _map_exception(exc) from exc
 
 
+@router.post(
+    "/matches/{match_id}/verify",
+    response_model=SimilarityMatchItem,
+)
+def verify_similarity_match(
+    match_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SimilarityMatchItem:
+    """Run task-specific AI context verification for a candidate similarity match."""
+    try:
+        res = service.verify_similarity_match(principal, match_id)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
 @router.get("/matching/status", response_model=MatchingEngineStatusResponse)
 def get_matching_status(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],

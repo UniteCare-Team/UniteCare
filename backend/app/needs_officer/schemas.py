@@ -438,6 +438,21 @@ class SimilarityMatchItem(BaseModel):
     decision_state: SimilarityDecisionState = SimilarityDecisionState.SUGGESTED
     decided_at: datetime | None = None
     decision_notes: str | None = None
+    # Phase 3: AI Context Verification, Match Eligibility & Staleness Metadata
+    match_eligibility_state: str = "candidate_ranked"
+    is_ai_supported_match: bool = False
+    presentation_label: str = "Unverified Candidate (Deterministic)"
+    human_review_required: bool = True
+    ai_verification_status: str | None = None
+    ai_verification_stale: bool = False
+    ai_verified_at: datetime | None = None
+    ai_verification_explanation: str | None = None
+    ai_supporting_factors: list[str] = Field(default_factory=list)
+    ai_conflicting_signals: list[str] = Field(default_factory=list)
+    ai_limitations: list[str] = Field(default_factory=list)
+    ai_missing_context: list[str] = Field(default_factory=list)
+    ai_evidence_strength: str | None = None
+    ai_verification_provenance: dict[str, Any] | None = None
 
 
 class SimilarityMatchDecisionRequest(BaseOfficerSchema):
@@ -455,6 +470,7 @@ class MatchingEngineStatusResponse(BaseModel):
     finalized_group_alerts_count: int = 0
     last_completed_at: datetime | None = None
     semantic_matching_enabled: bool = False
+    ai_matching_verification_enabled: bool = False
     ai_provider: str = "local"
 
 
