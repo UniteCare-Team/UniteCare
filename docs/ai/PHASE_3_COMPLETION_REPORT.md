@@ -154,8 +154,8 @@ All tests executed offline with zero external API keys or credits consumed:
 
 ## 16. Commit Hash & 17. Pull Request URL
 
-- **Implementation Commit Hash:** *(populated immediately after commit)*
-- **Pull Request URL:** *(populated immediately after PR creation)*
+- **Implementation Commit Hash:** `0231ee589b12d69cf6b698256ddd50da58c83010`
+- **Pull Request URL:** https://github.com/UniteCare-Team/UniteCare/pull/62
 
 ---
 
