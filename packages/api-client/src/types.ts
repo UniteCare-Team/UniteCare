@@ -1875,6 +1875,23 @@ export interface FieldSubmissionListResponse {
   limit: number;
 }
 
+export type DocumentUnderstandingState =
+  | 'understood_for_human_review'
+  | 'needs_clarification'
+  | 'conflicting_information'
+  | 'insufficient_or_unreadable'
+  | 'ocr_unavailable'
+  | 'privacy_blocked'
+  | 'ai_unavailable'
+  | 'stale_extraction'
+  | 'human_reviewed';
+
+export interface SubmissionUnderstandInput {
+  attachment_id?: string | null;
+  document_kind?: 'field_report' | 'ngo_document';
+  language_hint?: string;
+}
+
 export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   description: string;
   address_line?: string | null;
@@ -1895,6 +1912,10 @@ export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   reviewed_by_name?: string | null;
   reviewed_at?: string | null;
   ai_extraction_result?: Record<string, unknown> | null;
+  ai_understanding_state?: DocumentUnderstandingState | string | null;
+  ai_understanding_stale?: boolean;
+  ai_understanding_stale_reason?: string | null;
+  ai_understanding_provenance?: Record<string, unknown> | null;
   beneficiary_contact_name?: string | null;
   beneficiary_contact_phone?: string | null;
   beneficiary_contact_email?: string | null;

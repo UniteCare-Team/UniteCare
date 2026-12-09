@@ -605,6 +605,10 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
     reviewed_by_name: str | None = None
     reviewed_at: datetime | None = None
     ai_extraction_result: dict[str, Any] | None = None
+    ai_understanding_state: str | None = None
+    ai_understanding_stale: bool = False
+    ai_understanding_stale_reason: str | None = None
+    ai_understanding_provenance: dict[str, Any] | None = None
     beneficiary_contact_name: str | None = None
     beneficiary_contact_phone: str | None = None
     beneficiary_contact_email: str | None = None
@@ -635,6 +639,12 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
 
 class SubmissionStartReviewRequest(BaseOfficerSchema):
     review_notes: str | None = Field(default=None, max_length=2000)
+
+
+class SubmissionUnderstandRequest(BaseOfficerSchema):
+    attachment_id: UUID | None = None
+    document_kind: Literal["field_report", "ngo_document"] = "field_report"
+    language_hint: str = Field(default="en", max_length=16)
 
 
 class SubmissionClarificationRequest(BaseOfficerSchema):

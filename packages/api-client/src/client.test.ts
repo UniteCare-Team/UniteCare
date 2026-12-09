@@ -1382,3 +1382,81 @@ test('Phase 5 Need Draft AI assistance endpoint forwards draft_id and parses rea
   assert.equal(res.human_review_required, true);
   assert.equal(res.conflicting_evidence?.length, 1);
 });
+
+test('Phase 6 NGO Document & Field-Report Understanding endpoint posts payload and parses state/provenance', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        id: 'sub-601',
+        title: 'Flood Ration Assessment',
+        description: '35 households need ration kits.',
+        submitter_user_id: 'user-1',
+        organization_id: 'org-1',
+        country_code: 'IN',
+        urgency: 'high',
+        category: 'food_and_nutrition',
+        status: 'submitted',
+        verification_state: 'under_review',
+        duplicate_review_state: 'pending_review',
+        clinical_review_status: 'not_required',
+        workflow_stage: 'incoming_triage',
+        is_follow_up: false,
+        attachment_count: 1,
+        submitted_at: '2026-07-12T09:00:00Z',
+        updated_at: '2026-07-12T09:05:00Z',
+        attachments: [],
+        assessment_group_ids: [],
+        audit_history: [],
+        ai_extraction_result: {
+          summary: '35 households need dry food ration kits in Gosaba Block.',
+          _phase6_meta: {
+            task_id: 'field_report_understanding',
+            understanding_state: 'needs_clarification',
+          },
+        },
+        ai_understanding_state: 'needs_clarification',
+        ai_understanding_stale: false,
+        ai_understanding_stale_reason: null,
+        ai_understanding_provenance: {
+          task_id: 'field_report_understanding',
+          human_review_required: true,
+          missing_fields: ['storage_capacity'],
+          conflicting_statements: [],
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const res = await client.needsOfficer.understandSubmission('sub-601', {
+    document_kind: 'ngo_document',
+    attachment_id: 'att-1',
+    language_hint: 'en',
+  });
+  assert.equal(
+    calls[0].url,
+    'https://api.unitecare.test/api/v1/needs-officer/submissions/sub-601/understand'
+  );
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    document_kind: 'ngo_document',
+    attachment_id: 'att-1',
+    language_hint: 'en',
+  });
+  assert.equal(res.ai_understanding_state, 'needs_clarification');
+  assert.equal(res.ai_understanding_stale, false);
+  assert.equal(res.ai_understanding_provenance?.task_id, 'field_report_understanding');
+  assert.equal(res.ai_understanding_provenance?.human_review_required, true);
+});

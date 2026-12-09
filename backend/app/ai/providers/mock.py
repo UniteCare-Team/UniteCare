@@ -188,23 +188,56 @@ def _default_structured_payload(
 
     if task_id == TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value:
         kind = str(minimized_payload.get("document_kind") or "ngo_document")
+        src_ref = str(minimized_payload.get("source_reference_id") or "doc-ref")
         return {
-            "summary": f"Mock structured extraction summary for {kind} (review required).",
-            "detected_fields": {"document_kind": kind},
+            "summary": f"Mock structured extraction summary for {kind} ({src_ref}; human review required).",
+            "detected_fields": {"document_kind": kind, "source_reference": src_ref},
             "uncertain_fields": ["registration_validity"],
-            "warnings": ["AI assistance only; human compliance verification required."],
+            "missing_fields": [],
+            "conflicting_statements": [],
+            "ambiguities": [],
+            "evidence_references": list(
+                minimized_payload.get("attachment_references") or []
+            ),
+            "evidence_strength": "moderate",
+            "understanding_state": "needs_clarification",
+            "warnings": [
+                "Mock provider output; AI assistance only; human compliance verification required."
+            ],
             "human_review_required": True,
         }
 
     if task_id == TaskIdentifier.FIELD_REPORT_UNDERSTANDING.value:
+        ref_id = str(minimized_payload.get("report_reference_id") or "sub-ref")
+        det = minimized_payload.get("deterministic_fields") or {}
         return {
-            "suggested_title": "Draft Field Need Summary",
-            "summary": "Mock field report summary prepared for human review.",
-            "suggested_category": None,
-            "suggested_urgency": None,
+            "document_type": str(
+                minimized_payload.get("document_type") or "field_report"
+            ),
+            "source_reference": ref_id,
+            "suggested_title": str(
+                det.get("title") or "Draft Field Need Summary (Review Required)"
+            )[:200],
+            "summary": "Mock field report understanding summary prepared for officer review.",
+            "incident_description": str(det.get("description") or "")[:1000] or None,
+            "suggested_category": det.get("category"),
+            "suggested_urgency": det.get("urgency"),
+            "extracted_resources": [],
+            "relevant_time_window": None,
+            "general_locality": det.get("locality"),
+            "observed_conditions": ["Field observations pending officer confirmation"],
+            "evidence_references": list(
+                minimized_payload.get("attachment_references") or []
+            ),
             "uncertain_fields": ["affected_families_count", "urgency"],
             "missing_fields": ["pin_code"],
-            "warnings": ["Review and confirm every field manually before submission."],
+            "ambiguities": [],
+            "conflicting_statements": [],
+            "evidence_strength": "moderate",
+            "understanding_state": "needs_clarification",
+            "warnings": [
+                "Mock provider output; review and confirm every field manually before acting."
+            ],
             "human_review_required": True,
         }
 

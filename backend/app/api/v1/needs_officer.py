@@ -110,6 +110,7 @@ from app.needs_officer.schemas import (
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
     SubmissionStartReviewRequest,
+    SubmissionUnderstandRequest,
     SubmissionVerificationUpdateRequest,
     SubmissionWorkOrderApproveRequest,
 )
@@ -682,6 +683,33 @@ def approve_submission_work_order(
 ) -> FieldSubmissionDetailResponse:
     try:
         res = service.approve_submission_work_order(principal, submission_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/submissions/{submission_id}/understand",
+    response_model=FieldSubmissionDetailResponse,
+)
+def understand_field_submission(
+    submission_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+    payload: SubmissionUnderstandRequest | None = None,
+) -> FieldSubmissionDetailResponse:
+    """Run privacy-safe, gateway-routed Phase 6 document/field-report understanding."""
+    try:
+        res = service.understand_field_submission(
+            principal,
+            submission_id,
+            payload or SubmissionUnderstandRequest(),
+        )
         db.commit()
         return res
     except Exception as exc:

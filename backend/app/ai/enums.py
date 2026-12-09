@@ -98,6 +98,23 @@ class NeedDraftReadinessState(StrEnum):
     HUMAN_SUBMITTED = "human_submitted"
 
 
+class DocumentUnderstandingState(StrEnum):
+    """Explicit lifecycle state for NGO document and field-report AI understanding.
+
+    Note: `understood_for_human_review` NEVER means verified, approved, or merged.
+    """
+
+    UNDERSTOOD_FOR_HUMAN_REVIEW = "understood_for_human_review"
+    NEEDS_CLARIFICATION = "needs_clarification"
+    CONFLICTING_INFORMATION = "conflicting_information"
+    INSUFFICIENT_OR_UNREADABLE = "insufficient_or_unreadable"
+    OCR_UNAVAILABLE = "ocr_unavailable"
+    PRIVACY_BLOCKED = "privacy_blocked"
+    AI_UNAVAILABLE = "ai_unavailable"
+    STALE_EXTRACTION = "stale_extraction"
+    HUMAN_REVIEWED = "human_reviewed"
+
+
 class AIProviderId(StrEnum):
     """Logical provider identifiers supported by the gateway abstraction."""
 

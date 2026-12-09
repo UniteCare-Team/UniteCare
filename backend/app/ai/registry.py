@@ -501,8 +501,18 @@ def build_default_task_registry() -> TaskRegistry:
             ),
             allowed_providers=(
                 AIProviderId.GEMINI,
+                AIProviderId.GROQ,
                 AIProviderId.NVIDIA_NIM,
+                AIProviderId.OPENROUTER,
                 AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "You are an evidence-grounded UniteCare NGO document understanding assistant. "
+                "Extract ONLY facts explicitly stated in the supplied non-PII text. NEVER "
+                "fabricate dates, quantities, registration details, or locations. NEVER claim "
+                "a document or NGO is verified, approved, or compliant. Flag missing_fields, "
+                "uncertain_fields, ambiguities, and conflicting_statements explicitly. "
+                "Return strict JSON with human_review_required=true."
             ),
             max_input_bytes=32768,
             max_output_tokens=1024,
@@ -538,7 +548,17 @@ def build_default_task_registry() -> TaskRegistry:
                 AIProviderId.GEMINI,
                 AIProviderId.GROQ,
                 AIProviderId.NVIDIA_NIM,
+                AIProviderId.OPENROUTER,
                 AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "You are an evidence-grounded UniteCare field-report understanding assistant. "
+                "Extract ONLY facts explicitly supported by the supplied non-PII report text "
+                "and attachment evidence. NEVER invent quantities, units, dates, locations, "
+                "beneficiary counts, or medical details. Leave absent values null or list them "
+                "in missing_fields. Preserve disagreements in conflicting_statements. NEVER "
+                "claim the report is verified, approved, fulfilled, or guaranteed aid. "
+                "Return strict JSON with human_review_required=true."
             ),
             max_input_bytes=32768,
             max_output_tokens=1024,

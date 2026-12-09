@@ -58,10 +58,14 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout while pr
 
 ---
 
-## Phase 6: NGO Document & Field-Report Understanding (Re-sequenced from Earlier Roadmap)
-- Route `POST /api/v1/needs-officer/intake/extract` optional LLM field structuring through `field_report_understanding` (preserving deterministic regex/PDF/Tesseract baseline).
-- Populate `FieldSubmission.ai_extraction_result` cleanly.
-- Add optional non-authoritative `ngo_document_understanding` assistance for Platform Admin document review (never auto-approving NGOs or verifying legal identity).
+## Phase 6 (Completed — Disabled by Default Pending Operational Approval): NGO Document & Field-Report Understanding
+- Audited existing `intake.py` OCR/extraction, `FieldSubmission.ai_extraction_result`, `ai_field_decisions`, Phase 3 related-submission verification, Phase 5 drafting, and Android compatibility (`docs/ai/PHASE_6_DOCUMENT_FIELD_REPORT_UNDERSTANDING_AUDIT.md`).
+- Extended `DocumentUnderstandingState`, `DocumentUnderstandingInput/Output`, and `FieldReportUnderstandingInput/Output` contracts with strict prohibited-authority-claim rejection, evidence-strength metadata, and backward-compatible structured fields.
+- Implemented privacy-safe NGO document & field-report understanding service (`backend/app/needs_officer/document_understanding.py`) routed exclusively through `UnifiedAIGateway` (`TaskIdentifier.FIELD_REPORT_UNDERSTANDING`, `TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING`, and reused `intake.py` text/PDF/Tesseract/gateway OCR without fabricating missing OCR text).
+- Enforced pre-gateway PII stripping & restricted identity/medical blocking (`privacy_blocked`), quantity/locality/date hallucination guards, dual proactive + live-read SHA-256 fingerprint & TTL staleness detection, preservation of officer `ai_field_decisions` across regenerations, Stage C Phase 3 related-submission safety, and Stage E non-stale officer-reviewed evidence bridge into Phase 5 drafting (zero unnecessary DB migrations; single Alembic head remains `0022_ai_cluster_context_verification`).
+- Added authorized `POST /api/v1/needs-officer/submissions/{submission_id}/understand`, `@unitecare/api-client` `understandSubmission`, and NGO Portal `NeedInvestigationWorkspace` on-demand understanding controls with honest state, stale, conflict, and missing-field banners.
+- Added `UNITECARE_AI_NGO_DOCUMENT_FIELD_REPORT_UNDERSTANDING_ENABLED=false` feature flag and server-side source-size/TTL/regeneration-cooldown limits.
+- See `docs/ai/PHASE_6_COMPLETION_REPORT.md` for full verification details.
 
 ---
 

@@ -534,6 +534,40 @@ class Settings(BaseSettings):
             "AI_NEED_DRAFT_REGENERATION_COOLDOWN_SECONDS",
         ),
     )
+    ai_ngo_document_field_report_understanding_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NGO_DOCUMENT_FIELD_REPORT_UNDERSTANDING_ENABLED",
+            "AI_NGO_DOCUMENT_FIELD_REPORT_UNDERSTANDING_ENABLED",
+        ),
+    )
+    ai_document_understanding_max_source_chars: int = Field(
+        default=12000,
+        ge=1000,
+        le=50000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_DOCUMENT_UNDERSTANDING_MAX_SOURCE_CHARS",
+            "AI_DOCUMENT_UNDERSTANDING_MAX_SOURCE_CHARS",
+        ),
+    )
+    ai_document_understanding_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_DOCUMENT_UNDERSTANDING_TTL_HOURS",
+            "AI_DOCUMENT_UNDERSTANDING_TTL_HOURS",
+        ),
+    )
+    ai_document_understanding_regeneration_cooldown_seconds: int = Field(
+        default=10,
+        ge=0,
+        le=300,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_DOCUMENT_UNDERSTANDING_REGENERATION_COOLDOWN_SECONDS",
+            "AI_DOCUMENT_UNDERSTANDING_REGENERATION_COOLDOWN_SECONDS",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(
