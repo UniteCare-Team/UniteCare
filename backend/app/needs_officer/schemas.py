@@ -971,6 +971,7 @@ class NeedDraftUpdateRequest(BaseOfficerSchema):
 class NeedDraftAiAssistRequest(BaseOfficerSchema):
     assessment_group_id: UUID | None = None
     source_submission_ids: list[UUID] = Field(default_factory=list)
+    draft_id: UUID | None = None
 
 
 class AiSourceReportReference(BaseModel):
@@ -1002,6 +1003,19 @@ class NeedDraftAiAssistResponse(BaseModel):
     uncertain_fields: list[str] = Field(default_factory=list)
     verification_warnings: list[str] = Field(default_factory=list)
     ai_provenance: dict[str, Any] = Field(default_factory=dict)
+    # Phase 5 structured readiness, grounding, and degradation metadata
+    readiness_state: str = "ai_unavailable"
+    readiness_label: str = "AI Assistance Unavailable — Deterministic Baseline Only"
+    ai_availability_state: str = "ai_disabled"
+    external_ai_used: bool = False
+    human_review_required: bool = True
+    missing_information: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    conflicting_evidence: list[str] = Field(default_factory=list)
+    relevant_time_window: str | None = None
+    evidence_strength: str | None = None
+    source_context_fingerprint: str | None = None
+    deterministic_baseline: dict[str, Any] = Field(default_factory=dict)
 
 
 class SourceSubmissionSummary(BaseModel):
@@ -1079,6 +1093,9 @@ class NeedDraftDetailResponse(NeedDraftListItem):
     policy_label: str
     fields_requiring_confirmation: list[str] = Field(default_factory=list)
     ai_provenance: dict[str, Any] | None = None
+    draft_readiness_state: str | None = None
+    ai_context_stale: bool = False
+    ai_context_stale_reason: str | None = None
     submitted_for_approval_at: datetime | None = None
     approved_at: datetime | None = None
     approved_by_name: str | None = None

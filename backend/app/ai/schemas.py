@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,14 @@ from app.ai.enums import (
     DataClassification,
     EvidenceStrength,
     Modality,
+    NeedDraftReadinessState,
+)
+
+_PROHIBITED_AUTHORITY_CLAIMS_RE = re.compile(
+    r"\b(?:officially\s+verified|already\s+approved|need\s+is\s+approved|"
+    r"automatically\s+submitted|auto[-\s]?approved|guaranteed\s+(?:aid|assistance|delivery|funding)|"
+    r"aid\s+confirmed|need\s+(?:is\s+)?fulfilled|verified\s+delivery)\b",
+    re.IGNORECASE,
 )
 
 
@@ -266,6 +275,82 @@ class ClusteringVerificationOutput(BaseModel):
         if (self.location_time_compatibility or "").strip().lower() == "incompatible":
             return False
         return self.evidence_strength != EvidenceStrength.INSUFFICIENT
+
+
+class NeedDraftSourceSummary(BaseModel):
+    """Strictly non-PII source summary supplied to `need_draft_assistance`."""
+
+    source_reference_id: str = Field(..., min_length=1, max_length=64)
+    category: str = Field(..., min_length=2, max_length=64)
+    urgency: str = Field(..., min_length=2, max_length=32)
+    verification_state: str = Field(default="unverified", max_length=32)
+    duplicate_review_state: str = Field(default="pending_review", max_length=32)
+    locality: str | None = Field(default=None, max_length=160)
+    city: str | None = Field(default=None, max_length=100)
+    district: str | None = Field(default=None, max_length=100)
+    state_province: str | None = Field(default=None, max_length=100)
+    pin_code: str | None = Field(default=None, max_length=16)
+    title: str = Field(..., min_length=2, max_length=200)
+    operational_summary: str = Field(..., min_length=3, max_length=2000)
+    affected_families_count: int | None = Field(default=None, ge=0)
+    affected_people_count: int | None = Field(default=None, ge=0)
+    structured_resources: list[dict[str, Any]] = Field(default_factory=list)
+    submitted_date_utc: str | None = Field(default=None, max_length=32)
+
+
+class NeedDraftSuggestedResource(BaseModel):
+    """Evidence-grounded resource requirement item inside an AI-assisted Need Draft."""
+
+    name: str = Field(..., min_length=2, max_length=200)
+    quantity: float | None = Field(default=None, gt=0)
+    unit: str | None = Field(default=None, max_length=64)
+    evidence_backed: bool = False
+
+
+class NeedDraftAssistanceInput(BaseModel):
+    """Input for `need_draft_assistance` (strictly non-PII, evidence-bounded)."""
+
+    draft_reference_id: str = Field(..., min_length=1, max_length=64)
+    sources: list[NeedDraftSourceSummary] = Field(..., min_length=1, max_length=25)
+    deterministic_draft: dict[str, Any] = Field(default_factory=dict)
+    deterministic_conflicts: list[str] = Field(default_factory=list)
+    deterministic_missing_fields: list[str] = Field(default_factory=list)
+    source_context_fingerprint: str = Field(..., min_length=8, max_length=64)
+    assessment_group_reference: str | None = Field(default=None, max_length=64)
+
+
+class NeedDraftAssistanceOutput(BaseModel):
+    """Structured, non-authoritative AI output for final Need Draft assistance.
+
+    Readiness states returned by AI NEVER indicate approval, verification, or
+    submission; human officer review and explicit confirmation remain mandatory.
+    """
+
+    readiness_state: NeedDraftReadinessState
+    draft_title: str = Field(..., min_length=3, max_length=200)
+    need_description: str = Field(..., min_length=5, max_length=5000)
+    resource_category: str | None = Field(default=None, max_length=64)
+    requested_resources: list[NeedDraftSuggestedResource] = Field(default_factory=list)
+    relevant_time_window: str | None = Field(default=None, max_length=160)
+    general_locality: str | None = Field(default=None, max_length=200)
+    source_references: list[str] = Field(default_factory=list)
+    missing_information: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    conflicting_evidence: list[str] = Field(default_factory=list)
+    evidence_strength: EvidenceStrength | None = None
+    review_warnings: list[str] = Field(default_factory=list)
+    human_review_required: bool = True
+
+    def has_prohibited_authority_claims(self) -> bool:
+        """Detect misleading claims that the need is verified, approved, or guaranteed aid."""
+        combined = " ".join(
+            [
+                self.draft_title,
+                self.need_description,
+                *self.review_warnings,
+            ]
+        )
+        return bool(_PROHIBITED_AUTHORITY_CLAIMS_RE.search(combined))
 
 
 class DocumentUnderstandingInput(BaseModel):

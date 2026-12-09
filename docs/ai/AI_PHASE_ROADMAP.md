@@ -48,19 +48,28 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout while pr
 
 ---
 
-## Phase 5: NGO Document & Field-Report Understanding
-- Route `POST /api/v1/needs-officer/intake/extract` optional LLM field structuring through `field_report_understanding` (preserving deterministic regex/PDF/Tesseract baseline).
-- Populate `FieldSubmission.ai_extraction_result` cleanly.
-- Add optional non-authoritative `ngo_document_understanding` assistance for Platform Admin document review (never auto-approving NGOs or verifying legal identity).
-- Optionally enhance `POST /api/v1/needs-officer/drafts/assist` via `text_summarization` / `field_report_understanding` while retaining full deterministic fallback.
+## Phase 5 (Completed — Disabled by Default Pending Operational Approval): AI-Assisted Final Need Drafting & Submission Readiness
+- Audited existing Need Draft synthesis, intake extraction, `CommunityNeed.ai_provenance`, NGO Portal `NeedDraftEditor.tsx`, and Android compatibility (`docs/ai/PHASE_5_NEED_DRAFT_ASSISTANCE_AUDIT.md`).
+- Added dedicated `TaskIdentifier.NEED_DRAFT_ASSISTANCE`, `NeedDraftReadinessState`, `NeedDraftAssistanceInput`, and `NeedDraftAssistanceOutput` contracts with strict evidence-grounding and prohibited-authority-claim checks.
+- Implemented privacy-safe Need Draft assistance orchestration (`backend/app/needs_officer/draft_assistance.py`) routed exclusively through `UnifiedAIGateway`, with hallucination guards for fabricated quantities, localities, and dates, regeneration cooldowns, SHA-256 source fingerprinting, and proactive + live-read staleness invalidation (reusing `CommunityNeed.ai_provenance` with zero unnecessary migrations).
+- Upgraded `POST /api/v1/needs-officer/drafts/assist`, `NeedDraftDetailResponse`, `@unitecare/api-client`, and NGO Portal `NeedDraftEditor.tsx` with side-by-side regeneration comparison (never overwriting human edits), explicit Reject AI Suggestion, readiness/availability badges, conflict & missing-field panels, and mandatory human confirmation before submission.
+- Added `UNITECARE_AI_NEED_DRAFT_ASSISTANCE_ENABLED=false` feature flag and server-side input/output/attempt/TTL/regeneration-cooldown limits.
+- See `docs/ai/PHASE_5_COMPLETION_REPORT.md` for full verification details.
 
 ---
 
-## Phase 6: Inventory Assistance & Task-Specific Recommendations
+## Phase 6: NGO Document & Field-Report Understanding (Re-sequenced from Earlier Roadmap)
+- Route `POST /api/v1/needs-officer/intake/extract` optional LLM field structuring through `field_report_understanding` (preserving deterministic regex/PDF/Tesseract baseline).
+- Populate `FieldSubmission.ai_extraction_result` cleanly.
+- Add optional non-authoritative `ngo_document_understanding` assistance for Platform Admin document review (never auto-approving NGOs or verifying legal identity).
+
+---
+
+## Phase 7: Inventory Assistance & Task-Specific Recommendations
 - Activate `inventory_assistance` task cluster to suggest non-authoritative resource/kit breakdowns grounded strictly in verified item catalogs (`backend/app/needs_officer/catalog.py`) without hallucinating stock or quantities.
 
 ---
 
-## Phase 7: Multilingual & Multimodal Task Expansion
+## Phase 8: Multilingual & Multimodal Task Expansion
 - Activate `multilingual_translation` for minimized operational descriptions across English, Hindi, Bengali, and regional languages.
 - Activate `audio_speech_processing` only where a compatible free-tier speech/audio model is configured and privacy-approved.

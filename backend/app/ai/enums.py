@@ -82,6 +82,22 @@ class ClusterEligibilityState(StrEnum):
     STALE = "stale"
 
 
+class NeedDraftReadinessState(StrEnum):
+    """Explicit submission-readiness lifecycle state for AI-assisted Need Drafts.
+
+    Note: `ready_for_human_review` NEVER means approved, verified, or submitted.
+    """
+
+    READY_FOR_HUMAN_REVIEW = "ready_for_human_review"
+    NEEDS_CLARIFICATION = "needs_clarification"
+    CONFLICTING_SOURCE_INFORMATION = "conflicting_source_information"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    AI_UNAVAILABLE = "ai_unavailable"
+    STALE_DRAFT = "stale_draft"
+    HUMAN_EDITED = "human_edited"
+    HUMAN_SUBMITTED = "human_submitted"
+
+
 class AIProviderId(StrEnum):
     """Logical provider identifiers supported by the gateway abstraction."""
 
@@ -130,6 +146,7 @@ class TaskIdentifier(StrEnum):
 
     NEED_MATCHING_VERIFICATION = "need_matching_verification"
     NEED_CLUSTERING_VERIFICATION = "need_clustering_verification"
+    NEED_DRAFT_ASSISTANCE = "need_draft_assistance"
     NGO_DOCUMENT_UNDERSTANDING = "ngo_document_understanding"
     FIELD_REPORT_UNDERSTANDING = "field_report_understanding"
     INVENTORY_ASSISTANCE = "inventory_assistance"

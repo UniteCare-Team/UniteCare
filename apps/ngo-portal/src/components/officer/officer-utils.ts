@@ -144,6 +144,61 @@ export function getClusterEligibilityBadge(group: {
   return { state, label, style, isAiSupported };
 }
 
+export const DRAFT_READINESS_LABELS: Record<string, string> = {
+  ready_for_human_review: 'Ready for Human Review (Not Verified or Approved)',
+  needs_clarification: 'Needs Clarification — Missing or Unverified Details',
+  conflicting_source_information: 'Conflicting Source Information — Officer Resolution Required',
+  insufficient_evidence: 'Insufficient Evidence — Additional Details Needed',
+  ai_unavailable: 'AI Assistance Unavailable — Deterministic Baseline Only',
+  stale_draft: 'Stale Draft — Source Reports Changed',
+  human_edited: 'Human Edited — Pending Explicit Submission Confirmation',
+  human_submitted: 'Submitted by Human Officer',
+};
+
+export const DRAFT_READINESS_STYLES: Record<string, string> = {
+  ready_for_human_review: 'bg-teal-50 text-teal-900 border-teal-300',
+  needs_clarification: 'bg-amber-50 text-amber-900 border-amber-200',
+  conflicting_source_information: 'bg-orange-50 text-orange-900 border-orange-300',
+  insufficient_evidence: 'bg-rose-50 text-rose-800 border-rose-200',
+  ai_unavailable: 'bg-slate-100 text-slate-700 border-slate-300',
+  stale_draft: 'bg-amber-100 text-amber-950 border-amber-300',
+  human_edited: 'bg-indigo-50 text-indigo-900 border-indigo-200',
+  human_submitted: 'bg-emerald-50 text-emerald-900 border-emerald-300',
+};
+
+export const DRAFT_AI_AVAILABILITY_LABELS: Record<string, string> = {
+  ai_disabled: 'External AI Disabled — Deterministic Synthesis Used',
+  ai_unavailable: 'External AI Unavailable — Deterministic Synthesis Used',
+  quota_exhausted: 'AI Daily Quota Reached — Deterministic Synthesis Used',
+  cooldown_active: 'AI Cooldown Active — Deterministic Synthesis Used',
+  user_preference_disabled: 'Account AI Assist OFF — Deterministic Synthesis Used',
+  privacy_blocked: 'Privacy-Restricted Source — External AI Blocked',
+  ai_generated: 'AI-Assisted Wording Generated (Human Review Required)',
+};
+
+export function getDraftReadinessBadge(input: {
+  readinessState?: string | null;
+  readinessLabel?: string | null;
+  aiContextStale?: boolean | null;
+  humanEdited?: boolean | null;
+  workflowStatus?: string | null;
+}): { state: string; label: string; style: string } {
+  let state = input.readinessState || 'ai_unavailable';
+  if (input.workflowStatus && input.workflowStatus !== 'draft') {
+    state = 'human_submitted';
+  } else if (input.aiContextStale) {
+    state = 'stale_draft';
+  } else if (input.humanEdited && state !== 'conflicting_source_information') {
+    state = 'human_edited';
+  }
+  const label =
+    (state === input.readinessState && input.readinessLabel) ||
+    DRAFT_READINESS_LABELS[state] ||
+    'Draft — Human Review Required';
+  const style = DRAFT_READINESS_STYLES[state] || DRAFT_READINESS_STYLES.ai_unavailable;
+  return { state, label, style };
+}
+
 export const WORKFLOW_STATUS_LABELS: Record<NeedWorkflowStatus, string> = {
   draft: 'Draft',
   pending_approval: 'Pending Approval',

@@ -11,6 +11,7 @@ from app.ai.enums import (
     EvidenceStrength,
     MatchEligibilityState,
     Modality,
+    NeedDraftReadinessState,
     TaskIdentifier,
 )
 from app.ai.exceptions import (
@@ -46,6 +47,8 @@ from app.ai.schemas import (
     MatchingVerificationInput,
     MatchingVerificationOutput,
     ModelSpec,
+    NeedDraftAssistanceInput,
+    NeedDraftAssistanceOutput,
     TaskConfig,
 )
 
@@ -84,6 +87,9 @@ __all__ = [
     "Modality",
     "ModelRegistry",
     "ModelSpec",
+    "NeedDraftAssistanceInput",
+    "NeedDraftAssistanceOutput",
+    "NeedDraftReadinessState",
     "PersistentCooldownManager",
     "PersistentUsageAccountant",
     "PrivacyInspectionResult",
