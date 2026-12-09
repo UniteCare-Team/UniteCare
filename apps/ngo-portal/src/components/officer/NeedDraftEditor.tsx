@@ -50,6 +50,7 @@ import {
 import { UrgencySlider } from '@/components/officer/UrgencySlider';
 import { CategorySkillSelector } from '@/components/officer/CategorySkillSelector';
 import { InventoryAssistancePanel } from '@/components/officer/InventoryAssistancePanel';
+import { MultilingualTranslationPanel } from '@/components/officer/MultilingualTranslationPanel';
 import {
   DEFAULT_SKILL_CATALOG,
   type SelectedSkillDraftItem,
@@ -1098,6 +1099,21 @@ export function NeedDraftEditor({
               {inlineErrors.description && (
                 <p className="text-rose-600 mt-1 text-[11px]">{inlineErrors.description}</p>
               )}
+              <div className="mt-2">
+                <MultilingualTranslationPanel
+                  needId={initialDraft?.id || null}
+                  branchId={branchId || null}
+                  sourceText={description}
+                  contentKind="need_draft_description"
+                  aiAssistEnabled={aiAssistEnabled}
+                  persistedStale={Boolean(initialDraft?.translation_stale)}
+                  persistedStaleReason={initialDraft?.translation_stale_reason || null}
+                  onCopyOrUseTranslation={(translated) => {
+                    setDescription(translated);
+                    setIsDirty(true);
+                  }}
+                />
+              </div>
             </div>
           </div>
         </section>

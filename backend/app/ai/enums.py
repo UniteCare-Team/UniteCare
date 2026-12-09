@@ -132,6 +132,19 @@ class InventoryAssistanceState(StrEnum):
     HUMAN_REVIEWED = "human_reviewed"
 
 
+class MultilingualTranslationState(StrEnum):
+    """Explicit outcome states for Phase 8 AI-assisted operational translation."""
+
+    TRANSLATED_FOR_HUMAN_REVIEW = "translated_for_human_review"
+    UNSUPPORTED_LANGUAGE = "unsupported_language"
+    AMBIGUOUS_INPUT = "ambiguous_input"
+    INSUFFICIENT_CONTEXT = "insufficient_context"
+    PRIVACY_BLOCKED = "privacy_blocked"
+    AI_UNAVAILABLE = "ai_unavailable"
+    STALE_TRANSLATION = "stale_translation"
+    HUMAN_REVIEWED = "human_reviewed"
+
+
 class AIProviderId(StrEnum):
     """Logical provider identifiers supported by the gateway abstraction."""
 

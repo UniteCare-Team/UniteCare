@@ -6,7 +6,7 @@ import re
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.ai.enums import (
     AIErrorCategory,
@@ -569,15 +569,38 @@ class TranslationInput(BaseModel):
     source_text: str = Field(..., min_length=1, max_length=10000)
     source_language: str = Field(default="auto", max_length=16)
     target_language: str = Field(..., min_length=2, max_length=16)
+    content_kind: str = Field(default="operational_description", max_length=64)
+    preserved_numeric_tokens: list[str] = Field(default_factory=list, max_length=40)
+    preserved_date_tokens: list[str] = Field(default_factory=list, max_length=20)
+    supported_languages: list[str] = Field(
+        default_factory=lambda: ["en", "hi", "bn"], max_length=20
+    )
 
 
 class TranslationOutput(BaseModel):
-    """Structured translation output preserving uncertainty warnings."""
+    """Structured translation output preserving uncertainty warnings & factual fidelity."""
 
     translated_text: str = Field(..., min_length=1, max_length=12000)
     detected_source_language: str = Field(default="unknown", max_length=16)
+    target_language: str = Field(default="en", max_length=16)
+    translation_state: str = Field(default="translated_for_human_review", max_length=64)
+    confidence_level: str = Field(default="medium", max_length=32)
+    preserved_tokens: list[str] = Field(default_factory=list)
+    missing_context: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     human_review_required: bool = True
+
+    @model_validator(mode="after")
+    def validate_non_authoritative_translation(self) -> TranslationOutput:
+        if not self.human_review_required:
+            raise ValueError(
+                "TranslationOutput must enforce human_review_required=True."
+            )
+        if _PROHIBITED_AUTHORITY_CLAIMS_RE.search(self.translated_text):
+            raise ValueError(
+                "TranslationOutput cannot assert autonomous administrative approval or verification."
+            )
+        return self
 
 
 class SummarizationInput(BaseModel):

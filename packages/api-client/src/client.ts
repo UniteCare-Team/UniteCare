@@ -76,11 +76,14 @@ import type {
   FieldSubmissionStatus,
   MatchingEngineStatusResponse,
   MatchingReconcileResponse,
+  MultilingualTranslateRequest,
+  MultilingualTranslateResponse,
   SimilarityDecisionState,
   SimilarityMatchItem,
   SubmissionCorrectionInput,
   SubmissionIntakeExtractInput,
   SubmissionIntakeExtractResponse,
+  TranslationCapabilitiesResponse,
   FirstTimeNgoRegistrationRequest,
   GovernanceHistoryDTO,
   GovernancePolicyDTO,
@@ -1099,6 +1102,22 @@ export class ApiClient {
     ): Promise<InventoryAssistanceResponse> => {
       return this.request<InventoryAssistanceResponse>(
         '/needs-officer/inventory/recommend',
+        'POST',
+        payload
+      );
+    },
+
+    getTranslationLanguages: async (): Promise<TranslationCapabilitiesResponse> => {
+      return this.request<TranslationCapabilitiesResponse>(
+        '/needs-officer/reference/translation-languages'
+      );
+    },
+
+    translateOperationalText: async (
+      payload: MultilingualTranslateRequest
+    ): Promise<MultilingualTranslateResponse> => {
+      return this.request<MultilingualTranslateResponse>(
+        '/needs-officer/translate',
         'POST',
         payload
       );

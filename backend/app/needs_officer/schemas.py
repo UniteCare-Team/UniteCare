@@ -634,6 +634,9 @@ class FieldSubmissionDetailResponse(FieldSubmissionListItem):
     work_order_readiness: WorkOrderReadinessResponse | None = None
     attachments: list[AttachmentMetadataResponse] = Field(default_factory=list)
     assessment_group_ids: list[UUID] = Field(default_factory=list)
+    translation_stale: bool = False
+    translation_stale_reason: str | None = None
+    translation_provenance: dict[str, Any] | None = None
     audit_history: list[AuditLogItemResponse] = Field(default_factory=list)
 
 
@@ -1109,6 +1112,9 @@ class NeedDraftDetailResponse(NeedDraftListItem):
     inventory_assistance_stale: bool = False
     inventory_assistance_stale_reason: str | None = None
     inventory_assistance_provenance: dict[str, Any] | None = None
+    translation_stale: bool = False
+    translation_stale_reason: str | None = None
+    translation_provenance: dict[str, Any] | None = None
     submitted_for_approval_at: datetime | None = None
     approved_at: datetime | None = None
     approved_by_name: str | None = None
@@ -1497,6 +1503,65 @@ class InventoryAssistanceResponse(BaseModel):
     missing_context: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     rationale: str = ""
+    stale: bool = False
+    stale_reason: str | None = None
+    provenance: dict[str, Any] = Field(default_factory=dict)
+
+
+class TranslationLanguageInfoResponse(BaseModel):
+    code: str
+    label: str
+    native_label: str
+
+
+class TranslationCapabilitiesResponse(BaseModel):
+    schema_version: str
+    translation_task_id: str
+    translation_feature_enabled: bool
+    supported_languages: list[TranslationLanguageInfoResponse] = Field(
+        default_factory=list
+    )
+    max_source_chars: int
+    audio_task_id: str
+    audio_speech_enabled: bool = False
+    audio_speech_status: str
+    audio_speech_blocker: str
+
+
+class MultilingualTranslateRequest(BaseOfficerSchema):
+    need_id: UUID | None = None
+    submission_id: UUID | None = None
+    branch_id: UUID | None = None
+    source_text: str | None = Field(default=None, max_length=10000)
+    source_language: str = Field(default="auto", max_length=16)
+    target_language: str = Field(..., min_length=2, max_length=16)
+    content_kind: Literal[
+        "operational_description",
+        "field_report_excerpt",
+        "need_draft_description",
+        "additional_notes",
+    ] = "operational_description"
+
+
+class MultilingualTranslateResponse(BaseModel):
+    translation_state: str
+    state_label: str
+    ai_availability_state: str
+    external_ai_used: bool
+    human_review_required: bool = True
+    auto_applied: bool = False
+    original_text: str = ""
+    minimized_source_text: str = ""
+    translated_text: str | None = None
+    requested_source_language: str = "auto"
+    detected_source_language: str = "unknown"
+    target_language: str = "en"
+    confidence_level: str = "low"
+    preserved_tokens: list[str] = Field(default_factory=list)
+    redacted_fields: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    missing_context: list[str] = Field(default_factory=list)
+    source_context_fingerprint: str = ""
     stale: bool = False
     stale_reason: str | None = None
     provenance: dict[str, Any] = Field(default_factory=dict)

@@ -1619,3 +1619,146 @@ test('Phase 7 Inventory Assistance catalog & recommendation endpoints handle suc
   mode = 'malformed';
   await assert.rejects(() => client.needsOfficer.recommendInventory({ need_id: 'need-1' }));
 });
+
+test('needsOfficer translation client handles languages, success, disabled, stale, auth errors & malformed output', async () => {
+  const calls: Array<{ url: string; method?: string }> = [];
+  let mode: 'ok' | 'disabled' | 'unavailable' | 'stale' | 'forbidden' | 'malformed' = 'ok';
+
+  const mockFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    calls.push({ url, method: init?.method });
+
+    if (url.endsWith('/needs-officer/reference/translation-languages')) {
+      return new Response(
+        JSON.stringify({
+          schema_version: 'phase8.v1',
+          translation_task_id: 'multilingual_translation',
+          translation_feature_enabled: false,
+          supported_languages: [
+            { code: 'en', label: 'English', native_label: 'English' },
+            { code: 'hi', label: 'Hindi', native_label: 'हिन्दी' },
+            { code: 'bn', label: 'Bengali', native_label: 'বাংলা' },
+          ],
+          max_source_chars: 4000,
+          audio_task_id: 'audio_speech_processing',
+          audio_speech_enabled: false,
+          audio_speech_status: 'deferred_no_approved_free_tier_provider',
+          audio_speech_blocker: 'No approved free-tier audio provider configured.',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (mode === 'forbidden') {
+      return new Response(JSON.stringify({ detail: 'Forbidden branch access' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (mode === 'malformed') {
+      return new Response('{bad json', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(
+      JSON.stringify({
+        translation_state:
+          mode === 'disabled' || mode === 'unavailable'
+            ? 'ai_unavailable'
+            : mode === 'stale'
+            ? 'stale_translation'
+            : 'translated_for_human_review',
+        state_label: 'AI-Assisted Translation Ready — Human Review Required',
+        ai_availability_state:
+          mode === 'disabled'
+            ? 'disabled'
+            : mode === 'unavailable'
+            ? 'quota_exhausted'
+            : 'available',
+        external_ai_used: false,
+        human_review_required: true,
+        auto_applied: false,
+        original_text: 'Need 45 ration kits in Gosaba.',
+        minimized_source_text: 'Need 45 ration kits in Gosaba.',
+        translated_text:
+          mode === 'disabled' || mode === 'unavailable'
+            ? null
+            : 'गोसाबा में 45 राशन किट की आवश्यकता है।',
+        requested_source_language: 'en',
+        detected_source_language: 'en',
+        target_language: 'hi',
+        confidence_level: 'high',
+        preserved_tokens: ['45'],
+        redacted_fields: [],
+        warnings: [],
+        missing_context: [],
+        source_context_fingerprint: 'fp-1',
+        stale: mode === 'stale',
+        stale_reason: mode === 'stale' ? 'need_draft_updated' : null,
+        provenance: { task_id: 'multilingual_translation' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const langs = await client.needsOfficer.getTranslationLanguages();
+  assert.deepEqual(
+    langs.supported_languages.map((l) => l.code),
+    ['en', 'hi', 'bn']
+  );
+  assert.equal(langs.audio_speech_enabled, false);
+  assert.equal(langs.audio_speech_status, 'deferred_no_approved_free_tier_provider');
+  assert.ok(calls[0].url.includes('/api/v1/needs-officer/reference/translation-languages'));
+
+  const ok = await client.needsOfficer.translateOperationalText({
+    need_id: 'need-1',
+    source_text: 'Need 45 ration kits in Gosaba.',
+    target_language: 'hi',
+  });
+  assert.equal(ok.translation_state, 'translated_for_human_review');
+  assert.equal(ok.human_review_required, true);
+  assert.equal(ok.auto_applied, false);
+  assert.equal(ok.original_text, 'Need 45 ration kits in Gosaba.');
+
+  mode = 'disabled';
+  const disabled = await client.needsOfficer.translateOperationalText({
+    source_text: 'Need 45 ration kits.',
+    target_language: 'hi',
+  });
+  assert.equal(disabled.translation_state, 'ai_unavailable');
+  assert.equal(disabled.ai_availability_state, 'disabled');
+  assert.equal(disabled.translated_text, null);
+
+  mode = 'unavailable';
+  const unavail = await client.needsOfficer.translateOperationalText({
+    source_text: 'Need 45 ration kits.',
+    target_language: 'hi',
+  });
+  assert.equal(unavail.ai_availability_state, 'quota_exhausted');
+
+  mode = 'stale';
+  const stale = await client.needsOfficer.translateOperationalText({
+    need_id: 'need-1',
+    target_language: 'hi',
+  });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.stale_reason, 'need_draft_updated');
+
+  mode = 'forbidden';
+  await assert.rejects(() =>
+    client.needsOfficer.translateOperationalText({ need_id: 'need-other', target_language: 'hi' })
+  );
+
+  mode = 'malformed';
+  await assert.rejects(() =>
+    client.needsOfficer.translateOperationalText({ need_id: 'need-1', target_language: 'hi' })
+  );
+});

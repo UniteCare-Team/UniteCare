@@ -333,14 +333,33 @@ def _default_structured_payload(
         }
 
     if task_id == TaskIdentifier.MULTILINGUAL_TRANSLATION.value:
-        src = str(minimized_payload.get("source_text") or "")
-        target_lang = str(minimized_payload.get("target_language") or "en")
+        src = str(minimized_payload.get("source_text") or "").strip()
+        target_lang = (
+            str(minimized_payload.get("target_language") or "en").strip().lower()
+        )
+        requested_src_lang = (
+            str(minimized_payload.get("source_language") or "auto").strip().lower()
+        )
+        if requested_src_lang and requested_src_lang != "auto":
+            detected = requested_src_lang
+        elif any("\u0980" <= ch <= "\u09ff" for ch in src):
+            detected = "bn"
+        elif any("\u0900" <= ch <= "\u097f" for ch in src):
+            detected = "hi"
+        else:
+            detected = "en"
+        preserved = list(
+            minimized_payload.get("preserved_numeric_tokens") or []
+        ) + list(minimized_payload.get("preserved_date_tokens") or [])
         return {
             "translated_text": f"[mock:{target_lang}] {src}",
-            "detected_source_language": str(
-                minimized_payload.get("source_language") or "en"
-            ),
-            "warnings": ["Verify translated terms with local staff."],
+            "detected_source_language": detected,
+            "target_language": target_lang,
+            "translation_state": "translated_for_human_review",
+            "confidence_level": "medium",
+            "preserved_tokens": [str(tok) for tok in preserved[:20]],
+            "missing_context": [],
+            "warnings": ["Verify translated terms, units, and quantities manually."],
             "human_review_required": True,
         }
 
