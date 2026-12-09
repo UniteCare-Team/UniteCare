@@ -177,8 +177,8 @@ All checks executed offline without external provider API keys or credits:
 
 ## 14. Pull Request URL & 15. Commit Hash
 
-- **Pull Request URL:** *(populated immediately after PR creation)*
-- **Implementation Commit Hash:** *(populated immediately after commit)*
+- **Pull Request URL:** https://github.com/UniteCare-Team/UniteCare/pull/61
+- **Implementation Commit Hash:** `315a60ade75e7b6b6b5b2c7f4348d196ad25c436`
 
 ---
 
