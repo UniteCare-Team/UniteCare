@@ -80,6 +80,8 @@ from app.needs_officer.schemas import (
     InventoryRecommendRequest,
     MatchingEngineStatusResponse,
     MatchingReconcileResponse,
+    MultilingualTranslateRequest,
+    MultilingualTranslateResponse,
     NeedApprovalDecisionRequest,
     NeedDraftAiAssistRequest,
     NeedDraftAiAssistResponse,
@@ -116,6 +118,7 @@ from app.needs_officer.schemas import (
     SubmissionUnderstandRequest,
     SubmissionVerificationUpdateRequest,
     SubmissionWorkOrderApproveRequest,
+    TranslationCapabilitiesResponse,
 )
 from app.needs_officer.service import NeedsOfficerService
 from app.sessions.dependencies import get_current_principal
@@ -223,6 +226,42 @@ def recommend_inventory_items(
     """Recommend verified catalog items and kits without inventing stock or mutating inventory."""
     try:
         res = service.recommend_inventory(principal, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.get(
+    "/reference/translation-languages",
+    response_model=TranslationCapabilitiesResponse,
+)
+def get_translation_languages_catalog(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+) -> TranslationCapabilitiesResponse:
+    """Return active Phase 8 multilingual language support and audio deferral status."""
+    try:
+        return service.get_translation_capabilities(principal)
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post("/translate", response_model=MultilingualTranslateResponse)
+def translate_operational_content(
+    payload: MultilingualTranslateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MultilingualTranslateResponse:
+    """Translate minimized operational text via UnifiedAIGateway with preserved originals."""
+    try:
+        res = service.translate_operational_text(principal, payload)
         db.commit()
         return res
     except Exception as exc:

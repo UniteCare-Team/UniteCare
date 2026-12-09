@@ -13,6 +13,7 @@ from app.ai.enums import (
     InventoryAssistanceState,
     MatchEligibilityState,
     Modality,
+    MultilingualTranslationState,
     NeedDraftReadinessState,
     TaskIdentifier,
 )
@@ -43,6 +44,8 @@ from app.ai.schemas import (
     AIGatewayStatusResponse,
     AIRequest,
     AIResponse,
+    AudioSpeechInput,
+    AudioSpeechOutput,
     CapabilityProfile,
     ClusteringVerificationInput,
     ClusteringVerificationOutput,
@@ -60,6 +63,8 @@ from app.ai.schemas import (
     NeedDraftAssistanceInput,
     NeedDraftAssistanceOutput,
     TaskConfig,
+    TranslationInput,
+    TranslationOutput,
 )
 
 __all__ = [
@@ -82,6 +87,8 @@ __all__ = [
     "AITimeoutError",
     "AIUsageEvent",
     "AIValidationError",
+    "AudioSpeechInput",
+    "AudioSpeechOutput",
     "CapabilityProfile",
     "ClusterEligibilityState",
     "ClusteringVerificationInput",
@@ -107,6 +114,7 @@ __all__ = [
     "Modality",
     "ModelRegistry",
     "ModelSpec",
+    "MultilingualTranslationState",
     "NeedDraftAssistanceInput",
     "NeedDraftAssistanceOutput",
     "NeedDraftReadinessState",
@@ -117,6 +125,8 @@ __all__ = [
     "TaskConfig",
     "TaskIdentifier",
     "TaskRegistry",
+    "TranslationInput",
+    "TranslationOutput",
     "UnifiedAIGateway",
     "UsageAccountant",
     "UsageEvent",

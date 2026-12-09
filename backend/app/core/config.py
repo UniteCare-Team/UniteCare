@@ -611,6 +611,54 @@ class Settings(BaseSettings):
             "AI_INVENTORY_ASSISTANCE_REGENERATION_COOLDOWN_SECONDS",
         ),
     )
+    ai_multilingual_translation_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MULTILINGUAL_TRANSLATION_ENABLED",
+            "AI_MULTILINGUAL_TRANSLATION_ENABLED",
+        ),
+    )
+    ai_multilingual_translation_max_source_chars: int = Field(
+        default=4000,
+        ge=200,
+        le=10000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MULTILINGUAL_TRANSLATION_MAX_SOURCE_CHARS",
+            "AI_MULTILINGUAL_TRANSLATION_MAX_SOURCE_CHARS",
+        ),
+    )
+    ai_multilingual_translation_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MULTILINGUAL_TRANSLATION_TTL_HOURS",
+            "AI_MULTILINGUAL_TRANSLATION_TTL_HOURS",
+        ),
+    )
+    ai_multilingual_translation_regeneration_cooldown_seconds: int = Field(
+        default=10,
+        ge=0,
+        le=300,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MULTILINGUAL_TRANSLATION_REGENERATION_COOLDOWN_SECONDS",
+            "AI_MULTILINGUAL_TRANSLATION_REGENERATION_COOLDOWN_SECONDS",
+        ),
+    )
+    ai_multilingual_additional_languages: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MULTILINGUAL_ADDITIONAL_LANGUAGES",
+            "AI_MULTILINGUAL_ADDITIONAL_LANGUAGES",
+        ),
+    )
+    ai_audio_speech_processing_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_AUDIO_SPEECH_PROCESSING_ENABLED",
+            "AI_AUDIO_SPEECH_PROCESSING_ENABLED",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(

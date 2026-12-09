@@ -625,7 +625,11 @@ def build_default_task_registry() -> TaskRegistry:
     registry.register(
         TaskConfig(
             task_id=TaskIdentifier.MULTILINGUAL_TRANSLATION.value,
-            purpose="Translate minimized operational text across English, Hindi, Bengali, and regional languages.",
+            purpose=(
+                "Translate minimized operational descriptions and field excerpts across "
+                "English, Hindi, Bengali, and configured regional languages while preserving "
+                "quantities, dates, units, and human review requirements."
+            ),
             required_input_modalities=(Modality.TEXT,),
             required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
             requires_structured_json=True,
@@ -634,13 +638,27 @@ def build_default_task_registry() -> TaskRegistry:
             primary_model="@cf/meta/llama-3.1-8b-instruct",
             fallback_models=(
                 "llama-3.3-70b-versatile",
+                "meta/llama-3.1-8b-instruct",
+                "gemini-2.5-flash",
+                "meta-llama/llama-3.3-70b-instruct:free",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
                 AIProviderId.CLOUDFLARE_WORKERS_AI,
                 AIProviderId.GROQ,
                 AIProviderId.NVIDIA_NIM,
+                AIProviderId.GEMINI,
+                AIProviderId.OPENROUTER,
                 AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "You translate minimized UniteCare operational text (field descriptions, "
+                "need summaries, and non-PII operational excerpts) into `target_language` "
+                "(e.g., en=English, hi=Hindi, bn=Bengali). Preserve the exact operational "
+                "meaning, all numbers, quantities, units, dates, and non-sensitive organization "
+                "names. Do NOT invent facts, instructions, or administrative approvals. "
+                "If the source text is ambiguous or uses an unsupported language, report that "
+                "clearly in `translation_state` and `warnings`. Always set `human_review_required=true`."
             ),
             max_input_bytes=16384,
             max_output_tokens=1536,
@@ -718,11 +736,14 @@ def build_default_task_registry() -> TaskRegistry:
         )
     )
 
-    # 9. Audio / Speech Processing (Disabled by default until Phase 7)
+    # 9. Audio / Speech Processing (Deferred in Phase 8: no privacy-approved zero-billing speech provider configured)
     registry.register(
         TaskConfig(
             task_id=TaskIdentifier.AUDIO_SPEECH_PROCESSING.value,
-            purpose="Transcribe field voice memos where a supported audio provider is configured.",
+            purpose=(
+                "Transcribe field voice memos where a privacy-approved zero-billing "
+                "audio/speech provider is configured (currently deferred)."
+            ),
             required_input_modalities=(Modality.AUDIO,),
             required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
             requires_structured_json=True,

@@ -164,6 +164,8 @@ from app.needs_officer.schemas import (
     LinkedAssessmentGroupSummary,
     MatchingEngineStatusResponse,
     MatchingReconcileResponse,
+    MultilingualTranslateRequest,
+    MultilingualTranslateResponse,
     NeedApprovalDecisionRequest,
     NeedApprovalRecordResponse,
     NeedDraftAiAssistRequest,
@@ -209,6 +211,8 @@ from app.needs_officer.schemas import (
     SubmissionUnderstandRequest,
     SubmissionVerificationUpdateRequest,
     SubmissionWorkOrderApproveRequest,
+    TranslationCapabilitiesResponse,
+    TranslationLanguageInfoResponse,
     WorkOrderCheckItem,
     WorkOrderReadinessResponse,
     WorkOrderSummaryResponse,
@@ -1508,6 +1512,185 @@ class NeedsOfficerService:
             provenance=result.provenance,
         )
 
+    def get_translation_capabilities(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TranslationCapabilitiesResponse:
+        """Return active Phase 8 language support and explicit audio/speech status."""
+        from app.needs_officer.multilingual import (
+            get_multilingual_capabilities_summary,
+        )
+
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        summary = get_multilingual_capabilities_summary(
+            self._settings or get_settings()
+        )
+        return TranslationCapabilitiesResponse(
+            schema_version=str(summary["schema_version"]),
+            translation_task_id=str(summary["translation_task_id"]),
+            translation_feature_enabled=bool(summary["translation_feature_enabled"]),
+            supported_languages=[
+                TranslationLanguageInfoResponse(**lang)
+                for lang in summary["supported_languages"]
+            ],
+            max_source_chars=int(summary["max_source_chars"]),
+            audio_task_id=str(summary["audio_task_id"]),
+            audio_speech_enabled=bool(summary["audio_speech_enabled"]),
+            audio_speech_status=str(summary["audio_speech_status"]),
+            audio_speech_blocker=str(summary["audio_speech_blocker"]),
+        )
+
+    def translate_operational_text(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: MultilingualTranslateRequest,
+    ) -> MultilingualTranslateResponse:
+        """Translate minimized operational text via UnifiedAIGateway without altering originals."""
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.multilingual import (
+            translate_operational_text as run_multilingual_translation,
+        )
+
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        if not (
+            ctx.can_review_submissions
+            or ctx.can_manage_drafts
+            or ctx.can_manage_groups
+            or ctx.can_access_approval_queue
+        ):
+            raise NeedsOfficerAuthorizationError(
+                "You do not have permission to translate Needs Officer operational records."
+            )
+
+        need: CommunityNeed | None = None
+        sub: FieldSubmission | None = None
+
+        if payload.need_id is not None:
+            need = self._repo.get_internal_need_by_id(payload.need_id)
+            if need is None:
+                raise NeedsOfficerNotFoundError("Community Need was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=need.submitting_organization_id
+                or need.verified_by_organization_id,
+                entity_branch_id=need.branch_id,
+                entity_label="community need",
+            )
+
+        if payload.submission_id is not None:
+            sub = self._repo.get_submission_by_id(payload.submission_id)
+            if sub is None:
+                raise NeedsOfficerNotFoundError("Field Submission was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission",
+            )
+
+        target_branch_id: UUID | None = (
+            need.branch_id
+            if need is not None
+            else (sub.branch_id if sub is not None else payload.branch_id)
+        )
+        if target_branch_id is not None:
+            resolve_branch_for_write(ctx, target_branch_id)
+        elif payload.branch_id is not None:
+            resolve_branch_for_write(ctx, payload.branch_id)
+
+        # Assemble strictly minimized operational text only (never personal contacts or private addresses)
+        if payload.source_text is not None and payload.source_text.strip():
+            raw_source_text = payload.source_text.strip()
+        elif sub is not None:
+            if payload.content_kind == "additional_notes":
+                raw_source_text = (sub.additional_notes or "").strip()
+            else:
+                raw_source_text = (sub.description or "").strip()
+        elif need is not None:
+            raw_source_text = (need.description or "").strip()
+        else:
+            raw_source_text = ""
+
+        entity_kind = (
+            "community_need"
+            if need is not None
+            else ("field_submission" if sub is not None else "operational_text")
+        )
+        user_pref = resolve_user_ai_assist_enabled(self._session, principal.user_id)
+        result = run_multilingual_translation(
+            self._session,
+            settings=self._settings or get_settings(),
+            user_ai_assist_enabled=user_pref,
+            source_text=raw_source_text,
+            source_language=payload.source_language,
+            target_language=payload.target_language,
+            content_kind=payload.content_kind,
+            entity_kind=entity_kind,
+            need=need,
+            submission=sub,
+        )
+
+        audit_entity_type = (
+            AuditEntityType.COMMUNITY_NEED
+            if need is not None
+            else (
+                AuditEntityType.FIELD_SUBMISSION
+                if sub is not None
+                else AuditEntityType.COMMUNITY_NEED
+            )
+        )
+        audit_entity_id = (
+            need.id
+            if need is not None
+            else (sub.id if sub is not None else ctx.organization_id)
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=audit_entity_type,
+            entity_id=audit_entity_id,
+            action="multilingual.ai_translation_evaluated",
+            branch_id=target_branch_id,
+            details={
+                "translation_state": result.translation_state.value,
+                "ai_availability_state": result.ai_availability_state,
+                "external_ai_used": result.external_ai_used,
+                "requested_source_language": result.requested_source_language,
+                "detected_source_language": result.detected_source_language,
+                "target_language": result.target_language,
+                "human_review_required": True,
+                "auto_applied": False,
+            },
+        )
+
+        return MultilingualTranslateResponse(
+            translation_state=result.translation_state.value,
+            state_label=result.state_label,
+            ai_availability_state=result.ai_availability_state,
+            external_ai_used=result.external_ai_used,
+            human_review_required=result.human_review_required,
+            auto_applied=result.auto_applied,
+            original_text=result.original_text,
+            minimized_source_text=result.minimized_source_text,
+            translated_text=result.translated_text,
+            requested_source_language=result.requested_source_language,
+            detected_source_language=result.detected_source_language,
+            target_language=result.target_language,
+            confidence_level=result.confidence_level,
+            preserved_tokens=result.preserved_tokens,
+            redacted_fields=result.redacted_fields,
+            warnings=result.warnings,
+            missing_context=result.missing_context,
+            source_context_fingerprint=result.source_context_fingerprint,
+            stale=result.stale,
+            stale_reason=result.stale_reason,
+            provenance=result.provenance,
+        )
+
     # ------------------------------------------------------------------
     # Screen A — Officer Overview
     # ------------------------------------------------------------------
@@ -2236,6 +2419,24 @@ class NeedsOfficerService:
             settings=get_settings(),
         )
 
+        from app.needs_officer.multilingual import (
+            SUBMISSION_TRANSLATION_META_KEY,
+            is_translation_stale,
+        )
+
+        tr_prov = (
+            sub.ai_extraction_result.get(SUBMISSION_TRANSLATION_META_KEY)
+            if isinstance(sub.ai_extraction_result, dict)
+            and isinstance(
+                sub.ai_extraction_result.get(SUBMISSION_TRANSLATION_META_KEY), dict
+            )
+            else None
+        )
+        tr_stale, tr_stale_reason = is_translation_stale(
+            tr_prov,
+            ttl_hours=get_settings().ai_multilingual_translation_ttl_hours,
+        )
+
         return FieldSubmissionDetailResponse(
             id=sub.id,
             source_community_need_id=sub.source_community_need_id,
@@ -2357,6 +2558,9 @@ class NeedsOfficerService:
             ai_understanding_stale=ai_understanding_stale,
             ai_understanding_stale_reason=ai_understanding_stale_reason,
             ai_understanding_provenance=ai_understanding_provenance,
+            translation_stale=tr_stale,
+            translation_stale_reason=tr_stale_reason,
+            translation_provenance=tr_prov,
             attachments=attachments,
             assessment_group_ids=group_ids,
             audit_history=self._serialize_audit_logs(audit_logs),
@@ -4317,6 +4521,9 @@ class NeedsOfficerService:
             from app.needs_officer.matching_verification import (
                 invalidate_stale_matches_for_submission,
             )
+            from app.needs_officer.multilingual import (
+                invalidate_stale_translation_for_submission,
+            )
 
             sub.matching_status = MatchingStatus.STALE.value
             invalidate_stale_matches_for_submission(self._session, sub.id)
@@ -4324,6 +4531,9 @@ class NeedsOfficerService:
             invalidate_stale_drafts_for_submission(self._session, sub.id)
             invalidate_stale_inventory_assistance_for_submission(self._session, sub.id)
             invalidate_submission_understanding(sub, reason="submission_corrected")
+            invalidate_stale_translation_for_submission(
+                self._session, sub, reason="submission_corrected"
+            )
             self._session.flush()
             job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
             self.pending_matching_job_ids.append(job.id)
@@ -5342,6 +5552,25 @@ class NeedsOfficerService:
                 ttl_hours=get_settings().ai_inventory_assistance_ttl_hours,
             )
 
+        from app.needs_officer.multilingual import (
+            TRANSLATION_PROVENANCE_KEY,
+            is_translation_stale,
+        )
+
+        need_tr_prov = (
+            need.ai_provenance.get(TRANSLATION_PROVENANCE_KEY)
+            if isinstance(need.ai_provenance, dict)
+            and isinstance(need.ai_provenance.get(TRANSLATION_PROVENANCE_KEY), dict)
+            else None
+        )
+        need_tr_stale = False
+        need_tr_stale_reason: str | None = None
+        if need_tr_prov is not None:
+            need_tr_stale, need_tr_stale_reason = is_translation_stale(
+                need_tr_prov,
+                ttl_hours=get_settings().ai_multilingual_translation_ttl_hours,
+            )
+
         policy = self._get_or_default_policy(ctx.organization_id)
         req_count, _, policy_label = self._evaluate_policy_for_need(policy, need)
         if req_count >= 2:
@@ -5427,6 +5656,9 @@ class NeedsOfficerService:
             inventory_assistance_stale=inv_stale,
             inventory_assistance_stale_reason=inv_stale_reason,
             inventory_assistance_provenance=inv_prov,
+            translation_stale=need_tr_stale,
+            translation_stale_reason=need_tr_stale_reason,
+            translation_provenance=need_tr_prov,
             submitted_for_approval_at=_ensure_utc(need.submitted_for_approval_at),
             approved_at=_ensure_utc(need.approved_at),
             approved_by_name=(
@@ -5821,6 +6053,9 @@ class NeedsOfficerService:
             from app.needs_officer.inventory_assistance import (
                 invalidate_stale_inventory_assistance_for_need,
             )
+            from app.needs_officer.multilingual import (
+                invalidate_stale_translation_for_need,
+            )
 
             updated_prov = dict(need.ai_provenance)
             prev_edited = list(updated_prov.get("human_edited_fields") or [])
@@ -5831,6 +6066,9 @@ class NeedsOfficerService:
             )[:25]
             need.ai_provenance = updated_prov
             invalidate_stale_inventory_assistance_for_need(
+                self._session, need, reason="need_draft_updated"
+            )
+            invalidate_stale_translation_for_need(
                 self._session, need, reason="need_draft_updated"
             )
 

@@ -50,6 +50,7 @@ import {
   DomainVerificationTab,
   DuplicateReviewTab,
 } from './InvestigationDomainAndDuplicateTabs';
+import { MultilingualTranslationPanel } from './MultilingualTranslationPanel';
 import {
   CATEGORY_LABELS,
   CONTACT_CHANNEL_LABELS,
@@ -877,6 +878,15 @@ export function NeedInvestigationWorkspace({
                 <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
                   {submission.description}
                 </p>
+
+                <MultilingualTranslationPanel
+                  submissionId={submission.id}
+                  branchId={submission.branch_id || null}
+                  sourceText={submission.description || ''}
+                  contentKind="field_report_excerpt"
+                  persistedStale={Boolean(submission.translation_stale)}
+                  persistedStaleReason={submission.translation_stale_reason || null}
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
                   <div>

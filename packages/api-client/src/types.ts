@@ -1916,6 +1916,9 @@ export interface FieldSubmissionDetail extends FieldSubmissionListItem {
   ai_understanding_stale?: boolean;
   ai_understanding_stale_reason?: string | null;
   ai_understanding_provenance?: Record<string, unknown> | null;
+  translation_stale?: boolean;
+  translation_stale_reason?: string | null;
+  translation_provenance?: Record<string, unknown> | null;
   beneficiary_contact_name?: string | null;
   beneficiary_contact_phone?: string | null;
   beneficiary_contact_email?: string | null;
@@ -2340,6 +2343,9 @@ export interface NeedDraftDetail extends NeedDraftListItem {
   inventory_assistance_stale?: boolean;
   inventory_assistance_stale_reason?: string | null;
   inventory_assistance_provenance?: Record<string, unknown> | null;
+  translation_stale?: boolean;
+  translation_stale_reason?: string | null;
+  translation_provenance?: Record<string, unknown> | null;
   submitted_for_approval_at?: string | null;
   approved_at?: string | null;
   approved_by_name?: string | null;
@@ -3602,6 +3608,72 @@ export interface InventoryAssistanceResponse {
   missing_context: string[];
   warnings: string[];
   rationale: string;
+  stale: boolean;
+  stale_reason?: string | null;
+  provenance: Record<string, unknown>;
+}
+
+export type MultilingualTranslationState =
+  | 'translated_for_human_review'
+  | 'unsupported_language'
+  | 'ambiguous_input'
+  | 'insufficient_context'
+  | 'privacy_blocked'
+  | 'ai_unavailable'
+  | 'stale_translation'
+  | 'human_reviewed';
+
+export interface TranslationLanguageInfo {
+  code: string;
+  label: string;
+  native_label: string;
+}
+
+export interface TranslationCapabilitiesResponse {
+  schema_version: string;
+  translation_task_id: string;
+  translation_feature_enabled: boolean;
+  supported_languages: TranslationLanguageInfo[];
+  max_source_chars: number;
+  audio_task_id: string;
+  audio_speech_enabled: boolean;
+  audio_speech_status: string;
+  audio_speech_blocker: string;
+}
+
+export interface MultilingualTranslateRequest {
+  need_id?: string | null;
+  submission_id?: string | null;
+  branch_id?: string | null;
+  source_text?: string | null;
+  source_language?: string;
+  target_language: string;
+  content_kind?:
+    | 'operational_description'
+    | 'field_report_excerpt'
+    | 'need_draft_description'
+    | 'additional_notes';
+}
+
+export interface MultilingualTranslateResponse {
+  translation_state: MultilingualTranslationState | string;
+  state_label: string;
+  ai_availability_state: string;
+  external_ai_used: boolean;
+  human_review_required: boolean;
+  auto_applied: boolean;
+  original_text: string;
+  minimized_source_text: string;
+  translated_text?: string | null;
+  requested_source_language: string;
+  detected_source_language: string;
+  target_language: string;
+  confidence_level: 'high' | 'medium' | 'low' | string;
+  preserved_tokens: string[];
+  redacted_fields: string[];
+  warnings: string[];
+  missing_context: string[];
+  source_context_fingerprint: string;
   stale: boolean;
   stale_reason?: string | null;
   provenance: Record<string, unknown>;
