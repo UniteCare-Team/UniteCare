@@ -49,6 +49,7 @@ import {
 } from '@/components/officer/officer-utils';
 import { UrgencySlider } from '@/components/officer/UrgencySlider';
 import { CategorySkillSelector } from '@/components/officer/CategorySkillSelector';
+import { InventoryAssistancePanel } from '@/components/officer/InventoryAssistancePanel';
 import {
   DEFAULT_SKILL_CATALOG,
   type SelectedSkillDraftItem,
@@ -1286,6 +1287,21 @@ export function NeedDraftEditor({
               </span>
             )}
           </div>
+
+          <InventoryAssistancePanel
+            needId={initialDraft?.id || null}
+            branchId={branchId || null}
+            category={category}
+            urgency={urgency}
+            operationalSummary={`${title}. ${description}`.trim()}
+            aiAssistEnabled={aiAssistEnabled}
+            persistedStale={Boolean(initialDraft?.inventory_assistance_stale)}
+            persistedStaleReason={initialDraft?.inventory_assistance_stale_reason || null}
+            onAddResource={(item) => {
+              setRequiredResources((prev) => [...prev, item]);
+              setIsDirty(true);
+            }}
+          />
 
           <div className="flex flex-col sm:flex-row gap-2">
             <input

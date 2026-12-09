@@ -568,6 +568,49 @@ class Settings(BaseSettings):
             "AI_DOCUMENT_UNDERSTANDING_REGENERATION_COOLDOWN_SECONDS",
         ),
     )
+    ai_inventory_assistance_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_INVENTORY_ASSISTANCE_ENABLED",
+            "AI_INVENTORY_ASSISTANCE_ENABLED",
+        ),
+    )
+    ai_inventory_assistance_max_source_chars: int = Field(
+        default=8000,
+        ge=500,
+        le=30000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_INVENTORY_ASSISTANCE_MAX_SOURCE_CHARS",
+            "AI_INVENTORY_ASSISTANCE_MAX_SOURCE_CHARS",
+        ),
+    )
+    ai_inventory_assistance_max_items: int = Field(
+        default=12,
+        ge=1,
+        le=30,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_INVENTORY_ASSISTANCE_MAX_ITEMS",
+            "AI_INVENTORY_ASSISTANCE_MAX_ITEMS",
+        ),
+    )
+    ai_inventory_assistance_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_INVENTORY_ASSISTANCE_TTL_HOURS",
+            "AI_INVENTORY_ASSISTANCE_TTL_HOURS",
+        ),
+    )
+    ai_inventory_assistance_regeneration_cooldown_seconds: int = Field(
+        default=10,
+        ge=0,
+        le=300,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_INVENTORY_ASSISTANCE_REGENERATION_COOLDOWN_SECONDS",
+            "AI_INVENTORY_ASSISTANCE_REGENERATION_COOLDOWN_SECONDS",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(

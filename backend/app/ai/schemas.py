@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +16,7 @@ from app.ai.enums import (
     DataClassification,
     DocumentUnderstandingState,
     EvidenceStrength,
+    InventoryAssistanceState,
     Modality,
     NeedDraftReadinessState,
 )
@@ -25,6 +26,14 @@ _PROHIBITED_AUTHORITY_CLAIMS_RE = re.compile(
     r"automatically\s+submitted|auto[-\s]?approved|guaranteed\s+(?:aid|assistance|delivery|funding)|"
     r"(?:aid|assistance|delivery)\s+(?:is\s+)?guaranteed|"
     r"aid\s+confirmed|need\s+(?:is\s+)?fulfilled|verified\s+delivery)\b",
+    re.IGNORECASE,
+)
+
+_PROHIBITED_STOCK_CLAIMS_RE = re.compile(
+    r"\b(?:in\s+stock|stock\s+verified|verified\s+stock|guaranteed\s+available|"
+    r"guaranteed\s+availability|available\s+in\s+warehouse|warehouse\s+balance|"
+    r"stock\s+confirmed|reserved\s+from\s+warehouse|automatically\s+dispatched|"
+    r"auto[-\s]?reserved|expiry\s+date|batch\s+number|lot\s+number|unit\s+price)\b",
     re.IGNORECASE,
 )
 
@@ -436,23 +445,122 @@ class FieldReportUnderstandingOutput(BaseModel):
         return bool(_PROHIBITED_AUTHORITY_CLAIMS_RE.search(combined))
 
 
+class CatalogCandidateItemSummary(BaseModel):
+    """Minimized verified catalog item or kit entry supplied as grounding context."""
+
+    code: str = Field(..., min_length=1, max_length=100)
+    kind: Literal["item", "kit"] = "item"
+    label: str = Field(..., min_length=1, max_length=200)
+    category: str = Field(..., min_length=2, max_length=64)
+    default_unit: str = Field(..., min_length=1, max_length=40)
+    allowed_units: list[str] = Field(default_factory=list)
+    description: str = Field(default="", max_length=400)
+    requires_cold_chain: bool = False
+    requires_clinical_oversight: bool = False
+    incompatible_with: list[str] = Field(default_factory=list)
+    compatibility_notes: str = Field(default="", max_length=400)
+    component_items: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class InventoryCommitmentSnapshotItem(BaseModel):
+    """Non-live Need-level commitment snapshot (never authoritative warehouse stock)."""
+
+    name: str = Field(..., min_length=1, max_length=200)
+    required_quantity: float = Field(..., ge=0.0)
+    committed_quantity: float = Field(default=0.0, ge=0.0)
+    unmet_quantity: float = Field(default=0.0, ge=0.0)
+    unit: str = Field(default="units", max_length=40)
+    snapshot_note: str = Field(
+        default="need_commitment_snapshot_not_live_stock", max_length=120
+    )
+
+
+class InventoryRecommendedEntry(BaseModel):
+    """Single catalog-grounded recommendation requiring human confirmation."""
+
+    catalog_code: str = Field(..., min_length=1, max_length=100)
+    kind: Literal["item", "kit"] = "item"
+    label: str = Field(..., min_length=1, max_length=200)
+    recommended_quantity: float | None = Field(default=None, gt=0.0, le=100000.0)
+    unit: str = Field(..., min_length=1, max_length=40)
+    reason: str = Field(..., min_length=3, max_length=600)
+    confidence_level: Literal["high", "medium", "low"] = "medium"
+    kit_components: list[dict[str, Any]] = Field(default_factory=list)
+    requires_cold_chain: bool = False
+    requires_clinical_oversight: bool = False
+    requires_human_confirmation: bool = True
+    catalog_verified: bool = True
+    stock_verified: bool = False
+
+
+class InventoryIncompatibleEntry(BaseModel):
+    """Explicit incompatibility or operational constraint for a catalog entry."""
+
+    catalog_code: str = Field(..., min_length=1, max_length=100)
+    label: str = Field(default="", max_length=200)
+    reason: str = Field(..., min_length=3, max_length=400)
+
+
 class InventoryAssistanceInput(BaseModel):
-    """Input for `inventory_assistance` (resource planning support)."""
+    """Input for `inventory_assistance` (catalog-grounded resource planning support)."""
 
     need_reference_id: str = Field(..., min_length=1, max_length=64)
     category: str = Field(..., min_length=2, max_length=64)
     urgency: str = Field(..., min_length=2, max_length=32)
-    operational_summary: str = Field(..., min_length=5, max_length=3000)
+    operational_summary: str = Field(..., min_length=5, max_length=8000)
+    affected_people_count: int | None = Field(default=None, ge=0, le=1000000)
+    affected_families_count: int | None = Field(default=None, ge=0, le=500000)
     current_items: list[dict[str, Any]] = Field(default_factory=list)
+    commitment_snapshot: list[InventoryCommitmentSnapshotItem] = Field(
+        default_factory=list
+    )
+    verified_catalog_candidates: list[CatalogCandidateItemSummary] = Field(
+        default_factory=list
+    )
+    catalog_version: str | None = Field(default=None, max_length=64)
+    catalog_fingerprint: str | None = Field(default=None, max_length=64)
+    source_context_fingerprint: str | None = Field(default=None, max_length=64)
+    stock_ledger_available: bool = False
 
 
 class InventoryAssistanceOutput(BaseModel):
-    """Non-authoritative inventory and kit suggestions."""
+    """Non-authoritative catalog-grounded inventory and kit suggestions."""
 
+    assistance_state: InventoryAssistanceState = (
+        InventoryAssistanceState.RECOMMENDED_FOR_HUMAN_REVIEW
+    )
     recommended_items: list[dict[str, Any]] = Field(default_factory=list)
+    recommendations: list[InventoryRecommendedEntry] = Field(default_factory=list)
+    incompatible_items: list[InventoryIncompatibleEntry] = Field(default_factory=list)
+    missing_context: list[str] = Field(default_factory=list)
+    insufficient_catalog_evidence: bool = False
+    catalog_verified: bool = True
+    stock_verified: bool = False
+    stock_verification_note: str = Field(
+        default=(
+            "Warehouse stock availability has not been checked; catalog recommendations "
+            "do not confirm stock or guarantee fulfillment."
+        ),
+        max_length=500,
+    )
     rationale: str = Field(..., min_length=5, max_length=2000)
     warnings: list[str] = Field(default_factory=list)
     human_review_required: bool = True
+
+    def has_prohibited_authority_or_stock_claims(self) -> bool:
+        """Detect prohibited authority, stock, expiry, batch, or guarantee claims."""
+        fragments = [
+            self.rationale,
+            self.stock_verification_note,
+            *self.warnings,
+            *(item.reason for item in self.recommendations),
+            *(inc.reason for inc in self.incompatible_items),
+        ]
+        combined = " ".join(fragments)
+        return bool(
+            _PROHIBITED_AUTHORITY_CLAIMS_RE.search(combined)
+            or _PROHIBITED_STOCK_CLAIMS_RE.search(combined)
+        )
 
 
 class TranslationInput(BaseModel):

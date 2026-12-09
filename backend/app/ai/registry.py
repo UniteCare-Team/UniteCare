@@ -578,7 +578,10 @@ def build_default_task_registry() -> TaskRegistry:
     registry.register(
         TaskConfig(
             task_id=TaskIdentifier.INVENTORY_ASSISTANCE.value,
-            purpose="Suggest non-authoritative resource/kit groupings for approved operational summaries.",
+            purpose=(
+                "Suggest non-authoritative resource/kit groupings grounded strictly in "
+                "verified catalog items without inventing stock balances or quantities."
+            ),
             required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
             required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
             requires_structured_json=True,
@@ -595,8 +598,17 @@ def build_default_task_registry() -> TaskRegistry:
                 AIProviderId.GROQ,
                 AIProviderId.MOCK,
             ),
-            max_input_bytes=16384,
-            max_output_tokens=768,
+            prompt_template=(
+                "You assist UniteCare NGO coordinators with catalog-grounded supply planning. "
+                "ONLY recommend items or kits whose exact `catalog_code` appears in "
+                "`verified_catalog_candidates`. NEVER invent item codes, available stock, "
+                "warehouse balances, expiry dates, batch numbers, prices, or guaranteed "
+                "availability. Set `stock_verified=false`, `catalog_verified=true`, and "
+                "`human_review_required=true`. If context or catalog evidence is insufficient, "
+                "explain what is missing rather than guessing quantities."
+            ),
+            max_input_bytes=24576,
+            max_output_tokens=1024,
             timeout_seconds=8.0,
             retry_policy=standard_retry,
             cooldown_seconds=120,

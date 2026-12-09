@@ -242,10 +242,93 @@ def _default_structured_payload(
         }
 
     if task_id == TaskIdentifier.INVENTORY_ASSISTANCE.value:
+        candidates = list(minimized_payload.get("verified_catalog_candidates") or [])
+        if not candidates:
+            return {
+                "assistance_state": "no_suitable_catalog_items",
+                "recommended_items": [],
+                "recommendations": [],
+                "incompatible_items": [],
+                "missing_context": ["verified_catalog_candidates"],
+                "insufficient_catalog_evidence": True,
+                "catalog_verified": True,
+                "stock_verified": False,
+                "stock_verification_note": (
+                    "Warehouse stock availability has not been checked; no matching verified "
+                    "catalog items were provided."
+                ),
+                "rationale": "No suitable verified catalog items matched the supplied operational summary.",
+                "warnings": [
+                    "Select items manually or expand operational category details."
+                ],
+                "human_review_required": True,
+            }
+
+        recs: list[dict[str, Any]] = []
+        legacy_items: list[dict[str, Any]] = []
+        families = minimized_payload.get("affected_families_count")
+        people = minimized_payload.get("affected_people_count")
+        qty: float | None = None
+        if isinstance(families, int) and families > 0:
+            qty = float(families)
+        elif isinstance(people, int) and people > 0:
+            qty = float(people)
+
+        for cand in candidates[:2]:
+            code = str(cand.get("code") or "")
+            label = str(cand.get("label") or code)
+            unit = str(cand.get("default_unit") or "units")
+            kind = str(cand.get("kind") or "item")
+            recs.append(
+                {
+                    "catalog_code": code,
+                    "kind": kind if kind in ("item", "kit") else "item",
+                    "label": label,
+                    "recommended_quantity": qty,
+                    "unit": unit,
+                    "reason": (
+                        f"Matched verified catalog entry '{label}' for category "
+                        f"'{minimized_payload.get('category', 'other')}'."
+                    ),
+                    "confidence_level": "medium",
+                    "kit_components": list(cand.get("component_items") or []),
+                    "requires_cold_chain": bool(cand.get("requires_cold_chain", False)),
+                    "requires_clinical_oversight": bool(
+                        cand.get("requires_clinical_oversight", False)
+                    ),
+                    "requires_human_confirmation": True,
+                    "catalog_verified": True,
+                    "stock_verified": False,
+                }
+            )
+            legacy_items.append(
+                {
+                    "catalog_code": code,
+                    "name": label,
+                    "quantity": qty,
+                    "unit": unit,
+                }
+            )
+
         return {
-            "recommended_items": [],
-            "rationale": "Mock non-authoritative inventory guidance based on supplied summary.",
-            "warnings": ["Confirm physical stock availability manually."],
+            "assistance_state": "recommended_for_human_review",
+            "recommended_items": legacy_items,
+            "recommendations": recs,
+            "incompatible_items": [],
+            "missing_context": []
+            if qty is not None
+            else ["beneficiary_or_family_scale"],
+            "insufficient_catalog_evidence": False,
+            "catalog_verified": True,
+            "stock_verified": False,
+            "stock_verification_note": (
+                "Warehouse stock availability has not been checked; catalog recommendations "
+                "do not confirm stock or guarantee fulfillment."
+            ),
+            "rationale": "Mock catalog-grounded recommendation generated for human officer review.",
+            "warnings": [
+                "Mock provider output; confirm physical stock availability manually."
+            ],
             "human_review_required": True,
         }
 

@@ -87,6 +87,9 @@ import type {
   GroupSubmissionRelation,
   InitiateTransferRequest,
   IntegratedMembershipRequestCreate,
+  InventoryAssistanceResponse,
+  InventoryCatalogResponse,
+  InventoryRecommendRequest,
   InvitationDTO,
   InvitationDetailsResponse,
   InviteAdministratorRequest,
@@ -1077,6 +1080,27 @@ export class ApiClient {
     getCategoriesSkillsCatalog: async (): Promise<CategorySkillsCatalogResponse> => {
       return this.request<CategorySkillsCatalogResponse>(
         '/needs-officer/reference/categories-skills'
+      );
+    },
+
+    getInventoryCatalog: async (query?: {
+      category?: NeedCategory | string;
+    }): Promise<InventoryCatalogResponse> => {
+      return this.request<InventoryCatalogResponse>(
+        '/needs-officer/reference/inventory-catalog',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    recommendInventory: async (
+      payload: InventoryRecommendRequest
+    ): Promise<InventoryAssistanceResponse> => {
+      return this.request<InventoryAssistanceResponse>(
+        '/needs-officer/inventory/recommend',
+        'POST',
+        payload
       );
     },
 

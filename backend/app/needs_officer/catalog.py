@@ -13,6 +13,8 @@ How authorized team members add new categories or skills:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 
 from app.needs.enums import NeedCategory
@@ -528,3 +530,434 @@ def validate_and_normalize_skills(
         normalized.append(item)
 
     return normalized
+
+
+# =============================================================================
+# Verified Resource Item & Kit Catalog (Phase 7 Grounding Source of Truth)
+# =============================================================================
+
+RESOURCE_CATALOG_VERSION = "2026.12.v1"
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceItemDefinition:
+    """Canonical verified resource item entry for inventory assistance grounding."""
+
+    code: str
+    label: str
+    category: NeedCategory
+    default_unit: str
+    allowed_units: tuple[str, ...]
+    description: str
+    is_verified: bool = True
+    is_active: bool = True
+    requires_cold_chain: bool = False
+    requires_clinical_oversight: bool = False
+    incompatible_with: tuple[str, ...] = ()
+    compatibility_notes: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceKitDefinition:
+    """Canonical verified multi-item kit composition grounded in verified items."""
+
+    code: str
+    label: str
+    category: NeedCategory
+    default_unit: str
+    description: str
+    component_items: tuple[tuple[str, float, str], ...]
+    is_verified: bool = True
+    is_active: bool = True
+    compatibility_notes: str = ""
+
+
+RESOURCE_ITEM_CATALOG_DEFINITIONS: tuple[ResourceItemDefinition, ...] = (
+    # Food & Nutrition
+    ResourceItemDefinition(
+        code="food_dry_ration_pack",
+        label="Dry Ration Staple Pack (Rice, Dal, Cooking Oil)",
+        category=NeedCategory.FOOD_AND_NUTRITION,
+        default_unit="kits",
+        allowed_units=("kits", "packs", "bags"),
+        description="Shelf-stable household dry food ration pack for emergency nutrition support.",
+        compatibility_notes="Suitable for households with basic cooking access.",
+    ),
+    ResourceItemDefinition(
+        code="food_cooked_meal_box",
+        label="Cooked Community Meal Box",
+        category=NeedCategory.FOOD_AND_NUTRITION,
+        default_unit="meals",
+        allowed_units=("meals", "boxes", "packs"),
+        description="Ready-to-serve hygienic cooked meals for displaced or non-cooking households.",
+        incompatible_with=("food_dry_ration_pack",),
+        compatibility_notes="Perishable; distribute immediately rather than pairing with long-term dry ration kits for the same meal window.",
+    ),
+    ResourceItemDefinition(
+        code="food_infant_formula_pack",
+        label="Infant Nutrition & Formula Support Pack",
+        category=NeedCategory.FOOD_AND_NUTRITION,
+        default_unit="packs",
+        allowed_units=("packs", "tins", "units"),
+        description="Age-appropriate infant nutrition supply requiring safe water preparation.",
+        requires_clinical_oversight=True,
+        compatibility_notes="Requires clean drinking water and caregiver/health-worker guidance.",
+    ),
+    ResourceItemDefinition(
+        code="food_ors_hydration_sachets",
+        label="Oral Rehydration Salts (ORS) Box",
+        category=NeedCategory.FOOD_AND_NUTRITION,
+        default_unit="boxes",
+        allowed_units=("boxes", "sachets", "packs"),
+        description="WHO-standard oral rehydration salt sachets for dehydration prevention.",
+        compatibility_notes="Pair with clean drinking water for safe administration.",
+    ),
+    # Medical & Healthcare
+    ResourceItemDefinition(
+        code="med_first_aid_trauma_kit",
+        label="First Aid & Wound Care Kit",
+        category=NeedCategory.HEALTHCARE,
+        default_unit="kits",
+        allowed_units=("kits", "packs"),
+        description="Sterile bandages, antiseptic, gauze, and basic trauma stabilization supplies.",
+    ),
+    ResourceItemDefinition(
+        code="med_insulin_cold_chain_pack",
+        label="Insulin & Diabetes Care Pack",
+        category=NeedCategory.HEALTHCARE,
+        default_unit="packs",
+        allowed_units=("packs", "vials", "kits"),
+        description="Temperature-sensitive insulin and blood glucose monitoring supplies.",
+        requires_cold_chain=True,
+        requires_clinical_oversight=True,
+        incompatible_with=("disaster_solar_lantern",),
+        compatibility_notes="Strict 2C-8C cold-chain storage and licensed clinician prescription verification required.",
+    ),
+    ResourceItemDefinition(
+        code="med_essential_otc_fever_pack",
+        label="Essential Primary Care & Fever Relief Pack",
+        category=NeedCategory.HEALTHCARE,
+        default_unit="packs",
+        allowed_units=("packs", "boxes"),
+        description="Basic antipyretics and primary camp clinic consumables under health worker oversight.",
+        requires_clinical_oversight=True,
+    ),
+    ResourceItemDefinition(
+        code="med_maternal_hygiene_kit",
+        label="Maternal & Menstrual Hygiene Kit",
+        category=NeedCategory.HEALTHCARE,
+        default_unit="kits",
+        allowed_units=("kits", "packs"),
+        description="Sanitary pads, soap, clean cloth, and maternal hygiene essentials.",
+    ),
+    # Disaster Relief & Shelter
+    ResourceItemDefinition(
+        code="disaster_tarpaulin_sheet",
+        label="Heavy-Duty Waterproof Tarpaulin Sheet",
+        category=NeedCategory.DISASTER_RELIEF,
+        default_unit="sheets",
+        allowed_units=("sheets", "units", "tarps"),
+        description="Reinforced waterproof tarpaulin for emergency roof cover and temporary shelter.",
+    ),
+    ResourceItemDefinition(
+        code="disaster_solar_lantern",
+        label="Rechargeable Solar Emergency Lantern",
+        category=NeedCategory.DISASTER_RELIEF,
+        default_unit="units",
+        allowed_units=("units", "kits"),
+        description="Off-grid solar lighting unit for power-outage relief camps.",
+    ),
+    ResourceItemDefinition(
+        code="shelter_thermal_blanket",
+        label="Emergency Thermal Blanket",
+        category=NeedCategory.HOUSING_AND_SHELTER,
+        default_unit="units",
+        allowed_units=("units", "pieces", "packs"),
+        description="Warm woven or thermal emergency blanket for cold or flood-displaced households.",
+    ),
+    ResourceItemDefinition(
+        code="shelter_mosquito_net",
+        label="Treated Family Mosquito Net",
+        category=NeedCategory.HOUSING_AND_SHELTER,
+        default_unit="units",
+        allowed_units=("units", "nets", "packs"),
+        description="Insecticide-treated mosquito net for post-flood vector protection.",
+    ),
+    # Environment & WASH
+    ResourceItemDefinition(
+        code="wash_drinking_water_jerrycan",
+        label="Clean Drinking Water & Collapsible Jerrycan Set",
+        category=NeedCategory.ENVIRONMENT,
+        default_unit="sets",
+        allowed_units=("sets", "units", "liters"),
+        description="Safe water storage jerrycans paired with potable water supply.",
+    ),
+    ResourceItemDefinition(
+        code="wash_water_purification_tablets",
+        label="Chlorine Water Purification Tablet Strip",
+        category=NeedCategory.ENVIRONMENT,
+        default_unit="strips",
+        allowed_units=("strips", "boxes", "packs"),
+        description="Point-of-use water disinfection tablets with dosing instructions.",
+        compatibility_notes="Requires clear dosing guidance per water container volume.",
+    ),
+    # Education & Child Welfare
+    ResourceItemDefinition(
+        code="edu_student_learning_kit",
+        label="Student School & Stationery Kit",
+        category=NeedCategory.EDUCATION,
+        default_unit="kits",
+        allowed_units=("kits", "sets"),
+        description="Notebooks, pens, geometry tools, and school bag for displaced students.",
+    ),
+    ResourceItemDefinition(
+        code="child_safe_space_activity_kit",
+        label="Child-Friendly Space & Early Learning Kit",
+        category=NeedCategory.CHILD_WELFARE,
+        default_unit="kits",
+        allowed_units=("kits", "boxes"),
+        description="Age-appropriate books, art supplies, and structured play items for relief camps.",
+    ),
+    # Community & General Operations
+    ResourceItemDefinition(
+        code="ops_volunteer_ppe_safety_kit",
+        label="Field Volunteer PPE & Safety Vest Kit",
+        category=NeedCategory.OTHER,
+        default_unit="kits",
+        allowed_units=("kits", "sets"),
+        description="Reflective vest, gloves, masks, and basic safety gear for field teams.",
+    ),
+    # Retired / Unverified entries explicitly excluded by deterministic catalog filters
+    ResourceItemDefinition(
+        code="legacy_unverified_supplement_pack",
+        label="Legacy Unverified Nutrition Supplement",
+        category=NeedCategory.FOOD_AND_NUTRITION,
+        default_unit="packs",
+        allowed_units=("packs",),
+        description="Deprecated unverified draft catalog placeholder.",
+        is_verified=False,
+        is_active=False,
+    ),
+)
+
+RESOURCE_KIT_CATALOG_DEFINITIONS: tuple[ResourceKitDefinition, ...] = (
+    ResourceKitDefinition(
+        code="kit_flood_family_relief",
+        label="Flood-Affected Family Relief Kit",
+        category=NeedCategory.DISASTER_RELIEF,
+        default_unit="kits",
+        description="Combined emergency shelter, safe water, and dry nutrition starter kit for one household.",
+        component_items=(
+            ("disaster_tarpaulin_sheet", 1.0, "sheets"),
+            ("food_dry_ration_pack", 1.0, "kits"),
+            ("wash_water_purification_tablets", 2.0, "strips"),
+            ("shelter_mosquito_net", 1.0, "units"),
+        ),
+        compatibility_notes="Verify household cooking access before substituting dry rations for cooked meals.",
+    ),
+    ResourceKitDefinition(
+        code="kit_primary_health_camp_pack",
+        label="Primary Health & Hydration Camp Kit",
+        category=NeedCategory.HEALTHCARE,
+        default_unit="kits",
+        description="Non-cold-chain first aid, hydration, and hygiene supplies for mobile camps.",
+        component_items=(
+            ("med_first_aid_trauma_kit", 2.0, "kits"),
+            ("food_ors_hydration_sachets", 4.0, "boxes"),
+            ("med_maternal_hygiene_kit", 5.0, "kits"),
+        ),
+        compatibility_notes="Does not include cold-chain medicines such as insulin.",
+    ),
+    ResourceKitDefinition(
+        code="kit_wash_clean_water_bundle",
+        label="WASH Clean Drinking Water & Sanitation Bundle",
+        category=NeedCategory.ENVIRONMENT,
+        default_unit="kits",
+        description="Safe water storage and point-of-use purification bundle for affected wards.",
+        component_items=(
+            ("wash_drinking_water_jerrycan", 2.0, "sets"),
+            ("wash_water_purification_tablets", 4.0, "strips"),
+            ("food_ors_hydration_sachets", 2.0, "boxes"),
+        ),
+    ),
+)
+
+
+def get_verified_resource_catalog(
+    category: NeedCategory | str | None = None,
+    *,
+    items_source: tuple[
+        ResourceItemDefinition, ...
+    ] = RESOURCE_ITEM_CATALOG_DEFINITIONS,
+    kits_source: tuple[ResourceKitDefinition, ...] = RESOURCE_KIT_CATALOG_DEFINITIONS,
+) -> tuple[list[ResourceItemDefinition], list[ResourceKitDefinition]]:
+    """Return strictly active and verified catalog items and kits."""
+    target_cat: NeedCategory | None = None
+    if category is not None:
+        try:
+            target_cat = (
+                category
+                if isinstance(category, NeedCategory)
+                else NeedCategory(str(category).strip().lower())
+            )
+        except ValueError:
+            target_cat = None
+
+    verified_items = [
+        item
+        for item in items_source
+        if item.is_active
+        and item.is_verified
+        and (target_cat is None or item.category == target_cat)
+    ]
+    all_active_codes = {
+        item.code for item in items_source if item.is_active and item.is_verified
+    }
+    verified_kits = [
+        kit
+        for kit in kits_source
+        if kit.is_active
+        and kit.is_verified
+        and (target_cat is None or kit.category == target_cat)
+        and all(
+            comp_code in all_active_codes for comp_code, _, _ in kit.component_items
+        )
+    ]
+    return verified_items, verified_kits
+
+
+def compute_resource_catalog_fingerprint(
+    *,
+    items_source: tuple[
+        ResourceItemDefinition, ...
+    ] = RESOURCE_ITEM_CATALOG_DEFINITIONS,
+    kits_source: tuple[ResourceKitDefinition, ...] = RESOURCE_KIT_CATALOG_DEFINITIONS,
+) -> str:
+    """Compute canonical SHA-256 prefix over all verified active catalog items and kits."""
+    verified_items, verified_kits = get_verified_resource_catalog(
+        items_source=items_source, kits_source=kits_source
+    )
+    payload = {
+        "version": RESOURCE_CATALOG_VERSION,
+        "items": [
+            {
+                "code": i.code,
+                "label": i.label,
+                "category": i.category.value,
+                "default_unit": i.default_unit,
+                "allowed_units": list(i.allowed_units),
+                "requires_cold_chain": i.requires_cold_chain,
+                "requires_clinical_oversight": i.requires_clinical_oversight,
+                "incompatible_with": list(i.incompatible_with),
+            }
+            for i in sorted(verified_items, key=lambda x: x.code)
+        ],
+        "kits": [
+            {
+                "code": k.code,
+                "label": k.label,
+                "category": k.category.value,
+                "default_unit": k.default_unit,
+                "components": [list(c) for c in k.component_items],
+            }
+            for k in sorted(verified_kits, key=lambda x: x.code)
+        ],
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def lookup_verified_catalog_entry(
+    code: str,
+    *,
+    items_source: tuple[
+        ResourceItemDefinition, ...
+    ] = RESOURCE_ITEM_CATALOG_DEFINITIONS,
+    kits_source: tuple[ResourceKitDefinition, ...] = RESOURCE_KIT_CATALOG_DEFINITIONS,
+) -> tuple[str, ResourceItemDefinition | ResourceKitDefinition] | None:
+    """Look up an active, verified item or kit by exact catalog code."""
+    clean = (code or "").strip()
+    if not clean:
+        return None
+    verified_items, verified_kits = get_verified_resource_catalog(
+        items_source=items_source, kits_source=kits_source
+    )
+    for item in verified_items:
+        if item.code == clean:
+            return "item", item
+    for kit in verified_kits:
+        if kit.code == clean:
+            return "kit", kit
+    return None
+
+
+def filter_candidate_catalog_for_context(
+    *,
+    category: NeedCategory | str,
+    query_text: str = "",
+    max_items: int = 12,
+    max_kits: int = 4,
+    items_source: tuple[
+        ResourceItemDefinition, ...
+    ] = RESOURCE_ITEM_CATALOG_DEFINITIONS,
+    kits_source: tuple[ResourceKitDefinition, ...] = RESOURCE_KIT_CATALOG_DEFINITIONS,
+) -> tuple[list[ResourceItemDefinition], list[ResourceKitDefinition]]:
+    """Deterministically rank and bound verified catalog items/kits relevant to context."""
+    all_items, all_kits = get_verified_resource_catalog(
+        items_source=items_source, kits_source=kits_source
+    )
+    try:
+        target_cat = (
+            category
+            if isinstance(category, NeedCategory)
+            else NeedCategory(str(category).strip().lower())
+        )
+    except ValueError:
+        target_cat = NeedCategory.OTHER
+
+    query_tokens = {
+        tok
+        for tok in (query_text or "")
+        .lower()
+        .replace("/", " ")
+        .replace("-", " ")
+        .split()
+        if len(tok) >= 3
+    }
+
+    def _score_item(item: ResourceItemDefinition) -> tuple[int, int, str]:
+        cat_score = 10 if item.category == target_cat else 0
+        text = f"{item.label} {item.description} {item.code}".lower()
+        kw_score = sum(2 for tok in query_tokens if tok in text)
+        return (
+            cat_score + kw_score,
+            1 if item.category == target_cat else 0,
+            item.code,
+        )
+
+    def _score_kit(kit: ResourceKitDefinition) -> tuple[int, int, str]:
+        cat_score = 10 if kit.category == target_cat else 0
+        text = f"{kit.label} {kit.description} {kit.code}".lower()
+        kw_score = sum(2 for tok in query_tokens if tok in text)
+        return (cat_score + kw_score, 1 if kit.category == target_cat else 0, kit.code)
+
+    # Prefer domain matches and keyword matches; include up to 2 cross-domain hits only if keyword matched
+    scored_items = sorted(all_items, key=_score_item, reverse=True)
+    selected_items: list[ResourceItemDefinition] = []
+    for item in scored_items:
+        score, same_cat, _ = _score_item(item)
+        if same_cat or score >= 2:
+            selected_items.append(item)
+        if len(selected_items) >= max_items:
+            break
+
+    scored_kits = sorted(all_kits, key=_score_kit, reverse=True)
+    selected_kits: list[ResourceKitDefinition] = []
+    for kit in scored_kits:
+        score, same_cat, _ = _score_kit(kit)
+        if same_cat or score >= 2:
+            selected_kits.append(kit)
+        if len(selected_kits) >= max_kits:
+            break
+
+    return selected_items, selected_kits

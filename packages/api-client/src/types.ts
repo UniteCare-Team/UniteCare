@@ -2337,6 +2337,9 @@ export interface NeedDraftDetail extends NeedDraftListItem {
   draft_readiness_state?: NeedDraftReadinessState | string | null;
   ai_context_stale?: boolean;
   ai_context_stale_reason?: string | null;
+  inventory_assistance_stale?: boolean;
+  inventory_assistance_stale_reason?: string | null;
+  inventory_assistance_provenance?: Record<string, unknown> | null;
   submitted_for_approval_at?: string | null;
   approved_at?: string | null;
   approved_by_name?: string | null;
@@ -3489,4 +3492,117 @@ export interface AIGatewayStatusDTO {
   configured_provider_categories: string[];
   providers: AIGatewayProviderStatusDTO[];
   tasks: AIGatewayTaskAvailabilityDTO[];
+}
+
+export type InventoryAssistanceState =
+  | 'recommended_for_human_review'
+  | 'partial_recommendation'
+  | 'insufficient_context'
+  | 'no_suitable_catalog_items'
+  | 'incompatibility_warning'
+  | 'privacy_blocked'
+  | 'ai_unavailable'
+  | 'stale_context'
+  | 'human_reviewed';
+
+export interface InventoryCatalogItem {
+  code: string;
+  label: string;
+  category: NeedCategory;
+  default_unit: string;
+  allowed_units: string[];
+  description: string;
+  requires_cold_chain: boolean;
+  requires_clinical_oversight: boolean;
+  incompatible_with: string[];
+  compatibility_notes: string;
+}
+
+export interface InventoryCatalogKitComponent {
+  item_code: string;
+  label: string;
+  quantity_per_kit: number;
+  unit: string;
+}
+
+export interface InventoryCatalogKit {
+  code: string;
+  label: string;
+  category: NeedCategory;
+  default_unit: string;
+  description: string;
+  components: InventoryCatalogKitComponent[];
+  compatibility_notes: string;
+}
+
+export interface InventoryCatalogResponse {
+  catalog_version: string;
+  catalog_fingerprint: string;
+  items: InventoryCatalogItem[];
+  kits: InventoryCatalogKit[];
+}
+
+export interface InventoryRecommendRequest {
+  need_id?: string | null;
+  submission_id?: string | null;
+  branch_id?: string | null;
+  category?: NeedCategory | null;
+  urgency?: NeedUrgency | null;
+  operational_summary?: string | null;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+}
+
+export interface InventoryRecommendedEntry {
+  catalog_code: string;
+  kind: 'item' | 'kit' | string;
+  label: string;
+  recommended_quantity?: number | null;
+  unit: string;
+  reason: string;
+  confidence_level: 'high' | 'medium' | 'low' | string;
+  kit_components: Array<Record<string, unknown>>;
+  requires_cold_chain: boolean;
+  requires_clinical_oversight: boolean;
+  requires_human_confirmation: boolean;
+  catalog_verified: boolean;
+  stock_verified: boolean;
+}
+
+export interface InventoryIncompatibleEntry {
+  catalog_code: string;
+  label: string;
+  reason: string;
+}
+
+export interface InventoryCommitmentSnapshotItem {
+  name: string;
+  required_quantity: number;
+  committed_quantity: number;
+  unmet_quantity: number;
+  unit: string;
+  snapshot_note: string;
+}
+
+export interface InventoryAssistanceResponse {
+  assistance_state: InventoryAssistanceState | string;
+  state_label: string;
+  ai_availability_state: string;
+  external_ai_used: boolean;
+  catalog_verified: boolean;
+  stock_verified: boolean;
+  stock_verification_note: string;
+  human_review_required: boolean;
+  catalog_version: string;
+  catalog_fingerprint: string;
+  source_context_fingerprint: string;
+  recommendations: InventoryRecommendedEntry[];
+  incompatible_items: InventoryIncompatibleEntry[];
+  commitment_snapshot: InventoryCommitmentSnapshotItem[];
+  missing_context: string[];
+  warnings: string[];
+  rationale: string;
+  stale: boolean;
+  stale_reason?: string | null;
+  provenance: Record<string, unknown>;
 }

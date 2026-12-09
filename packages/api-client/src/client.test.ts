@@ -1460,3 +1460,162 @@ test('Phase 6 NGO Document & Field-Report Understanding endpoint posts payload a
   assert.equal(res.ai_understanding_provenance?.task_id, 'field_report_understanding');
   assert.equal(res.ai_understanding_provenance?.human_review_required, true);
 });
+
+test('Phase 7 Inventory Assistance catalog & recommendation endpoints handle success, stale, disabled, auth error, and malformed payloads', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  let mode: 'success' | 'disabled' | 'stale' | 'forbidden' | 'malformed' = 'success';
+
+  const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({
+      url,
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+
+    if (url.includes('/reference/inventory-catalog')) {
+      return new Response(
+        JSON.stringify({
+          catalog_version: '2026.12.v1',
+          catalog_fingerprint: 'fp-cat-123',
+          items: [
+            {
+              code: 'food_dry_ration_pack',
+              label: 'Dry Ration Staple Pack (Rice, Dal, Cooking Oil)',
+              category: 'food_and_nutrition',
+              default_unit: 'kits',
+              allowed_units: ['kits', 'packs'],
+              description: 'Emergency dry ration pack',
+              requires_cold_chain: false,
+              requires_clinical_oversight: false,
+              incompatible_with: ['food_cooked_meal_box'],
+              compatibility_notes: 'Household cooking required',
+            },
+          ],
+          kits: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (mode === 'forbidden') {
+      return new Response(JSON.stringify({ detail: 'Cross-branch access denied.' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (mode === 'malformed') {
+      return new Response('<html>bad gateway</html>', {
+        status: 502,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+    if (mode === 'disabled') {
+      return new Response(
+        JSON.stringify({
+          assistance_state: 'ai_unavailable',
+          state_label: 'Inventory AI Unavailable — Manual Catalog Selection Available',
+          ai_availability_state: 'disabled',
+          external_ai_used: false,
+          catalog_verified: true,
+          stock_verified: false,
+          stock_verification_note: 'Availability has not been checked.',
+          human_review_required: true,
+          catalog_version: '2026.12.v1',
+          catalog_fingerprint: 'fp-cat-123',
+          source_context_fingerprint: 'fp-ctx-1',
+          recommendations: [],
+          incompatible_items: [],
+          commitment_snapshot: [],
+          missing_context: [],
+          warnings: ['AI inventory assistance is disabled.'],
+          rationale: 'Disabled',
+          stale: false,
+          stale_reason: null,
+          provenance: { mode: 'ai_disabled' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        assistance_state: mode === 'stale' ? 'stale_context' : 'recommended_for_human_review',
+        state_label: 'Catalog Suggestions Ready — Officer Review Required (Stock Not Checked)',
+        ai_availability_state: 'ai_generated',
+        external_ai_used: true,
+        catalog_verified: true,
+        stock_verified: false,
+        stock_verification_note:
+          'Availability has not been checked. No live warehouse stock ledger exists.',
+        human_review_required: true,
+        catalog_version: '2026.12.v1',
+        catalog_fingerprint: 'fp-cat-123',
+        source_context_fingerprint: 'fp-ctx-1',
+        recommendations: [
+          {
+            catalog_code: 'food_dry_ration_pack',
+            kind: 'item',
+            label: 'Dry Ration Staple Pack (Rice, Dal, Cooking Oil)',
+            recommended_quantity: 25,
+            unit: 'kits',
+            reason: 'Matched dry ration category.',
+            confidence_level: 'medium',
+            kit_components: [],
+            requires_cold_chain: false,
+            requires_clinical_oversight: false,
+            requires_human_confirmation: true,
+            catalog_verified: true,
+            stock_verified: false,
+          },
+        ],
+        incompatible_items: [],
+        commitment_snapshot: [],
+        missing_context: [],
+        warnings: [],
+        rationale: 'Catalog-grounded recommendation.',
+        stale: mode === 'stale',
+        stale_reason: mode === 'stale' ? 'verified_catalog_updated' : null,
+        provenance: { task_id: 'inventory_assistance' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const cat = await client.needsOfficer.getInventoryCatalog({ category: 'food_and_nutrition' });
+  assert.equal(cat.catalog_version, '2026.12.v1');
+  assert.equal(cat.items[0].code, 'food_dry_ration_pack');
+  assert.ok(calls[0].url.includes('/api/v1/needs-officer/reference/inventory-catalog'));
+
+  const ok = await client.needsOfficer.recommendInventory({
+    need_id: 'need-1',
+    category: 'food_and_nutrition',
+    urgency: 'high',
+    operational_summary: '25 households need dry ration kits.',
+  });
+  assert.equal(ok.catalog_verified, true);
+  assert.equal(ok.stock_verified, false);
+  assert.equal(ok.recommendations[0].catalog_code, 'food_dry_ration_pack');
+
+  mode = 'disabled';
+  const disabled = await client.needsOfficer.recommendInventory({ need_id: 'need-1' });
+  assert.equal(disabled.assistance_state, 'ai_unavailable');
+  assert.equal(disabled.ai_availability_state, 'disabled');
+
+  mode = 'stale';
+  const stale = await client.needsOfficer.recommendInventory({ need_id: 'need-1' });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.stale_reason, 'verified_catalog_updated');
+
+  mode = 'forbidden';
+  await assert.rejects(() => client.needsOfficer.recommendInventory({ need_id: 'need-other' }));
+
+  mode = 'malformed';
+  await assert.rejects(() => client.needsOfficer.recommendInventory({ need_id: 'need-1' }));
+});

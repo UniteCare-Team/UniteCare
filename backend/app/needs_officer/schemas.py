@@ -1106,6 +1106,9 @@ class NeedDraftDetailResponse(NeedDraftListItem):
     draft_readiness_state: str | None = None
     ai_context_stale: bool = False
     ai_context_stale_reason: str | None = None
+    inventory_assistance_stale: bool = False
+    inventory_assistance_stale_reason: str | None = None
+    inventory_assistance_provenance: dict[str, Any] | None = None
     submitted_for_approval_at: datetime | None = None
     approved_at: datetime | None = None
     approved_by_name: str | None = None
@@ -1384,3 +1387,116 @@ class NeedRequestAcceptResponse(BaseModel):
     request: OfficerNeedRequestDetailResponse
     field_submission_id: UUID
     field_submission: FieldSubmissionDetailResponse
+
+
+# =============================================================================
+# Phase 7 — Verified Inventory Catalog & AI Inventory Assistance
+# =============================================================================
+
+
+class InventoryCatalogItemResponse(BaseModel):
+    code: str
+    label: str
+    category: NeedCategory
+    default_unit: str
+    allowed_units: list[str] = Field(default_factory=list)
+    description: str = ""
+    requires_cold_chain: bool = False
+    requires_clinical_oversight: bool = False
+    incompatible_with: list[str] = Field(default_factory=list)
+    compatibility_notes: str = ""
+
+
+class InventoryCatalogKitComponentResponse(BaseModel):
+    item_code: str
+    label: str
+    quantity_per_kit: float
+    unit: str
+
+
+class InventoryCatalogKitResponse(BaseModel):
+    code: str
+    label: str
+    category: NeedCategory
+    default_unit: str
+    description: str = ""
+    components: list[InventoryCatalogKitComponentResponse] = Field(default_factory=list)
+    compatibility_notes: str = ""
+
+
+class InventoryCatalogResponse(BaseModel):
+    catalog_version: str
+    catalog_fingerprint: str
+    items: list[InventoryCatalogItemResponse] = Field(default_factory=list)
+    kits: list[InventoryCatalogKitResponse] = Field(default_factory=list)
+
+
+class InventoryRecommendRequest(BaseOfficerSchema):
+    need_id: UUID | None = None
+    submission_id: UUID | None = None
+    branch_id: UUID | None = None
+    category: NeedCategory | None = None
+    urgency: NeedUrgency | None = None
+    operational_summary: str | None = Field(default=None, max_length=8000)
+    affected_people_count: int | None = Field(default=None, ge=0, le=1000000)
+    affected_families_count: int | None = Field(default=None, ge=0, le=500000)
+
+
+class InventoryRecommendedEntryResponse(BaseModel):
+    catalog_code: str
+    kind: str
+    label: str
+    recommended_quantity: float | None = None
+    unit: str
+    reason: str
+    confidence_level: str = "medium"
+    kit_components: list[dict[str, Any]] = Field(default_factory=list)
+    requires_cold_chain: bool = False
+    requires_clinical_oversight: bool = False
+    requires_human_confirmation: bool = True
+    catalog_verified: bool = True
+    stock_verified: bool = False
+
+
+class InventoryIncompatibleEntryResponse(BaseModel):
+    catalog_code: str
+    label: str = ""
+    reason: str
+
+
+class InventoryCommitmentSnapshotItemResponse(BaseModel):
+    name: str
+    required_quantity: float
+    committed_quantity: float = 0.0
+    unmet_quantity: float = 0.0
+    unit: str = "units"
+    snapshot_note: str = "need_commitment_snapshot_not_live_stock"
+
+
+class InventoryAssistanceResponse(BaseModel):
+    assistance_state: str
+    state_label: str
+    ai_availability_state: str
+    external_ai_used: bool
+    catalog_verified: bool = True
+    stock_verified: bool = False
+    stock_verification_note: str
+    human_review_required: bool = True
+    catalog_version: str
+    catalog_fingerprint: str
+    source_context_fingerprint: str = ""
+    recommendations: list[InventoryRecommendedEntryResponse] = Field(
+        default_factory=list
+    )
+    incompatible_items: list[InventoryIncompatibleEntryResponse] = Field(
+        default_factory=list
+    )
+    commitment_snapshot: list[InventoryCommitmentSnapshotItemResponse] = Field(
+        default_factory=list
+    )
+    missing_context: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    rationale: str = ""
+    stale: bool = False
+    stale_reason: str | None = None
+    provenance: dict[str, Any] = Field(default_factory=dict)
