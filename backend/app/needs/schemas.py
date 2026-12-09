@@ -190,6 +190,15 @@ class NeedReleaseRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=1000)
 
 
+class NeedInquiryResponseInput(BaseModel):
+    """Reporter response to a Needs Officer inquiry / clarification request."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    response_message: str = Field(..., min_length=3, max_length=2000)
+    additional_context: str | None = Field(default=None, max_length=2000)
+
+
 class NeedAuditLogEntryResponse(BaseModel):
     """Read-only immutable audit trail entry for a community need lifecycle transition."""
 
@@ -328,6 +337,13 @@ class NeedPoolItemResponse(BaseModel):
     verified_by_organization_name: str | None = None
     verification_notes: str | None = None
     rejection_reason: str | None = None
+    inquiry_message: str | None = None
+    inquiry_requested_at: datetime | None = None
+    inquiry_requested_by_organization_name: str | None = None
+    inquiry_response: str | None = None
+    inquiry_responded_at: datetime | None = None
+    invalid_category: str | None = None
+    accepted_field_submission_id: UUID | None = None
     occupancy_status: NeedOccupancyStatus = NeedOccupancyStatus.UNCLAIMED
     occupancy_label: str = "Available"
     claimed_by_my_organization: bool = False

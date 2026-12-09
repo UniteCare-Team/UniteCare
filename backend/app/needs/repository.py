@@ -180,6 +180,7 @@ class NeedsRepository:
                         [
                             NeedVerificationStatus.UNVERIFIED.value,
                             NeedVerificationStatus.UNDER_VERIFICATION.value,
+                            NeedVerificationStatus.INQUIRY_REQUESTED.value,
                         ]
                     ),
                 )

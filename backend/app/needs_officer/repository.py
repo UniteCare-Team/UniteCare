@@ -13,17 +13,22 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import case, desc, func, or_, select
+from sqlalchemy import and_, asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.identity.models import UserAccount
 from app.needs.enums import (
     NeedCategory,
+    NeedDistributionMode,
+    NeedOccupancyStatus,
+    NeedSourceType,
+    NeedStatus,
     NeedUrgency,
+    NeedVerificationStatus,
     NeedVisibilityScope,
     NeedWorkflowStatus,
 )
-from app.needs.models import CommunityNeed
+from app.needs.models import CommunityNeed, NeedLifecycleAuditLog
 from app.needs_officer.enums import (
     AttachmentKind,
     AuditEntityType,
@@ -311,7 +316,328 @@ class NeedsOfficerRepository:
             "approved_work_orders_count": need_counts.get(
                 NeedWorkflowStatus.APPROVED.value, 0
             ),
+            "need_requests_pending_count": int(
+                self._session.execute(
+                    select(func.count(CommunityNeed.id)).where(
+                        *self._need_request_base_filters(organization_id),
+                        CommunityNeed.claimed_by_organization_id.is_(None),
+                        CommunityNeed.verification_status.in_(
+                            [
+                                NeedVerificationStatus.UNVERIFIED.value,
+                                NeedVerificationStatus.UNDER_VERIFICATION.value,
+                                NeedVerificationStatus.VERIFIED.value,
+                            ]
+                        ),
+                        CommunityNeed.status.in_(
+                            [
+                                NeedStatus.OPEN.value,
+                                NeedStatus.PARTIALLY_COMMITTED.value,
+                            ]
+                        ),
+                    )
+                ).scalar_one()
+            ),
+            "need_requests_inquiry_count": int(
+                self._session.execute(
+                    select(func.count(CommunityNeed.id)).where(
+                        *self._need_request_base_filters(organization_id),
+                        CommunityNeed.claimed_by_organization_id.is_(None),
+                        CommunityNeed.verification_status
+                        == NeedVerificationStatus.INQUIRY_REQUESTED.value,
+                        CommunityNeed.status.in_(
+                            [
+                                NeedStatus.OPEN.value,
+                                NeedStatus.PARTIALLY_COMMITTED.value,
+                            ]
+                        ),
+                    )
+                ).scalar_one()
+            ),
         }
+
+    # ------------------------------------------------------------------
+    # Need Requests (Independent Field Reporter Intake Queue)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _need_request_base_filters(organization_id: UUID) -> list[object]:
+        return [
+            CommunityNeed.source_type.in_(
+                [
+                    NeedSourceType.FIELD_REPORTER.value,
+                    NeedSourceType.INDEPENDENT_SOCIAL_WORKER.value,
+                ]
+            ),
+            or_(
+                and_(
+                    CommunityNeed.distribution_mode
+                    == NeedDistributionMode.SPECIFIC_NGO.value,
+                    CommunityNeed.target_organization_id == organization_id,
+                ),
+                CommunityNeed.distribution_mode
+                == NeedDistributionMode.ALL_ELIGIBLE_NGOS.value,
+                CommunityNeed.claimed_by_organization_id == organization_id,
+            ),
+        ]
+
+    def get_reporter_need_by_id(self, need_id: UUID) -> CommunityNeed | None:
+        return self._session.execute(
+            select(CommunityNeed).where(
+                CommunityNeed.id == need_id,
+                CommunityNeed.source_type.in_(
+                    [
+                        NeedSourceType.FIELD_REPORTER.value,
+                        NeedSourceType.INDEPENDENT_SOCIAL_WORKER.value,
+                    ]
+                ),
+            )
+        ).scalar_one_or_none()
+
+    def get_submission_by_source_need_id(
+        self, source_need_id: UUID
+    ) -> FieldSubmission | None:
+        return self._session.execute(
+            select(FieldSubmission).where(
+                FieldSubmission.source_community_need_id == source_need_id
+            )
+        ).scalar_one_or_none()
+
+    def list_need_requests(
+        self,
+        *,
+        organization_id: UUID,
+        status_filter: str | None = None,
+        urgency: str | None = None,
+        category: str | None = None,
+        distribution_mode: str | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> tuple[Sequence[CommunityNeed], int, dict[str, int]]:
+        base_filters = self._need_request_base_filters(organization_id)
+        open_need_statuses = [
+            NeedStatus.OPEN.value,
+            NeedStatus.PARTIALLY_COMMITTED.value,
+        ]
+
+        pending_review_count = int(
+            self._session.execute(
+                select(func.count(CommunityNeed.id)).where(
+                    *base_filters,
+                    CommunityNeed.claimed_by_organization_id.is_(None),
+                    CommunityNeed.verification_status.in_(
+                        [
+                            NeedVerificationStatus.UNVERIFIED.value,
+                            NeedVerificationStatus.UNDER_VERIFICATION.value,
+                            NeedVerificationStatus.VERIFIED.value,
+                        ]
+                    ),
+                    CommunityNeed.status.in_(open_need_statuses),
+                )
+            ).scalar_one()
+        )
+        inquiry_requested_count = int(
+            self._session.execute(
+                select(func.count(CommunityNeed.id)).where(
+                    *base_filters,
+                    CommunityNeed.claimed_by_organization_id.is_(None),
+                    CommunityNeed.verification_status
+                    == NeedVerificationStatus.INQUIRY_REQUESTED.value,
+                    CommunityNeed.status.in_(open_need_statuses),
+                )
+            ).scalar_one()
+        )
+        accepted_count = int(
+            self._session.execute(
+                select(func.count(CommunityNeed.id)).where(
+                    *base_filters,
+                    CommunityNeed.claimed_by_organization_id.is_not(None),
+                    CommunityNeed.verification_status
+                    != NeedVerificationStatus.REJECTED.value,
+                )
+            ).scalar_one()
+        )
+        invalid_count = int(
+            self._session.execute(
+                select(func.count(CommunityNeed.id)).where(
+                    *base_filters,
+                    CommunityNeed.verification_status
+                    == NeedVerificationStatus.REJECTED.value,
+                )
+            ).scalar_one()
+        )
+
+        filters = list(base_filters)
+        if status_filter == "pending_review":
+            filters.extend(
+                [
+                    CommunityNeed.claimed_by_organization_id.is_(None),
+                    CommunityNeed.verification_status.in_(
+                        [
+                            NeedVerificationStatus.UNVERIFIED.value,
+                            NeedVerificationStatus.UNDER_VERIFICATION.value,
+                            NeedVerificationStatus.VERIFIED.value,
+                        ]
+                    ),
+                    CommunityNeed.status.in_(open_need_statuses),
+                ]
+            )
+        elif status_filter == "inquiry_requested":
+            filters.extend(
+                [
+                    CommunityNeed.claimed_by_organization_id.is_(None),
+                    CommunityNeed.verification_status
+                    == NeedVerificationStatus.INQUIRY_REQUESTED.value,
+                    CommunityNeed.status.in_(open_need_statuses),
+                ]
+            )
+        elif status_filter == "accepted":
+            filters.extend(
+                [
+                    CommunityNeed.claimed_by_organization_id.is_not(None),
+                    CommunityNeed.verification_status
+                    != NeedVerificationStatus.REJECTED.value,
+                ]
+            )
+        elif status_filter == "invalid":
+            filters.append(
+                CommunityNeed.verification_status
+                == NeedVerificationStatus.REJECTED.value
+            )
+
+        if urgency:
+            filters.append(CommunityNeed.urgency == urgency)
+        if category:
+            filters.append(CommunityNeed.category == category)
+        if distribution_mode:
+            filters.append(CommunityNeed.distribution_mode == distribution_mode)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            filters.append(
+                or_(
+                    CommunityNeed.title.ilike(term),
+                    CommunityNeed.description.ilike(term),
+                    CommunityNeed.city.ilike(term),
+                    CommunityNeed.locality.ilike(term),
+                    CommunityNeed.district.ilike(term),
+                    CommunityNeed.pin_code.ilike(term),
+                )
+            )
+
+        total = int(
+            self._session.execute(
+                select(func.count(CommunityNeed.id)).where(*filters)
+            ).scalar_one()
+        )
+        unresolved_order = case(
+            (
+                and_(
+                    CommunityNeed.claimed_by_organization_id.is_(None),
+                    CommunityNeed.verification_status
+                    != NeedVerificationStatus.REJECTED.value,
+                ),
+                0,
+            ),
+            else_=1,
+        )
+        items = list(
+            self._session.execute(
+                select(CommunityNeed)
+                .where(*filters)
+                .order_by(
+                    _NEED_URGENCY_ORDER,
+                    unresolved_order,
+                    asc(CommunityNeed.created_at),
+                )
+                .offset(skip)
+                .limit(limit)
+            )
+            .scalars()
+            .all()
+        )
+        return (
+            items,
+            total,
+            {
+                "pending_review_count": pending_review_count,
+                "inquiry_requested_count": inquiry_requested_count,
+                "accepted_count": accepted_count,
+                "invalid_count": invalid_count,
+            },
+        )
+
+    def atomic_claim_reporter_request(
+        self,
+        *,
+        need_id: UUID,
+        organization_id: UUID,
+        user_id: UUID,
+        claimed_at: datetime,
+    ) -> bool:
+        """Atomically assign exclusive NGO acceptance on a reporter request into Field Submission workflow."""
+        stmt = (
+            update(CommunityNeed)
+            .where(CommunityNeed.id == need_id)
+            .where(
+                CommunityNeed.source_type.in_(
+                    [
+                        NeedSourceType.FIELD_REPORTER.value,
+                        NeedSourceType.INDEPENDENT_SOCIAL_WORKER.value,
+                    ]
+                )
+            )
+            .where(
+                or_(
+                    CommunityNeed.distribution_mode
+                    == NeedDistributionMode.ALL_ELIGIBLE_NGOS.value,
+                    and_(
+                        CommunityNeed.distribution_mode
+                        == NeedDistributionMode.SPECIFIC_NGO.value,
+                        CommunityNeed.target_organization_id == organization_id,
+                    ),
+                )
+            )
+            .where(CommunityNeed.claimed_by_organization_id.is_(None))
+            .where(
+                CommunityNeed.verification_status.in_(
+                    [
+                        NeedVerificationStatus.UNVERIFIED.value,
+                        NeedVerificationStatus.UNDER_VERIFICATION.value,
+                        NeedVerificationStatus.INQUIRY_REQUESTED.value,
+                        NeedVerificationStatus.VERIFIED.value,
+                    ]
+                )
+            )
+            .where(
+                CommunityNeed.status.in_(
+                    [
+                        NeedStatus.OPEN.value,
+                        NeedStatus.PARTIALLY_COMMITTED.value,
+                    ]
+                )
+            )
+            .values(
+                claimed_by_organization_id=organization_id,
+                claimed_by_user_id=user_id,
+                claimed_at=claimed_at,
+                occupancy_status=NeedOccupancyStatus.CLAIMED.value,
+                verification_status=NeedVerificationStatus.VERIFIED.value,
+                verified_by_organization_id=func.coalesce(
+                    CommunityNeed.verified_by_organization_id, organization_id
+                ),
+                verified_by_user_id=func.coalesce(
+                    CommunityNeed.verified_by_user_id, user_id
+                ),
+                verified_at=func.coalesce(CommunityNeed.verified_at, claimed_at),
+                visibility_scope=NeedVisibilityScope.NGO_INTERNAL.value,
+                workflow_status=NeedWorkflowStatus.PENDING_APPROVAL.value,
+                status=NeedStatus.IN_PROGRESS.value,
+                updated_at=claimed_at,
+            )
+        )
+        result = self._session.execute(stmt)
+        self._session.flush()
+        return int(getattr(result, "rowcount", 0) or 0) == 1
 
     # ------------------------------------------------------------------
     # Field Submissions
@@ -836,6 +1162,19 @@ class NeedsOfficerRepository:
         self._session.add(entry)
         self._session.flush()
         return entry
+
+    def list_need_lifecycle_audit_logs(
+        self, need_id: UUID
+    ) -> list[NeedLifecycleAuditLog]:
+        return list(
+            self._session.execute(
+                select(NeedLifecycleAuditLog)
+                .where(NeedLifecycleAuditLog.need_id == need_id)
+                .order_by(NeedLifecycleAuditLog.created_at.asc())
+            )
+            .scalars()
+            .all()
+        )
 
     def list_audit_logs_for_entity(
         self, entity_type: AuditEntityType, entity_id: UUID, limit: int = 50

@@ -86,8 +86,21 @@ class NeedVerificationStatus(StrEnum):
 
     UNVERIFIED = "unverified"
     UNDER_VERIFICATION = "under_verification"
+    INQUIRY_REQUESTED = "inquiry_requested"
     VERIFIED = "verified"
     REJECTED = "rejected"
+
+
+class ReporterInvalidCategory(StrEnum):
+    """Structured invalidation categories for incoming independent reporter requests."""
+
+    FRAUDULENT = "fraudulent"
+    SPAM = "spam"
+    DUPLICATE = "duplicate"
+    FABRICATED = "fabricated"
+    INSUFFICIENT_INFO = "insufficient_info"
+    OUTSIDE_SCOPE = "outside_scope"
+    OTHER = "other"
 
 
 class NeedOccupancyStatus(StrEnum):

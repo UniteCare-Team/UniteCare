@@ -321,7 +321,7 @@ describe('WP7 Needs Officer Workspace Frontend', () => {
     assert.equal(isWorkspaceRoute('/officer/approvals'), true);
   });
 
-  test('Sidebar shows exact 6 primary officer sections + My Profile + Logout for Needs Officer and hides Collaboration Requests & unauthorized items', () => {
+  test('Sidebar shows exact 7 primary officer sections + My Profile + Logout for Needs Officer and hides Collaboration Requests & unauthorized items', () => {
     const { unmount } = render(
       <Wrapper pathname="/officer/overview" roles={['needs_officer']} officerEnabled={true}>
         <Sidebar />
@@ -329,6 +329,7 @@ describe('WP7 Needs Officer Workspace Frontend', () => {
     );
 
     assert.ok(screen.getByTestId('sidebar-link-officer-overview'));
+    assert.ok(screen.getByTestId('sidebar-link-officer-requests'));
     assert.ok(screen.getByTestId('sidebar-link-officer-submissions'));
     assert.ok(screen.getByTestId('sidebar-link-officer-groups'));
     assert.ok(screen.getByTestId('sidebar-link-officer-drafts'));

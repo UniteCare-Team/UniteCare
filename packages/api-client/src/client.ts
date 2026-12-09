@@ -109,8 +109,14 @@ import type {
   NeedDraftUpdateInput,
   NeedEvidenceAttachmentSummary,
   NeedEvidenceUploadInput,
+  NeedInquiryResponseInput,
   NeedPoolListResponse,
   NeedReleaseInput,
+  NeedRequestAcceptInput,
+  NeedRequestAcceptResponse,
+  NeedRequestInquiryInput,
+  NeedRequestInvalidInput,
+  NeedRequestStatusFilter,
   NeedStatus,
   NeedUrgency,
   NeedVerificationInput,
@@ -124,6 +130,8 @@ import type {
   OfficerCollaborationRequestListResponse,
   OfficerCollaborationRequestStatus,
   OfficerContextResponse,
+  OfficerNeedRequestDetail,
+  OfficerNeedRequestListResponse,
   OfficerOverviewResponse,
   OnboardingApplicationSummary,
   Organization,
@@ -1004,6 +1012,17 @@ export class ApiClient {
       return this.request<NeedDetailResponse>(`/needs/${needId}/release`, 'POST', payload);
     },
 
+    respondToInquiry: async (
+      needId: string,
+      payload: NeedInquiryResponseInput
+    ): Promise<NeedDetailResponse> => {
+      return this.request<NeedDetailResponse>(
+        `/needs/${needId}/inquiry-response`,
+        'POST',
+        payload
+      );
+    },
+
     listAudit: async (needId: string): Promise<NeedAuditLogListResponse> => {
       return this.request<NeedAuditLogListResponse>(`/needs/${needId}/audit`);
     },
@@ -1652,6 +1671,61 @@ export class ApiClient {
     ): Promise<OfficerCollaborationRequestDetail> => {
       return this.request<OfficerCollaborationRequestDetail>(
         `/needs-officer/collaborations/${requestId}/raise-issue`,
+        'POST',
+        payload
+      );
+    },
+
+    // Need Requests (Independent Field Reporter Intake Queue)
+    listRequests: async (query?: {
+      status?: NeedRequestStatusFilter | string;
+      urgency?: NeedUrgency | string;
+      category?: NeedCategory | string;
+      distribution_mode?: NeedDistributionMode | string;
+      search?: string;
+      skip?: number;
+      limit?: number;
+    }): Promise<OfficerNeedRequestListResponse> => {
+      return this.request<OfficerNeedRequestListResponse>(
+        '/needs-officer/requests',
+        'GET',
+        undefined,
+        query
+      );
+    },
+
+    getRequest: async (needId: string): Promise<OfficerNeedRequestDetail> => {
+      return this.request<OfficerNeedRequestDetail>(`/needs-officer/requests/${needId}`);
+    },
+
+    acceptRequest: async (
+      needId: string,
+      payload: NeedRequestAcceptInput = {}
+    ): Promise<NeedRequestAcceptResponse> => {
+      return this.request<NeedRequestAcceptResponse>(
+        `/needs-officer/requests/${needId}/accept`,
+        'POST',
+        payload
+      );
+    },
+
+    inquireRequest: async (
+      needId: string,
+      payload: NeedRequestInquiryInput
+    ): Promise<OfficerNeedRequestDetail> => {
+      return this.request<OfficerNeedRequestDetail>(
+        `/needs-officer/requests/${needId}/inquire`,
+        'POST',
+        payload
+      );
+    },
+
+    markRequestInvalid: async (
+      needId: string,
+      payload: NeedRequestInvalidInput
+    ): Promise<OfficerNeedRequestDetail> => {
+      return this.request<OfficerNeedRequestDetail>(
+        `/needs-officer/requests/${needId}/invalid`,
         'POST',
         payload
       );

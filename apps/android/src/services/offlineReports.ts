@@ -1159,6 +1159,33 @@ export class OfflineReportStore {
   }
 
   /**
+   * Submit a Field Reporter response to a Need Officer inquiry on an independent community need
+   * via POST /api/v1/needs/{id}/inquiry-response.
+   */
+  async respondToNeedInquiry(
+    api: ApiClient,
+    userId: string,
+    localId: string,
+    payload: {
+      response_message: string;
+      additional_context?: string | null;
+    }
+  ): Promise<LocalFieldReportRecord> {
+    const existing = await this.getReport(userId, localId);
+    if (!existing || !existing.backendRecordId) {
+      throw new Error('Cannot respond to inquiry for an unsubmitted report.');
+    }
+
+    const updatedNeed = await api.needs.respondToInquiry(existing.backendRecordId, payload);
+
+    return this.upsertRecord(userId, {
+      ...existing,
+      latestBackendNeed: updatedNeed,
+      liveRefreshUnavailableReason: null,
+    });
+  }
+
+  /**
    * Attempt live refresh of a submitted independent community need via GET /api/v1/needs/{id}.
    * Gracefully records backend authorization gap when non-NGO independent users receive 403.
    */

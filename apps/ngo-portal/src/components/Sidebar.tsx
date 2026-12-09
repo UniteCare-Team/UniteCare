@@ -15,6 +15,7 @@ import {
   Award,
   HeartHandshake,
   ClipboardCheck,
+  ClipboardList,
   Inbox,
   Layers,
   FileEdit,
@@ -256,6 +257,16 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
         icon: LayoutDashboard,
         visible: canFullWorkspace,
         badge: 0,
+      },
+      {
+        id: 'officer-requests',
+        label: t.nav_officer_requests || 'Need Requests',
+        href: '/officer/requests',
+        icon: ClipboardList,
+        visible: canFullWorkspace,
+        badge:
+          (counts?.need_requests_pending_count ?? 0) +
+          (counts?.need_requests_inquiry_count ?? 0),
       },
       {
         id: 'officer-submissions',

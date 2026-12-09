@@ -7,6 +7,8 @@ import {
   ArrowRight,
   CheckCircle2,
   CheckSquare,
+  ClipboardCheck,
+  ClipboardList,
   Clock,
   FileEdit,
   Inbox,
@@ -78,11 +80,19 @@ export default function OfficerOverviewPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/officer/groups"
-            data-testid="overview-open-groups-cta"
+            href="/officer/requests"
+            data-testid="overview-open-requests-cta"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors shadow-xs"
           >
-            <Layers className="w-3.5 h-3.5" />
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>Need Requests</span>
+          </Link>
+          <Link
+            href="/officer/groups"
+            data-testid="overview-open-groups-cta"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-600 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-semibold transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-teal-700" />
             <span>Open Assessment Groups</span>
           </Link>
           <Link
@@ -138,13 +148,36 @@ export default function OfficerOverviewPage() {
         </div>
       )}
 
-      {/* 4 Compact Operational Stat Cards */}
+      {/* Compact Operational Stat Cards */}
       {data && (
         <>
           <div
             data-testid="officer-overview-stats"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5"
           >
+            <Link
+              href="/officer/requests"
+              className="bg-white rounded-xl border border-slate-200 p-4 hover:border-teal-300 transition-colors shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-500">
+                  Need Requests Pending
+                </span>
+                <ClipboardList className="w-4 h-4 text-teal-600 shrink-0" />
+              </div>
+              <p
+                data-testid="stat-need-requests-pending"
+                className="text-2xl font-bold text-slate-900 mt-2"
+              >
+                {data.counts.need_requests_pending_count ?? 0}
+              </p>
+              {(data.counts.need_requests_inquiry_count ?? 0) > 0 && (
+                <p className="text-[11px] text-amber-800 font-medium mt-1">
+                  {data.counts.need_requests_inquiry_count} awaiting inquiry reply
+                </p>
+              )}
+            </Link>
+
             <Link
               href="/officer/submissions?status=submitted"
               className="bg-white rounded-xl border border-slate-200 p-4 hover:border-teal-300 transition-colors shadow-xs"
@@ -218,60 +251,85 @@ export default function OfficerOverviewPage() {
             </Link>
           </div>
 
-          {/* Compact Workflow Shortcut Bar */}
+          {/* Compact 7-Stage Pipeline Shortcuts */}
           <nav
             aria-label="Need Officer Workflow Shortcuts"
             data-testid="officer-workflow-shortcuts"
             className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs"
           >
-            <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                Officer Workflow
+                Current Operational Pipeline
               </h2>
               <span className="text-[11px] text-slate-500">
-                Daily workspace: Assessment Groups
+                Requests → Field Submissions → Assessment &amp; Grouping → Need Drafts → Human
+                Finalization → Active Needs
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 text-xs">
               {[
+                ...(context?.can_review_submissions !== false
+                  ? [
+                      {
+                        step: '1',
+                        title: 'Need Requests',
+                        subtitle: `${data.counts.need_requests_pending_count ?? 0} pending triage`,
+                        href: '/officer/requests',
+                        icon: ClipboardList,
+                        primary: (data.counts.need_requests_pending_count ?? 0) > 0,
+                      },
+                    ]
+                  : []),
                 {
-                  step: '1',
+                  step: '2',
                   title: 'Field Submissions',
-                  subtitle: 'Permanent source log',
+                  subtitle: `${data.counts.new_submissions_awaiting_review} awaiting verify`,
                   href: '/officer/submissions',
                   icon: Inbox,
                   primary: false,
                 },
                 {
-                  step: '2',
-                  title: 'Assessment Groups',
-                  subtitle: 'Main review workspace',
-                  href: '/officer/groups',
-                  icon: Layers,
-                  primary: true,
-                },
-                {
                   step: '3',
-                  title: 'Need Drafts',
-                  subtitle: 'Assist & edit drafts',
-                  href: '/officer/drafts',
-                  icon: FileEdit,
+                  title: 'Assessment',
+                  subtitle: 'Verify & inspect',
+                  href: '/officer/submissions?status=under_review',
+                  icon: CheckCircle2,
                   primary: false,
                 },
                 {
                   step: '4',
-                  title: 'Approval Queue',
-                  subtitle: 'Officer final review',
-                  href: '/officer/approvals',
-                  icon: CheckSquare,
+                  title: 'Similarity Grouping',
+                  subtitle: 'Cluster & reconcile',
+                  href: '/officer/groups',
+                  icon: Layers,
                   primary: false,
                 },
                 {
                   step: '5',
-                  title: 'Approved Needs / Archive',
-                  subtitle: 'Active needs & history',
-                  href: '/officer/approved',
-                  icon: CheckCircle2,
+                  title: 'Need Drafts',
+                  subtitle: `${data.counts.drafts_in_progress} in progress`,
+                  href: '/officer/drafts',
+                  icon: FileEdit,
+                  primary: false,
+                },
+                ...(context?.can_access_approval_queue !== false
+                  ? [
+                      {
+                        step: '6',
+                        title: 'Human Finalization',
+                        subtitle: `${data.counts.needs_awaiting_approval} in queue`,
+                        href: '/officer/approvals',
+                        icon: CheckSquare,
+                        primary: false,
+                      },
+                    ]
+                  : []),
+                {
+                  step: '7',
+                  title: 'My Active Needs',
+                  subtitle: 'Approved delivery',
+                  href: '/needs/active',
+                  icon: ClipboardCheck,
                   primary: false,
                 },
               ].map((s) => {
@@ -287,7 +345,7 @@ export default function OfficerOverviewPage() {
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="font-semibold truncate flex items-center gap-1.5">
+                      <p className="font-semibold flex items-center gap-1.5 break-words">
                         <Icon
                           className={`w-3.5 h-3.5 shrink-0 ${
                             s.primary ? 'text-teal-700' : 'text-slate-500'
@@ -297,7 +355,7 @@ export default function OfficerOverviewPage() {
                           {s.step}. {s.title}
                         </span>
                       </p>
-                      <p className="text-[11px] text-slate-500 truncate mt-0.5">{s.subtitle}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 break-words">{s.subtitle}</p>
                     </div>
                     <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   </Link>

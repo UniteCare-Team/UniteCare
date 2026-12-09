@@ -16,6 +16,7 @@ import {
   AlertBanner,
   ConfirmationModal,
   EmptyStateCard,
+  FormField,
   MobileButton,
   SectionCard,
   StatusBadge,
@@ -50,13 +51,17 @@ export function IndependentMyReportsScreen({
   onCreateNew,
 }: IndependentMyReportsScreenProps) {
   const { user } = useAuth();
-  const { getByTrack, submitReport, deleteDraft, refreshAllSubmitted } = useReports();
+  const { getByTrack, submitReport, deleteDraft, refreshAllSubmitted, respondNeedInquiry } =
+    useReports();
   const { t } = useLocale();
 
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uncertainItem, setUncertainItem] = useState<LocalFieldReportRecord | null>(null);
   const [deleteItem, setDeleteItem] = useState<LocalFieldReportRecord | null>(null);
+  const [inquiryReplyId, setInquiryReplyId] = useState<string | null>(null);
+  const [inquiryReplyText, setInquiryReplyText] = useState('');
+  const [inquiryReplyErr, setInquiryReplyErr] = useState<string | null>(null);
 
   const reports = getByTrack('independent_need_report');
 
@@ -88,6 +93,27 @@ export function IndependentMyReportsScreen({
     }
   };
 
+  const handleReplyInquiry = async (item: LocalFieldReportRecord) => {
+    const trimmed = inquiryReplyText.trim();
+    if (trimmed.length < 5) {
+      setInquiryReplyErr('Please enter at least 5 characters responding to the NGO inquiry.');
+      return;
+    }
+    setInquiryReplyErr(null);
+    setBusyId(item.localId);
+    try {
+      await respondNeedInquiry(item.localId, { response_message: trimmed });
+      setInquiryReplyId(null);
+      setInquiryReplyText('');
+    } catch (err) {
+      setInquiryReplyErr(
+        err instanceof Error ? err.message : 'Unable to send inquiry response right now.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView
@@ -109,7 +135,28 @@ export function IndependentMyReportsScreen({
         ) : (
           reports.map((item) => {
             const badge = badgeFor(item.syncState, t);
-            return (
+            const handleReplyInquiry = async (item: LocalFieldReportRecord) => {
+    const trimmed = inquiryReplyText.trim();
+    if (trimmed.length < 5) {
+      setInquiryReplyErr('Please enter at least 5 characters responding to the NGO inquiry.');
+      return;
+    }
+    setInquiryReplyErr(null);
+    setBusyId(item.localId);
+    try {
+      await respondNeedInquiry(item.localId, { response_message: trimmed });
+      setInquiryReplyId(null);
+      setInquiryReplyText('');
+    } catch (err) {
+      setInquiryReplyErr(
+        err instanceof Error ? err.message : 'Unable to send inquiry response right now.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
               <SectionCard
                 key={item.localId}
                 title={item.title || t('editorEdit')}
@@ -136,9 +183,12 @@ export function IndependentMyReportsScreen({
                               ? 'Verified'
                               : item.latestBackendNeed.verification_status === 'rejected'
                                 ? 'Rejected'
-                                : item.latestBackendNeed.verification_status === 'under_verification'
-                                  ? 'Under Review'
-                                  : 'Pending Verification'
+                                : item.latestBackendNeed.verification_status === 'inquiry_requested'
+                                  ? 'Inquiry Requested'
+                                  : item.latestBackendNeed.verification_status ===
+                                      'under_verification'
+                                    ? 'Under Review'
+                                    : 'Pending Verification'
                           }
                           tone={
                             item.latestBackendNeed.verification_status === 'verified'
@@ -155,6 +205,67 @@ export function IndependentMyReportsScreen({
                           />
                         ) : null}
                       </View>
+                    ) : null}
+                    {item.latestBackendNeed?.inquiry_message ? (
+                      <AlertBanner
+                        tone="warning"
+                        message={`NGO Inquiry${
+                          item.latestBackendNeed.inquiry_requested_by_organization_name
+                            ? ` (${item.latestBackendNeed.inquiry_requested_by_organization_name})`
+                            : ''
+                        }: ${item.latestBackendNeed.inquiry_message}`}
+                      />
+                    ) : null}
+                    {item.latestBackendNeed?.inquiry_response ? (
+                      <AlertBanner
+                        tone="success"
+                        message={`Your response: ${item.latestBackendNeed.inquiry_response}`}
+                      />
+                    ) : null}
+                    {item.latestBackendNeed?.verification_status === 'inquiry_requested' ? (
+                      inquiryReplyId === item.localId ? (
+                        <View style={styles.inquiryReplyBox}>
+                          {inquiryReplyErr ? (
+                            <AlertBanner tone="danger" message={inquiryReplyErr} />
+                          ) : null}
+                          <FormField
+                            label="Respond to NGO Inquiry"
+                            value={inquiryReplyText}
+                            onChangeText={setInquiryReplyText}
+                            placeholder="Share location clarifications, victim details, or verification info..."
+                            multiline
+                          />
+                          <View style={styles.rowBtns}>
+                            <View style={styles.half}>
+                              <MobileButton
+                                label={t('cancel')}
+                                variant="outline"
+                                onPress={() => {
+                                  setInquiryReplyId(null);
+                                  setInquiryReplyErr(null);
+                                }}
+                              />
+                            </View>
+                            <View style={styles.half}>
+                              <MobileButton
+                                label="Send Response"
+                                loading={busyId === item.localId}
+                                onPress={() => void handleReplyInquiry(item)}
+                              />
+                            </View>
+                          </View>
+                        </View>
+                      ) : (
+                        <MobileButton
+                          label="Reply to Inquiry"
+                          variant="secondary"
+                          onPress={() => {
+                            setInquiryReplyId(item.localId);
+                            setInquiryReplyText(item.latestBackendNeed?.inquiry_response || '');
+                            setInquiryReplyErr(null);
+                          }}
+                        />
+                      )
                     ) : null}
                     {item.latestBackendNeed?.rejection_reason ? (
                       <AlertBanner
@@ -276,6 +387,13 @@ const styles = StyleSheet.create({
   statusMetaBlock: {
     gap: spacing.xs,
     marginBottom: spacing.xs,
+  },
+  inquiryReplyBox: {
+    marginTop: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+    gap: spacing.xs,
   },
   badgeRow: {
     flexDirection: 'row',

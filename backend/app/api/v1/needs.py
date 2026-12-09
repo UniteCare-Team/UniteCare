@@ -45,6 +45,7 @@ from app.needs.schemas import (
     NeedDetailResponse,
     NeedEvidenceAttachmentSummary,
     NeedEvidenceUploadRequest,
+    NeedInquiryResponseInput,
     NeedPoolListResponse,
     NeedReleaseRequest,
     NeedVerificationRequest,
@@ -288,6 +289,29 @@ def download_need_evidence(
             headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
         )
     except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_needs_exception(exc) from exc
+
+
+@router.post(
+    "/{need_id}/inquiry-response",
+    response_model=NeedDetailResponse,
+    summary="Submit reporter clarification response for an active inquiry",
+)
+def respond_to_need_inquiry(
+    need_id: UUID,
+    payload: NeedInquiryResponseInput,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsService, Depends(get_needs_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> NeedDetailResponse:
+    try:
+        result = service.respond_to_inquiry(principal, need_id, payload)
+        db.commit()
+        return result
+    except Exception as exc:
+        db.rollback()
         if isinstance(exc, HTTPException):
             raise
         raise _map_needs_exception(exc) from exc

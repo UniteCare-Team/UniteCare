@@ -69,6 +69,7 @@ from app.needs.schemas import (
     NeedDetailResponse,
     NeedEvidenceAttachmentSummary,
     NeedEvidenceUploadRequest,
+    NeedInquiryResponseInput,
     NeedPoolItemResponse,
     NeedPoolListResponse,
     NeedReleaseRequest,
@@ -567,6 +568,30 @@ class NeedsService:
                         )
                     )
 
+        inquiry_org_name = (
+            org_names.get(need.inquiry_requested_by_organization_id)
+            if need.inquiry_requested_by_organization_id
+            and (
+                ctx.is_platform_admin
+                or caller_is_submitter
+                or ctx.organization_id == need.inquiry_requested_by_organization_id
+            )
+            else None
+        )
+        expose_inquiry = bool(
+            ctx.is_platform_admin
+            or caller_is_submitter
+            or (
+                ctx.organization_id is not None
+                and ctx.organization_id
+                in (
+                    need.inquiry_requested_by_organization_id,
+                    need.target_organization_id,
+                    need.claimed_by_organization_id,
+                )
+            )
+            or need.distribution_mode == NeedDistributionMode.ALL_ELIGIBLE_NGOS.value
+        )
         target_org_name = (
             org_names.get(need.target_organization_id)
             if need.target_organization_id
@@ -655,6 +680,23 @@ class NeedsService:
             "verification_notes": safe_verification_notes,
             "rejection_reason": need.rejection_or_return_reason
             if verification_status == NeedVerificationStatus.REJECTED
+            else None,
+            "inquiry_message": need.inquiry_message if expose_inquiry else None,
+            "inquiry_requested_at": _ensure_utc(need.inquiry_requested_at)
+            if expose_inquiry
+            else None,
+            "inquiry_requested_by_organization_name": inquiry_org_name
+            if expose_inquiry
+            else None,
+            "inquiry_response": need.inquiry_response if expose_inquiry else None,
+            "inquiry_responded_at": _ensure_utc(need.inquiry_responded_at)
+            if expose_inquiry
+            else None,
+            "invalid_category": need.invalid_category
+            if verification_status == NeedVerificationStatus.REJECTED
+            else None,
+            "accepted_field_submission_id": need.accepted_field_submission_id
+            if (claimed_by_my_org or ctx.is_platform_admin)
             else None,
             "occupancy_status": occupancy_status,
             "occupancy_label": occupancy_label,
@@ -1229,6 +1271,7 @@ class NeedsService:
                 n.target_organization_id,
                 n.verified_by_organization_id,
                 n.claimed_by_organization_id,
+                n.inquiry_requested_by_organization_id,
             ):
                 if oid:
                     org_ids.add(oid)
@@ -1275,6 +1318,7 @@ class NeedsService:
                 n.submitting_organization_id,
                 n.target_organization_id,
                 n.verified_by_organization_id,
+                n.inquiry_requested_by_organization_id,
             ):
                 if oid:
                     org_ids.add(oid)
@@ -1288,6 +1332,59 @@ class NeedsService:
             self._serialize_need(n, ctx, org_names, branch_names) for n in needs
         ]
         return MyReporterNeedsListResponse(items=serialized, total=len(serialized))
+
+    def respond_to_inquiry(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedInquiryResponseInput,
+    ) -> NeedDetailResponse:
+        """Allow the submitting Independent Field Reporter / Social Worker to answer an officer inquiry."""
+        ctx = self._authz.resolve(principal)
+        if principal.is_restricted:
+            raise NeedsAuthorizationError(
+                "Restricted accounts cannot submit inquiry responses."
+            )
+
+        need = self._repo.get_need_by_id(need_id, load_collaborations=True)
+        if need is None:
+            raise NeedNotFoundError(f"Community need '{need_id}' was not found.")
+
+        if need.submitted_by_user_id != principal.user_id:
+            raise NeedsAuthorizationError(
+                "Only the original reporter may respond to an inquiry on this request."
+            )
+
+        if need.verification_status != NeedVerificationStatus.INQUIRY_REQUESTED.value:
+            raise NeedNotEligibleError(
+                "No clarification inquiry is currently open for this submission."
+            )
+
+        now = _utcnow()
+        msg = payload.response_message.strip()
+        if payload.additional_context and payload.additional_context.strip():
+            msg = f"{msg}\n\nAdditional context: {payload.additional_context.strip()}"
+
+        prev_status = need.verification_status
+        need.inquiry_response = msg
+        need.inquiry_responded_at = now
+        need.verification_status = NeedVerificationStatus.UNDER_VERIFICATION.value
+        self._session.flush()
+
+        self._record_audit(
+            need_id=need.id,
+            organization_id=need.inquiry_requested_by_organization_id
+            or need.target_organization_id,
+            actor_user_id=principal.user_id,
+            actor_role=self._primary_actor_role(ctx),
+            action="need.inquiry_responded",
+            from_state=prev_status,
+            to_state=need.verification_status,
+            reason=msg,
+        )
+        return self._reload_and_serialize_detail(
+            need.id, ctx, force_reviewer_provenance=True
+        )
 
     def verify_reporter_need(
         self,
@@ -1649,6 +1746,7 @@ class NeedsService:
             need.target_organization_id,
             need.verified_by_organization_id,
             need.claimed_by_organization_id,
+            need.inquiry_requested_by_organization_id,
         ):
             if oid:
                 org_ids.add(oid)
@@ -1794,6 +1892,7 @@ class NeedsService:
             need.target_organization_id,
             need.verified_by_organization_id,
             need.claimed_by_organization_id,
+            need.inquiry_requested_by_organization_id,
         ):
             if oid:
                 org_ids.add(oid)

@@ -12,11 +12,22 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.needs.enums import (
     CollaborationStatus,
     NeedCategory,
+    NeedDistributionMode,
+    NeedOccupancyStatus,
+    NeedSourceType,
     NeedStatus,
     NeedUrgency,
+    NeedVerificationStatus,
     NeedWorkflowStatus,
+    ReporterInvalidCategory,
 )
-from app.needs.schemas import NeedCollaborationResponse, ResourceRequirementSchema
+from app.needs.schemas import (
+    NeedAuditLogEntryResponse,
+    NeedCollaborationResponse,
+    NeedEvidenceAttachmentSummary,
+    NeedReviewFlagItem,
+    ResourceRequirementSchema,
+)
 from app.needs_officer.enums import (
     AssessmentGroupStatus,
     AssistanceType,
@@ -156,10 +167,14 @@ class OverviewCountsResponse(BaseModel):
     clinical_review_requested_count: int = 0
     work_order_ready_count: int = 0
     approved_work_orders_count: int = 0
+    need_requests_pending_count: int = 0
+    need_requests_inquiry_count: int = 0
 
 
 class OverviewPriorityItem(BaseModel):
-    item_type: Literal["field_submission", "need_draft", "approval_pending"]
+    item_type: Literal[
+        "need_request", "field_submission", "need_draft", "approval_pending"
+    ]
     id: UUID
     title: str
     locality_or_branch: str | None = None
@@ -484,6 +499,9 @@ class SubmissionCorrectionRequest(BaseOfficerSchema):
     affected_families_count: int | None = Field(default=None, ge=0, le=500000)
     beneficiary_family_info: str | None = Field(default=None, max_length=2000)
     additional_feedback: str | None = Field(default=None, max_length=3000)
+    address_line: str | None = Field(default=None, max_length=500)
+    source_of_information: str | None = Field(default=None, max_length=255)
+    additional_notes: str | None = Field(default=None, max_length=3000)
     correction_reason: str = Field(..., min_length=3, max_length=1000)
 
 
@@ -536,6 +554,7 @@ class FieldSubmissionListItem(BaseModel):
     beneficiary_alias: str = ""
     is_follow_up: bool = False
     linked_need_id: UUID | None = None
+    source_community_need_id: UUID | None = None
     duplicate_of_submission_id: UUID | None = None
     assessment_groups: list[LinkedAssessmentGroupSummary] = Field(default_factory=list)
     submitted_at: datetime
@@ -1186,3 +1205,111 @@ class CollaborationRequestIssueInput(BaseOfficerSchema):
 
 class CollaborationRequestCompleteInput(BaseOfficerSchema):
     completion_notes: str | None = Field(default=None, max_length=1500)
+
+
+# =============================================================================
+# Need Requests — Independent Reporter Submissions Intake Queue
+# =============================================================================
+
+NeedRequestStatusFilter = Literal[
+    "all",
+    "pending_review",
+    "inquiry_requested",
+    "accepted",
+    "invalid",
+]
+
+
+class OfficerNeedRequestListItem(BaseModel):
+    id: UUID
+    title: str
+    short_description: str
+    description: str
+    category: NeedCategory
+    additional_categories: list[NeedCategory] = Field(default_factory=list)
+    urgency: NeedUrgency
+    locality: str | None = None
+    pin_code: str | None = None
+    ward_or_gp: str | None = None
+    landmark: str | None = None
+    city: str
+    district: str | None = None
+    state_province: str
+    country_code: str
+    affected_people_count: int | None = None
+    affected_families_count: int | None = None
+    required_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+    source_type: NeedSourceType
+    source_label: str
+    reporter_reference: str
+    distribution_mode: NeedDistributionMode
+    target_organization_id: UUID | None = None
+    target_organization_name: str | None = None
+    verification_status: NeedVerificationStatus
+    occupancy_status: NeedOccupancyStatus
+    occupancy_label: str
+    claimed_by_my_organization: bool = False
+    is_occupied_by_other_ngo: bool = False
+    claimed_by_organization_name: str | None = None
+    claimed_at: datetime | None = None
+    accepted_field_submission_id: UUID | None = None
+    inquiry_message: str | None = None
+    inquiry_requested_at: datetime | None = None
+    inquiry_requested_by_organization_name: str | None = None
+    inquiry_response: str | None = None
+    inquiry_responded_at: datetime | None = None
+    invalid_category: str | None = None
+    rejection_reason: str | None = None
+    evidence_count: int = 0
+    has_gps: bool = False
+    geo_latitude: float | None = None
+    geo_longitude: float | None = None
+    geo_accuracy_meters: float | None = None
+    geo_captured_at: datetime | None = None
+    observed_at: datetime | None = None
+    ai_assisted: bool = False
+    review_flags: list[NeedReviewFlagItem] = Field(default_factory=list)
+    can_accept: bool = False
+    can_inquire: bool = False
+    can_mark_invalid: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class OfficerNeedRequestDetailResponse(OfficerNeedRequestListItem):
+    evidence_attachments: list[NeedEvidenceAttachmentSummary] = Field(
+        default_factory=list
+    )
+    ai_provenance: dict[str, Any] | None = None
+    audit_history: list[NeedAuditLogEntryResponse] = Field(default_factory=list)
+
+
+class OfficerNeedRequestListResponse(BaseModel):
+    items: list[OfficerNeedRequestListItem]
+    total: int
+    skip: int
+    limit: int
+    pending_review_count: int = 0
+    inquiry_requested_count: int = 0
+    accepted_count: int = 0
+    invalid_count: int = 0
+
+
+class NeedRequestAcceptInput(BaseOfficerSchema):
+    branch_id: UUID | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class NeedRequestInquiryInput(BaseOfficerSchema):
+    message: str = Field(..., min_length=5, max_length=2000)
+
+
+class NeedRequestInvalidInput(BaseOfficerSchema):
+    invalid_category: ReporterInvalidCategory
+    reason: str = Field(..., min_length=5, max_length=2000)
+
+
+class NeedRequestAcceptResponse(BaseModel):
+    request: OfficerNeedRequestDetailResponse
+    field_submission_id: UUID
+    field_submission: FieldSubmissionDetailResponse

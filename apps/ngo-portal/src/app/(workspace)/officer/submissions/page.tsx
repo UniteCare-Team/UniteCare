@@ -20,7 +20,6 @@ import {
   getSafeUserErrorMessage,
   type FieldSubmissionListItem,
   type FieldSubmissionStatus,
-  type NeedCategory,
   type NeedUrgency,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
@@ -34,6 +33,10 @@ import {
   URGENCY_STYLES,
   formatOfficerDate,
 } from '@/components/officer/officer-utils';
+import {
+  FieldSubmissionFormFields,
+  type FieldSubmissionFormValues,
+} from '@/components/officer/FieldSubmissionFormFields';
 
 const PAGE_SIZE = 20;
 
@@ -61,22 +64,29 @@ function OfficerSubmissionsContent() {
   );
 
   // Create Submission Modal (allows authorized NGO staff to log ground submissions)
+  const EMPTY_FORM_VALUES: FieldSubmissionFormValues = {
+    title: '',
+    description: '',
+    branch_id: '',
+    locality: '',
+    pin_code: '',
+    ward_or_gp: '',
+    landmark: '',
+    city: '',
+    district: '',
+    state_province: '',
+    address_line: '',
+    urgency: 'medium',
+    category: 'food_and_nutrition',
+    affected_families_count: '',
+    affected_people_count: '',
+    source_of_information: '',
+    additional_notes: '',
+  };
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [newTitle, setNewTitle] = useState('');
-  const [newDesc, setNewDesc] = useState('');
-  const [newBranchId, setNewBranchId] = useState('');
-  const [newLocality, setNewLocality] = useState('');
-  const [newCity, setNewCity] = useState('');
-  const [newDistrict, setNewDistrict] = useState('');
-  const [newState, setNewState] = useState('');
-  const [newAddress, setNewAddress] = useState('');
-  const [newUrgency, setNewUrgency] = useState<NeedUrgency>('medium');
-  const [newCategory, setNewCategory] = useState<NeedCategory>('food_and_nutrition');
-  const [newFamilies, setNewFamilies] = useState('');
-  const [newPeople, setNewPeople] = useState('');
-  const [newSourceInfo, setNewSourceInfo] = useState('');
+  const [formValues, setFormValues] = useState<FieldSubmissionFormValues>(EMPTY_FORM_VALUES);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -123,38 +133,42 @@ function OfficerSubmissionsContent() {
   const handleCreateSubmission = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateError(null);
-    if (!newTitle.trim() || !newDesc.trim() || !newCity.trim() || !newState.trim()) {
+    if (
+      !formValues.title.trim() ||
+      !formValues.description.trim() ||
+      !formValues.city.trim() ||
+      !formValues.state_province.trim()
+    ) {
       setCreateError('Title, description, city, and state are required.');
       return;
     }
     setCreating(true);
     try {
       await apiClient.needsOfficer.createSubmission({
-        title: newTitle.trim(),
-        description: newDesc.trim(),
-        branch_id: newBranchId || selectedBranchId || undefined,
-        locality: newLocality.trim() || undefined,
-        city: newCity.trim(),
-        district: newDistrict.trim() || undefined,
-        state_province: newState.trim(),
-        address_line: newAddress.trim() || undefined,
-        urgency: newUrgency,
-        category: newCategory,
-        affected_families_count: newFamilies ? Number(newFamilies) : undefined,
-        affected_people_count: newPeople ? Number(newPeople) : undefined,
-        source_of_information: newSourceInfo.trim() || undefined,
+        title: formValues.title.trim(),
+        description: formValues.description.trim(),
+        branch_id: formValues.branch_id || selectedBranchId || undefined,
+        locality: formValues.locality.trim() || undefined,
+        pin_code: formValues.pin_code.trim() || undefined,
+        ward_or_gp: formValues.ward_or_gp.trim() || undefined,
+        landmark: formValues.landmark.trim() || undefined,
+        city: formValues.city.trim(),
+        district: formValues.district.trim() || undefined,
+        state_province: formValues.state_province.trim(),
+        address_line: formValues.address_line.trim() || undefined,
+        urgency: formValues.urgency,
+        category: formValues.category,
+        affected_families_count: formValues.affected_families_count
+          ? Number(formValues.affected_families_count)
+          : undefined,
+        affected_people_count: formValues.affected_people_count
+          ? Number(formValues.affected_people_count)
+          : undefined,
+        source_of_information: formValues.source_of_information.trim() || undefined,
+        additional_notes: formValues.additional_notes.trim() || undefined,
       });
       setCreateOpen(false);
-      setNewTitle('');
-      setNewDesc('');
-      setNewLocality('');
-      setNewCity('');
-      setNewDistrict('');
-      setNewState('');
-      setNewAddress('');
-      setNewFamilies('');
-      setNewPeople('');
-      setNewSourceInfo('');
+      setFormValues(EMPTY_FORM_VALUES);
       await Promise.all([loadSubmissions(), refreshCounts()]);
     } catch (err) {
       setCreateError(getSafeUserErrorMessage(err, 'Unable to create field submission.'));
@@ -385,6 +399,11 @@ function OfficerSubmissionsContent() {
                       >
                         {item.title}
                       </Link>
+                      {item.source_community_need_id && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-semibold mt-0.5">
+                          From Reporter Request
+                        </span>
+                      )}
                       <p className="text-[11px] text-slate-500 truncate mt-0.5">
                         {item.short_description}
                       </p>
@@ -537,164 +556,15 @@ function OfficerSubmissionsContent() {
                   {createError}
                 </div>
               )}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Title *</label>
-                <input
-                  type="text"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="Short summary of ground report"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Description *</label>
-                <textarea
-                  required
-                  rows={3}
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  placeholder="Detailed field observations and situation report..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Domain *</label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as NeedCategory)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-                  >
-                    <option value="food_and_nutrition">Food &amp; Nutrition</option>
-                    <option value="healthcare">Healthcare &amp; Medical</option>
-                    <option value="disaster_relief">Disaster Relief</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Urgency *</label>
-                  <select
-                    value={newUrgency}
-                    onChange={(e) => setNewUrgency(e.target.value as NeedUrgency)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-                  >
-                    <option value="critical">Critical</option>
-                    <option value="high">High</option>
-                    <option value="medium">Medium</option>
-                    <option value="low">Low</option>
-                  </select>
-                </div>
-                {context && context.accessible_branches.length > 0 && (
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Branch</label>
-                    <select
-                      value={newBranchId || selectedBranchId}
-                      onChange={(e) => setNewBranchId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
-                    >
-                      {context.is_org_wide_scope && <option value="">Organization HQ</option>}
-                      {context.accessible_branches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Locality</label>
-                  <input
-                    type="text"
-                    value={newLocality}
-                    onChange={(e) => setNewLocality(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">City *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newCity}
-                    onChange={(e) => setNewCity(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">State *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newState}
-                    onChange={(e) => setNewState(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">District</label>
-                  <input
-                    type="text"
-                    value={newDistrict}
-                    onChange={(e) => setNewDistrict(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Address (Private)
-                  </label>
-                  <input
-                    type="text"
-                    value={newAddress}
-                    onChange={(e) => setNewAddress(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Affected Families
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={newFamilies}
-                    onChange={(e) => setNewFamilies(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Affected People
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={newPeople}
-                    onChange={(e) => setNewPeople(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Source of Info
-                  </label>
-                  <input
-                    type="text"
-                    value={newSourceInfo}
-                    onChange={(e) => setNewSourceInfo(e.target.value)}
-                    placeholder="e.g. Ward visit"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  />
-                </div>
-              </div>
+              <FieldSubmissionFormFields
+                values={{
+                  ...formValues,
+                  branch_id: formValues.branch_id || selectedBranchId,
+                }}
+                onChange={(patch) => setFormValues((prev) => ({ ...prev, ...patch }))}
+                branchOptions={context?.accessible_branches}
+                allowOrgHqBranch={Boolean(context?.is_org_wide_scope)}
+              />
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
