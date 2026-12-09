@@ -1,72 +1,110 @@
-# UniteCare AI Provider & Task Configuration Guide
+# UniteCare AI Provider & Task Configuration Guide (Phase 2)
 
-## 1. Phase 1 Default Posture
+## 1. Default Safe Posture
 
-By default in Phase 1:
+By default across development, staging, and production:
 - `UNITECARE_AI_ENABLED=false` — External AI gateway execution is **OFF**.
 - `UNITECARE_AI_ALLOW_PAID_MODELS=false` — Paid models are strictly blocked.
-- `UNITECARE_AI_ALLOW_BILLING_UPGRADE=false` — Automatic billing upgrades are forbidden (validated at startup).
-- `UNITECARE_AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE=false` — Automatic credit purchases are forbidden (validated at startup).
-- `UNITECARE_AI_ALLOW_MOCK_PROVIDER=false` — Mock provider is disabled by default and strictly forbidden in `staging` and `production` environments.
-- `UNITECARE_AI_PROVIDER=local` and `UNITECARE_SEMANTIC_MATCHING_ENABLED=false` — Existing deterministic workflows remain active with $0 external cost.
+- `UNITECARE_AI_ALLOW_BILLING_UPGRADE=false` — Startup validator rejects `true`.
+- `UNITECARE_AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE=false` — Startup validator rejects `true`.
+- `UNITECARE_AI_ALLOW_MOCK_PROVIDER=false` — Disabled by default; startup validator forbids `true` in `staging` and `production`.
+- `UNITECARE_AI_ENABLED_PROVIDERS=[]` — **Setting an API key alone NEVER enables a provider.** Operators must explicitly enable `AI_ENABLED=true`, list the provider in `AI_ENABLED_PROVIDERS`, and verify allowlisted models.
+- `UNITECARE_AI_PROVIDER=local` and `UNITECARE_SEMANTIC_MATCHING_ENABLED=false` — Deterministic workflows remain active at \$0/month.
 
 ---
 
 ## 2. Backend Environment Variables (Server-Side Only)
 
 > [!CAUTION]
-> Never place AI provider API keys in `apps/android/`, `apps/ngo-portal/`, `apps/platform-admin/`, `NEXT_PUBLIC_*` variables, git-tracked files, logs, or API error messages.
+> Never place AI provider API keys in `apps/android/`, `apps/ngo-portal/`, `apps/platform-admin/`, `NEXT_PUBLIC_*` variables, git-tracked files, logs, or API error messages. Use placeholder values in documentation and `.env.example`.
+
+List-type variables accept either JSON arrays (`["groq","nvidia_nim"]`) or comma-separated strings (`groq,nvidia_nim`).
 
 | Variable | Alias(es) | Default | Secret? | Purpose |
 |---|---|---|---|---|
-| `UNITECARE_AI_ENABLED` | `AI_ENABLED` | `false` | No | Master kill switch for the Unified AI Gateway and external Gemini calls |
-| `UNITECARE_AI_ALLOW_PAID_MODELS` | `AI_ALLOW_PAID_MODELS` | `false` | No | Must stay `false` under UniteCare's strict zero-billing policy |
-| `UNITECARE_AI_ALLOW_BILLING_UPGRADE` | `AI_ALLOW_BILLING_UPGRADE` | `false` | No | Validator rejects `true` to prevent billing upgrades |
-| `UNITECARE_AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE` | `AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE` | `false` | No | Validator rejects `true` to prevent auto credit top-ups |
-| `UNITECARE_AI_ALLOW_MOCK_PROVIDER` | `AI_ALLOW_MOCK_PROVIDER` | `false` | No | Test/dev only; rejected in `staging`/`production` |
-| `UNITECARE_AI_ENABLED_PROVIDERS` | `AI_ENABLED_PROVIDERS` | `[]` | No | JSON list of enabled provider IDs (e.g. `["groq"]`) |
-| `UNITECARE_AI_ALLOWED_MODELS` | `AI_ALLOWED_MODELS` | `[]` | No | Explicit external model allowlist; when non-empty, unlisted external models are blocked |
+| `UNITECARE_AI_ENABLED` | `AI_ENABLED` | `false` | No | Master kill switch for Unified AI Gateway and migrated Gemini paths |
+| `UNITECARE_AI_ALLOW_PAID_MODELS` | `AI_ALLOW_PAID_MODELS` | `false` | No | Must stay `false` under strict zero-billing policy |
+| `UNITECARE_AI_ALLOW_BILLING_UPGRADE` | `AI_ALLOW_BILLING_UPGRADE` | `false` | No | Validator rejects `true` |
+| `UNITECARE_AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE` | `AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE` | `false` | No | Validator rejects `true` |
+| `UNITECARE_AI_ALLOW_MOCK_PROVIDER` | `AI_ALLOW_MOCK_PROVIDER` | `false` | No | Local test/dev only; rejected in `staging`/`production` |
+| `UNITECARE_AI_ENABLED_PROVIDERS` | `AI_ENABLED_PROVIDERS` | `[]` | No | Explicitly enabled provider IDs (`nvidia_nim`, `groq`, `cloudflare_workers_ai`, `openrouter`, `gemini`) |
+| `UNITECARE_AI_ALLOWED_MODELS` | `AI_ALLOWED_MODELS` | `[]` | No | Global external model allowlist; when non-empty, unlisted external models are blocked |
+| `UNITECARE_AI_NVIDIA_NIM_ALLOWED_MODELS` | `AI_NVIDIA_NIM_ALLOWED_MODELS` | `[]` | No | Optional NVIDIA NIM model allowlist override (defaults to verified free dev models) |
+| `UNITECARE_AI_GROQ_ALLOWED_MODELS` | `AI_GROQ_ALLOWED_MODELS` | `[]` | No | Optional Groq model allowlist override |
+| `UNITECARE_AI_CLOUDFLARE_ALLOWED_MODELS` | `AI_CLOUDFLARE_ALLOWED_MODELS` | `[]` | No | Optional Cloudflare `@cf/...` model allowlist override |
+| `UNITECARE_AI_OPENROUTER_ALLOWED_MODELS` | `AI_OPENROUTER_ALLOWED_MODELS` | `[]` | No | Optional OpenRouter explicit `:free` route allowlist (unrestricted routers always blocked) |
+| `UNITECARE_AI_GEMINI_ALLOWED_MODELS` | `AI_GEMINI_ALLOWED_MODELS` | `[]` | No | Optional Gemini allowlist override (retired models always blocked) |
 | `UNITECARE_AI_ENABLED_TASKS` | `AI_ENABLED_TASKS` | `[]` | No | Optional task IDs to enable explicitly |
 | `UNITECARE_AI_DISABLED_TASKS` | `AI_DISABLED_TASKS` | `[]` | No | Task IDs to force-disable regardless of registry default |
-| `UNITECARE_AI_PROVIDER_DAILY_REQUEST_LIMIT` | `AI_PROVIDER_DAILY_REQUEST_LIMIT` | `200` | No | Per-process daily request cap per provider |
-| `UNITECARE_AI_TASK_DAILY_REQUEST_LIMIT` | `AI_TASK_DAILY_REQUEST_LIMIT` | `100` | No | Per-process daily request cap per task |
+| `UNITECARE_AI_TASK_MODEL_OVERRIDES` | `AI_TASK_MODEL_OVERRIDES` | `{}` | No | JSON map `{task_id: model_id}` overriding primary model (still validated against registry/allowlist/capabilities) |
+| `UNITECARE_AI_PROVIDER_DAILY_REQUEST_LIMIT` | `AI_PROVIDER_DAILY_REQUEST_LIMIT` | `200` | No | Default persistent daily request cap per provider |
+| `UNITECARE_AI_NVIDIA_NIM_DAILY_REQUEST_LIMIT` | `AI_NVIDIA_NIM_DAILY_REQUEST_LIMIT` | `null` | No | Optional NVIDIA NIM daily cap override |
+| `UNITECARE_AI_GROQ_DAILY_REQUEST_LIMIT` | `AI_GROQ_DAILY_REQUEST_LIMIT` | `null` | No | Optional Groq daily cap override |
+| `UNITECARE_AI_CLOUDFLARE_DAILY_REQUEST_LIMIT` | `AI_CLOUDFLARE_DAILY_REQUEST_LIMIT` | `null` | No | Optional Cloudflare daily cap override |
+| `UNITECARE_AI_OPENROUTER_DAILY_REQUEST_LIMIT` | `AI_OPENROUTER_DAILY_REQUEST_LIMIT` | `50` | No | Conservative daily cap matching OpenRouter's free 50 RPD tier |
+| `UNITECARE_AI_GEMINI_DAILY_REQUEST_LIMIT` | `AI_GEMINI_DAILY_REQUEST_LIMIT` | `null` | No | Optional Gemini daily cap override |
+| `UNITECARE_AI_TASK_DAILY_REQUEST_LIMIT` | `AI_TASK_DAILY_REQUEST_LIMIT` | `100` | No | Persistent daily request cap per task |
 | `UNITECARE_AI_MAX_INPUT_BYTES` | `AI_MAX_INPUT_BYTES` | `32768` | No | Global ceiling on serialized text input bytes |
 | `UNITECARE_AI_MAX_OUTPUT_TOKENS` | `AI_MAX_OUTPUT_TOKENS` | `1024` | No | Global ceiling on completion output tokens |
-| `UNITECARE_AI_COOLDOWN_SECONDS` | `AI_COOLDOWN_SECONDS` | `120` | No | Default circuit-breaker cooldown duration |
-| `UNITECARE_AI_MAX_RETRIES` | `AI_MAX_RETRIES` | `1` | No | Maximum bounded retries on suitable transient failures |
-| `UNITECARE_AI_PROVIDER` | `AI_PROVIDER` | `local` | No | Legacy intake/embedding provider selector (`local` or `gemini`) |
-| `UNITECARE_AI_MODEL` | `AI_MODEL` | `null` | No | Optional legacy Gemini Vision OCR model |
-| `UNITECARE_AI_EMBEDDING_MODEL` | `AI_EMBEDDING_MODEL` | `gemini-embedding-001` | No | Optional embedding model (retired models blocked) |
-| `UNITECARE_SEMANTIC_MATCHING_ENABLED` | `SEMANTIC_MATCHING_ENABLED` | `false` | No | Enables optional embedding layer in `matching_worker.py` (also gated by `AI_ENABLED`) |
-| `GEMINI_API_KEY` | `UNITECARE_GEMINI_API_KEY` | `null` | **Yes** | Backend-only Google Gemini API key |
-| `NVIDIA_NIM_API_KEY` | `UNITECARE_NVIDIA_NIM_API_KEY` | `null` | **Yes** | Backend-only NVIDIA NIM API key (Phase 2) |
-| `GROQ_API_KEY` | `UNITECARE_GROQ_API_KEY` | `null` | **Yes** | Backend-only Groq API key (Phase 2) |
-| `CLOUDFLARE_AI_API_TOKEN` | `UNITECARE_CLOUDFLARE_AI_API_TOKEN` | `null` | **Yes** | Backend-only Cloudflare Workers AI token (Phase 2) |
-| `CLOUDFLARE_ACCOUNT_ID` | `UNITECARE_CLOUDFLARE_ACCOUNT_ID` | `null` | **Yes** | Backend-only Cloudflare account ID (Phase 2) |
-| `OPENROUTER_API_KEY` | `UNITECARE_OPENROUTER_API_KEY` | `null` | **Yes** | Backend-only OpenRouter API key (Phase 2 free `:free` routes only) |
+| `UNITECARE_AI_REQUEST_TIMEOUT_SECONDS` | `AI_REQUEST_TIMEOUT_SECONDS` | `8.0` | No | Per-request HTTP timeout ceiling |
+| `UNITECARE_AI_COOLDOWN_SECONDS` | `AI_COOLDOWN_SECONDS` | `120` | No | Default persistent cooldown window |
+| `UNITECARE_AI_COOLDOWN_FAILURE_THRESHOLD` | `AI_COOLDOWN_FAILURE_THRESHOLD` | `3` | No | Consecutive transient failures before opening circuit |
+| `UNITECARE_AI_MAX_RETRIES` | `AI_MAX_RETRIES` | `1` | No | Maximum bounded retries on suitable transient failures (never retries 429/402) |
+| `UNITECARE_AI_PROVIDER` | `AI_PROVIDER` | `local` | No | Legacy Gemini compatibility flag (`local` or `gemini`) |
+| `UNITECARE_AI_MODEL` | `AI_MODEL` | `null` | No | Optional Gemini Vision OCR model (routed through gateway) |
+| `UNITECARE_AI_EMBEDDING_MODEL` | `AI_EMBEDDING_MODEL` | `gemini-embedding-001` | No | Optional semantic embedding model (routed through gateway) |
+| `UNITECARE_SEMANTIC_MATCHING_ENABLED` | `SEMANTIC_MATCHING_ENABLED` | `false` | No | Enables optional embedding layer in `matching_worker.py` (requires `AI_ENABLED=true`) |
+| `NVIDIA_NIM_API_KEY` | `UNITECARE_NVIDIA_NIM_API_KEY` | `null` | **Yes** | Backend-only NVIDIA NIM API key |
+| `GROQ_API_KEY` | `UNITECARE_GROQ_API_KEY` | `null` | **Yes** | Backend-only Groq API key |
+| `CLOUDFLARE_ACCOUNT_ID` | `UNITECARE_CLOUDFLARE_ACCOUNT_ID` | `null` | **Yes** | Backend-only Cloudflare Account ID |
+| `CLOUDFLARE_AI_API_TOKEN` | `UNITECARE_CLOUDFLARE_AI_API_TOKEN` | `null` | **Yes** | Backend-only Cloudflare Workers AI API token |
+| `OPENROUTER_API_KEY` | `UNITECARE_OPENROUTER_API_KEY` | `null` | **Yes** | Backend-only OpenRouter API key |
+| `UNITECARE_AI_OPENROUTER_SITE_URL` | `AI_OPENROUTER_SITE_URL` | `null` | No | Optional non-secret `HTTP-Referer` attribution header |
+| `UNITECARE_AI_OPENROUTER_APP_NAME` | `AI_OPENROUTER_APP_NAME` | `UniteCare` | No | Optional non-secret `X-Title` attribution header |
+| `GEMINI_API_KEY` | `UNITECARE_GEMINI_API_KEY` | `null` | **Yes** | Backend-only Google Gemini API key (sent via `x-goog-api-key` header) |
 
 ---
 
-## 3. Registered Task-Specific AI Clusters
+## 3. Verified Provider API & Free-Tier Eligibility Notes
 
-| Task ID | Required Input Modalities | Primary Model (Candidate) | Fallback Sequence | Context Verification? | Enabled Default |
-|---|---|---|---|---|---|
-| `need_matching_verification` | `text`, `structured_json` | `llama-3.3-70b-versatile` (Groq) | `meta/llama-3.1-8b-instruct`, `meta-llama/llama-3.3-70b-instruct:free`, `mock-text-structured-v1` | **Yes (Mandatory)** | `True` (gated by `AI_ENABLED`) |
-| `need_clustering_verification` | `text`, `structured_json` | `llama-3.3-70b-versatile` (Groq) | `meta/llama-3.1-8b-instruct`, `mock-text-structured-v1` | **Yes (Mandatory)** | `True` (gated by `AI_ENABLED`) |
-| `ngo_document_understanding` | `text` | `gemini-2.5-flash` (Gemini) | `meta/llama-3.1-8b-instruct`, `mock-multimodal-vision-v1`, `mock-text-structured-v1` | No (Human review req.) | `True` (gated by `AI_ENABLED`) |
-| `field_report_understanding` | `text` | `gemini-2.5-flash` (Gemini) | `llama-3.3-70b-versatile`, `mock-multimodal-vision-v1`, `mock-text-structured-v1` | No (Human review req.) | `True` (gated by `AI_ENABLED`) |
-| `inventory_assistance` | `text`, `structured_json` | `meta/llama-3.1-8b-instruct` (NIM) | `@cf/meta/llama-3.1-8b-instruct`, `mock-text-structured-v1` | No (Human review req.) | `True` (gated by `AI_ENABLED`) |
-| `multilingual_translation` | `text` | `@cf/meta/llama-3.1-8b-instruct` (CF) | `llama-3.3-70b-versatile`, `mock-text-structured-v1` | No (Human review req.) | `True` (gated by `AI_ENABLED`) |
-| `text_summarization` | `text` | `meta/llama-3.1-8b-instruct` (NIM) | `@cf/meta/llama-3.1-8b-instruct`, `mock-text-structured-v1` | No (Human review req.) | `True` (gated by `AI_ENABLED`) |
-| `image_document_ocr` | `image` | `gemini-2.5-flash` (Gemini) | `mock-multimodal-vision-v1` | No (Human review req.) | `True` (gated by `AI_ENABLED`) |
-| `audio_speech_processing` | `audio` | `mock-audio-v1` | None | No (Human review req.) | `False` (Phase 7) |
-| `semantic_embedding` | `text` -> `embedding` | `gemini-embedding-001` (Gemini) | `mock-embedding-v1` | No (Candidate retrieval only) | `True` (gated by `AI_ENABLED`) |
+Free-tier provider quotas and terms are controlled by each third-party vendor and are **not permanent or guaranteed**. Always verify live account limits in each provider console before enabling in any environment.
+
+1. **NVIDIA NIM (`https://integrate.api.nvidia.com/v1/chat/completions`)**
+   - **Auth:** `Authorization: Bearer <NVIDIA_NIM_API_KEY>`.
+   - **Verified Terms & Limits:** Free hosted endpoints on `build.nvidia.com` are tied to the NVIDIA Developer Program without requiring a credit card, with dynamic unpublished rate limits (~40 RPM on common models). **Important:** NVIDIA's free hosted tier is restricted to **prototyping, development, testing, and research** — not unlimited commercial production.
+   - **Default Allowlist:** `meta/llama-3.1-8b-instruct`, `meta/llama-3.3-70b-instruct`.
+2. **Groq (`https://api.groq.com/openai/v1/chat/completions`)**
+   - **Auth:** `Authorization: Bearer <GROQ_API_KEY>`.
+   - **Verified Terms & Limits:** No credit card required for the free tier. Quotas are enforced per-model at the organization level (RPM, RPD, TPM, TPD; models can encounter tight TPM bounds such as ~8,000 TPM returning HTTP 413 or 429). Adapter parses `Retry-After` and `x-ratelimit-reset-*` headers into persistent cooldowns.
+   - **Default Allowlist:** `llama-3.3-70b-versatile`, `llama-3.1-8b-instant`.
+3. **Cloudflare Workers AI (`https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model_id}`)**
+   - **Auth:** `Authorization: Bearer <CLOUDFLARE_AI_API_TOKEN>` with backend-only `CLOUDFLARE_ACCOUNT_ID`.
+   - **Verified Terms & Limits:** Includes **10,000 free Neurons/day** on all plans. On the **Workers Free plan**, exceeding 10,000 Neurons/day triggers a hard limit failure without billing. **Caution:** On a **Workers Paid plan**, overages are billed (\$0.011 per 1,000 Neurons). Under UniteCare's zero-billing policy, keep Cloudflare Workers AI disabled unless the Cloudflare account is verified on the Free plan with conservative `AI_CLOUDFLARE_DAILY_REQUEST_LIMIT`.
+   - **Default Allowlist:** `@cf/meta/llama-3.1-8b-instruct`.
+4. **OpenRouter (`https://openrouter.ai/api/v1/chat/completions`)**
+   - **Auth:** `Authorization: Bearer <OPENROUTER_API_KEY>`.
+   - **Verified Terms & Limits:** Free `:free` model routes are capped at **20 RPM** and **50 RPD** for accounts with < \$10 lifetime credits (failed attempts count toward daily limits).
+   - **Zero-Billing Hardening:** Adapter rejects unrestricted routers (`openrouter/free`, `openrouter/auto`), refuses any model not in the explicit approved allowlist (suffix `:free` alone is insufficient), sends `"provider": {"allow_fallbacks": false}` without a `models` fallback array, rejects HTTP 402 with `AIBillingPolicyError`, and verifies the returned response `model` field against the allowlist.
+   - **Default Allowlist:** `meta-llama/llama-3.3-70b-instruct:free`.
+5. **Google Gemini (`https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` / `:embedContent`)**
+   - **Auth:** `x-goog-api-key: <GEMINI_API_KEY>` HTTP header (never placed in URL query strings).
+   - **Safety:** Retired models (`gemini-2.0-flash`, `gemini-1.5-*`, `text-embedding-004`, `embedding-001`) are explicitly blocked.
+   - **Default Allowlist:** `gemini-2.5-flash`, `gemini-embedding-001`.
 
 ---
 
-## 4. Provider Eligibility & Terms Notes
+## 4. Model Allowlist Onboarding Process
 
-- **NVIDIA NIM & Groq:** Integrated via `OpenAICompatibleAdapter` foundation; require free-tier developer keys and explicit allowlisting in `AI_ENABLED_PROVIDERS` and `AI_ALLOWED_MODELS` in Phase 2 after verifying rate limits and terms.
-- **Cloudflare Workers AI:** Reserved via `StubExternalProviderAdapter` for Phase 2 REST adapter implementation (`https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}`), bounded by free daily neuron quotas.
-- **Google Gemini API:** Subject to free-tier data/terms review; existing direct calls in `intake.py` and `matching.py` are now gated by `AI_ENABLED` and will migrate into the gateway in Phase 2.
-- **OpenRouter:** Only explicit `:free` model slugs (`is_free_tier_approved=True`, `is_paid=False`) are permitted; account credit top-up must remain disabled.
+To add a new free-tier model without touching application business logic:
+1. Verify current free-tier pricing, rate limits, and data/privacy terms in official vendor documentation.
+2. Register a `ModelSpec` in `backend/app/ai/registry.py` with accurate `CapabilityProfile`, `is_free_tier_approved=True`, and `is_paid=False`.
+3. Add the model ID to the provider adapter's allowlist (or `UNITECARE_AI_<PROVIDER>_ALLOWED_MODELS`) and `UNITECARE_AI_ALLOWED_MODELS` in deployment config.
+4. Assign it to a specific task cluster (via `TaskRegistry` or `UNITECARE_AI_TASK_MODEL_OVERRIDES`) only if modalities and output format match.
+
+---
+
+## 5. Local Development & Production Deployment Guidance
+
+- **Local Development (Offline / Zero-Cost):** Keep `UNITECARE_AI_ENABLED=false` (default) or enable `UNITECARE_AI_ALLOW_MOCK_PROVIDER=true` with `UNITECARE_AI_ENABLED=true` in `development`/`test` only.
+- **Database Migration Deployment:** Run `cd backend && uv run alembic upgrade head` (applies `0020_ai_gateway_persistent_accounting`, adding 3 additive tables with zero impact on existing tables).
+- **Production Posture:** Keep `UNITECARE_AI_ENABLED=false` and `UNITECARE_AI_ENABLED_PROVIDERS=[]` until explicit operational approval and live free-tier account verification are completed. Do not overwrite existing production environment secrets.

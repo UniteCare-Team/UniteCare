@@ -9,6 +9,8 @@ import { apiClient } from '@/lib/api';
 import {
   DEFAULT_PORTAL_AI_ASSIST_ENABLED,
   readPortalAiPreference,
+  savePortalAiPreferenceToBackend,
+  syncPortalAiPreferenceFromBackend,
   writePortalAiPreference,
 } from '@/lib/ai-preferences';
 import { LanguageProvider } from '@/context/LanguageContext';
@@ -83,6 +85,70 @@ describe('NGO Portal AI Preferences & Independent Reporter Verification Workflow
     assert.equal(readPortalAiPreference(), false);
 
     writePortalAiPreference(true);
+    assert.equal(readPortalAiPreference(), true);
+  });
+
+  test('NGO Portal AI preference syncs authoritatively from backend and surfaces save failures honestly', async () => {
+    writePortalAiPreference(true);
+
+    const mockApi = {
+      members: {
+        getMyProfile: async () => ({
+          user_id: 'u-1',
+          full_name: 'Officer A',
+          account_status: 'active',
+          roles: ['needs_officer'],
+          skills: [],
+          qualifications: [],
+          languages: [],
+          is_available: true,
+          availability_locked: false,
+          active_assignments_count: 0,
+          memberships: [],
+          ai_assist_enabled: false,
+        }),
+        updateMyProfile: async (payload: { ai_assist_enabled?: boolean | null }) => ({
+          user_id: 'u-1',
+          full_name: 'Officer A',
+          account_status: 'active',
+          roles: ['needs_officer'],
+          skills: [],
+          qualifications: [],
+          languages: [],
+          is_available: true,
+          availability_locked: false,
+          active_assignments_count: 0,
+          memberships: [],
+          ai_assist_enabled: Boolean(payload.ai_assist_enabled),
+        }),
+      },
+    };
+
+    // Backend false overrides stale localStorage true
+    const loaded = await syncPortalAiPreferenceFromBackend(mockApi);
+    assert.equal(loaded.synced, true);
+    assert.equal(loaded.enabled, false);
+    assert.equal(readPortalAiPreference(), false);
+
+    // Saving true persists to server and updates local cache
+    const saved = await savePortalAiPreferenceToBackend(mockApi, true, false);
+    assert.equal(saved.synced, true);
+    assert.equal(saved.enabled, true);
+    assert.equal(readPortalAiPreference(), true);
+
+    // Server save failure reverts to previous state and does NOT falsely claim saved
+    const failingApi = {
+      members: {
+        getMyProfile: mockApi.members.getMyProfile,
+        updateMyProfile: async () => {
+          throw new Error('Server unavailable');
+        },
+      },
+    };
+    const failed = await savePortalAiPreferenceToBackend(failingApi, false, true);
+    assert.equal(failed.synced, false);
+    assert.equal(failed.enabled, true);
+    assert.ok(failed.error);
     assert.equal(readPortalAiPreference(), true);
   });
 

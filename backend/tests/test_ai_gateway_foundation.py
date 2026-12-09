@@ -781,7 +781,8 @@ def test_ai_gateway_status_api_endpoint() -> None:
             assert body["allow_paid_models"] is False
             assert body["allow_billing_upgrade"] is False
             assert body["allow_automatic_credit_purchase"] is False
-            assert body["multi_instance_accounting_scope"] == "per_process_in_memory"
+            assert body["multi_instance_accounting_scope"] == "database_persistent"
+            assert body["external_ai_available"] is False
             task_ids = {t["task_id"] for t in body["tasks"]}
             assert TaskIdentifier.NEED_MATCHING_VERIFICATION.value in task_ids
             assert TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value in task_ids

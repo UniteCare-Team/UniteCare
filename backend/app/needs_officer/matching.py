@@ -18,13 +18,10 @@ Core guarantee:
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import re
 import unicodedata
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -491,17 +488,25 @@ def scrub_pii_for_embedding(text: str) -> str:
 def fetch_optional_embedding(
     non_pii_text: str,
     settings: Settings | None = None,
+    *,
+    db: Any | None = None,
+    gateway: Any | None = None,
+    user_ai_assist_enabled: bool | None = None,
 ) -> list[float] | None:
-    """Fetch an optional free-tier embedding vector strictly from PII-scrubbed text.
+    """Fetch an optional free-tier embedding vector via the Unified AI Gateway.
 
     Uses configurable `ai_embedding_model` (default `gemini-embedding-001`).
     Never raises and never blocks submission if disabled, unconfigured, deprecated,
-    rate-limited (429), quota-exhausted, or temporarily unreachable.
+    rate-limited (429), quota-exhausted, in cooldown, or temporarily unreachable.
     """
+    from app.ai.dependencies import resolve_ai_gateway
+    from app.ai.enums import DataClassification, TaskIdentifier
+    from app.ai.schemas import AIRequest
+
     cfg = settings or get_settings()
     if not cfg.ai_enabled or not cfg.semantic_matching_enabled:
         return None
-    if cfg.ai_provider.strip().lower() != "gemini" or not cfg.gemini_api_key:
+    if user_ai_assist_enabled is False:
         return None
 
     raw_model = (cfg.ai_embedding_model or "").strip()
@@ -515,46 +520,34 @@ def fetch_optional_embedding(
         return None
 
     cleaned = scrub_pii_for_embedding(non_pii_text)
-    if not cleaned:
+    if len(cleaned) < 2:
         return None
 
-    model_name = raw_model if raw_model.startswith("models/") else f"models/{raw_model}"
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/{model_name}:embedContent"
-        f"?key={cfg.gemini_api_key}"
-    )
-    payload = json.dumps(
-        {
-            "model": model_name,
-            "content": {"parts": [{"text": cleaned[:2000]}]},
-            "taskType": "SEMANTIC_SIMILARITY",
-            "outputDimensionality": cfg.ai_embedding_output_dimensionality,
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(
-            req, timeout=cfg.ai_request_timeout_seconds
-        ) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            values = data.get("embedding", {}).get("values")
-            if isinstance(values, list) and values:
-                return [float(v) for v in values]
-    except urllib.error.HTTPError as exc:
-        logger.warning(
-            "Optional semantic embedding provider returned HTTP %s (rate limit/quota/model error); falling back cleanly.",
-            exc.code,
+    bare_model = raw_model.removeprefix("models/")
+    gw = resolve_ai_gateway(settings=cfg, db=db, gateway=gateway)
+    response = gw.execute(
+        AIRequest(
+            task_id=TaskIdentifier.SEMANTIC_EMBEDDING.value,
+            payload={
+                "text": cleaned[:2000],
+                "output_dimensionality": cfg.ai_embedding_output_dimensionality,
+            },
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            user_ai_assist_enabled=user_ai_assist_enabled,
+            preferred_model=bare_model,
         )
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
-        logger.warning(
-            "Optional semantic embedding provider unavailable; falling back to deterministic matching: %s",
-            exc,
-        )
+    )
+    if not response.success or not response.structured_output:
+        if response.error_category:
+            logger.info(
+                "Optional semantic embedding unavailable via gateway (category=%s); using deterministic baseline.",
+                response.error_category.value,
+            )
+        return None
+
+    values = response.structured_output.get("vector")
+    if isinstance(values, list) and values:
+        return [float(v) for v in values]
     return None
 
 
@@ -563,6 +556,8 @@ def build_normalized_matching_data(
     *,
     settings: Settings | None = None,
     compute_embedding: bool = True,
+    db: Any | None = None,
+    gateway: Any | None = None,
 ) -> dict[str, Any]:
     """Compute normalized matching features stored separately from raw volunteer text.
 
@@ -597,7 +592,9 @@ def build_normalized_matching_data(
 
     embedding: list[float] | None = None
     if compute_embedding:
-        embedding = fetch_optional_embedding(non_pii_text, settings=settings)
+        embedding = fetch_optional_embedding(
+            non_pii_text, settings=settings, db=db, gateway=gateway
+        )
 
     return {
         "pin_code": pin,

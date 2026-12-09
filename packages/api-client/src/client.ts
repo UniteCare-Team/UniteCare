@@ -26,6 +26,7 @@ import {
 } from './errors';
 
 import type {
+  AIGatewayStatusDTO,
   AcceptInvitationRequest,
   AcceptInvitationResponse,
   ActiveNeedsListResponse,
@@ -3614,6 +3615,12 @@ export class ApiClient {
         'POST',
         payload
       );
+    },
+  };
+
+  ai = {
+    getStatus: (): Promise<AIGatewayStatusDTO> => {
+      return this.request<AIGatewayStatusDTO>('/ai/status');
     },
   };
 }

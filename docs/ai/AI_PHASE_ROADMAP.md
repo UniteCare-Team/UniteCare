@@ -1,28 +1,34 @@
 # UniteCare AI Architecture Phase Roadmap
 
-This roadmap sequences UniteCare's task-specific, multimodal AI rollout after **Phase 1 (AI Inventory & Unified AI Gateway Foundation)** while preserving existing deterministic rules, privacy boundaries, zero-billing limits, and human review authority.
+This roadmap sequences UniteCare's task-specific, multimodal AI rollout while preserving existing deterministic rules, privacy boundaries, zero-billing limits, and human review authority.
 
 ---
 
-## Phase 1 (Completed Foundation): AI Inventory, Multimodal Framework & Unified AI Gateway
-- Audit all existing AI integrations, deterministic algorithms, schemas, and client AI toggles (`PHASE_1_AI_INVENTORY.md`).
-- Implement `backend/app/ai/` inside the FastAPI modular monolith (`TaskRegistry`, `ModelRegistry`, `CapabilityProfile`, `PrivacyPolicyEnforcer`, `CooldownManager`, `UsageAccountant`, `MockAIProvider`, `UnifiedAIGateway`).
-- Enforce `AI_ENABLED=false` default, zero-billing validators, and `GET /api/v1/ai/status`.
-- Gate existing direct Gemini calls in `intake.py` and `matching.py` behind `settings.ai_enabled`.
+## Phase 1 (Completed — PR #60): AI Inventory, Multimodal Framework & Unified AI Gateway
+- Audited all existing AI integrations, deterministic algorithms, schemas, and client AI toggles (`PHASE_1_AI_INVENTORY.md`).
+- Implemented `backend/app/ai/` inside the FastAPI modular monolith (`TaskRegistry`, `ModelRegistry`, `CapabilityProfile`, `PrivacyPolicyEnforcer`, `CooldownManager`, `UsageAccountant`, `MockAIProvider`, `UnifiedAIGateway`).
+- Enforced `AI_ENABLED=false` default, zero-billing validators, and `GET /api/v1/ai/status`.
+- Gated existing direct Gemini calls in `intake.py` and `matching.py` behind `settings.ai_enabled`.
 
 ---
 
-## Phase 2: Provider Adapters, Persistent Quota Accounting & Controlled Free-Tier Integration
-- Implement and verify live free-tier adapters behind `AIProviderAdapter`:
-  - `OpenAICompatibleAdapter` validation for **Groq**, **NVIDIA NIM**, and **OpenRouter (`:free` routes)**
-  - Dedicated **Cloudflare Workers AI** REST adapter
-  - Migrated **Gemini** gateway adapter (replacing direct `urllib.request` calls in `intake.py` and `matching.py`)
-- Upgrade `UsageAccountant` / `CooldownManager` from process-local memory to PostgreSQL-backed sliding-window counters (reusing `backend/app/auth/rate_limit.py` patterns) so quotas and cooldowns remain consistent across restarts and multiple instances.
-- Align NGO Portal AI preference toggle with `worker_profiles.ai_assist_enabled` and `GET /api/v1/ai/status` so web and Android share one canonical user preference.
+## Phase 2 (Completed): Persistent Reliability, Free-Tier Providers, Gateway Migration & Preference Sync
+- Added PostgreSQL-backed persistent quota accounting (`ai_quota_counters`, `ai_usage_events`) and cross-worker circuit-breaker cooldowns (`ai_provider_cooldowns`) via reversible Alembic migration `0020_ai_gateway_persistent_accounting`, with concurrency-safe `SELECT ... FOR UPDATE` quota reservation.
+- Implemented live provider adapters behind `AIProviderAdapter`:
+  - **NVIDIA NIM** (`NvidiaNimProviderAdapter`)
+  - **Groq** (`GroqProviderAdapter`)
+  - **Cloudflare Workers AI** (`CloudflareWorkersAIAdapter`, free daily neuron tier)
+  - **OpenRouter** (`OpenRouterFreeProviderAdapter`, explicit `:free` allowlist + `allow_fallbacks: false`)
+  - **Google Gemini** (`GeminiProviderAdapter`, `x-goog-api-key` header auth, multimodal OCR & semantic embeddings)
+- Migrated legacy direct Gemini calls in `backend/app/needs_officer/intake.py` and `backend/app/needs_officer/matching.py` behind `UnifiedAIGateway` (preserving deterministic parsing and local Tesseract OCR first).
+- Enforced `worker_profiles.ai_assist_enabled` on backend AI paths and synchronized NGO Portal AI preference with `/api/v1/me/profile` while maintaining full Android compatibility.
+- Enhanced `GET /api/v1/ai/status` with safe per-provider operational health and per-task availability/quota/cooldown reporting.
+- Kept production AI disabled by default (`AI_ENABLED=false`) and kept matching/clustering AI inactive.
+- See `docs/ai/PHASE_2_COMPLETION_REPORT.md` for full verification details.
 
 ---
 
-## Phase 3: Need Matching & AI Context Verification
+## Phase 3 (Next — Requires Controlled Approval): Need Matching & AI Context Verification
 - Wire `TaskIdentifier.NEED_MATCHING_VERIFICATION` into `backend/app/needs_officer/matching_worker.py` **after** deterministic candidate retrieval:
   1. Deterministic 4-layer engine retrieves and scores candidate pairs.
   2. Privacy-minimized candidate context (`MatchingVerificationInput`) is dispatched to `UnifiedAIGateway.verify_matching_candidates(...)`.
@@ -40,26 +46,18 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout after **
 ---
 
 ## Phase 5: NGO Document & Field-Report Understanding
-- Route `POST /api/v1/needs-officer/intake/extract` multimodal OCR/extraction through `field_report_understanding` and `image_document_ocr` gateway tasks (preserving deterministic regex/PDF/Tesseract baseline when AI is unavailable).
-- Populate `FieldSubmission.ai_extraction_result` cleanly and enforce `worker_profiles.ai_assist_enabled` on AI-backed endpoints.
+- Route `POST /api/v1/needs-officer/intake/extract` optional LLM field structuring through `field_report_understanding` (preserving deterministic regex/PDF/Tesseract baseline).
+- Populate `FieldSubmission.ai_extraction_result` cleanly.
 - Add optional non-authoritative `ngo_document_understanding` assistance for Platform Admin document review (never auto-approving NGOs or verifying legal identity).
-- Upgrade `POST /api/v1/needs-officer/drafts/assist` to optionally enhance local non-PII synthesis using `text_summarization` / `field_report_understanding` while retaining full deterministic fallback.
+- Optionally enhance `POST /api/v1/needs-officer/drafts/assist` via `text_summarization` / `field_report_understanding` while retaining full deterministic fallback.
 
 ---
 
 ## Phase 6: Inventory Assistance & Task-Specific Recommendations
-- Activate `inventory_assistance` task cluster to suggest non-authoritative resource/kit breakdowns for approved or drafted community needs, grounded strictly in verified item catalogs (`backend/app/needs_officer/catalog.py`) without hallucinating stock or quantities.
+- Activate `inventory_assistance` task cluster to suggest non-authoritative resource/kit breakdowns grounded strictly in verified item catalogs (`backend/app/needs_officer/catalog.py`) without hallucinating stock or quantities.
 
 ---
 
 ## Phase 7: Multilingual & Multimodal Task Expansion
 - Activate `multilingual_translation` for minimized operational descriptions across English, Hindi, Bengali, and regional languages.
 - Activate `audio_speech_processing` only where a compatible free-tier speech/audio model is configured and privacy-approved.
-- Expand `CapabilityProfile` checks for new modalities without redesigning the gateway core.
-
----
-
-## Later Phases: Evaluation, Monitoring & Model Improvements
-- Offline golden-set evaluation harnesses for matching verification accuracy, non-hallucination rates, and conflict detection.
-- Aggregated admin telemetry dashboards (latency, fallback rates, cooldown frequency, free-tier headroom) built on sanitized `UsageEvent` logs.
-- Controlled A/B or canary updates to task-specific `ModelSpec` assignments as free-tier provider offerings evolve.
