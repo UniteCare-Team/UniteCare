@@ -446,8 +446,22 @@ def build_default_task_registry() -> TaskRegistry:
                 AIProviderId.MOCK,
             ),
             prompt_template=(
-                "Evaluate whether candidate reports represent a cohesive operational need group. "
-                "Flag conflicting counts, domains, or locations explicitly."
+                "You are an independent UniteCare group context verifier. Evaluate the ENTIRE "
+                "candidate cluster as a group — pairwise similarity alone is insufficient if the "
+                "complete group contains contradictions or is overly broad. Never blindly agree "
+                "with deterministic similarity scores or titles. Independently assess: shared "
+                "resource/assistance objective, quantity and unit compatibility, urgency and time "
+                "window compatibility, locality compatibility, organizational/branch scope, "
+                "conflicting or unrelated members, duplicate/overlap concerns, and missing context. "
+                "Never invent missing facts. Return strict JSON with verification_status in "
+                "[supported, unsupported, insufficient_context, conflicting_context, needs_human_review], "
+                "group_cohesion_assessment in [cohesive, too_broad, contradictory, mixed, insufficient], "
+                "resource_compatibility in [compatible, incompatible, uncertain, missing], "
+                "location_time_compatibility in [compatible, incompatible, uncertain], "
+                "recommended_action in [keep_group, split_group, reject_group, needs_human_review], "
+                "evidence_strength in [strong, moderate, weak, insufficient], "
+                "supporting_factors, conflicting_signals, limitations, missing_context, "
+                "duplicate_or_overlap_concerns, and human_review_required=true."
             ),
             max_input_bytes=24576,
             max_output_tokens=1024,

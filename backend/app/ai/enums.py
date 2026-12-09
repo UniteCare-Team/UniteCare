@@ -66,6 +66,22 @@ class MatchEligibilityState(StrEnum):
     STALE = "stale"
 
 
+class ClusterEligibilityState(StrEnum):
+    """Explicit lifecycle state for candidate need clusters and AI group verification."""
+
+    CANDIDATE_CLUSTER = "candidate_cluster"
+    VERIFICATION_PENDING = "verification_pending"
+    VERIFICATION_SUPPORTED = "verification_supported"
+    VERIFICATION_UNSUPPORTED = "verification_unsupported"
+    VERIFICATION_INSUFFICIENT = "verification_insufficient"
+    VERIFICATION_CONFLICTING = "verification_conflicting"
+    VERIFICATION_UNAVAILABLE = "verification_unavailable"
+    HUMAN_REVIEW_REQUIRED = "human_review_required"
+    HUMAN_CONFIRMED = "human_confirmed"
+    HUMAN_REJECTED = "human_rejected"
+    STALE = "stale"
+
+
 class AIProviderId(StrEnum):
     """Logical provider identifiers supported by the gateway abstraction."""
 

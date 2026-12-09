@@ -38,10 +38,13 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout while pr
 
 ---
 
-## Phase 4: Need Clustering & Group Context Verification
-- Wire `TaskIdentifier.NEED_CLUSTERING_VERIFICATION` into suggested `AssessmentGroup` formation (`matching_worker.py`).
-- Evaluate group-level cohesion and conflicting counts/locations/domains before surfacing `SYSTEM_SUGGESTED` clusters as AI-verified suggestions.
-- Preserve existing finalized-group immutability and officer ownership rules.
+## Phase 4 (Completed — Disabled by Default Pending Operational Approval): Need Clustering & Group Context Verification
+- Audited existing `AssessmentGroup` and `matching_worker.py` clustering architecture (`docs/ai/PHASE_4_CLUSTERING_AUDIT.md`).
+- Extended `ClusteringVerificationInput`, `ClusteringVerificationOutput`, `ClusterEligibilityState`, and `TaskIdentifier.NEED_CLUSTERING_VERIFICATION` prompt/validation contracts for full-group cohesion, resource/location/time compatibility, and split/reject recommendations.
+- Implemented centralized deterministic cluster eligibility policy, group-level hard exclusions, privacy-safe cluster context builder, gateway-backed `verify_candidate_cluster`, and proactive + live-read staleness invalidation (`backend/app/needs_officer/clustering_verification.py`).
+- Added purely additive, reversible Alembic migration `0022_ai_cluster_context_verification` on `assessment_groups`, authorized `POST /api/v1/needs-officer/groups/{group_id}/verify` and `POST /api/v1/needs-officer/groups/{group_id}/review` endpoints, API client bindings, and honest NGO Portal cluster eligibility & officer review UI.
+- Added dedicated `UNITECARE_AI_CLUSTER_VERIFICATION_ENABLED=false` feature flag so production AI clustering stays OFF by default until explicit operational approval.
+- See `docs/ai/PHASE_4_COMPLETION_REPORT.md` for full verification details.
 
 ---
 

@@ -471,6 +471,7 @@ class MatchingEngineStatusResponse(BaseModel):
     last_completed_at: datetime | None = None
     semantic_matching_enabled: bool = False
     ai_matching_verification_enabled: bool = False
+    ai_cluster_verification_enabled: bool = False
     ai_provider: str = "local"
 
 
@@ -778,6 +779,11 @@ class AssessmentGroupMoveSubmissionRequest(BaseOfficerSchema):
     notes: str | None = Field(default=None, max_length=1000)
 
 
+class AssessmentGroupReviewRequest(BaseOfficerSchema):
+    decision: Literal["confirmed", "rejected"]
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class GroupConflictValueItem(BaseModel):
     submission_id: UUID
     submission_title: str
@@ -828,6 +834,28 @@ class AssessmentGroupListItem(BaseModel):
     linked_need_id: UUID | None = None
     linked_need_title: str | None = None
     linked_need_workflow_status: NeedWorkflowStatus | None = None
+    # Phase 4 AI group context verification & centralized cluster eligibility fields
+    cluster_eligibility_state: str = "candidate_cluster"
+    is_ai_supported_cluster: bool = False
+    cluster_presentation_label: str = (
+        "Deterministic Candidate Cluster — Not AI Verified"
+    )
+    human_review_required: bool = True
+    ai_verification_status: str | None = None
+    ai_verification_stale: bool = False
+    ai_verified_at: datetime | None = None
+    ai_verification_explanation: str | None = None
+    ai_supporting_factors: list[str] = Field(default_factory=list)
+    ai_conflicting_signals: list[str] = Field(default_factory=list)
+    ai_limitations: list[str] = Field(default_factory=list)
+    ai_missing_context: list[str] = Field(default_factory=list)
+    ai_group_cohesion_assessment: str | None = None
+    ai_recommended_action: str | None = None
+    ai_evidence_strength: str | None = None
+    ai_verification_provenance: dict[str, Any] | None = None
+    human_review_decision: str | None = None
+    human_reviewed_at: datetime | None = None
+    human_review_notes: str | None = None
     created_by_name: str
     created_at: datetime
     updated_at: datetime

@@ -448,6 +448,40 @@ class Settings(BaseSettings):
             "AI_MATCHING_VERIFICATION_MAX_CANDIDATES_PER_JOB",
         ),
     )
+    ai_cluster_verification_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_CLUSTER_VERIFICATION_ENABLED",
+            "AI_CLUSTER_VERIFICATION_ENABLED",
+        ),
+    )
+    ai_cluster_verification_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_CLUSTER_VERIFICATION_TTL_HOURS",
+            "AI_CLUSTER_VERIFICATION_TTL_HOURS",
+        ),
+    )
+    ai_cluster_verification_max_clusters_per_job: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_CLUSTER_VERIFICATION_MAX_CLUSTERS_PER_JOB",
+            "AI_CLUSTER_VERIFICATION_MAX_CLUSTERS_PER_JOB",
+        ),
+    )
+    ai_cluster_max_members: int = Field(
+        default=25,
+        ge=2,
+        le=50,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_CLUSTER_MAX_MEMBERS",
+            "AI_CLUSTER_MAX_MEMBERS",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(

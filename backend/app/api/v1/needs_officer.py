@@ -60,6 +60,7 @@ from app.needs_officer.schemas import (
     AssessmentGroupListResponse,
     AssessmentGroupMergeRequest,
     AssessmentGroupMoveSubmissionRequest,
+    AssessmentGroupReviewRequest,
     AssessmentGroupSplitRequest,
     AssessmentGroupUpdateRequest,
     AssessmentGroupUpdateSubmissionRequest,
@@ -954,6 +955,51 @@ def generate_draft_from_finalized_group(
     """Create (or idempotently return) exactly one AI-assisted Need Draft for a finalized group."""
     try:
         res = service.generate_draft_from_finalized_group(principal, group_id)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/{group_id}/verify",
+    response_model=AssessmentGroupDetailResponse,
+)
+def verify_assessment_group(
+    group_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssessmentGroupDetailResponse:
+    """Run task-specific AI group context verification for a candidate Assessment Group."""
+    try:
+        res = service.verify_assessment_group(principal, group_id)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/groups/{group_id}/review",
+    response_model=AssessmentGroupDetailResponse,
+)
+def review_assessment_group(
+    group_id: UUID,
+    payload: AssessmentGroupReviewRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> AssessmentGroupDetailResponse:
+    """Record explicit human officer confirmation or rejection for a candidate cluster."""
+    try:
+        res = service.review_assessment_group(principal, group_id, payload)
         db.commit()
         return res
     except Exception as exc:

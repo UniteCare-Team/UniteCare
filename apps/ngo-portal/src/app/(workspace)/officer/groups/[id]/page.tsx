@@ -40,6 +40,8 @@ import {
   URGENCY_LABELS,
   URGENCY_STYLES,
   formatOfficerDate,
+  formatOfficerDateTime,
+  getClusterEligibilityBadge,
 } from '@/components/officer/officer-utils';
 
 export default function OfficerAssessmentGroupDetailPage({
@@ -336,6 +338,53 @@ export default function OfficerAssessmentGroupDetailPage({
     }
   };
 
+  const handleVerifyCluster = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await apiClient.needsOfficer.verifyAssessmentGroup(id);
+      setGroup(updated);
+      setFeedback(
+        updated.is_ai_supported_cluster
+          ? 'Group context verification completed. Officer confirmation is still required before any consequential action.'
+          : `Cluster verification status updated: ${updated.cluster_presentation_label || 'Unverified Candidate Cluster'}.`
+      );
+    } catch (err) {
+      setError(
+        getSafeUserErrorMessage(
+          err,
+          'Unable to run group context verification. Manual review workflows remain available.'
+        )
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClusterReview = async (decision: 'confirmed' | 'rejected') => {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await apiClient.needsOfficer.reviewAssessmentGroup(id, {
+        decision,
+        notes:
+          decision === 'confirmed'
+            ? 'Candidate cluster confirmed by Needs Officer after manual context review.'
+            : 'Candidate cluster rejected by Needs Officer; original submissions remain intact.',
+      });
+      setGroup(updated);
+      setFeedback(
+        decision === 'confirmed'
+          ? 'Candidate cluster confirmed by officer. Finalize when ready to prepare a Need Draft.'
+          : 'Candidate cluster rejected. Source submissions remain untouched.'
+      );
+    } catch (err) {
+      setError(getSafeUserErrorMessage(err, 'Unable to record cluster review decision.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const toggleExpandSub = (subId: string) => {
     setExpandedSubIds((prev) =>
       prev.includes(subId) ? prev.filter((x) => x !== subId) : [...prev, subId]
@@ -351,7 +400,7 @@ export default function OfficerAssessmentGroupDetailPage({
     );
   }
 
-  if (error || !group) {
+  if (!group) {
     return (
       <div className="bg-white rounded-xl border border-rose-200 p-6 space-y-2 text-xs">
         <p className="font-bold text-rose-700">{error || 'Assessment Group not found.'}</p>
@@ -361,6 +410,8 @@ export default function OfficerAssessmentGroupDetailPage({
       </div>
     );
   }
+
+  const clusterBadge = getClusterEligibilityBadge(group);
 
   return (
     <div className="space-y-5">
@@ -434,6 +485,12 @@ export default function OfficerAssessmentGroupDetailPage({
                 <Lock className="w-3 h-3" /> Finalized &amp; Locked
               </span>
             )}
+            <span
+              data-testid="group-detail-eligibility-badge"
+              className={`px-2 py-0.5 rounded-full border font-semibold ${clusterBadge.style}`}
+            >
+              {clusterBadge.label}
+            </span>
             {group.primary_category && (
               <span className="px-2 py-0.5 rounded-full border font-semibold bg-slate-100 text-slate-700 border-slate-200">
                 {CATEGORY_LABELS[group.primary_category] || group.primary_category}
@@ -534,12 +591,180 @@ export default function OfficerAssessmentGroupDetailPage({
         </div>
       </div>
 
+      {error && (
+        <div
+          data-testid="group-inline-error"
+          className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {feedback && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{feedback}</span>
         </div>
       )}
+
+      {/* Phase 4 Group Context Verification & Human Review Panel */}
+      <div
+        data-testid="group-context-verification-panel"
+        className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xs font-bold text-slate-900">
+                Group Context Verification &amp; Officer Review
+              </h2>
+              <span
+                data-testid="group-panel-eligibility-badge"
+                className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${clusterBadge.style}`}
+              >
+                {clusterBadge.label}
+              </span>
+              {group.ai_verification_stale && (
+                <span
+                  data-testid="group-stale-badge"
+                  className="px-2 py-0.5 rounded-full border bg-amber-100 border-amber-300 text-amber-950 text-[11px] font-semibold"
+                >
+                  Stale — Source or Membership Changed
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              AI context assessment evaluates group compatibility only and never merges records,
+              commits resources, or guarantees aid delivery. Officer confirmation is required.
+            </p>
+          </div>
+          {!group.is_finalized && group.human_review_decision !== 'rejected' && (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleVerifyCluster}
+                data-testid="group-verify-context-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold disabled:opacity-50"
+              >
+                <Sparkles className="w-3 h-3 text-teal-600" />
+                <span>{group.ai_verified_at ? 'Re-Verify Context' : 'Verify Context'}</span>
+              </button>
+              {group.human_review_decision !== 'confirmed' && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleClusterReview('confirmed')}
+                  data-testid="group-confirm-cluster-btn"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-semibold disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Confirm Cluster</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleClusterReview('rejected')}
+                data-testid="group-reject-cluster-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-semibold disabled:opacity-50"
+              >
+                <X className="w-3 h-3" />
+                <span>Reject Cluster</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {group.ai_verification_stale && (
+          <div
+            data-testid="group-stale-warning"
+            className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"
+          >
+            Previous context verification is stale because cluster membership, source need records,
+            or the verification window expired. This group is currently treated as an unverified
+            candidate until re-verified or manually confirmed by an officer.
+          </div>
+        )}
+
+        {group.ai_verification_explanation && !group.ai_verification_stale && (
+          <div className="space-y-2 text-xs">
+            <p className="text-slate-700 bg-slate-50 border border-slate-200/80 rounded-lg p-2.5">
+              {group.ai_verification_explanation}
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-[11px]">
+              {(group.ai_supporting_factors?.length ?? 0) > 0 && (
+                <div className="p-2.5 rounded-lg bg-emerald-50/50 border border-emerald-200/80">
+                  <p className="font-semibold text-emerald-900 mb-1">Supporting Context</p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-emerald-800">
+                    {group.ai_supporting_factors?.map((item, idx) => (
+                      <li key={`sup-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(group.ai_conflicting_signals?.length ?? 0) > 0 && (
+                <div className="p-2.5 rounded-lg bg-rose-50/50 border border-rose-200/80">
+                  <p className="font-semibold text-rose-900 mb-1">Conflicting Signals</p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-rose-800">
+                    {group.ai_conflicting_signals?.map((item, idx) => (
+                      <li key={`conf-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(group.ai_limitations?.length ?? 0) > 0 && (
+                <div className="p-2.5 rounded-lg bg-amber-50/50 border border-amber-200/80">
+                  <p className="font-semibold text-amber-900 mb-1">Limitations</p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
+                    {group.ai_limitations?.map((item, idx) => (
+                      <li key={`lim-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(group.ai_missing_context?.length ?? 0) > 0 && (
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <p className="font-semibold text-slate-800 mb-1">Missing Information</p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                    {group.ai_missing_context?.map((item, idx) => (
+                      <li key={`miss-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+          {group.ai_verified_at ? (
+            <span>Last evaluated: {formatOfficerDateTime(group.ai_verified_at)}</span>
+          ) : (
+            <span>No AI context verification recorded yet — deterministic candidate only.</span>
+          )}
+          {group.ai_recommended_action && !group.ai_verification_stale && (
+            <span>
+              Advisory action:{' '}
+              <strong className="text-slate-700">
+                {group.ai_recommended_action.replace(/_/g, ' ')}
+              </strong>
+            </span>
+          )}
+          {group.human_review_decision && (
+            <span>
+              Officer decision:{' '}
+              <strong className="text-slate-800">
+                {group.human_review_decision === 'confirmed' ? 'Confirmed' : 'Rejected'}
+              </strong>
+              {group.human_reviewed_at
+                ? ` (${formatOfficerDateTime(group.human_reviewed_at)})`
+                : ''}
+            </span>
+          )}
+        </div>
+      </div>
 
       {/* Review Alerts for New Reports Matching a Finalized Group */}
       {(group.finalized_group_alerts?.length ?? 0) > 0 && (
@@ -677,7 +902,9 @@ export default function OfficerAssessmentGroupDetailPage({
             {group.submissions.map((member) => {
               const sub = member.submission;
               const isChecked = selectedForDraft.includes(sub.id);
-              return (
+              const clusterBadge = getClusterEligibilityBadge(group);
+
+  return (
                 <div
                   key={member.link_id}
                   className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"

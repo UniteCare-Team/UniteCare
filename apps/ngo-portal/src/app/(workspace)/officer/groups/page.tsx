@@ -38,6 +38,7 @@ import {
   WORKFLOW_STATUS_LABELS,
   buildGroupDomainTabs,
   formatOfficerDateTime,
+  getClusterEligibilityBadge,
 } from '@/components/officer/officer-utils';
 
 export default function OfficerAssessmentGroupsPage() {
@@ -435,6 +436,7 @@ export default function OfficerAssessmentGroupsPage() {
             const newReports = g.new_submissions_count ?? 0;
             const reportLabel =
               g.submission_count === 1 ? '1 report grouped' : `${g.submission_count} reports grouped`;
+            const clusterBadge = getClusterEligibilityBadge(g);
 
             return (
               <article
@@ -475,6 +477,12 @@ export default function OfficerAssessmentGroupsPage() {
                         Finalized
                       </span>
                     )}
+                    <span
+                      data-testid={`group-eligibility-badge-${g.id}`}
+                      className={`px-2 py-0.5 rounded-full border font-semibold ${clusterBadge.style}`}
+                    >
+                      {clusterBadge.label}
+                    </span>
                     {(g.finalized_alerts_count ?? 0) > 0 && (
                       <span
                         data-testid={`group-alerts-badge-${g.id}`}
@@ -545,6 +553,18 @@ export default function OfficerAssessmentGroupsPage() {
                         {(g.similarity_summary?.explanations as string[]).slice(0, 3).join(' • ')}
                       </p>
                     )}
+
+                  {g.ai_verification_explanation && !g.ai_verification_stale && (
+                    <p
+                      data-testid={`group-ai-explanation-${g.id}`}
+                      className="text-[11px] text-slate-700 bg-teal-50/40 border border-teal-200/70 rounded-lg px-2.5 py-1.5"
+                    >
+                      <span className="font-semibold text-teal-900">
+                        Context assessment (human review required):{' '}
+                      </span>
+                      {g.ai_verification_explanation}
+                    </p>
+                  )}
 
                   {/* Report & Duplicate Review State */}
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 pt-1">

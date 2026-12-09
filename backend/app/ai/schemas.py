@@ -207,17 +207,65 @@ class ClusteringVerificationInput(BaseModel):
     cluster_reference_id: str = Field(..., min_length=1, max_length=64)
     members: list[MatchingCandidateSummary] = Field(..., min_length=2, max_length=25)
     algorithm_cluster_signals: list[str] = Field(default_factory=list)
+    deterministic_group_conflicts: list[str] = Field(default_factory=list)
+    same_organization: bool = True
+    branch_scope_consistent: bool | None = None
+    time_span_days: float | None = Field(default=None, ge=0.0)
+    member_count: int | None = Field(default=None, ge=2, le=50)
+    cluster_version: int = Field(default=1, ge=1)
+    context_fingerprint: str | None = Field(default=None, max_length=64)
 
 
 class ClusteringVerificationOutput(BaseModel):
-    """Structured AI context verification output for cluster/group cohesion."""
+    """Structured AI context verification output for cluster/group cohesion.
+
+    Evaluates full-group compatibility (not merely pairwise similarity) and
+    never authorizes automatic merging, need claiming, or aid commitment.
+    """
 
     verification_status: ContextVerificationStatus
+    cluster_reference: str | None = Field(default=None, max_length=128)
     explanation: str = Field(..., min_length=5, max_length=2000)
     supporting_factors: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
     conflicting_signals: list[str] = Field(default_factory=list)
+    missing_context: list[str] = Field(default_factory=list)
+    group_cohesion_assessment: str | None = Field(default=None, max_length=32)
+    resource_compatibility: str | None = Field(default=None, max_length=32)
+    location_time_compatibility: str | None = Field(default=None, max_length=32)
+    duplicate_or_overlap_concerns: list[str] = Field(default_factory=list)
+    recommended_action: str | None = Field(default=None, max_length=32)
+    evidence_strength: EvidenceStrength | None = None
     human_review_required: bool = True
+
+    def is_presentable_as_ai_supported_cluster(self) -> bool:
+        """Only explicitly supported, group-cohesive results with evidence and human review may be surfaced."""
+        if (
+            self.verification_status != ContextVerificationStatus.SUPPORTED
+            or self.human_review_required is not True
+            or not self.explanation.strip()
+        ):
+            return False
+        if not self.supporting_factors:
+            return False
+        if (self.group_cohesion_assessment or "").strip().lower() in (
+            "too_broad",
+            "contradictory",
+            "mixed",
+            "insufficient",
+        ):
+            return False
+        if (self.recommended_action or "").strip().lower() in (
+            "split_group",
+            "reject_group",
+            "needs_human_review",
+        ):
+            return False
+        if (self.resource_compatibility or "").strip().lower() == "incompatible":
+            return False
+        if (self.location_time_compatibility or "").strip().lower() == "incompatible":
+            return False
+        return self.evidence_strength != EvidenceStrength.INSUFFICIENT
 
 
 class DocumentUnderstandingInput(BaseModel):

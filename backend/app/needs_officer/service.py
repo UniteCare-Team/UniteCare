@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.ai.enums import ClusterEligibilityState
 from app.core.config import get_settings
 from app.identity.contracts import AuthenticatedPrincipal
 from app.identity.enums import IdentifierType
@@ -124,6 +125,7 @@ from app.needs_officer.schemas import (
     AssessmentGroupMemberSubmission,
     AssessmentGroupMergeRequest,
     AssessmentGroupMoveSubmissionRequest,
+    AssessmentGroupReviewRequest,
     AssessmentGroupSplitRequest,
     AssessmentGroupUpdateRequest,
     AssessmentGroupUpdateSubmissionRequest,
@@ -3293,6 +3295,48 @@ class NeedsOfficerService:
             )
             or 0
         )
+
+        # Phase 4: Evaluate centralized cluster eligibility live on read (catches staleness immediately)
+        from app.needs_officer.clustering_verification import (
+            _load_group_pair_matches,
+            evaluate_cluster_eligibility,
+        )
+
+        member_sub_ids = [
+            lnk.submission_id for lnk in links if lnk.submission is not None
+        ]
+        pair_matches = _load_group_pair_matches(self._session, member_sub_ids)
+        eligibility = evaluate_cluster_eligibility(
+            group=group,
+            links=links,
+            settings=get_settings(),
+            pair_matches=pair_matches,
+        )
+        validated_out = eligibility.validated_output
+        raw_prov = group.ai_verification_provenance or {}
+        safe_prov = (
+            {
+                key: raw_prov[key]
+                for key in (
+                    "task_id",
+                    "schema_version",
+                    "provider_id",
+                    "model_id",
+                    "verified_at",
+                    "expires_at",
+                    "fallback_used",
+                    "error_category",
+                    "is_mock",
+                    "stale_reason",
+                )
+                if key in raw_prov and raw_prov[key] is not None
+            }
+            if raw_prov
+            else None
+        )
+        if eligibility.is_stale and safe_prov is not None:
+            safe_prov["stale_reason"] = eligibility.stale_reason
+
         return AssessmentGroupListItem(
             id=group.id,
             title=group.title,
@@ -3327,6 +3371,41 @@ class NeedsOfficerService:
             linked_need_workflow_status=(
                 NeedWorkflowStatus(linked.workflow_status) if linked else None
             ),
+            cluster_eligibility_state=eligibility.eligibility_state.value,
+            is_ai_supported_cluster=eligibility.is_ai_supported_cluster,
+            cluster_presentation_label=eligibility.presentation_label,
+            human_review_required=eligibility.human_review_required,
+            ai_verification_status=group.ai_verification_status,
+            ai_verification_stale=eligibility.is_stale,
+            ai_verified_at=_ensure_utc(group.ai_verified_at),
+            ai_verification_explanation=(
+                validated_out.explanation if validated_out else None
+            ),
+            ai_supporting_factors=(
+                list(validated_out.supporting_factors) if validated_out else []
+            ),
+            ai_conflicting_signals=(
+                list(validated_out.conflicting_signals) if validated_out else []
+            ),
+            ai_limitations=(list(validated_out.limitations) if validated_out else []),
+            ai_missing_context=(
+                list(validated_out.missing_context) if validated_out else []
+            ),
+            ai_group_cohesion_assessment=(
+                validated_out.group_cohesion_assessment if validated_out else None
+            ),
+            ai_recommended_action=(
+                validated_out.recommended_action if validated_out else None
+            ),
+            ai_evidence_strength=(
+                validated_out.evidence_strength.value
+                if validated_out and validated_out.evidence_strength
+                else None
+            ),
+            ai_verification_provenance=safe_prov,
+            human_review_decision=group.human_review_decision,
+            human_reviewed_at=_ensure_utc(group.human_reviewed_at),
+            human_review_notes=group.human_review_notes,
             created_by_name=user_names.get(group.created_by_user_id, "Officer"),
             created_at=_ensure_utc(group.created_at) or _utcnow(),
             updated_at=_ensure_utc(group.updated_at) or _utcnow(),
@@ -3604,6 +3683,11 @@ class NeedsOfficerService:
         if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
             group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         group.cluster_version = (group.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(group, reason="group_updated")
         self._session.flush()
 
         self._record_audit(
@@ -3674,6 +3758,11 @@ class NeedsOfficerService:
         if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
             group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         group.cluster_version = (group.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(group, reason="submission_added")
         self._session.flush()
 
         self._record_audit(
@@ -3728,6 +3817,11 @@ class NeedsOfficerService:
         if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
             group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         group.cluster_version = (group.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(group, reason="submission_relation_updated")
         self._session.flush()
 
         self._record_audit(
@@ -3821,6 +3915,11 @@ class NeedsOfficerService:
         if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
             group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         group.cluster_version = (group.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(group, reason="submission_removed")
         self._session.flush()
 
         self._record_audit(
@@ -3926,12 +4025,16 @@ class NeedsOfficerService:
                 changed_fields.append(field_name)
 
         if changed_fields:
+            from app.needs_officer.clustering_verification import (
+                invalidate_stale_clusters_for_submission,
+            )
             from app.needs_officer.matching_verification import (
                 invalidate_stale_matches_for_submission,
             )
 
             sub.matching_status = MatchingStatus.STALE.value
             invalidate_stale_matches_for_submission(self._session, sub.id)
+            invalidate_stale_clusters_for_submission(self._session, sub.id)
             self._session.flush()
             job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
             self.pending_matching_job_ids.append(job.id)
@@ -3984,6 +4087,10 @@ class NeedsOfficerService:
         group.is_finalized = True
         group.finalized_at = _utcnow()
         group.finalized_by_user_id = principal.user_id
+        group.human_review_decision = "confirmed"
+        group.human_reviewed_by_user_id = principal.user_id
+        group.human_reviewed_at = group.finalized_at
+        group.cluster_eligibility_state = ClusterEligibilityState.HUMAN_CONFIRMED.value
         group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         if group.status not in (
             AssessmentGroupStatus.DRAFT_CREATED.value,
@@ -4082,6 +4189,11 @@ class NeedsOfficerService:
 
         source_group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         source_group.cluster_version = (source_group.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(source_group, reason="group_split")
         self._session.flush()
 
         self._record_audit(
@@ -4170,6 +4282,11 @@ class NeedsOfficerService:
         if target.status == AssessmentGroupStatus.SUGGESTED.value:
             target.status = AssessmentGroupStatus.IN_REVIEW.value
         target.cluster_version = (target.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(target, reason="group_merged")
         self._session.flush()
 
         self._record_audit(
@@ -4244,6 +4361,12 @@ class NeedsOfficerService:
         dst_group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
         src_group.cluster_version = (src_group.cluster_version or 1) + 1
         dst_group.cluster_version = (dst_group.cluster_version or 1) + 1
+        from app.needs_officer.clustering_verification import (
+            invalidate_cluster_verification,
+        )
+
+        invalidate_cluster_verification(src_group, reason="submission_moved")
+        invalidate_cluster_verification(dst_group, reason="submission_moved")
         self._session.flush()
 
         self._record_audit(
@@ -4400,6 +4523,131 @@ class NeedsOfficerService:
             other=tgt_sub,
         )
 
+    def verify_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+    ) -> AssessmentGroupDetailResponse:
+        """Run task-specific AI group context verification on a candidate cluster via UnifiedAIGateway."""
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.clustering_verification import verify_candidate_cluster
+
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+
+        user_pref = resolve_user_ai_assist_enabled(self._session, principal.user_id)
+        decision = verify_candidate_cluster(
+            self._session,
+            group,
+            links=list(group.submission_links or []),
+            settings=get_settings(),
+            user_ai_assist_enabled=user_pref,
+            correlation_id=f"officer-cluster-verify-{str(group.id)[:8]}",
+        )
+        prov = group.ai_verification_provenance or {}
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.context_verification_evaluated",
+            branch_id=group.branch_id,
+            details={
+                "cluster_eligibility_state": decision.eligibility_state.value,
+                "is_ai_supported_cluster": decision.is_ai_supported_cluster,
+                "ai_verification_status": group.ai_verification_status,
+                "provider_id": prov.get("provider_id"),
+                "model_id": prov.get("model_id"),
+                "cluster_version": group.cluster_version or 1,
+            },
+        )
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
+    def review_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        payload: AssessmentGroupReviewRequest,
+    ) -> AssessmentGroupDetailResponse:
+        """Record an explicit authorized human confirmation or rejection for a candidate cluster."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+        if group.is_finalized and payload.decision == "rejected":
+            raise NeedsOfficerConflictError(
+                "Finalized Assessment Groups cannot be rejected after finalization."
+            )
+
+        prev_status = group.status
+        now = _utcnow()
+        group.human_review_decision = payload.decision
+        group.human_reviewed_by_user_id = principal.user_id
+        group.human_reviewed_at = now
+        group.human_review_notes = payload.notes.strip() if payload.notes else None
+        if group.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value:
+            group.group_origin = GroupOrigin.OFFICER_REVIEWED.value
+
+        if payload.decision == "confirmed":
+            group.cluster_eligibility_state = (
+                ClusterEligibilityState.HUMAN_CONFIRMED.value
+            )
+            if group.status == AssessmentGroupStatus.SUGGESTED.value:
+                group.status = AssessmentGroupStatus.IN_REVIEW.value
+        else:
+            group.cluster_eligibility_state = (
+                ClusterEligibilityState.HUMAN_REJECTED.value
+            )
+            if group.status in (
+                AssessmentGroupStatus.SUGGESTED.value,
+                AssessmentGroupStatus.OPEN.value,
+                AssessmentGroupStatus.IN_REVIEW.value,
+            ):
+                group.status = AssessmentGroupStatus.CLOSED.value
+
+        group.cluster_version = (group.cluster_version or 1) + 1
+        self._session.flush()
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.cluster_review_recorded",
+            branch_id=group.branch_id,
+            from_status=prev_status,
+            to_status=group.status,
+            reason=group.human_review_notes,
+            details={
+                "decision": payload.decision,
+                "cluster_eligibility_state": group.cluster_eligibility_state,
+                "cluster_version": group.cluster_version,
+            },
+        )
+        loaded = self._repo.get_group_by_id(group.id, load_links=True)
+        assert loaded is not None
+        return self._build_group_detail(loaded)
+
     def get_matching_status(
         self,
         principal: AuthenticatedPrincipal,
@@ -4502,6 +4750,9 @@ class NeedsOfficerService:
             semantic_matching_enabled=cfg.semantic_matching_enabled,
             ai_matching_verification_enabled=bool(
                 cfg.ai_enabled and cfg.ai_matching_verification_enabled
+            ),
+            ai_cluster_verification_enabled=bool(
+                cfg.ai_enabled and cfg.ai_cluster_verification_enabled
             ),
             ai_provider=cfg.ai_provider,
         )

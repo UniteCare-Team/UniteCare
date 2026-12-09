@@ -302,7 +302,11 @@ def test_alembic_revision_chain_includes_0003() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0021_ai_matching_context_verification"]
+    assert heads == ["0022_ai_cluster_context_verification"]
+
+    rev_0022 = script.get_revision("0022_ai_cluster_context_verification")
+    assert rev_0022 is not None
+    assert rev_0022.down_revision == "0021_ai_matching_context_verification"
 
     rev_0021 = script.get_revision("0021_ai_matching_context_verification")
     assert rev_0021 is not None
