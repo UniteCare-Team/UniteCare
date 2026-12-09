@@ -388,10 +388,13 @@ class ProviderHealthStatus(BaseModel):
     enabled: bool
     configured: bool
     is_mock: bool
+    operational_available: bool = False
     cooldown_state: CooldownState = CooldownState.CLOSED
     cooldown_remaining_seconds: float = 0.0
+    last_cooldown_reason: str | None = None
     requests_today: int = 0
     daily_limit: int = 0
+    quota_exhausted: bool = False
 
 
 class TaskAvailabilityItem(BaseModel):
@@ -400,12 +403,19 @@ class TaskAvailabilityItem(BaseModel):
     task_id: str
     purpose: str
     enabled: bool
+    available: bool = False
+    unavailable_reason: str | None = None
     required_input_modalities: list[Modality]
     required_output_modalities: list[Modality]
     primary_model: str
+    allowed_providers: list[AIProviderId] = Field(default_factory=list)
     requires_context_verification: bool
     requires_human_review: bool
     data_classification: DataClassification
+    requests_today: int = 0
+    daily_limit: int = 0
+    quota_exhausted: bool = False
+    in_cooldown: bool = False
 
 
 class AIGatewayStatusResponse(BaseModel):
@@ -414,11 +424,13 @@ class AIGatewayStatusResponse(BaseModel):
     ai_enabled: bool
     user_ai_assist_enabled: bool = True
     effective_ai_available: bool
+    external_ai_available: bool = False
     zero_billing_enforced: bool = True
     allow_paid_models: bool = False
     allow_billing_upgrade: bool = False
     allow_automatic_credit_purchase: bool = False
     environment: str
     multi_instance_accounting_scope: str = "per_process_in_memory"
+    configured_provider_categories: list[str] = Field(default_factory=list)
     providers: list[ProviderHealthStatus] = Field(default_factory=list)
     tasks: list[TaskAvailabilityItem] = Field(default_factory=list)

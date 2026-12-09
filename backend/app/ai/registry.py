@@ -176,7 +176,7 @@ def build_default_model_registry() -> ModelRegistry:
         )
     )
 
-    # Candidate free-tier / open-tier external models (inactive in Phase 1 by default)
+    # Candidate free-tier / open-tier external models (inactive until explicitly enabled & allowlisted)
     registry.register(
         ModelSpec(
             model_id="llama-3.3-70b-versatile",
@@ -190,7 +190,23 @@ def build_default_model_registry() -> ModelRegistry:
             ),
             is_free_tier_approved=True,
             is_paid=False,
-            notes="Candidate Groq free-tier reasoning/verification model (Phase 2/3).",
+            notes="Groq free-tier reasoning/verification model.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="llama-3.1-8b-instant",
+            provider_id=AIProviderId.GROQ,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=16384,
+                max_output_tokens=1024,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Groq free-tier fast summarization/translation model.",
         )
     )
     registry.register(
@@ -206,7 +222,23 @@ def build_default_model_registry() -> ModelRegistry:
             ),
             is_free_tier_approved=True,
             is_paid=False,
-            notes="Candidate NVIDIA NIM free developer tier fallback model (Phase 2).",
+            notes="NVIDIA NIM developer free-tier model (prototyping/dev/research).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="meta/llama-3.3-70b-instruct",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=32768,
+                max_output_tokens=2048,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="NVIDIA NIM developer free-tier reasoning model (prototyping/dev/research).",
         )
     )
     registry.register(
@@ -296,6 +328,26 @@ def build_default_model_registry() -> ModelRegistry:
             notes="Retired Gemini embedding model; blocked by policy.",
         )
     )
+    for retired_vision in ("gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
+        registry.register(
+            ModelSpec(
+                model_id=retired_vision,
+                provider_id=AIProviderId.GEMINI,
+                capabilities=CapabilityProfile(
+                    input_modalities=(
+                        Modality.TEXT,
+                        Modality.IMAGE,
+                        Modality.DOCUMENT_PDF,
+                    ),
+                    output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                    supports_structured_json=True,
+                ),
+                is_free_tier_approved=False,
+                is_paid=False,
+                is_deprecated=True,
+                notes="Retired Gemini model; blocked by policy.",
+            )
+        )
 
     return registry
 

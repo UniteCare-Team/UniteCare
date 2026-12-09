@@ -390,7 +390,10 @@ def process_submission_matching(
     session.flush()
 
     norm_a = build_normalized_matching_data(
-        submission, settings=cfg, compute_embedding=cfg.semantic_matching_enabled
+        submission,
+        settings=cfg,
+        compute_embedding=cfg.semantic_matching_enabled,
+        db=session,
     )
     submission.normalized_matching_data = norm_a
     session.flush()
@@ -407,7 +410,10 @@ def process_submission_matching(
         norm_b = cand.normalized_matching_data
         if not norm_b:
             norm_b = build_normalized_matching_data(
-                cand, settings=cfg, compute_embedding=cfg.semantic_matching_enabled
+                cand,
+                settings=cfg,
+                compute_embedding=cfg.semantic_matching_enabled,
+                db=session,
             )
             cand.normalized_matching_data = norm_b
 

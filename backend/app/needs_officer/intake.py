@@ -17,20 +17,26 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import logging
 import re
 import shutil
 import subprocess
 import tempfile
-import urllib.error
-import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from app.ai.dependencies import resolve_ai_gateway
+from app.ai.enums import AIProviderId, DataClassification, Modality, TaskIdentifier
+from app.ai.providers.gemini import DEPRECATED_GEMINI_MODELS
+from app.ai.schemas import AIRequest, MultimodalAttachment
 from app.core.config import Settings, get_settings
 from app.needs.enums import NeedCategory, NeedUrgency
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from app.ai.gateway import UnifiedAIGateway
 
 logger = logging.getLogger(__name__)
 
@@ -193,67 +199,94 @@ _DEPRECATED_VISION_MODELS: frozenset[str] = frozenset(
     {"gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro-vision"}
 )
 
+_RESTRICTED_IDENTITY_FILENAME_RE = re.compile(
+    r"(?:aadhaar|aadhar|passport|pan[_\-\s]?card|voter[_\-\s]?id|gov[_\-\s]?id|kyc|driving[_\-\s]?licen[cs]e|identity[_\-\s]?doc|ssn)",
+    re.IGNORECASE,
+)
+
+
+def _infer_intake_classification(
+    file_name: str | None,
+    explicit_classification: DataClassification | None,
+) -> DataClassification:
+    if explicit_classification is not None:
+        return explicit_classification
+    if file_name and _RESTRICTED_IDENTITY_FILENAME_RE.search(file_name):
+        return DataClassification.RESTRICTED_IDENTITY
+    return DataClassification.MINIMIZED_NON_PII
+
 
 def _try_gemini_vision_ocr(
-    raw: bytes, mime_type: str, settings: Settings
-) -> str | None:
-    """Optional free-tier Gemini Vision OCR when explicitly enabled and configured."""
-    if not settings.ai_enabled:
-        return None
-    if settings.ai_provider.strip().lower() != "gemini" or not settings.gemini_api_key:
-        return None
-    model = (settings.ai_model or "").strip()
-    if not model or model.lower() in _DEPRECATED_VISION_MODELS:
-        if model:
-            logger.warning(
-                "Configured AI vision model '%s' is retired; skipping external Vision OCR.",
-                model,
-            )
-        return None
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        f"?key={settings.gemini_api_key}"
+    raw: bytes,
+    mime_type: str,
+    settings: Settings,
+    *,
+    file_name: str | None = None,
+    user_ai_assist_enabled: bool | None = None,
+    data_classification: DataClassification | None = None,
+    db: Session | None = None,
+    gateway: UnifiedAIGateway | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Route optional external Vision OCR strictly through the Unified AI Gateway."""
+    if not settings.ai_enabled or user_ai_assist_enabled is False:
+        return None, None
+
+    configured_model = (settings.ai_model or "").strip()
+    if configured_model and (
+        configured_model.lower() in _DEPRECATED_VISION_MODELS
+        or configured_model.lower() in DEPRECATED_GEMINI_MODELS
+    ):
+        logger.warning(
+            "Configured AI vision model '%s' is retired; skipping external Vision OCR.",
+            configured_model,
+        )
+        return None, None
+
+    classification = _infer_intake_classification(file_name, data_classification)
+    modality = (
+        Modality.DOCUMENT_PDF if mime_type == "application/pdf" else Modality.IMAGE
     )
     b64 = base64.b64encode(raw).decode("ascii")
-    body = json.dumps(
-        {
-            "contents": [
-                {
-                    "parts": [
-                        {
-                            "text": (
-                                "Transcribe all readable text from this field survey document "
-                                "or handwritten note accurately. Do not invent or guess missing "
-                                "numbers, names, or locations. Return plain text only."
-                            )
-                        },
-                        {"inline_data": {"mime_type": mime_type, "data": b64}},
-                    ]
-                }
-            ]
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    try:
-        with urllib.request.urlopen(
-            req, timeout=settings.ai_request_timeout_seconds
-        ) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            candidates = data.get("candidates") or []
-            if candidates:
-                parts = candidates[0].get("content", {}).get("parts") or []
-                text_out = "\n".join(p.get("text", "") for p in parts if p.get("text"))
-                if text_out.strip():
-                    return text_out.strip()
-    except urllib.error.HTTPError as exc:
-        logger.warning(
-            "Optional Gemini OCR returned HTTP %s; falling back cleanly.", exc.code
+    sha_prefix = hashlib.sha256(raw).hexdigest()[:16]
+
+    gw = resolve_ai_gateway(settings=settings, db=db, gateway=gateway)
+    response = gw.execute(
+        AIRequest(
+            task_id=TaskIdentifier.IMAGE_DOCUMENT_OCR.value,
+            payload={
+                "instruction": (
+                    "Transcribe all readable text from this field survey document "
+                    "or handwritten note accurately. Do not invent or guess missing "
+                    "numbers, names, or locations. Return plain text only."
+                ),
+                "language_hint": "en",
+            },
+            attachments=[
+                MultimodalAttachment(
+                    modality=modality,
+                    mime_type=mime_type,
+                    size_bytes=max(1, len(raw)),
+                    content_base64=b64,
+                    sha256_prefix=sha_prefix,
+                )
+            ],
+            data_classification=classification,
+            user_ai_assist_enabled=user_ai_assist_enabled,
+            preferred_model=configured_model or None,
         )
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
-        logger.warning("Optional Gemini OCR unavailable; falling back cleanly: %s", exc)
-    return None
+    )
+    if not response.success or not response.structured_output:
+        if response.error_category:
+            logger.info(
+                "External AI Vision OCR skipped or unavailable via gateway: category=%s",
+                response.error_category.value,
+            )
+        return None, response.provenance
+
+    transcribed = str(response.structured_output.get("transcribed_text") or "").strip()
+    if not transcribed:
+        return None, response.provenance
+    return transcribed, response.provenance
 
 
 def extract_intake_fields(
@@ -263,15 +296,25 @@ def extract_intake_fields(
     mime_type: str | None = None,
     file_content_base64: str | None = None,
     settings: Settings | None = None,
+    user_ai_assist_enabled: bool | None = None,
+    data_classification: DataClassification | None = None,
+    db: Session | None = None,
+    gateway: UnifiedAIGateway | None = None,
 ) -> dict[str, Any]:
     """Extract structured volunteer form fields from notes, documents, or images.
 
-    Never invents facts not present in the source text.
+    Intended flow:
+    1. Deterministic text & PDF text-stream extraction runs first.
+    2. Local Tesseract OCR runs before external AI for images when available.
+    3. External AI OCR runs ONLY via UnifiedAIGateway when enabled, user preference
+       permits it, privacy classification allows it, and quota/cooldown allow it.
+    4. Never invents facts not present in source text; human confirmation is required.
     """
     cfg = settings or get_settings()
     extracted_parts: list[str] = []
     extraction_mode = "deterministic_text_parser"
     warnings: list[str] = []
+    gateway_provenance: dict[str, Any] | None = None
 
     if raw_text and raw_text.strip():
         extracted_parts.append(raw_text.strip())
@@ -293,24 +336,55 @@ def extract_intake_fields(
                 extracted_parts.append(pdf_text)
                 extraction_mode = "pdf_text_extractor"
             else:
-                ai_text = _try_gemini_vision_ocr(raw_bytes, "application/pdf", cfg)
+                ai_text, gw_prov = _try_gemini_vision_ocr(
+                    raw_bytes,
+                    "application/pdf",
+                    cfg,
+                    file_name=file_name,
+                    user_ai_assist_enabled=user_ai_assist_enabled,
+                    data_classification=data_classification,
+                    db=db,
+                    gateway=gateway,
+                )
+                gateway_provenance = gw_prov
                 if ai_text:
                     extracted_parts.append(ai_text)
-                    extraction_mode = "gemini_vision_ocr"
+                    prov_id = (gw_prov or {}).get("provider_id")
+                    extraction_mode = (
+                        "gemini_vision_ocr"
+                        if prov_id == AIProviderId.GEMINI.value
+                        else f"ai_gateway_{prov_id or 'external'}_ocr"
+                    )
                 else:
                     warnings.append(
                         "Scanned/image PDF could not be OCR-read automatically; file is preserved as evidence. Please enter or paste details manually."
                     )
         elif mime.startswith("image/"):
-            ai_text = _try_gemini_vision_ocr(raw_bytes, mime, cfg)
-            if ai_text:
-                extracted_parts.append(ai_text)
-                extraction_mode = "gemini_vision_ocr"
+            # Local OCR runs first (zero-cost, stays on backend)
+            local_ocr = _try_local_tesseract_ocr(raw_bytes, file_name or "scan.png")
+            if local_ocr:
+                extracted_parts.append(local_ocr)
+                extraction_mode = "local_tesseract_ocr"
             else:
-                local_ocr = _try_local_tesseract_ocr(raw_bytes, file_name or "scan.png")
-                if local_ocr:
-                    extracted_parts.append(local_ocr)
-                    extraction_mode = "local_tesseract_ocr"
+                ai_text, gw_prov = _try_gemini_vision_ocr(
+                    raw_bytes,
+                    mime,
+                    cfg,
+                    file_name=file_name,
+                    user_ai_assist_enabled=user_ai_assist_enabled,
+                    data_classification=data_classification,
+                    db=db,
+                    gateway=gateway,
+                )
+                gateway_provenance = gw_prov
+                if ai_text:
+                    extracted_parts.append(ai_text)
+                    prov_id = (gw_prov or {}).get("provider_id")
+                    extraction_mode = (
+                        "gemini_vision_ocr"
+                        if prov_id == AIProviderId.GEMINI.value
+                        else f"ai_gateway_{prov_id or 'external'}_ocr"
+                    )
                 else:
                     warnings.append(
                         "Image attached as evidence, but automatic OCR is not configured on this server. Please review and fill form fields manually."
@@ -465,6 +539,12 @@ def extract_intake_fields(
         "ai_suggested_values": {k: v for k, v in suggested.items() if v is not None},
         "uncertain_fields": sorted(set(uncertain_fields)),
         "requires_human_confirmation": True,
+        **(
+            {"user_ai_assist_enabled": user_ai_assist_enabled}
+            if user_ai_assist_enabled is not None
+            else {}
+        ),
+        **({"ai_gateway_provenance": gateway_provenance} if gateway_provenance else {}),
     }
 
     return {

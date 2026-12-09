@@ -24,6 +24,7 @@ from app.ai.enums import (
     AIErrorCategory,
     AIProviderId,
     ContextVerificationStatus,
+    CooldownState,
     DataClassification,
     Modality,
     TaskIdentifier,
@@ -41,11 +42,12 @@ from app.ai.providers.base import (
     ProviderRegistry,
     ProviderRuntimeConfig,
 )
+from app.ai.providers.cloudflare import CloudflareWorkersAIAdapter
+from app.ai.providers.gemini import GeminiProviderAdapter
+from app.ai.providers.groq import GroqProviderAdapter
 from app.ai.providers.mock import MockAIProvider
-from app.ai.providers.openai_compatible import (
-    OpenAICompatibleAdapter,
-    StubExternalProviderAdapter,
-)
+from app.ai.providers.nvidia_nim import NvidiaNimProviderAdapter
+from app.ai.providers.openrouter import OpenRouterFreeProviderAdapter
 from app.ai.registry import (
     ModelRegistry,
     TaskRegistry,
@@ -89,9 +91,16 @@ class UnifiedAIGateway:
         self._providers = provider_registry or ProviderRegistry()
         self._privacy = privacy_enforcer or PrivacyPolicyEnforcer()
         self._cooldowns = cooldown_manager or CooldownManager(
-            default_cooldown_seconds=settings.ai_cooldown_seconds
+            failure_threshold=settings.ai_cooldown_failure_threshold,
+            default_cooldown_seconds=settings.ai_cooldown_seconds,
         )
         self._accountant = accountant or UsageAccountant()
+
+    @property
+    def accounting_scope(self) -> str:
+        if self._accountant.is_persistent and self._cooldowns.is_persistent:
+            return "database_persistent"
+        return "per_process_in_memory"
 
     @property
     def task_registry(self) -> TaskRegistry:
@@ -153,7 +162,8 @@ class UnifiedAIGateway:
             redacted_fields=redacted_fields or [],
             provenance={
                 "gateway": "unitecare_unified_ai_gateway",
-                "phase": "phase_1",
+                "phase": "phase_2",
+                "accounting_scope": self.accounting_scope,
                 "fallback_to_manual": True,
                 "error_category": error_category.value,
             },
@@ -437,9 +447,13 @@ class UnifiedAIGateway:
         )
         attachment_bytes = sum(att.size_bytes for att in request.attachments)
 
-        # 6. Build candidate model sequence (preferred -> primary -> fallbacks)
+        # 6. Build candidate model sequence (preferred -> task override -> primary -> fallbacks)
+        override_model = (
+            self._settings.ai_task_model_overrides.get(task.task_id) or ""
+        ).strip() or None
         raw_candidates = [
             *([request.preferred_model] if request.preferred_model else []),
+            *([override_model] if override_model else []),
             task.primary_model,
             *task.fallback_models,
         ]
@@ -503,7 +517,32 @@ class UnifiedAIGateway:
                 self._settings.ai_max_output_tokens,
             )
 
+            prov_cfg = self._providers.get_config(spec.provider_id)
+            prov_limit = (
+                prov_cfg.daily_request_limit
+                if prov_cfg is not None
+                else self._settings.ai_provider_daily_request_limit
+            )
+            task_limit = min(
+                task.max_daily_requests, self._settings.ai_task_daily_request_limit
+            )
+
             for attempt in range(max_retries + 1):
+                reserved, reserve_reason = self._accountant.reserve_quota(
+                    provider_id=spec.provider_id,
+                    task_id=task.task_id,
+                    provider_daily_limit=prov_limit,
+                    task_daily_limit=task_limit,
+                    model_id=spec.model_id,
+                    request_id=request_id,
+                )
+                if not reserved:
+                    last_error_category = AIErrorCategory.QUOTA_EXHAUSTED
+                    last_error_message = (
+                        reserve_reason or "Free-tier daily quota exhausted."
+                    )
+                    break
+
                 total_attempts += 1
                 started = time.perf_counter()
                 try:
@@ -539,7 +578,8 @@ class UnifiedAIGateway:
                             input_tokens=raw_res.input_tokens,
                             output_tokens=raw_res.output_tokens,
                             fallback_used=fallback_used,
-                        )
+                        ),
+                        count_against_quota=False,
                     )
                     logger.info(
                         "AI gateway task=%s provider=%s model=%s success=True latency_ms=%.2f fallback=%s",
@@ -580,6 +620,8 @@ class UnifiedAIGateway:
                         redacted_fields=list(privacy_result.redacted_fields),
                         provenance={
                             "gateway": "unitecare_unified_ai_gateway",
+                            "phase": "phase_2",
+                            "accounting_scope": self.accounting_scope,
                             "task_id": task.task_id,
                             "provider_id": spec.provider_id.value,
                             "model_id": spec.model_id,
@@ -594,14 +636,20 @@ class UnifiedAIGateway:
                     last_error_category = exc.error_category
                     last_error_message = exc.safe_message
                     is_rl = exc.error_category == AIErrorCategory.RATE_LIMITED
-                    cooldown_triggered = self._cooldowns.record_failure(
-                        spec.provider_id,
-                        spec.model_id,
-                        is_rate_limit=is_rl,
-                        cooldown_seconds=task.cooldown_seconds,
-                        retry_after_seconds=exc.retry_after_seconds,
-                        reason=exc.error_category.value,
+                    is_quota = exc.error_category == AIErrorCategory.QUOTA_EXHAUSTED
+                    is_billing = (
+                        exc.error_category == AIErrorCategory.BILLING_POLICY_BLOCKED
                     )
+                    cooldown_triggered = False
+                    if not is_billing:
+                        cooldown_triggered = self._cooldowns.record_failure(
+                            spec.provider_id,
+                            spec.model_id,
+                            is_rate_limit=(is_rl or is_quota),
+                            cooldown_seconds=task.cooldown_seconds,
+                            retry_after_seconds=exc.retry_after_seconds,
+                            reason=exc.error_category.value,
+                        )
                     self._accountant.record_event(
                         UsageEvent(
                             timestamp=_utcnow(),
@@ -614,8 +662,10 @@ class UnifiedAIGateway:
                             rate_limited=is_rl,
                             cooldown_triggered=cooldown_triggered,
                             fallback_used=fallback_used,
+                            quota_exhausted=is_quota,
                             error_category=exc.error_category,
-                        )
+                        ),
+                        count_against_quota=False,
                     )
                     logger.warning(
                         "AI gateway failure task=%s provider=%s model=%s category=%s cooldown=%s attempt=%d",
@@ -627,10 +677,12 @@ class UnifiedAIGateway:
                         attempt + 1,
                     )
 
-                    # Do not retry rate-limited, non-retryable, or already cooled-down models
+                    # Do not retry rate-limited, quota-exhausted, billing-blocked, or cooled-down models
                     should_retry = (
                         exc.retryable
                         and not is_rl
+                        and not is_quota
+                        and not is_billing
                         and not cooldown_triggered
                         and exc.error_category in task.retry_policy.retryable_categories
                         and attempt < max_retries
@@ -666,7 +718,8 @@ class UnifiedAIGateway:
                             cooldown_triggered=cooldown_triggered,
                             fallback_used=fallback_used,
                             error_category=AIErrorCategory.TRANSIENT_ERROR,
-                        )
+                        ),
+                        count_against_quota=False,
                     )
                     break
 
@@ -729,58 +782,167 @@ class UnifiedAIGateway:
         parsed = MatchingVerificationOutput.model_validate(response.structured_output)
         return response, parsed
 
+    def _evaluate_task_availability(
+        self,
+        task: TaskConfig,
+        *,
+        user_ai_assist_enabled: bool,
+    ) -> TaskAvailabilityItem:
+        task_enabled = self._is_task_enabled(task)
+        task_limit = min(
+            task.max_daily_requests, self._settings.ai_task_daily_request_limit
+        )
+        task_requests = self._accountant.get_task_requests_today(task.task_id)
+        task_quota_exhausted = task_requests >= task_limit
+        override_model = (
+            self._settings.ai_task_model_overrides.get(task.task_id) or ""
+        ).strip() or None
+        effective_primary = override_model or task.primary_model
+
+        available = False
+        unavailable_reason: str | None = None
+        in_cooldown = False
+        quota_exhausted = task_quota_exhausted
+
+        if not self._settings.ai_enabled:
+            unavailable_reason = AIErrorCategory.AI_DISABLED.value
+        elif not user_ai_assist_enabled:
+            unavailable_reason = AIErrorCategory.USER_PREFERENCE_DISABLED.value
+        elif not task_enabled:
+            unavailable_reason = AIErrorCategory.TASK_DISABLED.value
+        elif task_quota_exhausted:
+            unavailable_reason = AIErrorCategory.QUOTA_EXHAUSTED.value
+        else:
+            candidates = list(
+                dict.fromkeys(
+                    m
+                    for m in (
+                        *([override_model] if override_model else []),
+                        task.primary_model,
+                        *task.fallback_models,
+                    )
+                    if m
+                )
+            )
+            reject_cats: list[AIErrorCategory] = []
+            for model_id in candidates:
+                spec, adapter, reject_cat, _ = self._check_model_eligibility(
+                    task=task,
+                    model_id=model_id,
+                    required_input_modalities=task.required_input_modalities,
+                    classification=task.data_classification,
+                )
+                if spec is not None and adapter is not None:
+                    available = True
+                    break
+                if reject_cat is not None:
+                    reject_cats.append(reject_cat)
+
+            if not available:
+                if AIErrorCategory.QUOTA_EXHAUSTED in reject_cats:
+                    quota_exhausted = True
+                    unavailable_reason = AIErrorCategory.QUOTA_EXHAUSTED.value
+                elif AIErrorCategory.PROVIDER_IN_COOLDOWN in reject_cats:
+                    in_cooldown = True
+                    unavailable_reason = AIErrorCategory.PROVIDER_IN_COOLDOWN.value
+                elif reject_cats:
+                    unavailable_reason = reject_cats[0].value
+                else:
+                    unavailable_reason = AIErrorCategory.NO_ELIGIBLE_MODEL.value
+
+        return TaskAvailabilityItem(
+            task_id=task.task_id,
+            purpose=task.purpose,
+            enabled=task_enabled,
+            available=available,
+            unavailable_reason=unavailable_reason,
+            required_input_modalities=list(task.required_input_modalities),
+            required_output_modalities=list(task.required_output_modalities),
+            primary_model=effective_primary,
+            allowed_providers=list(task.allowed_providers),
+            requires_context_verification=task.requires_context_verification,
+            requires_human_review=task.requires_human_review,
+            data_classification=task.data_classification,
+            requests_today=task_requests,
+            daily_limit=task_limit,
+            quota_exhausted=quota_exhausted,
+            in_cooldown=in_cooldown,
+        )
+
     def get_status(
         self,
         *,
         user_ai_assist_enabled: bool = True,
     ) -> AIGatewayStatusResponse:
-        """Return sanitized, secret-free operational status for clients and diagnostics."""
+        """Return sanitized, secret-free operational status for clients and diagnostics.
+
+        Never executes live external HTTP health probes on status requests; relies strictly
+        on local configuration, persistent quota counters, and persistent cooldown state.
+        """
         providers_status: list[ProviderHealthStatus] = []
+        configured_categories: list[str] = []
+
         for cfg in self._providers.list_configs():
             adapter = self._providers.get_adapter(cfg.provider_id)
-            cd_state, cd_remaining = self._cooldowns.check_state(cfg.provider_id)
+            is_mock = bool(adapter.is_mock) if adapter else False
+            cd_state, cd_remaining, cd_reason = self._cooldowns.get_provider_status(
+                cfg.provider_id
+            )
+            requests_today = self._accountant.get_provider_requests_today(
+                cfg.provider_id
+            )
+            quota_exhausted = requests_today >= cfg.daily_request_limit
+            mock_blocked = is_mock and (
+                self._settings.is_production
+                or self._settings.is_staging
+                or not self._settings.ai_allow_mock_provider
+            )
+            operational_available = bool(
+                self._settings.ai_enabled
+                and cfg.enabled
+                and (cfg.api_key_configured or is_mock)
+                and not mock_blocked
+                and cd_state != CooldownState.OPEN
+                and not quota_exhausted
+            )
+
+            if cfg.api_key_configured and not is_mock:
+                if "external_free_tier" not in configured_categories:
+                    configured_categories.append("external_free_tier")
+            elif (
+                is_mock
+                and not mock_blocked
+                and cfg.enabled
+                and "mock_offline" not in configured_categories
+            ):
+                configured_categories.append("mock_offline")
+
             providers_status.append(
                 ProviderHealthStatus(
                     provider_id=cfg.provider_id,
                     enabled=cfg.enabled,
                     configured=cfg.api_key_configured,
-                    is_mock=bool(adapter.is_mock) if adapter else False,
+                    is_mock=is_mock,
+                    operational_available=operational_available,
                     cooldown_state=cd_state,
                     cooldown_remaining_seconds=cd_remaining,
-                    requests_today=self._accountant.get_provider_requests_today(
-                        cfg.provider_id
-                    ),
+                    last_cooldown_reason=cd_reason,
+                    requests_today=requests_today,
                     daily_limit=cfg.daily_request_limit,
+                    quota_exhausted=quota_exhausted,
                 )
             )
 
         tasks_status = [
-            TaskAvailabilityItem(
-                task_id=t.task_id,
-                purpose=t.purpose,
-                enabled=self._is_task_enabled(t),
-                required_input_modalities=list(t.required_input_modalities),
-                required_output_modalities=list(t.required_output_modalities),
-                primary_model=t.primary_model,
-                requires_context_verification=t.requires_context_verification,
-                requires_human_review=t.requires_human_review,
-                data_classification=t.data_classification,
+            self._evaluate_task_availability(
+                t, user_ai_assist_enabled=user_ai_assist_enabled
             )
             for t in self._tasks.list_tasks()
         ]
 
-        any_usable_provider = any(
-            p.enabled
-            and (p.configured or p.is_mock)
-            and not (
-                p.is_mock
-                and (
-                    self._settings.is_production
-                    or self._settings.is_staging
-                    or not self._settings.ai_allow_mock_provider
-                )
-            )
-            for p in providers_status
+        any_usable_provider = any(p.operational_available for p in providers_status)
+        any_usable_external = any(
+            p.operational_available and not p.is_mock for p in providers_status
         )
 
         return AIGatewayStatusResponse(
@@ -791,11 +953,18 @@ class UnifiedAIGateway:
                 and user_ai_assist_enabled
                 and any_usable_provider
             ),
+            external_ai_available=bool(
+                self._settings.ai_enabled
+                and user_ai_assist_enabled
+                and any_usable_external
+            ),
             zero_billing_enforced=not self._settings.ai_allow_paid_models,
             allow_paid_models=self._settings.ai_allow_paid_models,
             allow_billing_upgrade=self._settings.ai_allow_billing_upgrade,
             allow_automatic_credit_purchase=self._settings.ai_allow_automatic_credit_purchase,
             environment=self._settings.environment,
+            multi_instance_accounting_scope=self.accounting_scope,
+            configured_provider_categories=configured_categories,
             providers=providers_status,
             tasks=tasks_status,
         )
@@ -832,66 +1001,84 @@ def build_ai_gateway(
         ),
     )
 
-    # Candidate external providers (disabled by default in Phase 1 unless explicitly enabled)
+    # Live external provider adapters (all disabled by default until explicitly enabled)
     provider_registry.register(
-        OpenAICompatibleAdapter(
-            provider_id=AIProviderId.GROQ,
-            base_url="https://api.groq.com/openai/v1",
+        GroqProviderAdapter(
             api_key=cfg.groq_api_key,
+            allowed_models=cfg.ai_groq_allowed_models or None,
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.GROQ,
             enabled=AIProviderId.GROQ.value in enabled_providers,
             api_key_configured=bool(cfg.groq_api_key),
             base_url="https://api.groq.com/openai/v1",
-            daily_request_limit=cfg.ai_provider_daily_request_limit,
-            notes="Groq free-tier OpenAI-compatible foundation.",
+            daily_request_limit=(
+                cfg.ai_groq_daily_request_limit or cfg.ai_provider_daily_request_limit
+            ),
+            notes="Groq free-tier OpenAI-compatible adapter (explicit allowlist).",
         ),
     )
     provider_registry.register(
-        OpenAICompatibleAdapter(
-            provider_id=AIProviderId.NVIDIA_NIM,
-            base_url="https://integrate.api.nvidia.com/v1",
+        NvidiaNimProviderAdapter(
             api_key=cfg.nvidia_nim_api_key,
+            allowed_models=cfg.ai_nvidia_nim_allowed_models or None,
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.NVIDIA_NIM,
             enabled=AIProviderId.NVIDIA_NIM.value in enabled_providers,
             api_key_configured=bool(cfg.nvidia_nim_api_key),
             base_url="https://integrate.api.nvidia.com/v1",
-            daily_request_limit=cfg.ai_provider_daily_request_limit,
-            notes="NVIDIA NIM developer tier OpenAI-compatible foundation.",
+            daily_request_limit=(
+                cfg.ai_nvidia_nim_daily_request_limit
+                or cfg.ai_provider_daily_request_limit
+            ),
+            notes="NVIDIA NIM developer free-tier adapter (prototyping/dev/research).",
         ),
     )
     provider_registry.register(
-        OpenAICompatibleAdapter(
-            provider_id=AIProviderId.OPENROUTER,
-            base_url="https://openrouter.ai/api/v1",
+        OpenRouterFreeProviderAdapter(
             api_key=cfg.openrouter_api_key,
+            allowed_models=cfg.ai_openrouter_allowed_models or None,
+            site_url=cfg.ai_openrouter_site_url,
+            app_name=cfg.ai_openrouter_app_name,
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.OPENROUTER,
             enabled=AIProviderId.OPENROUTER.value in enabled_providers,
             api_key_configured=bool(cfg.openrouter_api_key),
             base_url="https://openrouter.ai/api/v1",
-            daily_request_limit=cfg.ai_provider_daily_request_limit,
-            notes="OpenRouter explicit free-route foundation.",
+            daily_request_limit=(
+                cfg.ai_openrouter_daily_request_limit
+                or cfg.ai_provider_daily_request_limit
+            ),
+            notes="OpenRouter explicit free-route adapter (allow_fallbacks=false).",
         ),
     )
     provider_registry.register(
-        StubExternalProviderAdapter(provider_id=AIProviderId.CLOUDFLARE_WORKERS_AI),
+        CloudflareWorkersAIAdapter(
+            account_id=cfg.cloudflare_account_id,
+            api_token=cfg.cloudflare_ai_api_token,
+            allowed_models=cfg.ai_cloudflare_allowed_models or None,
+        ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.CLOUDFLARE_WORKERS_AI,
             enabled=AIProviderId.CLOUDFLARE_WORKERS_AI.value in enabled_providers,
             api_key_configured=bool(
                 cfg.cloudflare_ai_api_token and cfg.cloudflare_account_id
             ),
-            daily_request_limit=cfg.ai_provider_daily_request_limit,
-            notes="Cloudflare Workers AI Phase 2 adapter placeholder.",
+            base_url="https://api.cloudflare.com/client/v4",
+            daily_request_limit=(
+                cfg.ai_cloudflare_daily_request_limit
+                or cfg.ai_provider_daily_request_limit
+            ),
+            notes="Cloudflare Workers AI REST adapter (10,000 free daily neurons on Free plan).",
         ),
     )
     provider_registry.register(
-        StubExternalProviderAdapter(provider_id=AIProviderId.GEMINI),
+        GeminiProviderAdapter(
+            api_key=cfg.gemini_api_key,
+            allowed_models=cfg.ai_gemini_allowed_models or None,
+        ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.GEMINI,
             enabled=(
@@ -899,8 +1086,11 @@ def build_ai_gateway(
                 or cfg.ai_provider.strip().lower() == AIProviderId.GEMINI.value
             ),
             api_key_configured=bool(cfg.gemini_api_key),
-            daily_request_limit=cfg.ai_provider_daily_request_limit,
-            notes="Gemini Phase 2 gateway adapter placeholder (legacy direct calls preserved safely).",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            daily_request_limit=(
+                cfg.ai_gemini_daily_request_limit or cfg.ai_provider_daily_request_limit
+            ),
+            notes="Google Gemini REST adapter (multimodal OCR & semantic embeddings).",
         ),
     )
 

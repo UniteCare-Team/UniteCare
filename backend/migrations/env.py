@@ -9,6 +9,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+import app.ai.models
 import app.auth.models
 import app.auth.otp.models
 import app.governance.models

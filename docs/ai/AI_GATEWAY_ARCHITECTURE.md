@@ -1,14 +1,14 @@
-# UniteCare Unified AI Gateway Architecture (Phase 1)
+# UniteCare Unified AI Gateway Architecture (Phase 2)
 
 ## 1. Architectural Principles
 
-UniteCare's AI architecture is built directly inside the existing **FastAPI modular monolith** (`backend/app/ai/`) — without separate microservices, Docker containers, paid AI gateways, or mandatory Redis infrastructure.
+UniteCare's AI architecture lives inside the existing **FastAPI modular monolith** (`backend/app/ai/`) and **PostgreSQL** database — without separate microservices, Docker containers, paid AI gateways, or mandatory Redis infrastructure.
 
 Core guarantees enforced by design:
 
 1. **Task-Specific AI Clusters (`TaskRegistry`)**: Each AI capability is modeled as an independent task cluster with its own primary model, fallback sequence, prompt template, input/output Pydantic schemas, timeout, retry policy, privacy classification, and human-review requirements. There is no universal model assumption.
 2. **Multimodal Capability Routing (`CapabilityProfile` & `ModelRegistry`)**: Every registered model declares its supported input/output modalities (`text`, `structured_json`, `image`, `document_pdf`, `audio`, `embedding`). Before dispatching any request, the gateway verifies that the candidate model supports every modality required by both the task and attached payloads.
-3. **Algorithm + AI Context Verification**: For need matching (`need_matching_verification`) and clustering (`need_clustering_verification`), deterministic algorithms may filter, score, and retrieve candidates, **never** publish final AI-assisted match recommendations on their own. The AI verification service must independently evaluate privacy-minimized candidate context and return a valid `ContextVerificationStatus` (`supported`, `unsupported`, `insufficient_context`, `conflicting_context`, or `needs_human_review`) with `human_review_required=True`.
+3. **Algorithm + AI Context Verification (Prepared, Inactive in Production)**: For need matching (`need_matching_verification`) and clustering (`need_clustering_verification`), deterministic algorithms filter, score, and retrieve candidates and **never** publish AI-assisted match recommendations on their own. Production activation remains deferred to Phases 3–4.
 4. **AI Is Assistance, Not Authority**: AI outputs are stored separately (`ai_provenance`, `intake_provenance`) from authoritative records and never autonomously approve NGOs, verify identities, accept volunteers/reporters, publish needs, confirm deliveries, or adjudicate fraud.
 5. **Graceful Degradation to Manual Workflows**: Every failure category (`AI_DISABLED`, `USER_PREFERENCE_DISABLED`, `CAPABILITY_MISMATCH`, `PRIVACY_POLICY_BLOCKED`, `BILLING_POLICY_BLOCKED`, `PROVIDER_IN_COOLDOWN`, `QUOTA_EXHAUSTED`, `TIMEOUT`, `RATE_LIMITED`, etc.) returns a structured `AIResponse(success=False, fallback_to_manual=True)` so existing manual workflows continue uninterrupted.
 
@@ -18,65 +18,83 @@ Core guarantees enforced by design:
 
 ```text
 backend/app/ai/
-├── __init__.py               # Public package exports
+├── __init__.py               # Public package exports (including SQLAlchemy models)
 ├── enums.py                  # Modality, DataClassification, ContextVerificationStatus, AIProviderId, AIErrorCategory, CooldownState, TaskIdentifier
 ├── exceptions.py             # Sanitized AIGatewayError hierarchy (never leaks keys/prompts)
-├── schemas.py                # CapabilityProfile, ModelSpec, TaskConfig, AIRequest/AIResponse, Task Input/Output Pydantic schemas
+├── schemas.py                # CapabilityProfile, ModelSpec, TaskConfig, AIRequest/AIResponse, Status schemas
 ├── privacy.py                # PrivacyPolicyEnforcer, PII/secret redaction & classification gate
-├── accounting.py             # CooldownManager (circuit breaker) & UsageAccountant (lightweight telemetry/quota)
+├── accounting.py             # Base CooldownManager & UsageAccountant (thread-safe in-memory fallback for isolated unit tests)
+├── models.py                 # SQLAlchemy models: AIQuotaCounter, AIProviderCooldown, AIUsageEvent
+├── persistence.py            # PostgreSQL-backed PersistentCooldownManager & PersistentUsageAccountant
 ├── registry.py               # ModelRegistry & TaskRegistry with 10 task-specific cluster definitions
 ├── gateway.py                # UnifiedAIGateway, build_ai_gateway, verify_matching_candidates
-├── dependencies.py           # FastAPI Depends() providers sharing process cooldown/accounting state
+├── dependencies.py           # FastAPI Depends() providers, resolve_user_ai_assist_enabled, build_persistent_ai_gateway
 └── providers/
     ├── __init__.py
     ├── base.py               # AIProviderAdapter interface, ProviderRuntimeConfig, ProviderRegistry
     ├── mock.py               # Deterministic offline MockAIProvider (forbidden in staging/production)
-    └── openai_compatible.py  # Reusable OpenAI-compatible adapter + Phase 2 external provider stubs
+    ├── openai_compatible.py  # Shared OpenAI-compatible HTTP transport, Retry-After parser, error normalizer
+    ├── nvidia_nim.py         # Live NVIDIA NIM adapter (https://integrate.api.nvidia.com/v1)
+    ├── groq.py               # Live Groq adapter (https://api.groq.com/openai/v1)
+    ├── cloudflare.py         # Live Cloudflare Workers AI REST adapter
+    ├── openrouter.py         # Live OpenRouter explicit free-route adapter (allow_fallbacks=false)
+    └── gemini.py             # Live Google Gemini REST adapter (generateContent & embedContent via x-goog-api-key)
 ```
 
-Endpoint exposed in Phase 1:
-- `GET /api/v1/ai/status` (`backend/app/api/v1/ai.py`) — Authenticated read-only endpoint returning `AIGatewayStatusResponse` (global `ai_enabled`, canonical `worker_profiles.ai_assist_enabled`, zero-billing posture, provider health/cooldowns without secrets, and task metadata).
+Endpoint:
+- `GET /api/v1/ai/status` (`backend/app/api/v1/ai.py`) — Authenticated read-only endpoint returning `AIGatewayStatusResponse` with global `ai_enabled`, canonical `worker_profiles.ai_assist_enabled`, `external_ai_available`, `multi_instance_accounting_scope` (`database_persistent`), per-provider `operational_available` / cooldown / quota status, and per-task availability & `unavailable_reason` without making live external probes or leaking secrets.
 
 ---
 
-## 3. Request Routing & Verification Flow
+## 3. Persistent Accounting & Cooldown Architecture (Phase 2A)
 
-Every `UnifiedAIGateway.execute(request)` call executes the following ordered checks:
+Phase 2 replaces per-process in-memory accounting in production/runtime requests with three minimal PostgreSQL tables created by reversible Alembic migration `0020_ai_gateway_persistent_accounting`:
 
-1. **Global Kill Switch:** Verify `Settings.ai_enabled` is `True`.
-2. **User Preference Check:** If `user_ai_assist_enabled is False`, reject with `USER_PREFERENCE_DISABLED`.
-3. **Task Existence & Enablement:** Verify `task_id` exists in `TaskRegistry` and is enabled (honoring `ai_enabled_tasks` / `ai_disabled_tasks` overrides).
-4. **Input Validation:** Validate `request.payload` against `task.input_schema`.
-5. **Candidate Model Evaluation (Primary -> Fallback Sequence):** For each model in `[preferred_model, primary_model, *fallback_models]`:
-   - Registered and not deprecated (`is_deprecated=False`)
-   - Provider in `task.allowed_providers`
-   - Strict zero-billing eligibility (`is_paid=False`, `is_free_tier_approved=True`, and in `AI_ALLOWED_MODELS` if configured)
-   - Multimodal & structured-JSON compatibility (`CapabilityProfile.supports_all_modalities`)
-   - Production safety: reject `MockAIProvider` in staging/production or when `ai_allow_mock_provider=False`
-   - Privacy classification eligibility for both model and provider
-   - Provider enabled & backend credentials configured
-   - Circuit breaker not `OPEN` (`CooldownManager.is_in_cooldown`)
-   - Per-provider and per-task daily quota not exhausted (`UsageAccountant.check_quota`)
-6. **Privacy Boundary & Size Check:** Run `PrivacyPolicyEnforcer.enforce_and_minimize` right before dispatch.
-7. **Bounded Execution & Retry:** Invoke adapter with bounded timeout (`min(task.timeout_seconds, settings.ai_request_timeout_seconds)`) and bounded retries only for suitable transient errors (`TIMEOUT`, `TRANSIENT_ERROR`), never retrying rate limits (`429`).
-8. **Output Schema Validation:** Parse JSON and validate against `task.output_schema` (and enforce valid `ContextVerificationStatus` + `human_review_required=True` on verification tasks).
-9. **Telemetry & Cooldown Update:** Record sanitized `UsageEvent` and reset or trip circuit breaker.
+| Table | Purpose | Key Indexes & Constraints |
+|---|---|---|
+| `ai_quota_counters` | Concurrency-safe daily counters per `scope_type` (`provider`, `task`, `model`), `scope_key`, and UTC `window_date` | `UNIQUE(scope_type, scope_key, window_date)`, `ix_ai_quota_counters_window_date`, `ix_ai_quota_counters_scope_lookup`, non-negative check constraints |
+| `ai_provider_cooldowns` | Cross-worker circuit-breaker state (`closed`, `open`, `half_open`), `consecutive_failures`, UTC `opened_until`, sanitized `last_reason` | `UNIQUE(cooldown_key)`, `ix_ai_provider_cooldowns_provider_id`, `ix_ai_provider_cooldowns_state_opened` |
+| `ai_usage_events` | Sanitized operational telemetry (`request_id`, `task_id`, `provider_id`, `model_id`, `success`, `latency_ms`, token counts, flags, `error_category`, `created_at`) | `ix_ai_usage_events_created_at`, `ix_ai_usage_events_provider_created`, `ix_ai_usage_events_task_created` |
+
+### Concurrency Safety & Restart Survival
+
+1. **Atomic Pre-Call Quota Reservation (`PersistentUsageAccountant.reserve_quota`):** Before every upstream provider attempt, a short independent DB transaction inserts missing daily counter rows (`INSERT ... ON CONFLICT DO NOTHING` on PostgreSQL) and locks `(provider, task, model)` rows in canonical order with `SELECT ... FOR UPDATE`. If any cap is reached, the reservation fails cleanly and records a `quota_exhausted` event; otherwise `request_count` increments atomically and the transaction commits *before* the slow HTTP call executes.
+2. **Wall-Clock UTC Cooldowns (`PersistentCooldownManager`):** Cooldown expiry (`opened_until`) uses timezone-aware UTC timestamps instead of process-local monotonic clocks, surviving worker restarts and coordinating across all workers/replicas.
+3. **Zero Sensitive Data:** Prompts, payloads, beneficiary details, confidential outputs, and API keys are never stored in any column of these tables.
 
 ---
 
-## 4. Multi-Instance Accounting & Cooldown Behavior
+## 4. Legacy Gemini Migration Behind the Gateway (Phase 2)
 
-> [!IMPORTANT]
-> Phase 1 stores quota counters and circuit-breaker cooldown records in **process-local memory** (`threading.Lock` inside `CooldownManager` and `UsageAccountant`).
-> - In a single-worker deployment (such as Render Free Tier `--workers 1`), cooldowns and daily counters are consistent within that process until restart/spin-down.
-> - When running multiple backend instances or workers, in-memory cooldowns and daily quota counters are **per-process and NOT globally shared**.
-> - Moving to PostgreSQL-backed rate/quota buckets (reusing UniteCare's `auth/rate_limit.py` pattern) is planned for Phase 2 before multi-instance external AI activation.
+Both legacy direct `urllib.request` Gemini integrations have been migrated behind `UnifiedAIGateway`:
+
+1. **Intake Vision OCR (`backend/app/needs_officer/intake.py`):**
+   - Step 1: Deterministic text / PDF text-stream extraction runs first.
+   - Step 2: Local open-source Tesseract OCR runs before external AI OCR on images when available.
+   - Step 3: External AI OCR runs only via `UnifiedAIGateway` (`TaskIdentifier.IMAGE_DOCUMENT_OCR`) when `AI_ENABLED=true`, canonical `worker_profiles.ai_assist_enabled` is `True`, privacy checks pass (filenames matching identity/KYC patterns are classified `RESTRICTED_IDENTITY` and blocked), and persistent quota/cooldown permit execution.
+   - Step 4: Conflict warnings, `intake_provenance`, and `requires_human_confirmation=True` remain intact.
+2. **Optional Semantic Embeddings (`backend/app/needs_officer/matching.py`, `matching_worker.py`):**
+   - Deterministic 4-layer similarity (location, fuzzy trigram, rare keywords, local concept taxonomy) remains the authoritative baseline.
+   - `fetch_optional_embedding` routes strictly through `UnifiedAIGateway` (`TaskIdentifier.SEMANTIC_EMBEDDING`), sharing PostgreSQL quota and cooldown tables via `matching_worker.py`, and degrades cleanly to `None` on any unavailability.
 
 ---
 
-## 5. Rollback Strategy
+## 5. Fallback Policy
 
-Phase 1 introduces additive modules (`backend/app/ai/`, `backend/app/api/v1/ai.py`) with **zero database migrations** and defaults `UNITECARE_AI_ENABLED=false`.
+Provider fallback proceeds to the next model in `[preferred_model?, task_override?, primary_model, *fallback_models]` **only** if the candidate satisfies every gate independently:
+- Registered, non-deprecated, `is_paid=False`, `is_free_tier_approved=True`, and in global/provider allowlists.
+- Allowed for the task (`task.allowed_providers`), capability/modality-compatible, and privacy-eligible.
+- Provider explicitly enabled with backend credentials configured, not in `OPEN` cooldown, and within its own daily provider quota AND the shared daily task quota.
+- Fallback never bypasses a task-level quota cap, never switches to a paid route, and never uses `MockAIProvider` in `staging`/`production`.
 
-1. **Immediate Runtime Kill Switch:** Set `UNITECARE_AI_ENABLED=false` (or unset it) and `UNITECARE_SEMANTIC_MATCHING_ENABLED=false` in Render environment variables. Existing deterministic extraction, similarity matching, and manual workflows continue operating immediately.
-2. **Code Rollback:** Revert the Phase 1 commit/PR or remove `ai_router` from `backend/app/api/v1/router.py` and the `if not settings.ai_enabled:` guards in `intake.py` / `matching.py` if reverting to prior behavior. No Alembic downgrade is needed.
+---
+
+## 6. Rollback Procedure
+
+1. **Immediate Runtime Kill Switch (No Downgrade Needed):**
+   - Set `UNITECARE_AI_ENABLED=false`, `UNITECARE_AI_ENABLED_PROVIDERS=[]`, and `UNITECARE_SEMANTIC_MATCHING_ENABLED=false`.
+   - All deterministic parsing, local Tesseract OCR, deterministic 4-layer similarity matching, local draft synthesis, and manual workflows continue operating immediately.
+2. **Database Migration Rollback (Reversible):**
+   - Run `cd backend && uv run alembic downgrade 0019_need_officer_requests_field_intake` to cleanly drop `ai_usage_events`, `ai_provider_cooldowns`, and `ai_quota_counters` without affecting any existing UniteCare tables.
+3. **Code Rollback:**
+   - Revert the Phase 2 PR commit on `main`.

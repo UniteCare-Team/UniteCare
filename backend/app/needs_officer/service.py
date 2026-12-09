@@ -3817,6 +3817,11 @@ class NeedsOfficerService:
             raise NeedsOfficerValidationError(
                 "Provide survey notes text or upload a document/image for extraction."
             )
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+
+        user_ai_assist_enabled = resolve_user_ai_assist_enabled(
+            self._session, principal.user_id
+        )
         try:
             result = extract_intake_fields(
                 raw_text=payload.raw_text,
@@ -3824,6 +3829,8 @@ class NeedsOfficerService:
                 mime_type=payload.mime_type,
                 file_content_base64=payload.file_content_base64,
                 settings=get_settings(),
+                user_ai_assist_enabled=user_ai_assist_enabled,
+                db=self._session,
             )
         except ValueError as exc:
             raise NeedsOfficerValidationError(str(exc)) from exc
@@ -5285,8 +5292,15 @@ class NeedsOfficerService:
             f"{total_attachments} attachment(s) on file; "
             f"{len(subs) - unverified_count}/{len(subs)} report(s) officer-verified."
         )
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+
+        user_ai_assist_enabled = resolve_user_ai_assist_enabled(
+            self._session, principal.user_id
+        )
         provenance = {
             "mode": "assistive_local_synthesis",
+            "external_ai_used": False,
+            "user_ai_assist_enabled": user_ai_assist_enabled,
             "pii_excluded": True,
             "auto_submitted": False,
             "requires_human_review": True,

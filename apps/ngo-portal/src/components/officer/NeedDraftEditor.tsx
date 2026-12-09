@@ -34,7 +34,8 @@ import { apiClient } from '@/lib/api';
 import {
   DEFAULT_PORTAL_AI_ASSIST_ENABLED,
   readPortalAiPreference,
-  writePortalAiPreference,
+  savePortalAiPreferenceToBackend,
+  syncPortalAiPreferenceFromBackend,
 } from '@/lib/ai-preferences';
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
@@ -131,22 +132,42 @@ export function NeedDraftEditor({
   const [resQty, setResQty] = useState('1');
   const [resUnit, setResUnit] = useState('kits');
 
-  // Assistive AI state (non-PII synthesis; enabled by default, preserves explicit user preference)
+  // Assistive AI state (backed by server worker_profiles.ai_assist_enabled; localStorage cache)
   const [aiAssistEnabled, setAiAssistEnabled] = useState<boolean>(
     () => readPortalAiPreference() ?? DEFAULT_PORTAL_AI_ASSIST_ENABLED
   );
+  const [aiPrefSaving, setAiPrefSaving] = useState(false);
+  const [aiPrefSyncNotice, setAiPrefSyncNotice] = useState<string | null>(null);
   const [aiProvenance, setAiProvenance] = useState<Record<string, unknown> | null>(
     initialDraft?.ai_provenance || null
   );
   const [aiAssistResult, setAiAssistResult] = useState<NeedDraftAiAssistResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
-  const handleToggleAiAssist = () => {
-    setAiAssistEnabled((prev) => {
-      const next = !prev;
-      writePortalAiPreference(next);
-      return next;
+  useEffect(() => {
+    let active = true;
+    syncPortalAiPreferenceFromBackend(apiClient).then((result) => {
+      if (!active) return;
+      setAiAssistEnabled(result.enabled);
+      setAiPrefSyncNotice(result.synced ? null : result.error);
     });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleAiAssist = async () => {
+    if (aiPrefSaving) return;
+    const previous = aiAssistEnabled;
+    const next = !previous;
+    setAiPrefSaving(true);
+    setAiPrefSyncNotice(null);
+    const result = await savePortalAiPreferenceToBackend(apiClient, next, previous);
+    setAiAssistEnabled(result.enabled);
+    if (!result.synced && result.error) {
+      setAiPrefSyncNotice(result.error);
+    }
+    setAiPrefSaving(false);
   };
 
   // Need Draft Preview & Final Officer Review Modal
@@ -700,14 +721,17 @@ export function NeedDraftEditor({
                   aria-checked={aiAssistEnabled}
                   aria-label="Toggle AI-Assisted Need Draft Synthesis"
                   data-testid="draft-ai-assist-toggle"
+                  disabled={aiPrefSaving}
                   onClick={handleToggleAiAssist}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors disabled:opacity-60 ${
                     aiAssistEnabled
                       ? 'bg-teal-100 border-teal-300 text-teal-900'
                       : 'bg-white border-slate-300 text-slate-600'
                   }`}
                 >
-                  <span>AI Assist: {aiAssistEnabled ? 'ON' : 'OFF'}</span>
+                  <span>
+                    {aiPrefSaving ? 'Saving...' : `AI Assist: ${aiAssistEnabled ? 'ON' : 'OFF'}`}
+                  </span>
                 </button>
                 {aiAssistEnabled && (
                   <button
@@ -727,6 +751,16 @@ export function NeedDraftEditor({
                 )}
               </div>
             </div>
+
+            {aiPrefSyncNotice && (
+              <div
+                role="alert"
+                data-testid="ai-pref-sync-notice"
+                className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"
+              >
+                {aiPrefSyncNotice}
+              </div>
+            )}
 
             {aiProvenance && (
               <div
@@ -1635,7 +1669,17 @@ export function NeedDraftEditor({
                 </div>
               </div>
 
-              {aiProvenance && (
+              {aiPrefSyncNotice && (
+              <div
+                role="alert"
+                data-testid="ai-pref-sync-notice"
+                className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"
+              >
+                {aiPrefSyncNotice}
+              </div>
+            )}
+
+            {aiProvenance && (
                 <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
                   <p className="font-semibold">
                     AI Assistance Used — Confirm Officer Verification

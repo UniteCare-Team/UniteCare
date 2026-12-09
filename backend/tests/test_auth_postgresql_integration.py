@@ -93,6 +93,7 @@ def pg_migrated_db(
         "0017_mobile_profile_assignments_and_gps",
         "0018_reporter_distribution_verification_pool",
         "0019_need_officer_requests_field_intake",
+        "0020_ai_gateway_persistent_accounting",
     }
     with pg_engine.begin() as conn:
         has_alembic = conn.execute(

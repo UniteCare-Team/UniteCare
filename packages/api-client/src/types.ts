@@ -3335,3 +3335,52 @@ export interface NeedRequestAcceptResponse {
   field_submission_id: string;
   field_submission: FieldSubmissionDetail;
 }
+
+export interface AIGatewayProviderStatusDTO {
+  provider_id: string;
+  enabled: boolean;
+  configured: boolean;
+  is_mock: boolean;
+  operational_available: boolean;
+  cooldown_state: 'closed' | 'open' | 'half_open';
+  cooldown_remaining_seconds: number;
+  last_cooldown_reason?: string | null;
+  requests_today: number;
+  daily_limit: number;
+  quota_exhausted: boolean;
+}
+
+export interface AIGatewayTaskAvailabilityDTO {
+  task_id: string;
+  purpose: string;
+  enabled: boolean;
+  available: boolean;
+  unavailable_reason?: string | null;
+  required_input_modalities: string[];
+  required_output_modalities: string[];
+  primary_model: string;
+  allowed_providers: string[];
+  requires_context_verification: boolean;
+  requires_human_review: boolean;
+  data_classification: string;
+  requests_today: number;
+  daily_limit: number;
+  quota_exhausted: boolean;
+  in_cooldown: boolean;
+}
+
+export interface AIGatewayStatusDTO {
+  ai_enabled: boolean;
+  user_ai_assist_enabled: boolean;
+  effective_ai_available: boolean;
+  external_ai_available: boolean;
+  zero_billing_enforced: boolean;
+  allow_paid_models: boolean;
+  allow_billing_upgrade: boolean;
+  allow_automatic_credit_purchase: boolean;
+  environment: string;
+  multi_instance_accounting_scope: string;
+  configured_provider_categories: string[];
+  providers: AIGatewayProviderStatusDTO[];
+  tasks: AIGatewayTaskAvailabilityDTO[];
+}

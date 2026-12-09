@@ -320,7 +320,19 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
-        "trusted_proxies", "csrf_trusted_origins", "cors_allowed_origins", mode="after"
+        "trusted_proxies",
+        "csrf_trusted_origins",
+        "cors_allowed_origins",
+        "ai_enabled_providers",
+        "ai_allowed_models",
+        "ai_enabled_tasks",
+        "ai_disabled_tasks",
+        "ai_nvidia_nim_allowed_models",
+        "ai_groq_allowed_models",
+        "ai_cloudflare_allowed_models",
+        "ai_openrouter_allowed_models",
+        "ai_gemini_allowed_models",
+        mode="after",
     )
     @classmethod
     def _parse_string_list(cls, v: str | list[str]) -> list[str]:
@@ -436,26 +448,62 @@ class Settings(BaseSettings):
             "UNITECARE_AI_ALLOW_MOCK_PROVIDER", "AI_ALLOW_MOCK_PROVIDER"
         ),
     )
-    ai_enabled_providers: list[str] = Field(
+    ai_enabled_providers: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_AI_ENABLED_PROVIDERS", "AI_ENABLED_PROVIDERS"
         ),
     )
-    ai_allowed_models: list[str] = Field(
+    ai_allowed_models: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_AI_ALLOWED_MODELS", "AI_ALLOWED_MODELS"
         ),
     )
-    ai_enabled_tasks: list[str] = Field(
+    ai_nvidia_nim_allowed_models: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NVIDIA_NIM_ALLOWED_MODELS", "AI_NVIDIA_NIM_ALLOWED_MODELS"
+        ),
+    )
+    ai_groq_allowed_models: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_GROQ_ALLOWED_MODELS", "AI_GROQ_ALLOWED_MODELS"
+        ),
+    )
+    ai_cloudflare_allowed_models: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_CLOUDFLARE_ALLOWED_MODELS", "AI_CLOUDFLARE_ALLOWED_MODELS"
+        ),
+    )
+    ai_openrouter_allowed_models: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_OPENROUTER_ALLOWED_MODELS", "AI_OPENROUTER_ALLOWED_MODELS"
+        ),
+    )
+    ai_gemini_allowed_models: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_GEMINI_ALLOWED_MODELS", "AI_GEMINI_ALLOWED_MODELS"
+        ),
+    )
+    ai_enabled_tasks: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices("UNITECARE_AI_ENABLED_TASKS", "AI_ENABLED_TASKS"),
     )
-    ai_disabled_tasks: list[str] = Field(
+    ai_disabled_tasks: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_AI_DISABLED_TASKS", "AI_DISABLED_TASKS"
+        ),
+    )
+    ai_task_model_overrides: dict[str, str] = Field(
+        default_factory=dict,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_TASK_MODEL_OVERRIDES", "AI_TASK_MODEL_OVERRIDES"
         ),
     )
     ai_provider_daily_request_limit: int = Field(
@@ -465,6 +513,51 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices(
             "UNITECARE_AI_PROVIDER_DAILY_REQUEST_LIMIT",
             "AI_PROVIDER_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_nvidia_nim_daily_request_limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NVIDIA_NIM_DAILY_REQUEST_LIMIT",
+            "AI_NVIDIA_NIM_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_groq_daily_request_limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_GROQ_DAILY_REQUEST_LIMIT",
+            "AI_GROQ_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_cloudflare_daily_request_limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_CLOUDFLARE_DAILY_REQUEST_LIMIT",
+            "AI_CLOUDFLARE_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_openrouter_daily_request_limit: int | None = Field(
+        default=50,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_OPENROUTER_DAILY_REQUEST_LIMIT",
+            "AI_OPENROUTER_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_gemini_daily_request_limit: int | None = Field(
+        default=None,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_GEMINI_DAILY_REQUEST_LIMIT",
+            "AI_GEMINI_DAILY_REQUEST_LIMIT",
         ),
     )
     ai_task_daily_request_limit: int = Field(
@@ -500,11 +593,32 @@ class Settings(BaseSettings):
             "UNITECARE_AI_COOLDOWN_SECONDS", "AI_COOLDOWN_SECONDS"
         ),
     )
+    ai_cooldown_failure_threshold: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_COOLDOWN_FAILURE_THRESHOLD",
+            "AI_COOLDOWN_FAILURE_THRESHOLD",
+        ),
+    )
     ai_max_retries: int = Field(
         default=1,
         ge=0,
         le=3,
         validation_alias=AliasChoices("UNITECARE_AI_MAX_RETRIES", "AI_MAX_RETRIES"),
+    )
+    ai_openrouter_site_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_OPENROUTER_SITE_URL", "AI_OPENROUTER_SITE_URL"
+        ),
+    )
+    ai_openrouter_app_name: str = Field(
+        default="UniteCare",
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_OPENROUTER_APP_NAME", "AI_OPENROUTER_APP_NAME"
+        ),
     )
 
     # Optional Zero-Cost AI / Semantic / OCR Provider Settings (server-side only)

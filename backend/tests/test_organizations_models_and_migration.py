@@ -187,7 +187,11 @@ def test_alembic_single_head_and_ancestry() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0019_need_officer_requests_field_intake"]
+    assert heads == ["0020_ai_gateway_persistent_accounting"]
+
+    rev_0020 = script.get_revision("0020_ai_gateway_persistent_accounting")
+    assert rev_0020 is not None
+    assert rev_0020.down_revision == "0019_need_officer_requests_field_intake"
 
     rev_0019 = script.get_revision("0019_need_officer_requests_field_intake")
     assert rev_0019 is not None

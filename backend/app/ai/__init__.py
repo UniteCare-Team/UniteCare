@@ -1,4 +1,4 @@
-"""UniteCare Unified AI Gateway Foundation (Phase 1)."""
+"""UniteCare Unified AI Gateway (Phase 2: Persistent Reliability & Live Providers)."""
 
 from app.ai.accounting import CooldownManager, UsageAccountant, UsageEvent
 from app.ai.enums import (
@@ -24,6 +24,8 @@ from app.ai.exceptions import (
     AIValidationError,
 )
 from app.ai.gateway import UnifiedAIGateway, build_ai_gateway
+from app.ai.models import AIProviderCooldown, AIQuotaCounter, AIUsageEvent
+from app.ai.persistence import PersistentCooldownManager, PersistentUsageAccountant
 from app.ai.privacy import PrivacyInspectionResult, PrivacyPolicyEnforcer
 from app.ai.registry import (
     ModelRegistry,
@@ -51,13 +53,16 @@ __all__ = [
     "AIGatewayError",
     "AIGatewayStatusResponse",
     "AIPrivacyViolationError",
+    "AIProviderCooldown",
     "AIProviderExecutionError",
     "AIProviderId",
+    "AIQuotaCounter",
     "AIQuotaExceededError",
     "AIRateLimitError",
     "AIRequest",
     "AIResponse",
     "AITimeoutError",
+    "AIUsageEvent",
     "AIValidationError",
     "CapabilityProfile",
     "ContextVerificationStatus",
@@ -69,6 +74,8 @@ __all__ = [
     "Modality",
     "ModelRegistry",
     "ModelSpec",
+    "PersistentCooldownManager",
+    "PersistentUsageAccountant",
     "PrivacyInspectionResult",
     "PrivacyPolicyEnforcer",
     "TaskConfig",
