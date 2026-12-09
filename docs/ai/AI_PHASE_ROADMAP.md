@@ -80,6 +80,10 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout while pr
 
 ---
 
-## Phase 8: Multilingual & Multimodal Task Expansion
-- Activate `multilingual_translation` for minimized operational descriptions across English, Hindi, Bengali, and regional languages.
-- Activate `audio_speech_processing` only where a compatible free-tier speech/audio model is configured and privacy-approved.
+## Phase 8 (Completed — Disabled by Default Pending Operational Approval; Audio Explicitly Deferred): Multilingual & Multimodal Task Expansion
+- Audited existing static i18n dictionaries (`packages/api-client`, `apps/android`), `multilingual_translation` & `audio_speech_processing` task stubs, and live provider multimodal capabilities (`docs/ai/PHASE_8_MULTILINGUAL_MULTIMODAL_AUDIT.md`).
+- Activated task-specific `multilingual_translation` contracts, system prompt template, and offline `MockAIProvider` support across English (`en`), Hindi (`hi`), Bengali (`bn`), and explicitly configured regional languages only (`AI_MULTILINGUAL_ADDITIONAL_LANGUAGES`), rejecting prohibited authority assertions and requiring `human_review_required=True`.
+- Implemented privacy-safe operational translation service (`backend/app/needs_officer/multilingual.py`) routed exclusively through `UnifiedAIGateway`, preserving original text (`auto_applied=False`), normalizing ASCII and Indic (`०-९` / `০-৯`) numerals for quantity/date fidelity checks, blocking restricted identity/medical text (`privacy_blocked`), and detecting staleness on edits and TTL expiry (zero new DB migrations; single Alembic head remains `0022_ai_cluster_context_verification`).
+- Added authorized `GET /api/v1/needs-officer/reference/translation-languages` and `POST /api/v1/needs-officer/translate`, `@unitecare/api-client` methods (`getTranslationLanguages`, `translateOperationalText`), and NGO Portal `MultilingualTranslationPanel` integrated into `NeedInvestigationWorkspace` and `NeedDraftEditor` with explicit human confirmation before copying translated text into drafts.
+- **Audio & Speech Deferral:** Confirmed no privacy-approved zero-billing free-tier speech/audio provider adapter exists in the codebase; kept `TaskIdentifier.AUDIO_SPEECH_PROCESSING` strictly **disabled** (`enabled=False`, `allow_external_provider=False`, `UNITECARE_AI_AUDIO_SPEECH_PROCESSING_ENABLED=false`) without inventing fake audio routes.
+- Added `UNITECARE_AI_MULTILINGUAL_TRANSLATION_ENABLED=false` and bounded char/TTL/cooldown limits (`docs/ai/PHASE_8_COMPLETION_REPORT.md`).
