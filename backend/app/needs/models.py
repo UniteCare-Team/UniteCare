@@ -379,6 +379,37 @@ class CommunityNeed(Base):
     )
     content_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+    # Officer Inquiry, Invalid Classification & Field Submission Pipeline Bridge
+    inquiry_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    inquiry_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    inquiry_requested_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    inquiry_requested_by_organization_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    inquiry_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    inquiry_responded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    invalid_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    accepted_field_submission_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "field_submissions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_community_needs_accepted_field_submission",
+        ),
+        nullable=True,
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

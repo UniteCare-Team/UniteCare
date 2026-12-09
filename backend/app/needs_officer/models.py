@@ -228,6 +228,13 @@ class FieldSubmission(Base):
             "matching_status",
         ),
         Index("ix_field_submissions_linked_need", "linked_need_id"),
+        Index(
+            "uq_field_submissions_source_community_need",
+            "source_community_need_id",
+            unique=True,
+            postgresql_where=text("source_community_need_id IS NOT NULL"),
+            sqlite_where=text("source_community_need_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -390,6 +397,11 @@ class FieldSubmission(Base):
     )
     original_submission_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True
+    )
+    source_community_need_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("community_needs.id", ondelete="SET NULL"),
+        nullable=True,
     )
     intake_provenance: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True

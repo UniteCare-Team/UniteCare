@@ -48,6 +48,13 @@ export interface ReportsContextValue {
       affected_families_count?: number | null;
     }
   ) => Promise<LocalFieldReportRecord>;
+  respondNeedInquiry: (
+    localId: string,
+    payload: {
+      response_message: string;
+      additional_context?: string | null;
+    }
+  ) => Promise<LocalFieldReportRecord>;
   extractIntake: (
     payload: SubmissionIntakeExtractInput
   ) => Promise<SubmissionIntakeExtractResponse>;
@@ -217,6 +224,32 @@ export function ReportsProvider({ storage, children }: ReportsProviderProps) {
     [authService.api, handleApiError, reload, store, userId]
   );
 
+  const respondNeedInquiry = useCallback(
+    async (
+      localId: string,
+      payload: {
+        response_message: string;
+        additional_context?: string | null;
+      }
+    ): Promise<LocalFieldReportRecord> => {
+      if (!userId) throw new Error('Sign in required.');
+      try {
+        const updated = await store.respondToNeedInquiry(
+          authService.api,
+          userId,
+          localId,
+          payload
+        );
+        await reload();
+        return updated;
+      } catch (err) {
+        handleApiError(err);
+        throw err;
+      }
+    },
+    [authService.api, handleApiError, reload, store, userId]
+  );
+
   const extractIntake = useCallback(
     async (
       payload: SubmissionIntakeExtractInput
@@ -245,6 +278,7 @@ export function ReportsProvider({ storage, children }: ReportsProviderProps) {
         refreshReport,
         refreshAllSubmitted,
         respondClarification,
+        respondNeedInquiry,
         extractIntake,
       }}
     >

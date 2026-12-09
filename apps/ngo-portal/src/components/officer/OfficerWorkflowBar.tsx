@@ -6,6 +6,8 @@ import { usePathname } from 'next/navigation';
 import {
   BellRing,
   CheckCircle2,
+  CheckSquare,
+  ClipboardList,
   FileEdit,
   Inbox,
   Layers,
@@ -18,7 +20,7 @@ import { useOfficerWorkspace } from '@/lib/officer-context';
 
 export function OfficerWorkflowBar() {
   const pathname = usePathname() || '';
-  const { counts, selectedBranchId } = useOfficerWorkspace();
+  const { context, counts, selectedBranchId } = useOfficerWorkspace();
   const [matchingStatus, setMatchingStatus] = useState<MatchingEngineStatusResponse | null>(
     null
   );
@@ -47,9 +49,20 @@ export function OfficerWorkflowBar() {
 
   const stages = [
     {
-      key: 'incoming',
+      key: 'requests',
       step: 1,
-      label: 'Incoming Reports',
+      label: 'Need Requests',
+      href: '/officer/requests',
+      icon: ClipboardList,
+      active: pathname.startsWith('/officer/requests'),
+      badge:
+        (counts?.need_requests_pending_count ?? 0) +
+        (counts?.need_requests_inquiry_count ?? 0),
+    },
+    {
+      key: 'incoming',
+      step: 2,
+      label: 'Field Submissions',
       href: '/officer/submissions',
       icon: Inbox,
       active: pathname.startsWith('/officer/submissions'),
@@ -57,8 +70,8 @@ export function OfficerWorkflowBar() {
     },
     {
       key: 'groups',
-      step: 2,
-      label: 'Similarity Review & Groups',
+      step: 3,
+      label: 'Assessment & Similarity',
       href: '/officer/groups',
       icon: Layers,
       active: pathname.startsWith('/officer/groups'),
@@ -66,13 +79,26 @@ export function OfficerWorkflowBar() {
     },
     {
       key: 'drafts',
-      step: 3,
-      label: 'Final Need Drafts',
+      step: 4,
+      label: 'Need Drafts',
       href: '/officer/drafts',
       icon: FileEdit,
       active: pathname.startsWith('/officer/drafts'),
       badge: counts?.drafts_in_progress ?? 0,
     },
+    ...(context?.can_access_approval_queue
+      ? [
+          {
+            key: 'approvals',
+            step: 5,
+            label: 'Finalization',
+            href: '/officer/approvals',
+            icon: CheckSquare,
+            active: pathname.startsWith('/officer/approvals'),
+            badge: counts?.needs_awaiting_approval ?? 0,
+          },
+        ]
+      : []),
   ];
 
   const isProcessing =

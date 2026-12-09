@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
-from app.needs.enums import NeedCategory, NeedUrgency
+from app.needs.enums import NeedCategory, NeedDistributionMode, NeedUrgency
 from app.needs.exceptions import (
     CollaborationNotFoundError,
     InvalidCollaborationTransitionError,
@@ -83,9 +83,16 @@ from app.needs_officer.schemas import (
     NeedDraftDetailResponse,
     NeedDraftListResponse,
     NeedDraftUpdateRequest,
+    NeedRequestAcceptInput,
+    NeedRequestAcceptResponse,
+    NeedRequestInquiryInput,
+    NeedRequestInvalidInput,
+    NeedRequestStatusFilter,
     NgoNeedApprovalPolicyResponse,
     NgoNeedApprovalPolicyUpdateRequest,
     OfficerContextResponse,
+    OfficerNeedRequestDetailResponse,
+    OfficerNeedRequestListResponse,
     OfficerOverviewResponse,
     SimilarityMatchDecisionRequest,
     SimilarityMatchItem,
@@ -1428,6 +1435,123 @@ def raise_collaboration_issue(
 ) -> CollaborationRequestDetailResponse:
     try:
         res = service.raise_collaboration_issue(principal, request_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+# =============================================================================
+# Screen H — Need Requests (Independent Field Reporter Intake Queue)
+# =============================================================================
+
+
+@router.get("/requests", response_model=OfficerNeedRequestListResponse)
+def list_need_requests(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    status_filter: Annotated[NeedRequestStatusFilter, Query(alias="status")] = "all",
+    urgency: Annotated[NeedUrgency | None, Query()] = None,
+    category: Annotated[NeedCategory | None, Query()] = None,
+    distribution_mode: Annotated[NeedDistributionMode | None, Query()] = None,
+    search: Annotated[str | None, Query(max_length=150)] = None,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> OfficerNeedRequestListResponse:
+    """List independent field reporter requests ranked by urgency (Critical -> High -> Moderate -> Low)."""
+    try:
+        return service.list_need_requests(
+            principal,
+            status_filter=status_filter,
+            urgency=urgency,
+            category=category,
+            distribution_mode=distribution_mode,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.get("/requests/{need_id}", response_model=OfficerNeedRequestDetailResponse)
+def get_need_request_detail(
+    need_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+) -> OfficerNeedRequestDetailResponse:
+    try:
+        return service.get_need_request_detail(principal, need_id)
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post("/requests/{need_id}/accept", response_model=NeedRequestAcceptResponse)
+def accept_need_request(
+    need_id: UUID,
+    payload: NeedRequestAcceptInput,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    background_tasks: BackgroundTasks,
+    db: Annotated[Session, Depends(get_db)],
+) -> NeedRequestAcceptResponse:
+    """Atomically accept a reporter request and spawn a Field Submission entering the officer workflow."""
+    try:
+        res = service.accept_need_request(principal, need_id, payload)
+        db.commit()
+        bind = db.get_bind()
+        for job_id in service.pending_matching_job_ids:
+            background_tasks.add_task(run_matching_job_in_background, job_id, bind)
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/requests/{need_id}/inquire", response_model=OfficerNeedRequestDetailResponse
+)
+def request_inquiry_on_need_request(
+    need_id: UUID,
+    payload: NeedRequestInquiryInput,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> OfficerNeedRequestDetailResponse:
+    """Request clarification/inquiry from the original independent reporter."""
+    try:
+        res = service.request_inquiry_on_need_request(principal, need_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/requests/{need_id}/invalid", response_model=OfficerNeedRequestDetailResponse
+)
+def mark_need_request_invalid(
+    need_id: UUID,
+    payload: NeedRequestInvalidInput,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> OfficerNeedRequestDetailResponse:
+    """Mark an independent reporter request as invalid/rejected while preserving audit history."""
+    try:
+        res = service.mark_need_request_invalid(principal, need_id, payload)
         db.commit()
         return res
     except Exception as exc:

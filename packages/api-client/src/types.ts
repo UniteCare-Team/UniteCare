@@ -1212,8 +1212,23 @@ export type NeedDistributionMode =
 export type NeedVerificationStatus =
   | 'unverified'
   | 'under_verification'
+  | 'inquiry_requested'
   | 'verified'
   | 'rejected';
+
+export type ReporterInvalidCategory =
+  | 'fraudulent'
+  | 'spam'
+  | 'duplicate'
+  | 'fabricated'
+  | 'insufficient_info'
+  | 'outside_scope'
+  | 'other';
+
+export interface NeedInquiryResponseInput {
+  response_message: string;
+  additional_context?: string | null;
+}
 
 export type NeedOccupancyStatus =
   | 'unclaimed'
@@ -1322,6 +1337,13 @@ export interface NeedPoolItem {
   verified_by_organization_name?: string | null;
   verification_notes?: string | null;
   rejection_reason?: string | null;
+  inquiry_message?: string | null;
+  inquiry_requested_at?: string | null;
+  inquiry_requested_by_organization_name?: string | null;
+  inquiry_response?: string | null;
+  inquiry_responded_at?: string | null;
+  invalid_category?: string | null;
+  accepted_field_submission_id?: string | null;
   occupancy_status?: NeedOccupancyStatus;
   occupancy_label?: string;
   claimed_by_my_organization?: boolean;
@@ -1639,10 +1661,12 @@ export interface OfficerOverviewCounts {
   clinical_review_requested_count?: number;
   work_order_ready_count?: number;
   approved_work_orders_count?: number;
+  need_requests_pending_count?: number;
+  need_requests_inquiry_count?: number;
 }
 
 export interface OfficerOverviewPriorityItem {
-  item_type: 'field_submission' | 'need_draft' | 'approval_pending';
+  item_type: 'need_request' | 'field_submission' | 'need_draft' | 'approval_pending';
   id: string;
   title: string;
   locality_or_branch?: string | null;
@@ -1832,6 +1856,7 @@ export interface FieldSubmissionListItem {
   beneficiary_alias?: string;
   is_follow_up: boolean;
   linked_need_id?: string | null;
+  source_community_need_id?: string | null;
   duplicate_of_submission_id?: string | null;
   assessment_groups?: Array<{
     id: string;
@@ -2067,6 +2092,9 @@ export interface SubmissionCorrectionInput {
   affected_families_count?: number | null;
   beneficiary_family_info?: string | null;
   additional_feedback?: string | null;
+  address_line?: string | null;
+  source_of_information?: string | null;
+  additional_notes?: string | null;
   correction_reason: string;
 }
 
@@ -3206,4 +3234,104 @@ export interface VolunteerInvitationAcceptResponse {
   status: MembershipStatus;
   existing_account_reused: boolean;
   message: string;
+}
+
+export type NeedRequestStatusFilter =
+  | 'all'
+  | 'pending_review'
+  | 'inquiry_requested'
+  | 'accepted'
+  | 'invalid';
+
+export interface OfficerNeedRequestListItem {
+  id: string;
+  title: string;
+  short_description: string;
+  description: string;
+  category: NeedCategory;
+  additional_categories: NeedCategory[];
+  urgency: NeedUrgency;
+  locality?: string | null;
+  pin_code?: string | null;
+  ward_or_gp?: string | null;
+  landmark?: string | null;
+  city: string;
+  district?: string | null;
+  state_province: string;
+  country_code: string;
+  affected_people_count?: number | null;
+  affected_families_count?: number | null;
+  required_resources: NeedResourceRequirement[];
+  source_type: NeedSourceType;
+  source_label: string;
+  reporter_reference: string;
+  distribution_mode: NeedDistributionMode;
+  target_organization_id?: string | null;
+  target_organization_name?: string | null;
+  verification_status: NeedVerificationStatus;
+  occupancy_status: NeedOccupancyStatus;
+  occupancy_label: string;
+  claimed_by_my_organization: boolean;
+  is_occupied_by_other_ngo: boolean;
+  claimed_by_organization_name?: string | null;
+  claimed_at?: string | null;
+  accepted_field_submission_id?: string | null;
+  inquiry_message?: string | null;
+  inquiry_requested_at?: string | null;
+  inquiry_requested_by_organization_name?: string | null;
+  inquiry_response?: string | null;
+  inquiry_responded_at?: string | null;
+  invalid_category?: string | null;
+  rejection_reason?: string | null;
+  evidence_count: number;
+  has_gps: boolean;
+  geo_latitude?: number | null;
+  geo_longitude?: number | null;
+  geo_accuracy_meters?: number | null;
+  geo_captured_at?: string | null;
+  observed_at?: string | null;
+  ai_assisted: boolean;
+  review_flags: NeedReviewFlagItem[];
+  can_accept: boolean;
+  can_inquire: boolean;
+  can_mark_invalid: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OfficerNeedRequestDetail extends OfficerNeedRequestListItem {
+  evidence_attachments: NeedEvidenceAttachmentSummary[];
+  ai_provenance?: Record<string, unknown> | null;
+  audit_history: NeedAuditLogEntry[];
+}
+
+export interface OfficerNeedRequestListResponse {
+  items: OfficerNeedRequestListItem[];
+  total: number;
+  skip: number;
+  limit: number;
+  pending_review_count: number;
+  inquiry_requested_count: number;
+  accepted_count: number;
+  invalid_count: number;
+}
+
+export interface NeedRequestAcceptInput {
+  branch_id?: string | null;
+  notes?: string | null;
+}
+
+export interface NeedRequestInquiryInput {
+  message: string;
+}
+
+export interface NeedRequestInvalidInput {
+  invalid_category: ReporterInvalidCategory;
+  reason: string;
+}
+
+export interface NeedRequestAcceptResponse {
+  request: OfficerNeedRequestDetail;
+  field_submission_id: string;
+  field_submission: FieldSubmissionDetail;
 }

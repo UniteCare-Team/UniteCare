@@ -42,7 +42,7 @@ export default function AndroidDownloadPage() {
       {/* Hero Section */}
       <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 text-white">
         <div className="flex flex-wrap items-center gap-3 mb-6">
-          <BrandIconBadge size="lg" />
+          <BrandIconBadge size="lg" onDark />
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-300 text-xs font-semibold">
               <Smartphone className="w-3.5 h-3.5" />

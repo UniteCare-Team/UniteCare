@@ -35,11 +35,17 @@ import {
   type ContactTargetRole,
   type FieldSubmissionDetail,
   type FieldSubmissionListItem,
+  type NeedCategory,
+  type NeedUrgency,
   type SubmissionAttachmentMetadata,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import { WorkflowStepper, type InvestigationTabKey } from './WorkflowStepper';
+import {
+  FieldSubmissionFormFields,
+  type FieldSubmissionFormValues,
+} from './FieldSubmissionFormFields';
 import {
   DomainVerificationTab,
   DuplicateReviewTab,
@@ -118,15 +124,94 @@ export function NeedInvestigationWorkspace({
   // AI Field Decision edits
   const [aiEditValues, setAiEditValues] = useState<Record<string, string>>({});
 
+  // Reporter Provenance & Unified Field Submission Edit Form
+  const buildFormValuesFromSubmission = (sub: FieldSubmissionDetail): FieldSubmissionFormValues => ({
+    title: sub.title || '',
+    description: sub.description || '',
+    branch_id: sub.branch_id || '',
+    locality: sub.locality || '',
+    pin_code: sub.pin_code || '',
+    ward_or_gp: sub.ward_or_gp || '',
+    landmark: sub.landmark || '',
+    city: sub.city || '',
+    district: sub.district || '',
+    state_province: sub.state_province || '',
+    address_line: sub.address_line || '',
+    urgency: (sub.urgency || 'medium') as NeedUrgency,
+    category: (sub.category || 'other') as NeedCategory,
+    affected_families_count:
+      sub.affected_families_count != null ? String(sub.affected_families_count) : '',
+    affected_people_count:
+      sub.affected_people_count != null ? String(sub.affected_people_count) : '',
+    source_of_information: sub.source_of_information || '',
+    additional_notes: sub.additional_notes || '',
+  });
+  const [editingFieldDetails, setEditingFieldDetails] = useState(false);
+  const [showOriginalSnapshot, setShowOriginalSnapshot] = useState(false);
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [editFormValues, setEditFormValues] = useState<FieldSubmissionFormValues>(() =>
+    buildFormValuesFromSubmission(submission)
+  );
+
+  const prepopulatedFields = new Set<string>(
+    submission.original_submission_snapshot
+      ? Object.entries(submission.original_submission_snapshot)
+          .filter(([, val]) => val !== null && val !== undefined && String(val).trim() !== '')
+          .map(([k]) => k)
+      : []
+  );
+
   useEffect(() => {
     setReviewNotes(submission.review_notes || '');
     setBenName(submission.beneficiary_contact_name || '');
     setBenPhone(submission.beneficiary_contact_phone || '');
     setBenEmail(submission.beneficiary_contact_email || '');
+    setEditFormValues({
+      title: submission.title || '',
+      description: submission.description || '',
+      branch_id: submission.branch_id || '',
+      locality: submission.locality || '',
+      pin_code: submission.pin_code || '',
+      ward_or_gp: submission.ward_or_gp || '',
+      landmark: submission.landmark || '',
+      city: submission.city || '',
+      district: submission.district || '',
+      state_province: submission.state_province || '',
+      address_line: submission.address_line || '',
+      urgency: (submission.urgency || 'medium') as NeedUrgency,
+      category: (submission.category || 'other') as NeedCategory,
+      affected_families_count:
+        submission.affected_families_count != null
+          ? String(submission.affected_families_count)
+          : '',
+      affected_people_count:
+        submission.affected_people_count != null ? String(submission.affected_people_count) : '',
+      source_of_information: submission.source_of_information || '',
+      additional_notes: submission.additional_notes || '',
+    });
+    setEditingFieldDetails(false);
+    setCorrectionReason('');
     setActionMsg(null);
     setActionErr(null);
   }, [
     submission.id,
+    submission.title,
+    submission.description,
+    submission.branch_id,
+    submission.locality,
+    submission.pin_code,
+    submission.ward_or_gp,
+    submission.landmark,
+    submission.city,
+    submission.district,
+    submission.state_province,
+    submission.address_line,
+    submission.urgency,
+    submission.category,
+    submission.affected_families_count,
+    submission.affected_people_count,
+    submission.source_of_information,
+    submission.additional_notes,
     submission.review_notes,
     submission.beneficiary_contact_name,
     submission.beneficiary_contact_phone,
@@ -163,6 +248,53 @@ export function NeedInvestigationWorkspace({
       setActionMsg('Review notes saved.');
     } catch (err) {
       setActionErr(getSafeUserErrorMessage(err, 'Could not save review notes.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveFieldCorrection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!correctionReason.trim() || correctionReason.trim().length < 3) {
+      setActionErr('Please enter a brief reason (min 3 characters) for updating field submission details.');
+      return;
+    }
+    setBusy(true);
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const updated = await apiClient.needsOfficer.correctSubmission(submission.id, {
+        title: editFormValues.title.trim(),
+        description: editFormValues.description.trim(),
+        locality: editFormValues.locality.trim() || null,
+        pin_code: editFormValues.pin_code.trim() || null,
+        ward_or_gp: editFormValues.ward_or_gp.trim() || null,
+        landmark: editFormValues.landmark.trim() || null,
+        city: editFormValues.city.trim(),
+        district: editFormValues.district.trim() || null,
+        state_province: editFormValues.state_province.trim(),
+        address_line: editFormValues.address_line.trim() || null,
+        category: editFormValues.category,
+        urgency: editFormValues.urgency,
+        affected_families_count: editFormValues.affected_families_count.trim()
+          ? Number(editFormValues.affected_families_count)
+          : null,
+        affected_people_count: editFormValues.affected_people_count.trim()
+          ? Number(editFormValues.affected_people_count)
+          : null,
+        source_of_information: editFormValues.source_of_information.trim() || null,
+        additional_notes: editFormValues.additional_notes.trim() || null,
+        correction_reason: correctionReason.trim(),
+      });
+      onUpdated(updated);
+      setEditingFieldDetails(false);
+      setCorrectionReason('');
+      setActionMsg('Field Submission details updated while preserving the immutable original snapshot.');
+      await refreshCounts();
+    } catch (err) {
+      setActionErr(
+        getSafeUserErrorMessage(err, 'Could not update field submission details.')
+      );
     } finally {
       setBusy(false);
     }
@@ -564,75 +696,250 @@ export function NeedInvestigationWorkspace({
       {/* Tab Content */}
       {activeTab === 'overview' && (
         <div className="space-y-4 text-xs">
-          <div className="space-y-3">
-            <h3 className="font-bold text-slate-900">Original Field Report</h3>
-            <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
-              {submission.description}
-            </p>
+          {(submission.source_community_need_id || submission.intake_provenance) && (
+            <div
+              data-testid="submission-reporter-provenance"
+              className="p-3.5 rounded-xl bg-indigo-50/90 border border-indigo-200 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-100 border border-indigo-300 text-indigo-900 text-[10px] font-bold">
+                      Accepted from Independent Field Reporter
+                    </span>
+                    <span className="text-[11px] font-semibold text-indigo-950">
+                      Original reporter data is prepopulated and preserved separately from officer refinements.
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-indigo-900">
+                    Reporter: <span className="font-semibold">{submission.submitter_name}</span>
+                    {submission.original_submission_snapshot &&
+                    typeof submission.original_submission_snapshot.submitted_at === 'string'
+                      ? ` · Submitted ${formatOfficerDateTime(submission.original_submission_snapshot.submitted_at)}`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {submission.original_submission_snapshot && (
+                    <button
+                      type="button"
+                      data-testid="toggle-original-snapshot-btn"
+                      onClick={() => setShowOriginalSnapshot((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg border border-indigo-300 bg-white hover:bg-indigo-100 text-indigo-900 text-[11px] font-semibold"
+                    >
+                      {showOriginalSnapshot ? 'Hide Original Snapshot' : 'Compare Original Snapshot'}
+                    </button>
+                  )}
+                  {submission.source_community_need_id && (
+                    <Link
+                      href={`/officer/requests/${submission.source_community_need_id}`}
+                      data-testid="link-source-need-request"
+                      className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-semibold"
+                    >
+                      View Need Request
+                    </Link>
+                  )}
+                </div>
+              </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
-              <div>
-                <span className="text-slate-400 block">Submitter</span>
-                <span className="font-semibold text-slate-800">
-                  {submission.submitter_name} ({formatRoleLabel(submission.submitter_role)})
-                </span>
-                {submission.submitter_membership_ref && (
-                  <span className="block text-[11px] text-slate-500">
-                    Membership Ref: {submission.submitter_membership_ref}
+              {showOriginalSnapshot && submission.original_submission_snapshot && (
+                <div
+                  data-testid="original-reporter-snapshot-panel"
+                  className="p-3 rounded-lg bg-white border border-indigo-200 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]"
+                >
+                  {Object.entries(submission.original_submission_snapshot)
+                    .filter(([, val]) => val !== null && val !== undefined && String(val).trim() !== '')
+                    .map(([k, val]) => (
+                      <div key={k}>
+                        <span className="text-slate-400 uppercase tracking-wider text-[10px] block">
+                          {k.replace(/_/g, ' ')}
+                        </span>
+                        <span className="text-slate-800 font-medium break-words">
+                          {typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean'
+                            ? String(val)
+                            : JSON.stringify(val)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-bold text-slate-900">Original Field Report</h3>
+                {prepopulatedFields.has('description') && (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-semibold">
+                    From Reporter
                   </span>
                 )}
               </div>
-              <div>
-                <span className="text-slate-400 block">NGO &amp; Branch</span>
-                <span className="font-semibold text-slate-800">
-                  {submission.organization_name} — {submission.branch_name || 'Organization HQ'}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Date &amp; Time</span>
-                <span className="font-semibold text-slate-800">
-                  {formatOfficerDateTime(submission.submitted_at)}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Source of Information</span>
-                <span className="font-semibold text-slate-800">
-                  {submission.source_of_information || 'Not specified'}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Location &amp; Address (Private)</span>
-                <span className="font-semibold text-slate-800">
-                  {[
-                    submission.address_line,
-                    submission.locality,
-                    submission.city,
-                    submission.district,
-                    submission.state_province,
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Affected People / Families</span>
-                <span className="font-semibold text-slate-800">
-                  {submission.affected_families_count != null
-                    ? `${submission.affected_families_count} families`
-                    : 'Families not provided'}
-                  {' • '}
-                  {submission.affected_people_count != null
-                    ? `${submission.affected_people_count} people`
-                    : 'People not provided'}
-                </span>
-              </div>
+              {submission.status !== 'processed' && submission.status !== 'rejected' && (
+                <button
+                  type="button"
+                  data-testid="toggle-edit-field-details-btn"
+                  onClick={() => setEditingFieldDetails((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold"
+                >
+                  <FileEdit className="w-3.5 h-3.5 text-teal-600" />
+                  <span>{editingFieldDetails ? 'Close Form' : 'Edit / Complete Field Details'}</span>
+                </button>
+              )}
             </div>
 
-            {submission.additional_notes && (
-              <div className="pt-3 border-t border-slate-100">
-                <span className="text-slate-400 block mb-1">Additional Notes</span>
-                <p className="text-slate-700 whitespace-pre-wrap">{submission.additional_notes}</p>
-              </div>
+            {editingFieldDetails ? (
+              <form
+                onSubmit={handleSaveFieldCorrection}
+                data-testid="field-submission-edit-form"
+                className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3.5"
+              >
+                <p className="text-[11px] text-slate-600">
+                  Complete missing operational fields or refine location and impact numbers using the
+                  standard Field Submission form. Changes are audited and never overwrite the immutable
+                  original reporter snapshot.
+                </p>
+                <FieldSubmissionFormFields
+                  values={editFormValues}
+                  onChange={(patch) => setEditFormValues((prev) => ({ ...prev, ...patch }))}
+                  prepopulatedFields={prepopulatedFields}
+                />
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Reason for Completing / Updating Details *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    data-testid="field-correction-reason-input"
+                    value={correctionReason}
+                    onChange={(e) => setCorrectionReason(e.target.value)}
+                    placeholder="e.g. Verified beneficiary count and completed missing landmark during intake check"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingFieldDetails(false)}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    data-testid="save-field-details-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-50"
+                  >
+                    {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Save Field Submission Details</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <p className="text-slate-700 whitespace-pre-wrap leading-relaxed">
+                  {submission.description}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+                  <div>
+                    <span className="text-slate-400 block">Submitter</span>
+                    <span className="font-semibold text-slate-800">
+                      {submission.submitter_name} ({formatRoleLabel(submission.submitter_role)})
+                    </span>
+                    {submission.submitter_membership_ref && (
+                      <span className="block text-[11px] text-slate-500">
+                        Membership Ref: {submission.submitter_membership_ref}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">NGO &amp; Branch</span>
+                    <span className="font-semibold text-slate-800">
+                      {submission.organization_name} — {submission.branch_name || 'Organization HQ'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Date &amp; Time</span>
+                    <span className="font-semibold text-slate-800">
+                      {formatOfficerDateTime(submission.submitted_at)}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">Source of Information</span>
+                      {prepopulatedFields.has('source_of_information') && (
+                        <span className="px-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-semibold">
+                          From Reporter
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-slate-800">
+                      {submission.source_of_information || 'Not specified'}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">Location &amp; Address (Private)</span>
+                      {(prepopulatedFields.has('city') || prepopulatedFields.has('locality') || prepopulatedFields.has('address_line')) && (
+                        <span className="px-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-semibold">
+                          From Reporter
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-slate-800">
+                      {[
+                        submission.address_line,
+                        submission.locality,
+                        submission.pin_code ? `PIN ${submission.pin_code}` : null,
+                        submission.ward_or_gp,
+                        submission.city,
+                        submission.district,
+                        submission.state_province,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">Affected People / Families</span>
+                      {(prepopulatedFields.has('affected_families_count') || prepopulatedFields.has('affected_people_count')) && (
+                        <span className="px-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-semibold">
+                          From Reporter
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-slate-800">
+                      {submission.affected_families_count != null
+                        ? `${submission.affected_families_count} families`
+                        : 'Families not provided'}
+                      {' • '}
+                      {submission.affected_people_count != null
+                        ? `${submission.affected_people_count} people`
+                        : 'People not provided'}
+                    </span>
+                  </div>
+                </div>
+
+                {submission.additional_notes && (
+                  <div className="pt-3 border-t border-slate-100">
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <span className="text-slate-400">Additional Notes</span>
+                      {prepopulatedFields.has('additional_notes') && (
+                        <span className="px-1 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-semibold">
+                          From Reporter
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-700 whitespace-pre-wrap">{submission.additional_notes}</p>
+                  </div>
+                )}
+              </>
             )}
 
             {submission.clarification_request_notes && (

@@ -23,7 +23,6 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
-import { BrandLockup, UNITECARE_SLOGAN } from '@/components/BrandLogo';
 
 export default function PublicWelcomePage() {
   const { locale, t } = useLanguage();
@@ -121,33 +120,58 @@ export default function PublicWelcomePage() {
       {/* Hero Section */}
       <section
         id="mission"
-        className="relative pt-12 pb-20 sm:pt-20 sm:pb-28 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 text-white overflow-hidden"
+        className="relative pt-14 pb-20 sm:pt-20 sm:pb-24 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 text-white overflow-hidden"
       >
-        {/* Subtle Background Glow */}
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[700px] h-[350px] bg-teal-500/10 blur-[120px] rounded-full pointer-events-none" />
+        {/* Subtle Decorative Background Depth (non-interactive, no network assets) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          <div className="absolute -top-12 left-1/2 -translate-x-1/2 w-[780px] h-[380px] bg-teal-500/12 blur-[120px] rounded-full" />
+          <div className="absolute bottom-0 right-1/4 w-[420px] h-[220px] bg-emerald-500/8 blur-[110px] rounded-full" />
+          <svg
+            className="absolute inset-0 w-full h-full opacity-[0.07] text-teal-300"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <defs>
+              <pattern
+                id="unitecare-hero-grid"
+                width="48"
+                height="48"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M 48 0 L 0 0 0 48"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="0.75"
+                />
+                <circle cx="0" cy="0" r="1.5" fill="currentColor" />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#unitecare-hero-grid)" />
+          </svg>
+        </div>
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="text-center max-w-3xl mx-auto space-y-6">
-            {/* Brand Lockup & Slogan */}
-            <div className="flex flex-col items-center gap-3">
-              <BrandLockup onDark size="lg" />
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-950/80 border border-teal-700/60 text-teal-300 text-xs font-semibold shadow-inner">
-                <Sparkles className="w-4 h-4 text-teal-400" />
-                <span>
-                  {locale === 'en'
-                    ? UNITECARE_SLOGAN
-                    : t.public_home_badge || UNITECARE_SLOGAN}
-                </span>
-              </div>
+          <div className="text-center max-w-4xl mx-auto space-y-6">
+            {/* Restrained Category Eyebrow (avoids repeating header logo/slogan) */}
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-teal-950/75 border border-teal-700/50 text-teal-300 text-xs font-semibold">
+              <Sparkles className="w-3.5 h-3.5 text-teal-400" />
+              <span>
+                {locale === 'en'
+                  ? "India's Verified Humanitarian Relief Network"
+                  : t.public_home_badge}
+              </span>
             </div>
 
-            {/* Headline */}
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-tight">
+            {/* Balanced Headline */}
+            <h1 className="text-3xl sm:text-5xl lg:text-[3.25rem] font-extrabold tracking-tight text-white leading-[1.15]">
               {locale === 'en' ? (
                 <>
                   Coordinating Disaster Relief with{' '}
-                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-emerald-300">
-                    Speed, Integrity & Trust
+                  <span className="sm:whitespace-nowrap text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-emerald-300">
+                    Speed, Integrity &amp; Trust
                   </span>
                 </>
               ) : (
@@ -158,34 +182,49 @@ export default function PublicWelcomePage() {
             {/* Subtitle / Mission */}
             <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl mx-auto">
               {locale === 'en'
-                ? "UniteCare is India's dedicated humanitarian coordination platform connecting verified non-governmental organizations, regional branch offices, and emergency relief resources into an authoritative, rapid-response disaster grid."
+                ? "UniteCare connects verified non-governmental organizations, branch hubs, and grassroots responders into an authoritative, rapid-response disaster grid across India."
                 : t.public_home_subtitle}
             </p>
 
-            {/* Action Buttons — Clear 3-Path Entry */}
-            <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3.5">
-              <Link
-                href="/register"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm sm:text-base shadow-xl shadow-teal-950/50 hover:shadow-teal-900/40 transition-all duration-200 group"
-              >
-                <Building2 className="w-4 h-4" />
-                <span>{locale === 'en' ? 'Apply as NGO' : t.public_register_cta}</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-              </Link>
-              <Link
-                href="/volunteer/apply"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm sm:text-base shadow-xl shadow-emerald-950/50 transition-all duration-200 group"
-              >
-                <Users className="w-4 h-4" />
-                <span>Apply as Volunteer</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-              </Link>
-              <Link
-                href="/login"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-4 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-sm sm:text-base transition-colors"
-              >
-                <span>{locale === 'en' ? 'Existing User Sign In' : t.public_login_cta}</span>
-              </Link>
+            {/* Clear Primary / Secondary / Tertiary CTA Hierarchy */}
+            <div className="pt-3 flex flex-col items-center gap-3.5">
+              <div className="w-full sm:w-auto flex flex-col sm:flex-row items-center justify-center gap-3">
+                <Link
+                  href="/register"
+                  data-testid="hero-primary-ngo-cta"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm sm:text-base shadow-lg shadow-teal-950/50 transition-colors group"
+                >
+                  <Building2 className="w-4 h-4" />
+                  <span>{locale === 'en' ? 'Apply as NGO' : t.public_register_cta}</span>
+                  <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+                </Link>
+                <Link
+                  href="/volunteer/apply"
+                  data-testid="hero-secondary-volunteer-cta"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl border border-emerald-400/55 bg-slate-800/60 hover:bg-emerald-950/60 hover:border-emerald-400 text-emerald-200 font-semibold text-sm sm:text-base transition-colors group"
+                >
+                  <Users className="w-4 h-4 text-emerald-300" />
+                  <span>Apply as Volunteer</span>
+                </Link>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs sm:text-sm">
+                <Link
+                  href="/login"
+                  data-testid="hero-tertiary-signin-cta"
+                  className="inline-flex items-center gap-1 text-slate-300 hover:text-teal-300 font-medium underline underline-offset-4 transition-colors"
+                >
+                  <span>{locale === 'en' ? 'Existing User Sign In' : t.public_login_cta}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <span className="text-slate-600 hidden sm:inline" aria-hidden="true">•</span>
+                <Link
+                  href="/download"
+                  className="inline-flex items-center gap-1.5 text-teal-300/90 hover:text-teal-200 font-medium transition-colors"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Download Android App (.apk)</span>
+                </Link>
+              </div>
             </div>
 
             {/* Distinct Journey Cards */}

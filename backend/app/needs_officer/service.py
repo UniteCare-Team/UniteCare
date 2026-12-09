@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -20,16 +21,22 @@ from app.identity.service import IdentityService
 from app.needs.enums import (
     CollaborationStatus,
     NeedCategory,
+    NeedDistributionMode,
+    NeedOccupancyStatus,
     NeedSourceType,
     NeedStatus,
     NeedUrgency,
+    NeedVerificationStatus,
     NeedVisibilityScope,
     NeedWorkflowStatus,
 )
-from app.needs.models import CommunityNeed, NeedCollaboration
+from app.needs.models import CommunityNeed, NeedCollaboration, NeedLifecycleAuditLog
 from app.needs.schemas import (
     CollaborationReviewRequest,
+    NeedAuditLogEntryResponse,
     NeedCollaborationResponse,
+    NeedEvidenceAttachmentSummary,
+    NeedReviewFlagItem,
     ResourceRequirementSchema,
 )
 from app.needs.service import NeedsService
@@ -152,10 +159,17 @@ from app.needs_officer.schemas import (
     NeedDraftListItem,
     NeedDraftListResponse,
     NeedDraftUpdateRequest,
+    NeedRequestAcceptInput,
+    NeedRequestAcceptResponse,
+    NeedRequestInquiryInput,
+    NeedRequestInvalidInput,
     NgoNeedApprovalPolicyResponse,
     NgoNeedApprovalPolicyUpdateRequest,
     OfficerBranchOption,
     OfficerContextResponse,
+    OfficerNeedRequestDetailResponse,
+    OfficerNeedRequestListItem,
+    OfficerNeedRequestListResponse,
     OfficerOverviewResponse,
     OverviewCountsResponse,
     OverviewPriorityItem,
@@ -1053,6 +1067,7 @@ class NeedsOfficerService:
             beneficiary_alias=_beneficiary_alias(sub),
             is_follow_up=sub.is_follow_up,
             linked_need_id=sub.linked_need_id,
+            source_community_need_id=sub.source_community_need_id,
             duplicate_of_submission_id=sub.duplicate_of_submission_id,
             assessment_groups=linked_groups,
             submitted_at=_ensure_utc(sub.submitted_at) or _utcnow(),
@@ -1245,6 +1260,12 @@ class NeedsOfficerService:
             skip=0,
             limit=3,
         )
+        pending_need_requests, _, _ = self._repo.list_need_requests(
+            organization_id=ctx.organization_id,
+            status_filter="pending_review",
+            skip=0,
+            limit=4,
+        )
 
         need_ids = {n.id for n in pending_approvals} | {n.id for n in active_drafts}
         source_counts = self._repo.count_source_submissions_by_need(need_ids)
@@ -1313,6 +1334,20 @@ class NeedsOfficerService:
                     occurred_at=_ensure_utc(d.updated_at) or _utcnow(),
                     source_submissions_count=source_counts.get(d.id, 0),
                     target_route=f"/officer/drafts/{d.id}",
+                )
+            )
+        for req in pending_need_requests:
+            priority_items.append(
+                OverviewPriorityItem(
+                    item_type="need_request",
+                    id=req.id,
+                    title=req.title,
+                    locality_or_branch=req.locality or req.city,
+                    urgency=NeedUrgency(req.urgency),
+                    status=req.verification_status,
+                    occurred_at=_ensure_utc(req.created_at) or _utcnow(),
+                    source_submissions_count=None,
+                    target_route=f"/officer/requests/{req.id}",
                 )
             )
 
@@ -1893,6 +1928,7 @@ class NeedsOfficerService:
 
         return FieldSubmissionDetailResponse(
             id=sub.id,
+            source_community_need_id=sub.source_community_need_id,
             title=sub.title,
             short_description=_short_desc(sub.description),
             description=sub.description,
@@ -6601,3 +6637,790 @@ class NeedsOfficerService:
             reason=req.issue_notes,
         )
         return self.get_collaboration_request_detail(principal, req.id)
+
+    # ------------------------------------------------------------------
+    # Screen H — Need Requests (Independent Field Reporter Intake Queue)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _is_ngo_eligible_for_need_request(
+        ctx: NeedsOfficerActorContext, need: CommunityNeed
+    ) -> bool:
+        if ctx.organization_id is None:
+            return False
+        if need.claimed_by_organization_id == ctx.organization_id:
+            return True
+        if need.distribution_mode == NeedDistributionMode.ALL_ELIGIBLE_NGOS.value:
+            return True
+        return bool(
+            need.distribution_mode == NeedDistributionMode.SPECIFIC_NGO.value
+            and need.target_organization_id == ctx.organization_id
+        )
+
+    def _serialize_need_request(
+        self,
+        need: CommunityNeed,
+        ctx: NeedsOfficerActorContext,
+        org_names: dict[UUID, str],
+        *,
+        include_details: bool = False,
+    ) -> OfficerNeedRequestListItem | OfficerNeedRequestDetailResponse:
+        verification_status = NeedVerificationStatus(need.verification_status)
+        occupancy_status = NeedOccupancyStatus(need.occupancy_status)
+        claimed_by_my_org = (
+            ctx.organization_id is not None
+            and need.claimed_by_organization_id == ctx.organization_id
+        )
+        is_occupied_by_other_ngo = (
+            need.claimed_by_organization_id is not None and not claimed_by_my_org
+        )
+
+        if verification_status == NeedVerificationStatus.REJECTED:
+            occupancy_label = "Marked Invalid"
+        elif claimed_by_my_org:
+            occupancy_label = "Accepted by Your NGO"
+        elif is_occupied_by_other_ngo:
+            occupancy_label = "Accepted by Another NGO"
+        elif verification_status == NeedVerificationStatus.INQUIRY_REQUESTED:
+            occupancy_label = "Inquiry Requested"
+        elif occupancy_status == NeedOccupancyStatus.RELEASED_TO_POOL:
+            occupancy_label = "Released to Pool"
+        else:
+            occupancy_label = "Pending Review"
+
+        is_open_state = need.status in (
+            NeedStatus.OPEN.value,
+            NeedStatus.PARTIALLY_COMMITTED.value,
+        )
+        is_unclaimed_and_actionable = (
+            need.claimed_by_organization_id is None
+            and verification_status != NeedVerificationStatus.REJECTED
+            and is_open_state
+        )
+
+        additional_cats: list[NeedCategory] = []
+        for cat in need.additional_categories or []:
+            try:
+                additional_cats.append(NeedCategory(cat))
+            except ValueError:
+                continue
+
+        evidence_summaries: list[NeedEvidenceAttachmentSummary] = []
+        for item in need.evidence_attachments or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            uploaded_raw = item.get("uploaded_at")
+            try:
+                uploaded_dt = (
+                    datetime.fromisoformat(uploaded_raw)
+                    if isinstance(uploaded_raw, str)
+                    else _utcnow()
+                )
+            except ValueError:
+                uploaded_dt = _utcnow()
+            evidence_summaries.append(
+                NeedEvidenceAttachmentSummary(
+                    id=str(item["id"]),
+                    file_name=str(item.get("file_name", "attachment")),
+                    mime_type=str(item.get("mime_type", "application/octet-stream")),
+                    file_size_bytes=int(item.get("file_size_bytes", 0)),
+                    attachment_kind=str(
+                        item.get("attachment_kind", "supporting_document")
+                    ),
+                    caption=item.get("caption"),
+                    uploaded_at=_ensure_utc(uploaded_dt) or _utcnow(),
+                )
+            )
+
+        review_flags: list[NeedReviewFlagItem] = []
+        for rf in need.review_flags or []:
+            if isinstance(rf, dict) and rf.get("code") and rf.get("label"):
+                sev = rf.get("severity", "warning")
+                review_flags.append(
+                    NeedReviewFlagItem(
+                        code=str(rf["code"]),
+                        severity="info" if sev == "info" else "warning",
+                        label=str(rf["label"]),
+                        detail=str(rf.get("detail", "")),
+                    )
+                )
+
+        source_type = NeedSourceType(need.source_type)
+        source_label = (
+            "Independent Social Worker"
+            if source_type == NeedSourceType.INDEPENDENT_SOCIAL_WORKER
+            else "Independent Field Reporter"
+        )
+        claimed_by_org_name = (
+            org_names.get(need.claimed_by_organization_id)
+            if claimed_by_my_org and need.claimed_by_organization_id
+            else ("Another Verified NGO" if is_occupied_by_other_ngo else None)
+        )
+        expose_inquiry = bool(
+            ctx.organization_id is not None
+            and (
+                ctx.organization_id
+                in (
+                    need.inquiry_requested_by_organization_id,
+                    need.target_organization_id,
+                    need.claimed_by_organization_id,
+                )
+                or need.distribution_mode
+                == NeedDistributionMode.ALL_ELIGIBLE_NGOS.value
+            )
+        )
+
+        common_kwargs: dict[str, Any] = {
+            "id": need.id,
+            "title": need.title,
+            "short_description": _short_desc(need.description),
+            "description": need.description,
+            "category": NeedCategory(need.category),
+            "additional_categories": additional_cats,
+            "urgency": NeedUrgency(need.urgency),
+            "locality": need.locality,
+            "pin_code": need.pin_code,
+            "ward_or_gp": need.ward_or_gp,
+            "landmark": need.landmark,
+            "city": need.city,
+            "district": need.district,
+            "state_province": need.state_province,
+            "country_code": need.country_code,
+            "affected_people_count": need.affected_people_count,
+            "affected_families_count": need.affected_families_count,
+            "required_resources": [
+                ResourceRequirementSchema(**r) for r in (need.required_resources or [])
+            ],
+            "source_type": source_type,
+            "source_label": source_label,
+            "reporter_reference": f"REP-{str(need.submitted_by_user_id)[:6].upper()}",
+            "distribution_mode": NeedDistributionMode(need.distribution_mode),
+            "target_organization_id": (
+                need.target_organization_id
+                if need.target_organization_id == ctx.organization_id
+                else None
+            ),
+            "target_organization_name": (
+                org_names.get(need.target_organization_id)
+                if need.target_organization_id == ctx.organization_id
+                and need.target_organization_id
+                else None
+            ),
+            "verification_status": verification_status,
+            "occupancy_status": occupancy_status,
+            "occupancy_label": occupancy_label,
+            "claimed_by_my_organization": claimed_by_my_org,
+            "is_occupied_by_other_ngo": is_occupied_by_other_ngo,
+            "claimed_by_organization_name": claimed_by_org_name,
+            "claimed_at": _ensure_utc(need.claimed_at),
+            "accepted_field_submission_id": (
+                need.accepted_field_submission_id if claimed_by_my_org else None
+            ),
+            "inquiry_message": need.inquiry_message if expose_inquiry else None,
+            "inquiry_requested_at": (
+                _ensure_utc(need.inquiry_requested_at) if expose_inquiry else None
+            ),
+            "inquiry_requested_by_organization_name": (
+                org_names.get(need.inquiry_requested_by_organization_id)
+                if expose_inquiry and need.inquiry_requested_by_organization_id
+                else None
+            ),
+            "inquiry_response": need.inquiry_response if expose_inquiry else None,
+            "inquiry_responded_at": (
+                _ensure_utc(need.inquiry_responded_at) if expose_inquiry else None
+            ),
+            "invalid_category": (
+                need.invalid_category
+                if verification_status == NeedVerificationStatus.REJECTED
+                else None
+            ),
+            "rejection_reason": (
+                need.rejection_or_return_reason
+                if verification_status == NeedVerificationStatus.REJECTED
+                else None
+            ),
+            "evidence_count": len(evidence_summaries),
+            "has_gps": need.geo_latitude is not None and need.geo_longitude is not None,
+            "geo_latitude": need.geo_latitude,
+            "geo_longitude": need.geo_longitude,
+            "geo_accuracy_meters": need.geo_accuracy_meters,
+            "geo_captured_at": _ensure_utc(need.geo_captured_at),
+            "observed_at": _ensure_utc(need.observed_at),
+            "ai_assisted": bool(need.ai_provenance),
+            "review_flags": review_flags,
+            "can_accept": bool(
+                ctx.can_review_submissions and is_unclaimed_and_actionable
+            ),
+            "can_inquire": bool(
+                ctx.can_review_submissions and is_unclaimed_and_actionable
+            ),
+            "can_mark_invalid": bool(
+                ctx.can_review_submissions and is_unclaimed_and_actionable
+            ),
+            "created_at": _ensure_utc(need.created_at) or _utcnow(),
+            "updated_at": _ensure_utc(need.updated_at) or _utcnow(),
+        }
+
+        if not include_details:
+            return OfficerNeedRequestListItem(**common_kwargs)
+
+        raw_logs = self._repo.list_need_lifecycle_audit_logs(need.id)
+        audit_org_ids = {
+            entry.organization_id for entry in raw_logs if entry.organization_id
+        }
+        all_org_names = {
+            **org_names,
+            **(self._load_org_names(audit_org_ids) if audit_org_ids else {}),
+        }
+        audit_history = [
+            NeedAuditLogEntryResponse(
+                id=entry.id,
+                need_id=entry.need_id,
+                organization_id=entry.organization_id,
+                organization_name=(
+                    all_org_names.get(entry.organization_id)
+                    if entry.organization_id
+                    else None
+                ),
+                actor_user_id=entry.actor_user_id,
+                actor_role=entry.actor_role,
+                action=entry.action,
+                from_state=entry.from_state,
+                to_state=entry.to_state,
+                reason=entry.reason,
+                details=entry.details or {},
+                created_at=_ensure_utc(entry.created_at) or _utcnow(),
+            )
+            for entry in raw_logs
+        ]
+
+        return OfficerNeedRequestDetailResponse(
+            **common_kwargs,
+            evidence_attachments=evidence_summaries,
+            ai_provenance=need.ai_provenance,
+            audit_history=audit_history,
+        )
+
+    def _collect_need_request_org_names(
+        self, needs: list[CommunityNeed]
+    ) -> dict[UUID, str]:
+        org_ids: set[UUID] = set()
+        for n in needs:
+            for oid in (
+                n.target_organization_id,
+                n.claimed_by_organization_id,
+                n.inquiry_requested_by_organization_id,
+            ):
+                if oid:
+                    org_ids.add(oid)
+        return self._load_org_names(org_ids)
+
+    def list_need_requests(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        status_filter: str = "all",
+        urgency: NeedUrgency | None = None,
+        category: NeedCategory | None = None,
+        distribution_mode: NeedDistributionMode | None = None,
+        search: str | None = None,
+        skip: int = 0,
+        limit: int = 25,
+    ) -> OfficerNeedRequestListResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        items, total, counts = self._repo.list_need_requests(
+            organization_id=ctx.organization_id,
+            status_filter=status_filter,
+            urgency=urgency.value if urgency else None,
+            category=category.value if category else None,
+            distribution_mode=distribution_mode.value if distribution_mode else None,
+            search=search,
+            skip=skip,
+            limit=limit,
+        )
+        org_names = self._collect_need_request_org_names(list(items))
+        serialized = [
+            self._serialize_need_request(n, ctx, org_names, include_details=False)
+            for n in items
+        ]
+        return OfficerNeedRequestListResponse(
+            items=serialized,
+            total=total,
+            skip=skip,
+            limit=limit,
+            pending_review_count=counts["pending_review_count"],
+            inquiry_requested_count=counts["inquiry_requested_count"],
+            accepted_count=counts["accepted_count"],
+            invalid_count=counts["invalid_count"],
+        )
+
+    def get_need_request_detail(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+    ) -> OfficerNeedRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        need = self._repo.get_reporter_need_by_id(need_id)
+        if need is None:
+            raise NeedsOfficerNotFoundError("Need request was not found.")
+        if not self._is_ngo_eligible_for_need_request(ctx, need):
+            raise NeedsOfficerAuthorizationError(
+                "Your organization is not authorized to review this need request."
+            )
+        org_names = self._collect_need_request_org_names([need])
+        res = self._serialize_need_request(need, ctx, org_names, include_details=True)
+        assert isinstance(res, OfficerNeedRequestDetailResponse)
+        return res
+
+    def accept_need_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedRequestAcceptInput,
+    ) -> NeedRequestAcceptResponse:
+        """Atomically claim exclusive NGO responsibility for an independent reporter request
+        and transition it into the existing Field Submission pipeline (NOT straight to My Active Needs).
+        """
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        if not ctx.can_review_submissions or ctx.organization_id is None:
+            raise NeedsOfficerAuthorizationError(
+                "Needs Officer submission review permission is required to accept requests."
+            )
+
+        branch_id = resolve_branch_for_write(ctx, payload.branch_id)
+        need = self._repo.get_reporter_need_by_id(need_id)
+        if need is None:
+            raise NeedsOfficerNotFoundError("Need request was not found.")
+        if not self._is_ngo_eligible_for_need_request(ctx, need):
+            raise NeedsOfficerAuthorizationError(
+                "Your organization is not authorized to accept this need request."
+            )
+
+        if need.verification_status == NeedVerificationStatus.REJECTED.value:
+            raise NeedsOfficerConflictError(
+                "This request has been marked invalid and cannot be accepted."
+            )
+        if need.status in (
+            NeedStatus.FULFILLED.value,
+            NeedStatus.CLOSED.value,
+            NeedStatus.CANCELLED.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Need request in status '{need.status}' is no longer eligible for acceptance."
+            )
+        if need.claimed_by_organization_id is not None:
+            if need.claimed_by_organization_id == ctx.organization_id:
+                raise NeedsOfficerConflictError(
+                    "Your organization has already accepted this request into Field Submissions."
+                )
+            raise NeedsOfficerConflictError(
+                "This request has already been accepted by another NGO."
+            )
+
+        now = _utcnow()
+        prev_verification = need.verification_status
+        prev_occupancy = need.occupancy_status
+
+        won = self._repo.atomic_claim_reporter_request(
+            need_id=need.id,
+            organization_id=ctx.organization_id,
+            user_id=principal.user_id,
+            claimed_at=now,
+        )
+        if not won:
+            self._session.expire(need)
+            reloaded = self._repo.get_reporter_need_by_id(need_id)
+            if reloaded is not None and reloaded.claimed_by_organization_id is not None:
+                if reloaded.claimed_by_organization_id == ctx.organization_id:
+                    raise NeedsOfficerConflictError(
+                        "Your organization has already accepted this request into Field Submissions."
+                    )
+                raise NeedsOfficerConflictError(
+                    "This request has already been accepted by another NGO."
+                )
+            raise NeedsOfficerConflictError(
+                "This request is no longer eligible for acceptance."
+            )
+
+        existing_sub = self._repo.get_submission_by_source_need_id(need.id)
+        if existing_sub is not None:
+            raise NeedsOfficerConflictError(
+                "A Field Submission has already been created for this need request."
+            )
+
+        source_label = (
+            "Independent Social Worker"
+            if need.source_type == NeedSourceType.INDEPENDENT_SOCIAL_WORKER.value
+            else "Independent Field Reporter"
+        )
+        snapshot = {
+            "source_community_need_id": str(need.id),
+            "source_type": need.source_type,
+            "source_label": source_label,
+            "reporter_reference": f"REP-{str(need.submitted_by_user_id)[:6].upper()}",
+            "distribution_mode": need.distribution_mode,
+            "title": need.title,
+            "description": need.description,
+            "locality": need.locality,
+            "pin_code": normalize_pin_code(need.pin_code),
+            "ward_or_gp": need.ward_or_gp,
+            "landmark": need.landmark,
+            "city": need.city,
+            "district": need.district,
+            "state_province": need.state_province,
+            "country_code": need.country_code,
+            "urgency": need.urgency,
+            "category": need.category,
+            "additional_categories": list(need.additional_categories or []),
+            "affected_people_count": need.affected_people_count,
+            "affected_families_count": need.affected_families_count,
+            "geo_latitude": need.geo_latitude,
+            "geo_longitude": need.geo_longitude,
+            "geo_accuracy_meters": need.geo_accuracy_meters,
+            "geo_captured_at": (
+                (_ensure_utc(need.geo_captured_at) or now).isoformat()
+                if need.geo_captured_at
+                else None
+            ),
+            "observed_at": (
+                (_ensure_utc(need.observed_at) or now).isoformat()
+                if need.observed_at
+                else None
+            ),
+            "submitted_at": (_ensure_utc(need.created_at) or now).isoformat(),
+            "inquiry_message": need.inquiry_message,
+            "inquiry_response": need.inquiry_response,
+        }
+        provenance = {
+            "origin": "independent_reporter_request",
+            "source_community_need_id": str(need.id),
+            "source_type": need.source_type,
+            "source_label": source_label,
+            "reporter_user_id": str(need.submitted_by_user_id),
+            "reporter_reference": f"REP-{str(need.submitted_by_user_id)[:6].upper()}",
+            "distribution_mode": need.distribution_mode,
+            "target_organization_id": (
+                str(need.target_organization_id)
+                if need.target_organization_id
+                else None
+            ),
+            "submitted_at": (_ensure_utc(need.created_at) or now).isoformat(),
+            "accepted_by_user_id": str(principal.user_id),
+            "accepted_by_organization_id": str(ctx.organization_id),
+            "accepted_by_branch_id": str(branch_id) if branch_id else None,
+            "accepted_at": now.isoformat(),
+            "accepted_notes": payload.notes.strip() if payload.notes else None,
+            "ai_provenance": _sanitize_ai_provenance(need.ai_provenance),
+        }
+
+        sub = FieldSubmission(
+            organization_id=ctx.organization_id,
+            branch_id=branch_id,
+            submitted_by_user_id=need.submitted_by_user_id,
+            submitter_role=need.source_type,
+            title=need.title,
+            description=need.description,
+            locality=need.locality,
+            pin_code=normalize_pin_code(need.pin_code),
+            ward_or_gp=need.ward_or_gp,
+            landmark=need.landmark,
+            city=need.city,
+            district=need.district,
+            state_province=need.state_province,
+            country_code=need.country_code,
+            affected_people_count=need.affected_people_count,
+            affected_families_count=need.affected_families_count,
+            urgency=need.urgency,
+            category=need.category,
+            additional_categories=list(need.additional_categories or []) or None,
+            geo_latitude=need.geo_latitude,
+            geo_longitude=need.geo_longitude,
+            geo_accuracy_meters=need.geo_accuracy_meters,
+            geo_captured_at=_ensure_utc(need.geo_captured_at),
+            observed_at=_ensure_utc(need.observed_at),
+            verification_state=SubmissionVerificationState.IN_PROGRESS.value,
+            duplicate_review_state=DuplicateReviewState.PENDING_REVIEW.value,
+            clinical_review_status=ClinicalReviewStatus.NOT_REQUIRED.value,
+            source_of_information=source_label,
+            additional_notes=(
+                payload.notes.strip()
+                if payload.notes and payload.notes.strip()
+                else None
+            ),
+            review_notes=need.verification_notes,
+            clarification_request_notes=need.inquiry_message,
+            clarification_response_notes=need.inquiry_response,
+            clarification_responded_at=_ensure_utc(need.inquiry_responded_at),
+            intake_provenance=provenance,
+            original_submission_snapshot=snapshot,
+            source_community_need_id=need.id,
+            matching_status=MatchingStatus.PENDING.value,
+            status=FieldSubmissionStatus.UNDER_REVIEW.value,
+            reviewed_by_user_id=principal.user_id,
+            reviewed_at=now,
+            submitted_at=_ensure_utc(need.created_at) or now,
+        )
+        try:
+            self._repo.add_submission(sub)
+        except IntegrityError as exc:
+            raise NeedsOfficerConflictError(
+                "This request has already been accepted by another NGO."
+            ) from exc
+
+        # Attach private evidence references into FieldSubmissionAttachment without duplicating blobs
+        valid_kinds = {k.value for k in AttachmentKind}
+        for raw_att in need.evidence_attachments or []:
+            if not isinstance(raw_att, dict) or not raw_att.get("storage_key"):
+                continue
+            fsize = int(raw_att.get("file_size_bytes") or 0)
+            if fsize <= 0:
+                continue
+            att_kind = str(
+                raw_att.get("attachment_kind")
+                or AttachmentKind.SUPPORTING_DOCUMENT.value
+            )
+            if att_kind not in valid_kinds:
+                att_kind = AttachmentKind.SUPPORTING_DOCUMENT.value
+            self._session.add(
+                FieldSubmissionAttachment(
+                    submission_id=sub.id,
+                    organization_id=ctx.organization_id,
+                    uploaded_by_user_id=need.submitted_by_user_id,
+                    attachment_kind=att_kind,
+                    file_name=str(raw_att.get("file_name") or "evidence"),
+                    mime_type=str(
+                        raw_att.get("mime_type") or "application/octet-stream"
+                    ),
+                    file_size_bytes=fsize,
+                    storage_path=str(raw_att["storage_key"]),
+                    checksum_sha256=str(raw_att.get("checksum_sha256") or "source")[
+                        :64
+                    ],
+                    caption=raw_att.get("caption"),
+                    geo_latitude=need.geo_latitude
+                    if att_kind == AttachmentKind.GEO_TAGGED_PHOTOGRAPH.value
+                    else None,
+                    geo_longitude=need.geo_longitude
+                    if att_kind == AttachmentKind.GEO_TAGGED_PHOTOGRAPH.value
+                    else None,
+                    geo_captured_at=_ensure_utc(need.geo_captured_at)
+                    if att_kind == AttachmentKind.GEO_TAGGED_PHOTOGRAPH.value
+                    else None,
+                    is_private=True,
+                )
+            )
+        self._session.flush()
+
+        # Link canonical Field Submission back on source CommunityNeed
+        need.accepted_field_submission_id = sub.id
+        if payload.notes and payload.notes.strip():
+            need.verification_notes = payload.notes.strip()
+        self._session.flush()
+
+        matching_job = enqueue_matching_job(
+            self._session, sub, trigger_reason="created"
+        )
+        self.pending_matching_job_ids.append(matching_job.id)
+
+        self._session.add(
+            NeedLifecycleAuditLog(
+                need_id=need.id,
+                organization_id=ctx.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=ctx.primary_actor_role,
+                action="need.accepted_into_field_workflow",
+                from_state=f"{prev_verification}/{prev_occupancy}",
+                to_state="verified/claimed",
+                reason=payload.notes.strip() if payload.notes else None,
+                details={
+                    "field_submission_id": str(sub.id),
+                    "branch_id": str(branch_id) if branch_id else None,
+                },
+            )
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.created_from_need_request",
+            branch_id=branch_id,
+            to_status=sub.status,
+            reason=payload.notes.strip() if payload.notes else None,
+            details={"source_community_need_id": str(need.id)},
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="need_request.accepted",
+            branch_id=branch_id,
+            from_status=prev_verification,
+            to_status=NeedVerificationStatus.VERIFIED.value,
+            reason=payload.notes.strip() if payload.notes else None,
+            details={"field_submission_id": str(sub.id)},
+        )
+
+        self._session.expire(need)
+        req_detail = self.get_need_request_detail(principal, need.id)
+        sub_detail = self._build_submission_detail(sub, ctx)
+        return NeedRequestAcceptResponse(
+            request=req_detail,
+            field_submission_id=sub.id,
+            field_submission=sub_detail,
+        )
+
+    def request_inquiry_on_need_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedRequestInquiryInput,
+    ) -> OfficerNeedRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        if not ctx.can_review_submissions or ctx.organization_id is None:
+            raise NeedsOfficerAuthorizationError(
+                "Needs Officer submission review permission is required to request inquiry."
+            )
+
+        need = self._repo.get_reporter_need_by_id(need_id)
+        if need is None:
+            raise NeedsOfficerNotFoundError("Need request was not found.")
+        if not self._is_ngo_eligible_for_need_request(ctx, need):
+            raise NeedsOfficerAuthorizationError(
+                "Your organization is not authorized to review this need request."
+            )
+
+        if need.claimed_by_organization_id is not None:
+            raise NeedsOfficerConflictError(
+                "Inquiry cannot be requested after a need request has already been accepted."
+            )
+        if need.verification_status == NeedVerificationStatus.REJECTED.value:
+            raise NeedsOfficerConflictError(
+                "Inquiry cannot be requested on an invalid/rejected request."
+            )
+        if need.status in (
+            NeedStatus.FULFILLED.value,
+            NeedStatus.CLOSED.value,
+            NeedStatus.CANCELLED.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Inquiry cannot be requested when request status is '{need.status}'."
+            )
+
+        now = _utcnow()
+        prev_status = need.verification_status
+        msg = payload.message.strip()
+        need.verification_status = NeedVerificationStatus.INQUIRY_REQUESTED.value
+        need.inquiry_message = msg
+        need.inquiry_requested_at = now
+        need.inquiry_requested_by_user_id = principal.user_id
+        need.inquiry_requested_by_organization_id = ctx.organization_id
+        self._session.flush()
+
+        self._session.add(
+            NeedLifecycleAuditLog(
+                need_id=need.id,
+                organization_id=ctx.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=ctx.primary_actor_role,
+                action="need.inquiry_requested",
+                from_state=prev_status,
+                to_state=need.verification_status,
+                reason=msg,
+            )
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="need_request.inquiry_requested",
+            from_status=prev_status,
+            to_status=need.verification_status,
+            reason=msg,
+        )
+        return self.get_need_request_detail(principal, need.id)
+
+    def mark_need_request_invalid(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedRequestInvalidInput,
+    ) -> OfficerNeedRequestDetailResponse:
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        if not ctx.can_review_submissions or ctx.organization_id is None:
+            raise NeedsOfficerAuthorizationError(
+                "Needs Officer submission review permission is required to mark a request invalid."
+            )
+
+        need = self._repo.get_reporter_need_by_id(need_id)
+        if need is None:
+            raise NeedsOfficerNotFoundError("Need request was not found.")
+        if not self._is_ngo_eligible_for_need_request(ctx, need):
+            raise NeedsOfficerAuthorizationError(
+                "Your organization is not authorized to review this need request."
+            )
+
+        if need.claimed_by_organization_id is not None:
+            raise NeedsOfficerConflictError(
+                "An accepted request cannot be invalidated from intake; manage it in Field Submissions."
+            )
+        if need.verification_status == NeedVerificationStatus.REJECTED.value:
+            raise NeedsOfficerConflictError(
+                "This request has already been marked invalid."
+            )
+        if need.status in (
+            NeedStatus.FULFILLED.value,
+            NeedStatus.CLOSED.value,
+            NeedStatus.CANCELLED.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Cannot mark invalid when status is '{need.status}'."
+            )
+
+        now = _utcnow()
+        prev_status = need.verification_status
+        reason = payload.reason.strip()
+        need.verification_status = NeedVerificationStatus.REJECTED.value
+        need.workflow_status = NeedWorkflowStatus.REJECTED.value
+        need.visibility_scope = NeedVisibilityScope.NGO_INTERNAL.value
+        need.status = NeedStatus.CANCELLED.value
+        need.invalid_category = payload.invalid_category.value
+        need.rejection_or_return_reason = reason
+        need.verified_by_organization_id = ctx.organization_id
+        need.verified_by_user_id = principal.user_id
+        need.verified_at = now
+        self._session.flush()
+
+        self._session.add(
+            NeedLifecycleAuditLog(
+                need_id=need.id,
+                organization_id=ctx.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=ctx.primary_actor_role,
+                action="need.marked_invalid",
+                from_state=prev_status,
+                to_state=need.verification_status,
+                reason=reason,
+                details={"invalid_category": payload.invalid_category.value},
+            )
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="need_request.marked_invalid",
+            from_status=prev_status,
+            to_status=need.verification_status,
+            reason=reason,
+            details={"invalid_category": payload.invalid_category.value},
+        )
+        return self.get_need_request_detail(principal, need.id)

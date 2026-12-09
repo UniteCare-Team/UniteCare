@@ -1,14 +1,15 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   Globe,
   LogIn,
-  ArrowRight,
   Mail,
+  Menu,
   Shield,
   Smartphone,
+  X,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { Locale } from '@unitecare/api-client';
@@ -18,59 +19,62 @@ import {
   UNITECARE_SLOGAN,
 } from '@/components/BrandLogo';
 
+const PUBLIC_NAV_LINKS = [
+  { href: '/#mission', label: 'Mission' },
+  { href: '/#how-it-works', label: 'How It Works' },
+  { href: '/#benefits', label: 'NGO Network' },
+  { href: '/#impact', label: 'Impact' },
+  { href: '/#faq', label: 'FAQ' },
+] as const;
+
 export default function PublicLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   const { language, setLanguage, t } = useLanguage();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans selection:bg-teal-500 selection:text-white">
       {/* Public Sticky Navigation Bar */}
-      <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-          {/* Brand Identity */}
+      <header className="bg-slate-900/95 backdrop-blur-md border-b border-slate-800/90 text-white sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
+          {/* Brand Identity — transparent lockup on md+, compact icon + name on mobile */}
           <Link href="/" className="flex items-center gap-2.5 group shrink-0">
-            <span className="hidden md:inline-flex">
+            <span className="hidden sm:inline-flex items-center">
               <BrandLockup onDark size="sm" />
             </span>
-            <span className="inline-flex md:hidden items-center gap-2">
-              <BrandIconBadge size="md" />
+            <span className="inline-flex sm:hidden items-center gap-2">
+              <BrandIconBadge onDark size="md" />
               <span className="font-extrabold text-lg tracking-tight text-white">UniteCare</span>
             </span>
           </Link>
 
-          {/* Center Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-8 text-sm font-medium text-slate-300">
-            <a href="#mission" className="hover:text-teal-400 transition-colors">
-              Mission
-            </a>
-            <a href="#how-it-works" className="hover:text-teal-400 transition-colors">
-              How It Works
-            </a>
-            <a href="#benefits" className="hover:text-teal-400 transition-colors">
-              NGO Network
-            </a>
-            <a href="#impact" className="hover:text-teal-400 transition-colors">
-              Community Impact
-            </a>
-            <a href="#trust" className="hover:text-teal-400 transition-colors">
-              Trust & Compliance
-            </a>
-            <a href="#faq" className="hover:text-teal-400 transition-colors">
-              FAQ
-            </a>
-            <Link href="/download" className="text-teal-300 hover:text-teal-200 font-semibold transition-colors">
-              Android App
-            </Link>
+          {/* Center Informational Navigation (single-row, non-wrapping on desktop) */}
+          <nav
+            aria-label="Primary Public Navigation"
+            className="hidden lg:flex items-center gap-6 xl:gap-8 text-sm font-medium text-slate-300 whitespace-nowrap"
+          >
+            {PUBLIC_NAV_LINKS.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                className="hover:text-teal-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 rounded-md px-1 py-0.5"
+              >
+                {item.label}
+              </a>
+            ))}
           </nav>
 
-          {/* Right Action Buttons */}
-          <div className="flex items-center gap-3 sm:gap-4">
-            {/* Language Switcher */}
-            <div className="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-lg p-0.5 text-xs">
-              <div className="px-1.5 text-slate-400 hidden xs:block">
+          {/* Right Utility Actions (Language Switcher + Sign In + Mobile Menu) */}
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div
+              className="flex items-center bg-slate-800/90 border border-slate-700/80 rounded-lg p-0.5 text-xs"
+              role="group"
+              aria-label="Language selection"
+            >
+              <div className="px-1.5 text-slate-400 hidden xs:block" aria-hidden="true">
                 <Globe className="w-3.5 h-3.5" />
               </div>
               {(['en', 'hi', 'bn'] as Locale[]).map((lang) => (
@@ -78,7 +82,8 @@ export default function PublicLayout({
                   key={lang}
                   type="button"
                   onClick={() => setLanguage(lang)}
-                  className={`px-2 py-1 rounded font-medium uppercase transition-all ${
+                  aria-pressed={language === lang}
+                  className={`px-2 py-1 rounded font-medium uppercase transition-all whitespace-nowrap ${
                     language === lang
                       ? 'bg-teal-600 text-white shadow-sm'
                       : 'text-slate-300 hover:text-white'
@@ -89,43 +94,78 @@ export default function PublicLayout({
               ))}
             </div>
 
-            {/* Mobile/Tablet Android Download Link (always reachable without desktop nav) */}
-            <Link
-              href="/download"
-              className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-700/70 bg-teal-950/60 text-teal-200 hover:text-white text-xs font-semibold transition-colors"
-              aria-label="Download Android App"
-            >
-              <Smartphone className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline">App</span>
-            </Link>
-
-            {/* Secondary CTA: Apply as Volunteer */}
-            <Link
-              href="/volunteer/apply"
-              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
-            >
-              <span>Apply as Volunteer</span>
-            </Link>
-
-            {/* Secondary CTA: Sign In */}
             <Link
               href="/login"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-200 hover:text-white hover:bg-slate-800 border border-slate-700 text-xs font-semibold transition-colors"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-slate-100 hover:text-white hover:bg-slate-800 border border-slate-700/90 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
             >
-              <LogIn className="w-3.5 h-3.5" />
+              <LogIn className="w-3.5 h-3.5 text-teal-400" />
               <span>{t.sign_in || 'Sign In'}</span>
             </Link>
 
-            {/* Primary CTA: Apply as a New NGO */}
-            <Link
-              href="/register"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-teal-900/30 transition-all duration-150"
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-expanded={mobileMenuOpen}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              data-testid="public-mobile-menu-btn"
+              className="lg:hidden inline-flex items-center justify-center p-2 rounded-lg border border-slate-700/90 bg-slate-800/80 text-slate-200 hover:text-white hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400"
             >
-              <span>{language === 'en' ? 'Apply as NGO' : t.nav_register_ngo || 'Apply as NGO'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
           </div>
         </div>
+
+        {/* Accessible Mobile Navigation Drawer */}
+        {mobileMenuOpen && (
+          <div
+            data-testid="public-mobile-menu"
+            className="lg:hidden border-t border-slate-800 bg-slate-900/98 px-4 py-4 space-y-3"
+          >
+            <nav aria-label="Mobile Public Navigation" className="grid grid-cols-2 gap-2 text-sm">
+              {PUBLIC_NAV_LINKS.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="px-3 py-2 rounded-lg text-slate-200 hover:bg-slate-800 hover:text-teal-300 font-medium transition-colors"
+                >
+                  {item.label}
+                </a>
+              ))}
+              <Link
+                href="/download"
+                onClick={() => setMobileMenuOpen(false)}
+                className="px-3 py-2 rounded-lg text-teal-300 hover:bg-slate-800 font-medium inline-flex items-center gap-1.5"
+              >
+                <Smartphone className="w-4 h-4 shrink-0" />
+                <span>Android App</span>
+              </Link>
+            </nav>
+            <div className="pt-2 border-t border-slate-800 flex flex-wrap gap-2">
+              <Link
+                href="/register"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex-1 min-w-[140px] text-center px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold"
+              >
+                Apply as NGO
+              </Link>
+              <Link
+                href="/volunteer/apply"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex-1 min-w-[140px] text-center px-3.5 py-2 rounded-lg border border-emerald-500/50 text-emerald-200 hover:bg-emerald-950/50 text-xs font-semibold"
+              >
+                Apply as Volunteer
+              </Link>
+              <Link
+                href="/login"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full text-center px-3.5 py-2 rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 text-xs font-semibold"
+              >
+                {t.sign_in || 'Existing User Sign In'}
+              </Link>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Page Body */}
