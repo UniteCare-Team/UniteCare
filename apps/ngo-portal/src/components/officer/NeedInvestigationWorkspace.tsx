@@ -63,6 +63,7 @@ import {
   VERIFICATION_STATE_STYLES,
   formatActionLabel,
   formatFileSize,
+  getUnderstandingStateBadge,
   formatOfficerDateTime,
   formatRoleLabel,
   isSafeImagePreview,
@@ -328,6 +329,38 @@ export function NeedInvestigationWorkspace({
       setActionMsg(`Recorded human review (${status}) for AI-suggested field "${fieldKey}".`);
     } catch (err) {
       setActionErr(getSafeUserErrorMessage(err, 'Unable to record AI suggestion review.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunUnderstanding = async (
+    attachmentId?: string | null,
+    documentKind: 'field_report' | 'ngo_document' = 'field_report'
+  ) => {
+    setBusy(true);
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const updated = await apiClient.needsOfficer.understandSubmission(submission.id, {
+        attachment_id: attachmentId || undefined,
+        document_kind: documentKind,
+      });
+      onUpdated(updated);
+      const badge = getUnderstandingStateBadge({
+        state: updated.ai_understanding_state,
+        stale: updated.ai_understanding_stale,
+      });
+      setActionMsg(
+        `Document & report understanding evaluated: ${badge.label}. Original source remains untouched.`
+      );
+    } catch (err) {
+      setActionErr(
+        getSafeUserErrorMessage(
+          err,
+          'Unable to run document/report understanding. Manual review workflows remain available.'
+        )
+      );
     } finally {
       setBusy(false);
     }
@@ -999,101 +1032,200 @@ export function NeedInvestigationWorkspace({
               </div>
             )}
 
-            {/* AI Extraction Result — strictly displayed ONLY if real backend data exists */}
-            {submission.ai_extraction_result && (
-              <div
-                data-testid="ai-suggestions-panel"
-                className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3"
+            {/* Phase 6 On-Demand Document / Field-Report Understanding Trigger */}
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+              <span className="text-[11px] text-slate-500">
+                Original source report is preserved and never modified automatically by AI.
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleRunUnderstanding(null, 'field_report')}
+                data-testid="submission-run-understanding-btn"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-900 text-[11px] font-semibold disabled:opacity-50"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-indigo-950 font-bold">
-                    <Sparkles className="w-4 h-4 text-indigo-600" />
-                    <span>AI-Extracted Draft Suggestions</span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {submission.ai_extraction_result
+                    ? 'Refresh Understanding'
+                    : 'Analyze Report / Document'}
+                </span>
+              </button>
+            </div>
+
+            {/* AI Extraction Result — strictly displayed ONLY if real backend data exists */}
+            {submission.ai_extraction_result && (() => {
+              const understandingBadge = getUnderstandingStateBadge({
+                state: submission.ai_understanding_state,
+                stale: submission.ai_understanding_stale,
+              });
+              const prov = submission.ai_understanding_provenance || {};
+              const missingList = Array.isArray(prov.missing_fields)
+                ? (prov.missing_fields as string[])
+                : [];
+              const conflictList = Array.isArray(prov.conflicting_statements)
+                ? (prov.conflicting_statements as string[])
+                : [];
+              const warningList = Array.isArray(prov.warnings)
+                ? (prov.warnings as string[])
+                : [];
+              const visibleEntries = Object.entries(submission.ai_extraction_result).filter(
+                ([key]) => !key.startsWith('_')
+              );
+
+              return (
+                <div
+                  data-testid="ai-suggestions-panel"
+                  className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-indigo-950 font-bold">
+                      <Sparkles className="w-4 h-4 text-indigo-600" />
+                      <span>AI-Extracted Draft Suggestions</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 border border-indigo-300 text-indigo-900 text-[10px] font-bold">
+                        AI Suggested — Requires Human Review
+                      </span>
+                      {submission.ai_understanding_state && (
+                        <span
+                          data-testid="understanding-state-badge"
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${understandingBadge.style}`}
+                        >
+                          {understandingBadge.label}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 border border-indigo-300 text-indigo-900 text-[10px] font-bold">
-                    AI Suggested — Requires Human Review
-                  </span>
-                </div>
-                <p className="text-[11px] text-indigo-900">
-                  AI suggestions never submit, verify, approve, or modify official records. Review
-                  each extracted value below.
-                </p>
+                  <p className="text-[11px] text-indigo-900">
+                    AI suggestions never submit, verify, approve, or modify official records. Review
+                    each extracted value below beside the original source.
+                  </p>
 
-                <div className="space-y-2">
-                  {Object.entries(submission.ai_extraction_result).map(([key, val]) => {
-                    const decision = aiDecisions[key];
-                    const displayVal =
-                      typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean'
-                        ? String(val)
-                        : JSON.stringify(val);
+                  {submission.ai_understanding_stale && (
+                    <div
+                      data-testid="understanding-stale-warning"
+                      className="p-2.5 rounded-lg bg-amber-100 border border-amber-300 text-[11px] text-amber-950"
+                    >
+                      <strong>Stale Extraction:</strong> Source report or attachments changed since
+                      this extraction ran (
+                      {submission.ai_understanding_stale_reason || 'source updated'}). Do not treat
+                      stale values as current — refresh understanding or review manually.
+                    </div>
+                  )}
 
-                    return (
-                      <div
-                        key={key}
-                        className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-1.5"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-slate-800 capitalize">
-                            {key.replace(/_/g, ' ')}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                              decision?.status === 'accepted' || decision?.status === 'edited'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : decision?.status === 'rejected'
-                                ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                : 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                            }`}
-                          >
-                            {decision
-                              ? `Human ${decision.status}${
-                                  decision.decided_by_name ? ` (${decision.decided_by_name})` : ''
-                                }`
-                              : 'AI Suggested'}
-                          </span>
+                  {conflictList.length > 0 && (
+                    <div
+                      data-testid="understanding-conflicts-box"
+                      className="p-2.5 rounded-lg bg-orange-50 border border-orange-200 text-[11px] text-orange-950"
+                    >
+                      <p className="font-semibold mb-0.5">Conflicting Statements:</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {conflictList.map((item, idx) => (
+                          <li key={`u-conf-${idx}`}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {missingList.length > 0 && (
+                    <div
+                      data-testid="understanding-missing-box"
+                      className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900"
+                    >
+                      <p className="font-semibold mb-0.5">Missing or Unstated Information:</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {missingList.map((item, idx) => (
+                          <li key={`u-miss-${idx}`}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {warningList.length > 0 && (
+                    <ul className="list-disc pl-4 text-[11px] text-amber-900 space-y-0.5">
+                      {warningList.map((item, idx) => (
+                        <li key={`u-warn-${idx}`}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="space-y-2">
+                    {visibleEntries.map(([key, val]) => {
+                      const decision = aiDecisions[key];
+                      const displayVal =
+                        typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean'
+                          ? String(val)
+                          : JSON.stringify(val);
+
+                      return (
+                        <div
+                          key={key}
+                          className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800 capitalize">
+                              {key.replace(/_/g, ' ')}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                decision?.status === 'accepted' || decision?.status === 'edited'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : decision?.status === 'rejected'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                  : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                              }`}
+                            >
+                              {decision
+                                ? `Human ${decision.status}${
+                                    decision.decided_by_name ? ` (${decision.decided_by_name})` : ''
+                                  }`
+                                : 'AI Suggested'}
+                            </span>
+                          </div>
+                          <p className="text-slate-700 break-words">{displayVal}</p>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <input
+                              type="text"
+                              value={aiEditValues[key] ?? displayVal}
+                              onChange={(e) =>
+                                setAiEditValues((prev) => ({ ...prev, [key]: e.target.value }))
+                              }
+                              aria-label={`Human edit for ${key}`}
+                              className="flex-1 min-w-[140px] px-2 py-1 text-[11px] rounded border border-slate-300"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleAiDecision(key, 'accepted', val)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-semibold"
+                            >
+                              <Check className="w-3 h-3" /> Accept
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleAiDecision(key, 'edited', val)}
+                              className="px-2 py-1 rounded bg-indigo-600 text-white text-[10px] font-semibold"
+                            >
+                              Save Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleAiDecision(key, 'rejected', val)}
+                              className="px-2 py-1 rounded border border-rose-300 text-rose-700 text-[10px] font-semibold"
+                            >
+                              Reject
+                            </button>
+                          </div>
                         </div>
-                        <p className="text-slate-700 break-words">{displayVal}</p>
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          <input
-                            type="text"
-                            value={aiEditValues[key] ?? displayVal}
-                            onChange={(e) =>
-                              setAiEditValues((prev) => ({ ...prev, [key]: e.target.value }))
-                            }
-                            aria-label={`Human edit for ${key}`}
-                            className="flex-1 min-w-[140px] px-2 py-1 text-[11px] rounded border border-slate-300"
-                          />
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleAiDecision(key, 'accepted', val)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-semibold"
-                          >
-                            <Check className="w-3 h-3" /> Accept
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleAiDecision(key, 'edited', val)}
-                            className="px-2 py-1 rounded bg-indigo-600 text-white text-[10px] font-semibold"
-                          >
-                            Save Edit
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleAiDecision(key, 'rejected', val)}
-                            className="px-2 py-1 rounded border border-rose-300 text-rose-700 text-[10px] font-semibold"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {submission.attachments.length > 0 && (

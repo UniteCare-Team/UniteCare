@@ -194,6 +194,7 @@ from app.needs_officer.schemas import (
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
     SubmissionStartReviewRequest,
+    SubmissionUnderstandRequest,
     SubmissionVerificationUpdateRequest,
     SubmissionWorkOrderApproveRequest,
     WorkOrderCheckItem,
@@ -1975,6 +1976,21 @@ class NeedsOfficerService:
         readiness = self._build_work_order_readiness(sub, domain_data, contact_logs)
         triage_score, triage_label, triage_reasons = _compute_triage_priority(sub)
 
+        from app.needs_officer.document_understanding import (
+            evaluate_submission_understanding_status,
+        )
+
+        (
+            ai_understanding_state,
+            ai_understanding_stale,
+            ai_understanding_stale_reason,
+            ai_understanding_provenance,
+        ) = evaluate_submission_understanding_status(
+            sub,
+            list(sub.attachments or []),
+            settings=get_settings(),
+        )
+
         return FieldSubmissionDetailResponse(
             id=sub.id,
             source_community_need_id=sub.source_community_need_id,
@@ -2092,6 +2108,10 @@ class NeedsOfficerService:
             ),
             reviewed_at=_ensure_utc(sub.reviewed_at),
             ai_extraction_result=sub.ai_extraction_result,
+            ai_understanding_state=ai_understanding_state,
+            ai_understanding_stale=ai_understanding_stale,
+            ai_understanding_stale_reason=ai_understanding_stale_reason,
+            ai_understanding_provenance=ai_understanding_provenance,
             attachments=attachments,
             assessment_group_ids=group_ids,
             audit_history=self._serialize_audit_logs(audit_logs),
@@ -2189,6 +2209,11 @@ class NeedsOfficerService:
             is_private=True,
         )
         self._repo.add_attachment(att)
+        from app.needs_officer.document_understanding import (
+            invalidate_submission_understanding,
+        )
+
+        invalidate_submission_understanding(sub, reason="attachment_uploaded")
         self._record_audit(
             ctx=ctx,
             entity_type=AuditEntityType.FIELD_SUBMISSION,
@@ -2733,7 +2758,14 @@ class NeedsOfficerService:
                 payload.affected_families_count,
             )
         ):
+            from app.needs_officer.document_understanding import (
+                invalidate_submission_understanding,
+            )
+
             sub.matching_status = MatchingStatus.STALE.value
+            invalidate_submission_understanding(
+                sub, reason="submission_verification_fields_updated"
+            )
             self._session.flush()
             job = enqueue_matching_job(
                 self._session, sub, trigger_reason="verification_updated"
@@ -4028,6 +4060,9 @@ class NeedsOfficerService:
             from app.needs_officer.clustering_verification import (
                 invalidate_stale_clusters_for_submission,
             )
+            from app.needs_officer.document_understanding import (
+                invalidate_submission_understanding,
+            )
             from app.needs_officer.draft_assistance import (
                 invalidate_stale_drafts_for_submission,
             )
@@ -4039,6 +4074,7 @@ class NeedsOfficerService:
             invalidate_stale_matches_for_submission(self._session, sub.id)
             invalidate_stale_clusters_for_submission(self._session, sub.id)
             invalidate_stale_drafts_for_submission(self._session, sub.id)
+            invalidate_submission_understanding(sub, reason="submission_corrected")
             self._session.flush()
             job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
             self.pending_matching_job_ids.append(job.id)
@@ -4051,6 +4087,73 @@ class NeedsOfficerService:
                 reason=payload.correction_reason.strip(),
                 details={"changed_fields": changed_fields},
             )
+        return self._build_submission_detail(sub, ctx)
+
+    def understand_field_submission(
+        self,
+        principal: AuthenticatedPrincipal,
+        submission_id: UUID,
+        payload: SubmissionUnderstandRequest,
+    ) -> FieldSubmissionDetailResponse:
+        """Run Phase 6 privacy-safe, gateway-routed NGO document / field-report understanding."""
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.document_understanding import (
+            understand_field_submission as run_submission_understanding,
+        )
+
+        ctx, sub = self._load_submission_for_officer(principal, submission_id)
+        raw_attachments = list(sub.attachments or [])
+
+        target_att: FieldSubmissionAttachment | None = None
+        target_bytes: bytes | None = None
+        if payload.attachment_id is not None:
+            for att in raw_attachments:
+                if att.id == payload.attachment_id:
+                    target_att = att
+                    break
+            if target_att is None:
+                raise NeedsOfficerNotFoundError(
+                    "Attachment was not found on this field submission."
+                )
+            if self._storage is not None:
+                try:
+                    target_bytes = self._storage.read_file(target_att.storage_path)
+                except (OSError, RuntimeError, ValueError, LookupError) as exc:
+                    logger.warning(
+                        "Unable to read attachment bytes for Phase 6 understanding: %s",
+                        exc,
+                    )
+                    target_bytes = None
+
+        user_pref = resolve_user_ai_assist_enabled(self._session, principal.user_id)
+        result = run_submission_understanding(
+            self._session,
+            sub,
+            raw_attachments,
+            document_kind=payload.document_kind,
+            attachment_bytes=target_bytes,
+            attachment_meta=target_att,
+            language_hint=payload.language_hint,
+            user_ai_assist_enabled=user_pref,
+            settings=get_settings(),
+            correlation_id=f"officer-understand-{str(sub.id)[:8]}",
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.FIELD_SUBMISSION,
+            entity_id=sub.id,
+            action="submission.ai_understanding_evaluated",
+            branch_id=sub.branch_id,
+            details={
+                "document_kind": payload.document_kind,
+                "attachment_id": str(target_att.id) if target_att else None,
+                "understanding_state": result.understanding_state.value,
+                "ai_availability_state": result.ai_availability_state,
+                "external_ai_used": result.external_ai_used,
+                "provider_id": result.provenance.get("provider_id"),
+                "model_id": result.provenance.get("model_id"),
+            },
+        )
         return self._build_submission_detail(sub, ctx)
 
     def finalize_assessment_group(
@@ -5765,7 +5868,33 @@ class NeedsOfficerService:
                         previous_generated_at = None
 
         from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.document_understanding import (
+            extract_reviewed_phase6_evidence_for_draft,
+        )
         from app.needs_officer.draft_assistance import assist_draft_with_gateway
+
+        # Phase 6 -> Phase 5 Stage E integration: consume ONLY non-stale, officer-reviewed extractions
+        attachments_by_sub = {s.id: list(s.attachments or []) for s in subs}
+        p6_notes, p6_conflicts, p6_missing = extract_reviewed_phase6_evidence_for_draft(
+            subs,
+            attachments_by_sub,
+            settings=get_settings(),
+        )
+        if p6_notes:
+            problem_summary = (
+                problem_summary
+                + "\n[Officer-reviewed Phase 6 extraction notes]\n"
+                + "\n".join(f"- {n}" for n in p6_notes[:5])
+            )
+        if p6_conflicts:
+            deterministic_conflicts = list(
+                dict.fromkeys([*deterministic_conflicts, *p6_conflicts])
+            )
+            warnings = list(dict.fromkeys([*warnings, *p6_conflicts]))
+        if p6_missing:
+            deterministic_missing_fields = list(
+                dict.fromkeys([*deterministic_missing_fields, *p6_missing])
+            )
 
         user_ai_assist_enabled = resolve_user_ai_assist_enabled(
             self._session, principal.user_id

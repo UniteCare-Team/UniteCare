@@ -199,6 +199,42 @@ export function getDraftReadinessBadge(input: {
   return { state, label, style };
 }
 
+export const UNDERSTANDING_STATE_LABELS: Record<string, string> = {
+  understood_for_human_review: 'Extracted for Human Review (Not Verified or Approved)',
+  needs_clarification: 'Needs Clarification — Missing or Uncertain Details',
+  conflicting_information: 'Conflicting Statements Detected — Review Required',
+  insufficient_or_unreadable: 'Insufficient or Unreadable Source — Manual Review',
+  ocr_unavailable: 'OCR Unavailable — Original Document Preserved',
+  privacy_blocked: 'Privacy-Restricted Source — External AI Blocked',
+  ai_unavailable: 'AI Understanding Unavailable — Original Source Preserved',
+  stale_extraction: 'Stale Extraction — Source or Attachment Changed',
+  human_reviewed: 'Human Officer Reviewed Extracted Suggestions',
+};
+
+export const UNDERSTANDING_STATE_STYLES: Record<string, string> = {
+  understood_for_human_review: 'bg-teal-50 text-teal-900 border-teal-300',
+  needs_clarification: 'bg-amber-50 text-amber-900 border-amber-200',
+  conflicting_information: 'bg-orange-50 text-orange-900 border-orange-300',
+  insufficient_or_unreadable: 'bg-rose-50 text-rose-800 border-rose-200',
+  ocr_unavailable: 'bg-slate-100 text-slate-700 border-slate-300',
+  privacy_blocked: 'bg-rose-100 text-rose-900 border-rose-300',
+  ai_unavailable: 'bg-slate-100 text-slate-700 border-slate-300',
+  stale_extraction: 'bg-amber-100 text-amber-950 border-amber-300',
+  human_reviewed: 'bg-emerald-50 text-emerald-900 border-emerald-300',
+};
+
+export function getUnderstandingStateBadge(input: {
+  state?: string | null;
+  stale?: boolean | null;
+}): { state: string; label: string; style: string } {
+  const resolved = input.stale ? 'stale_extraction' : input.state || 'ai_unavailable';
+  const label =
+    UNDERSTANDING_STATE_LABELS[resolved] || 'AI Suggested — Requires Human Review';
+  const style =
+    UNDERSTANDING_STATE_STYLES[resolved] || UNDERSTANDING_STATE_STYLES.ai_unavailable;
+  return { state: resolved, label, style };
+}
+
 export const WORKFLOW_STATUS_LABELS: Record<NeedWorkflowStatus, string> = {
   draft: 'Draft',
   pending_approval: 'Pending Approval',

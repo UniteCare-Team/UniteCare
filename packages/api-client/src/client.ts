@@ -166,6 +166,7 @@ import type {
   SubmissionClinicalReviewInput,
   SubmissionContactLogCreateInput,
   SubmissionDuplicateReviewInput,
+  SubmissionUnderstandInput,
   SubmissionVerificationState,
   SubmissionVerificationUpdateInput,
   SubmissionWorkOrderApproveInput,
@@ -1277,6 +1278,17 @@ export class ApiClient {
     ): Promise<FieldSubmissionDetail> => {
       return this.request<FieldSubmissionDetail>(
         `/needs-officer/submissions/${submissionId}/actions/approve-work-order`,
+        'POST',
+        payload
+      );
+    },
+
+    understandSubmission: async (
+      submissionId: string,
+      payload: SubmissionUnderstandInput = {}
+    ): Promise<FieldSubmissionDetail> => {
+      return this.request<FieldSubmissionDetail>(
+        `/needs-officer/submissions/${submissionId}/understand`,
         'POST',
         payload
       );

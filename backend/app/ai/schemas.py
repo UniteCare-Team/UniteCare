@@ -14,6 +14,7 @@ from app.ai.enums import (
     ContextVerificationStatus,
     CooldownState,
     DataClassification,
+    DocumentUnderstandingState,
     EvidenceStrength,
     Modality,
     NeedDraftReadinessState,
@@ -22,6 +23,7 @@ from app.ai.enums import (
 _PROHIBITED_AUTHORITY_CLAIMS_RE = re.compile(
     r"\b(?:officially\s+verified|already\s+approved|need\s+is\s+approved|"
     r"automatically\s+submitted|auto[-\s]?approved|guaranteed\s+(?:aid|assistance|delivery|funding)|"
+    r"(?:aid|assistance|delivery)\s+(?:is\s+)?guaranteed|"
     r"aid\s+confirmed|need\s+(?:is\s+)?fulfilled|verified\s+delivery)\b",
     re.IGNORECASE,
 )
@@ -359,6 +361,10 @@ class DocumentUnderstandingInput(BaseModel):
     document_kind: str = Field(..., min_length=2, max_length=80)
     extracted_text: str | None = Field(default=None, max_length=20000)
     language_hint: str = Field(default="en", max_length=16)
+    source_reference_id: str | None = Field(default=None, max_length=64)
+    source_context_fingerprint: str | None = Field(default=None, max_length=64)
+    attachment_references: list[str] = Field(default_factory=list)
+    ocr_status: str | None = Field(default=None, max_length=64)
 
 
 class DocumentUnderstandingOutput(BaseModel):
@@ -367,8 +373,18 @@ class DocumentUnderstandingOutput(BaseModel):
     summary: str = Field(..., min_length=3, max_length=2000)
     detected_fields: dict[str, str] = Field(default_factory=dict)
     uncertain_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+    conflicting_statements: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    evidence_references: list[str] = Field(default_factory=list)
+    evidence_strength: EvidenceStrength | None = None
+    understanding_state: DocumentUnderstandingState | None = None
     warnings: list[str] = Field(default_factory=list)
     human_review_required: bool = True
+
+    def has_prohibited_authority_claims(self) -> bool:
+        combined = " ".join([self.summary, *self.warnings])
+        return bool(_PROHIBITED_AUTHORITY_CLAIMS_RE.search(combined))
 
 
 class FieldReportUnderstandingInput(BaseModel):
@@ -377,19 +393,47 @@ class FieldReportUnderstandingInput(BaseModel):
     report_reference_id: str | None = Field(default=None, max_length=64)
     notes_text: str | None = Field(default=None, max_length=20000)
     language_hint: str = Field(default="en", max_length=16)
+    document_type: str = Field(default="field_report", max_length=64)
+    source_context_fingerprint: str | None = Field(default=None, max_length=64)
+    attachment_references: list[str] = Field(default_factory=list)
+    deterministic_fields: dict[str, Any] = Field(default_factory=dict)
+    ocr_status: str | None = Field(default=None, max_length=64)
 
 
 class FieldReportUnderstandingOutput(BaseModel):
     """Structured editable suggestions without hallucinating missing quantities."""
 
+    document_type: str | None = Field(default=None, max_length=64)
+    source_reference: str | None = Field(default=None, max_length=64)
     suggested_title: str | None = None
     summary: str = Field(..., min_length=3, max_length=3000)
+    incident_description: str | None = Field(default=None, max_length=3000)
     suggested_category: str | None = None
     suggested_urgency: str | None = None
+    extracted_resources: list[NeedDraftSuggestedResource] = Field(default_factory=list)
+    relevant_time_window: str | None = Field(default=None, max_length=160)
+    general_locality: str | None = Field(default=None, max_length=200)
+    observed_conditions: list[str] = Field(default_factory=list)
+    evidence_references: list[str] = Field(default_factory=list)
     uncertain_fields: list[str] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    conflicting_statements: list[str] = Field(default_factory=list)
+    evidence_strength: EvidenceStrength | None = None
+    understanding_state: DocumentUnderstandingState | None = None
     warnings: list[str] = Field(default_factory=list)
     human_review_required: bool = True
+
+    def has_prohibited_authority_claims(self) -> bool:
+        combined = " ".join(
+            [
+                self.suggested_title or "",
+                self.summary,
+                self.incident_description or "",
+                *self.warnings,
+            ]
+        )
+        return bool(_PROHIBITED_AUTHORITY_CLAIMS_RE.search(combined))
 
 
 class InventoryAssistanceInput(BaseModel):
