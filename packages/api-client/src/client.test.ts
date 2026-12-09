@@ -1319,3 +1319,66 @@ test('Phase 4 cluster context verification and human review endpoints', async ()
     notes: 'Officer verified manually',
   });
 });
+
+test('Phase 5 Need Draft AI assistance endpoint forwards draft_id and parses readiness fields', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        suggested_title: 'Emergency Dry Food Ration Kits — Gosaba Block',
+        problem_summary: 'Structured summary for human review.',
+        category: 'food_and_nutrition',
+        urgency: 'high',
+        locality: 'Gosaba Block',
+        city: 'South 24 Parganas',
+        state_province: 'West Bengal',
+        country_code: 'IN',
+        recommended_resources: [{ name: 'Food Ration Kits', quantity: 40, unit: 'kits' }],
+        evidence_summary: 'Synthesized from 2 non-PII field report(s).',
+        source_report_references: [],
+        uncertain_fields: ['required_resources'],
+        verification_warnings: ['Confirm counts before submitting.'],
+        ai_provenance: { mode: 'assistive_local_synthesis', external_ai_used: false },
+        readiness_state: 'conflicting_source_information',
+        readiness_label: 'Conflicting Source Information — Officer Resolution Required',
+        ai_availability_state: 'ai_disabled',
+        external_ai_used: false,
+        human_review_required: true,
+        missing_information: ['Target delivery date'],
+        ambiguities: [],
+        conflicting_evidence: ['Conflicting affected family counts (25, 40)'],
+        source_context_fingerprint: 'abcdef0123456789',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const res = await client.needsOfficer.assistDraftWithAi({
+    assessment_group_id: 'grp-1',
+    source_submission_ids: ['sub-1', 'sub-2'],
+    draft_id: 'draft-1',
+  });
+  assert.equal(calls[0].url, 'https://api.unitecare.test/api/v1/needs-officer/drafts/assist');
+  assert.equal(calls[0].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    assessment_group_id: 'grp-1',
+    source_submission_ids: ['sub-1', 'sub-2'],
+    draft_id: 'draft-1',
+  });
+  assert.equal(res.readiness_state, 'conflicting_source_information');
+  assert.equal(res.ai_availability_state, 'ai_disabled');
+  assert.equal(res.external_ai_used, false);
+  assert.equal(res.human_review_required, true);
+  assert.equal(res.conflicting_evidence?.length, 1);
+});

@@ -4028,6 +4028,9 @@ class NeedsOfficerService:
             from app.needs_officer.clustering_verification import (
                 invalidate_stale_clusters_for_submission,
             )
+            from app.needs_officer.draft_assistance import (
+                invalidate_stale_drafts_for_submission,
+            )
             from app.needs_officer.matching_verification import (
                 invalidate_stale_matches_for_submission,
             )
@@ -4035,6 +4038,7 @@ class NeedsOfficerService:
             sub.matching_status = MatchingStatus.STALE.value
             invalidate_stale_matches_for_submission(self._session, sub.id)
             invalidate_stale_clusters_for_submission(self._session, sub.id)
+            invalidate_stale_drafts_for_submission(self._session, sub.id)
             self._session.flush()
             job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
             self.pending_matching_job_ids.append(job.id)
@@ -4921,10 +4925,12 @@ class NeedsOfficerService:
         att_counts = self._repo.load_attachment_counts(sub_ids)
 
         group_titles: dict[UUID, str] = {}
+        linked_group: AssessmentGroup | None = None
         fields_requiring_confirmation: list[str] = []
         if need.assessment_group_id:
             grp = self._repo.get_group_by_id(need.assessment_group_id, load_links=True)
             if grp:
+                linked_group = grp
                 group_titles[grp.id] = grp.title
                 grp_conflicts = self._compute_group_conflicts(
                     list(grp.submission_links or [])
@@ -4933,6 +4939,26 @@ class NeedsOfficerService:
                     fields_requiring_confirmation.append(
                         f"Conflicting source reports for {c.label}"
                     )
+
+        from app.needs_officer.draft_assistance import (
+            evaluate_persisted_draft_readiness,
+        )
+
+        linked_subs = [
+            lnk.submission for lnk in source_links if lnk.submission is not None
+        ]
+        draft_readiness_state, ai_context_stale, ai_context_stale_reason = (
+            evaluate_persisted_draft_readiness(
+                need,
+                linked_subs,
+                group=linked_group,
+                settings=get_settings(),
+            )
+        )
+        if ai_context_stale:
+            fields_requiring_confirmation.append(
+                "AI draft context is stale because linked source report(s) changed; review or regenerate before submitting"
+            )
 
         policy = self._get_or_default_policy(ctx.organization_id)
         req_count, _, policy_label = self._evaluate_policy_for_need(policy, need)
@@ -5013,6 +5039,9 @@ class NeedsOfficerService:
             policy_label=policy_label,
             fields_requiring_confirmation=fields_requiring_confirmation,
             ai_provenance=need.ai_provenance,
+            draft_readiness_state=draft_readiness_state,
+            ai_context_stale=ai_context_stale,
+            ai_context_stale_reason=ai_context_stale_reason,
             submitted_for_approval_at=_ensure_utc(need.submitted_for_approval_at),
             approved_at=_ensure_utc(need.approved_at),
             approved_by_name=(
@@ -5385,6 +5414,34 @@ class NeedsOfficerService:
         if payload.ai_provenance is not None:
             need.ai_provenance = _sanitize_ai_provenance(payload.ai_provenance)
 
+        # Record human edits in AI provenance without discarding source fingerprints
+        human_edit_fields = [
+            fname
+            for fname in (
+                "title",
+                "description",
+                "locality",
+                "city",
+                "district",
+                "state_province",
+                "urgency",
+                "category",
+                "required_resources",
+                "target_date",
+                "timeframe_label",
+            )
+            if getattr(payload, fname, None) is not None
+        ]
+        if human_edit_fields and isinstance(need.ai_provenance, dict):
+            updated_prov = dict(need.ai_provenance)
+            prev_edited = list(updated_prov.get("human_edited_fields") or [])
+            updated_prov["human_edited"] = True
+            updated_prov["human_edited_at"] = _utcnow().isoformat()
+            updated_prov["human_edited_fields"] = list(
+                dict.fromkeys([*prev_edited, *human_edit_fields])
+            )[:25]
+            need.ai_provenance = updated_prov
+
         if payload.source_submission_ids is not None:
             existing_links = self._repo.load_source_submission_links(need.id)
             existing_by_sub = {lnk.submission_id: lnk for lnk in existing_links}
@@ -5608,6 +5665,8 @@ class NeedsOfficerService:
         )
         primary_sub = subs[0]
 
+        deterministic_conflicts: list[str] = []
+        deterministic_missing_fields: list[str] = []
         if not recommended_resources:
             if dominant_cat == NeedCategory.FOOD_AND_NUTRITION and family_values:
                 baseline_qty = float(min(family_values))
@@ -5633,9 +5692,15 @@ class NeedsOfficerService:
                 uncertain_fields.add("required_resources")
             else:
                 uncertain_fields.add("required_resources")
+                deterministic_missing_fields.append(
+                    "Explicit resource quantities and units"
+                )
                 warnings.append(
                     "No explicit beneficiary or resource quantities were reported in source submissions; AI did not invent baseline quantities."
                 )
+
+        if not (group and group.locality) and not primary_sub.locality:
+            deterministic_missing_fields.append("General locality / service area")
 
         if unverified_count > 0:
             warnings.append(
@@ -5649,15 +5714,15 @@ class NeedsOfficerService:
             uncertain_fields.add("required_resources")
         if len(set(family_values)) > 1:
             vals_str = ", ".join(str(v) for v in sorted(set(family_values)))
-            warnings.append(
-                f"Conflicting affected family counts across reports ({vals_str}); AI did not auto-sum them."
-            )
+            conflict_msg = f"Conflicting affected family counts across reports ({vals_str}); AI did not auto-sum them."
+            warnings.append(conflict_msg)
+            deterministic_conflicts.append(conflict_msg)
             uncertain_fields.add("required_resources")
         if len(set(people_values)) > 1:
             vals_str = ", ".join(str(v) for v in sorted(set(people_values)))
-            warnings.append(
-                f"Conflicting affected people counts across reports ({vals_str}); AI did not auto-sum them."
-            )
+            conflict_msg = f"Conflicting affected people counts across reports ({vals_str}); AI did not auto-sum them."
+            warnings.append(conflict_msg)
+            deterministic_conflicts.append(conflict_msg)
 
         suggested_title = (
             group.title.strip()
@@ -5673,19 +5738,70 @@ class NeedsOfficerService:
             f"{total_attachments} attachment(s) on file; "
             f"{len(subs) - unverified_count}/{len(subs)} report(s) officer-verified."
         )
+        baseline_locality = (
+            group.locality if group and group.locality else primary_sub.locality
+        )
+
+        # Optional regeneration cooldown tracking when regenerating for an existing draft
+        previous_generated_at: datetime | None = None
+        if payload.draft_id is not None:
+            existing_draft = self._repo.get_internal_need_by_id(payload.draft_id)
+            if existing_draft is None:
+                raise NeedsOfficerNotFoundError("Need draft was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=existing_draft.submitting_organization_id,
+                entity_branch_id=existing_draft.branch_id,
+                entity_label="need draft",
+            )
+            if isinstance(existing_draft.ai_provenance, dict):
+                prev_raw = existing_draft.ai_provenance.get("generated_at")
+                if isinstance(prev_raw, str) and prev_raw.strip():
+                    try:
+                        previous_generated_at = _ensure_utc(
+                            datetime.fromisoformat(prev_raw)
+                        )
+                    except ValueError:
+                        previous_generated_at = None
+
         from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.draft_assistance import assist_draft_with_gateway
 
         user_ai_assist_enabled = resolve_user_ai_assist_enabled(
             self._session, principal.user_id
         )
+        draft_result = assist_draft_with_gateway(
+            self._session,
+            subs=subs,
+            group=group,
+            organization_id=ctx.organization_id,
+            baseline_title=suggested_title,
+            baseline_summary=problem_summary,
+            baseline_category=dominant_cat,
+            baseline_urgency=highest_urg.value,
+            baseline_locality=baseline_locality,
+            baseline_city=primary_sub.city,
+            baseline_resources=recommended_resources,
+            deterministic_conflicts=deterministic_conflicts,
+            deterministic_missing_fields=deterministic_missing_fields,
+            deterministic_warnings=warnings,
+            unverified_source_count=unverified_count,
+            pending_duplicate_count=pending_dup_count,
+            user_ai_assist_enabled=user_ai_assist_enabled,
+            previous_generated_at=previous_generated_at,
+            settings=get_settings(),
+            correlation_id=(
+                f"draft-assist-{str(group.id)[:8]}"
+                if group is not None
+                else f"draft-assist-{str(primary_sub.id)[:8]}"
+            ),
+        )
         provenance = {
-            "mode": "assistive_local_synthesis",
-            "external_ai_used": False,
+            **draft_result.provenance_fields,
             "user_ai_assist_enabled": user_ai_assist_enabled,
             "pii_excluded": True,
             "auto_submitted": False,
             "requires_human_review": True,
-            "generated_at": _utcnow().isoformat(),
             "assessment_group_id": str(group.id) if group else None,
             "source_submission_ids": [str(s.id) for s in subs],
             "uncertain_fields": sorted(uncertain_fields),
@@ -5697,6 +5813,14 @@ class NeedsOfficerService:
                 "locality",
                 "required_resources",
             ],
+        }
+        deterministic_baseline = {
+            "suggested_title": suggested_title,
+            "problem_summary": problem_summary,
+            "category": dominant_cat.value,
+            "urgency": highest_urg.value,
+            "locality": baseline_locality,
+            "recommended_resources": [r.model_dump() for r in recommended_resources],
         }
 
         self._record_audit(
@@ -5713,27 +5837,42 @@ class NeedsOfficerService:
                 "source_submissions_count": len(subs),
                 "pii_excluded": True,
                 "unverified_source_count": unverified_count,
+                "readiness_state": draft_result.readiness_state.value,
+                "ai_availability_state": draft_result.ai_availability_state,
+                "external_ai_used": draft_result.external_ai_used,
+                "provider_id": draft_result.provenance_fields.get("provider_id"),
+                "model_id": draft_result.provenance_fields.get("model_id"),
             },
         )
 
         return NeedDraftAiAssistResponse(
-            suggested_title=suggested_title,
-            problem_summary=problem_summary,
-            category=dominant_cat,
+            suggested_title=draft_result.suggested_title,
+            problem_summary=draft_result.problem_summary,
+            category=draft_result.category,
             urgency=highest_urg,
-            locality=(
-                group.locality if group and group.locality else primary_sub.locality
-            ),
+            locality=draft_result.locality,
             city=primary_sub.city,
             district=primary_sub.district,
             state_province=primary_sub.state_province,
             country_code=primary_sub.country_code or "IN",
-            recommended_resources=recommended_resources,
+            recommended_resources=draft_result.recommended_resources,
             evidence_summary=evidence_summary,
             source_report_references=source_refs,
             uncertain_fields=sorted(uncertain_fields),
-            verification_warnings=warnings,
+            verification_warnings=draft_result.review_warnings,
             ai_provenance=provenance,
+            readiness_state=draft_result.readiness_state.value,
+            readiness_label=draft_result.readiness_label,
+            ai_availability_state=draft_result.ai_availability_state,
+            external_ai_used=draft_result.external_ai_used,
+            human_review_required=True,
+            missing_information=draft_result.missing_information,
+            ambiguities=draft_result.ambiguities,
+            conflicting_evidence=draft_result.conflicting_evidence,
+            relevant_time_window=draft_result.relevant_time_window,
+            evidence_strength=draft_result.evidence_strength,
+            source_context_fingerprint=draft_result.source_context_fingerprint,
+            deterministic_baseline=deterministic_baseline,
         )
 
     def submit_need_for_approval(
@@ -5793,6 +5932,12 @@ class NeedsOfficerService:
         need.workflow_status = NeedWorkflowStatus.PENDING_APPROVAL.value
         need.submitted_for_approval_at = _utcnow()
         need.rejection_or_return_reason = None
+        if isinstance(need.ai_provenance, dict):
+            sub_prov = dict(need.ai_provenance)
+            sub_prov["human_submitted"] = True
+            sub_prov["human_submitted_at"] = need.submitted_for_approval_at.isoformat()
+            sub_prov["readiness_state"] = "human_submitted"
+            need.ai_provenance = sub_prov
         self._session.flush()
 
         self._record_audit(

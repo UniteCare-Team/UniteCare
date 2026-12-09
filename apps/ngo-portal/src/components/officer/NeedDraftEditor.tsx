@@ -40,10 +40,12 @@ import {
 import { useOfficerWorkspace } from '@/lib/officer-context';
 import {
   CATEGORY_LABELS,
+  DRAFT_AI_AVAILABILITY_LABELS,
   MISSING_FIELD_LABELS,
   WORKFLOW_STATUS_LABELS,
   WORKFLOW_STATUS_STYLES,
   formatOfficerDate,
+  getDraftReadinessBadge,
 } from '@/components/officer/officer-utils';
 import { UrgencySlider } from '@/components/officer/UrgencySlider';
 import { CategorySkillSelector } from '@/components/officer/CategorySkillSelector';
@@ -142,6 +144,21 @@ export function NeedDraftEditor({
     initialDraft?.ai_provenance || null
   );
   const [aiAssistResult, setAiAssistResult] = useState<NeedDraftAiAssistResponse | null>(null);
+  const [pendingAiSuggestion, setPendingAiSuggestion] =
+    useState<NeedDraftAiAssistResponse | null>(null);
+  const [preAiSnapshot, setPreAiSnapshot] = useState<{
+    title: string;
+    description: string;
+    category: NeedCategory;
+    urgency: NeedUrgency;
+    locality: string;
+    city: string;
+    district: string;
+    stateProvince: string;
+    countryCode: string;
+    requiredResources: NeedResourceRequirement[];
+    aiProvenance: Record<string, unknown> | null;
+  } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
   useEffect(() => {
@@ -533,6 +550,69 @@ export function NeedDraftEditor({
     setIsDirty(true);
   };
 
+  const applySuggestionFields = (
+    suggestion: NeedDraftAiAssistResponse,
+    onlyEmpty: boolean
+  ) => {
+    if (!onlyEmpty || !title.trim()) setTitle(suggestion.suggested_title);
+    if (!onlyEmpty || !description.trim()) setDescription(suggestion.problem_summary);
+    if (!onlyEmpty || !primaryCategoryManuallySet) {
+      setCategory(suggestion.category);
+      setPrimaryCategoryManuallySet(true);
+    }
+    if (!onlyEmpty) setUrgency(suggestion.urgency);
+    if (suggestion.locality && (!onlyEmpty || !locality.trim())) {
+      setLocality(suggestion.locality);
+    }
+    if (suggestion.city && (!onlyEmpty || !city.trim())) setCity(suggestion.city);
+    if (suggestion.district && (!onlyEmpty || !district.trim())) {
+      setDistrict(suggestion.district);
+    }
+    if (suggestion.state_province && (!onlyEmpty || !stateProvince.trim())) {
+      setStateProvince(suggestion.state_province);
+    }
+    if (suggestion.country_code && (!onlyEmpty || !countryCode.trim())) {
+      setCountryCode(suggestion.country_code);
+    }
+    if (!onlyEmpty || requiredResources.length === 0) {
+      setRequiredResources(suggestion.recommended_resources || []);
+    }
+    if (suggestion.relevant_time_window && (!onlyEmpty || !timeframeLabel.trim())) {
+      setTimeframeLabel(suggestion.relevant_time_window);
+    }
+    setAiProvenance(suggestion.ai_provenance);
+    setAiAssistResult(suggestion);
+    setPendingAiSuggestion(null);
+    setIsDirty(true);
+  };
+
+  const handleRejectAiSuggestion = () => {
+    if (pendingAiSuggestion) {
+      setPendingAiSuggestion(null);
+      setBannerSuccess('New AI suggestion dismissed. Your current draft edits were preserved.');
+      return;
+    }
+    if (preAiSnapshot) {
+      setTitle(preAiSnapshot.title);
+      setDescription(preAiSnapshot.description);
+      setCategory(preAiSnapshot.category);
+      setUrgency(preAiSnapshot.urgency);
+      setLocality(preAiSnapshot.locality);
+      setCity(preAiSnapshot.city);
+      setDistrict(preAiSnapshot.district);
+      setStateProvince(preAiSnapshot.stateProvince);
+      setCountryCode(preAiSnapshot.countryCode);
+      setRequiredResources(preAiSnapshot.requiredResources);
+      setAiProvenance(preAiSnapshot.aiProvenance);
+      setAiAssistResult(null);
+      setPreAiSnapshot(null);
+      setBannerSuccess('AI suggestion rejected and previous draft fields restored.');
+    } else {
+      setAiAssistResult(null);
+      setBannerSuccess('AI suggestion dismissed. Continue editing manually.');
+    }
+  };
+
   const handleAssistWithAi = async () => {
     if (!canUseAiAssist) return;
     setBannerError(null);
@@ -542,24 +622,44 @@ export function NeedDraftEditor({
       const suggestion = await apiClient.needsOfficer.assistDraftWithAi({
         assessment_group_id: effectiveGroupId,
         source_submission_ids: effectiveSourceIds,
+        draft_id: initialDraft?.id || undefined,
       });
-      setTitle(suggestion.suggested_title);
-      setDescription(suggestion.problem_summary);
-      setCategory(suggestion.category);
-      setPrimaryCategoryManuallySet(true);
-      setUrgency(suggestion.urgency);
-      if (suggestion.locality) setLocality(suggestion.locality);
-      if (suggestion.city) setCity(suggestion.city);
-      if (suggestion.district) setDistrict(suggestion.district);
-      if (suggestion.state_province) setStateProvince(suggestion.state_province);
-      if (suggestion.country_code) setCountryCode(suggestion.country_code);
-      setRequiredResources(suggestion.recommended_resources || []);
-      setAiProvenance(suggestion.ai_provenance);
-      setAiAssistResult(suggestion);
-      setIsDirty(true);
-      setBannerSuccess(
-        'AI suggestion populated (non-PII synthesis only). Review and edit every field before saving or submitting.'
-      );
+
+      const hasExistingHumanContent =
+        isDirty || Boolean(title.trim() || description.trim());
+
+      const availLabel =
+        DRAFT_AI_AVAILABILITY_LABELS[suggestion.ai_availability_state || 'ai_disabled'] ||
+        'Draft suggestion prepared (human review required).';
+
+      if (hasExistingHumanContent) {
+        // NEVER silently overwrite human edits — present comparison panel instead
+        setPendingAiSuggestion(suggestion);
+        setAiAssistResult(suggestion);
+        setBannerSuccess(
+          `${availLabel}. Your existing edits were preserved — compare and apply or dismiss below.`
+        );
+      } else {
+        setPreAiSnapshot({
+          title,
+          description,
+          category,
+          urgency,
+          locality,
+          city,
+          district,
+          stateProvince,
+          countryCode,
+          requiredResources,
+          aiProvenance,
+        });
+        applySuggestionFields(suggestion, false);
+        setBannerSuccess(
+          suggestion.external_ai_used
+            ? 'AI-assisted wording populated (non-PII source evidence only). Review and edit every field before saving or submitting.'
+            : `${availLabel}. Review and edit every field before saving or submitting.`
+        );
+      }
     } catch (err) {
       setBannerError(getSafeUserErrorMessage(err, 'Unable to generate AI draft suggestion.'));
     } finally {
@@ -762,35 +862,184 @@ export function NeedDraftEditor({
               </div>
             )}
 
-            {aiProvenance && (
+            {initialDraft?.ai_context_stale && !aiAssistResult && (
               <div
-                data-testid="ai-suggestion-warnings"
-                className="p-3 rounded-lg bg-white border border-teal-200 space-y-1.5"
+                data-testid="draft-stale-warning"
+                className="p-2.5 rounded-lg bg-amber-100/80 border border-amber-300 text-[11px] text-amber-950"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
-                    AI Suggested — Requires Human Verification
-                  </span>
-                  {uncertainFields.size > 0 && (
-                    <span className="text-[11px] text-slate-600">
-                      Review fields: {Array.from(uncertainFields).join(', ')}
-                    </span>
-                  )}
-                </div>
-                {aiAssistResult?.evidence_summary && (
-                  <p className="text-[11px] text-slate-700">
-                    <strong>Evidence summary:</strong> {aiAssistResult.evidence_summary}
-                  </p>
-                )}
-                {aiAssistResult && aiAssistResult.verification_warnings.length > 0 && (
-                  <ul className="list-disc pl-4 text-[11px] text-amber-800 space-y-0.5">
-                    {aiAssistResult.verification_warnings.map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                )}
+                <strong>Stale AI Draft Context:</strong> Linked source report(s) changed since this
+                draft was assisted ({initialDraft.ai_context_stale_reason || 'source updated'}).
+                Review source reports or regenerate a comparison suggestion without overwriting your
+                edits.
               </div>
             )}
+
+            {pendingAiSuggestion && (
+              <div
+                data-testid="draft-ai-compare-panel"
+                className="p-3 rounded-lg bg-indigo-50/70 border border-indigo-200 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-indigo-950 text-xs">
+                    Compare New Suggestion (Your Current Edits Are Preserved)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="draft-ai-apply-all-btn"
+                      onClick={() => applySuggestionFields(pendingAiSuggestion, false)}
+                      className="px-2.5 py-1 rounded-md bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold"
+                    >
+                      Apply Suggestion
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="draft-ai-apply-empty-btn"
+                      onClick={() => applySuggestionFields(pendingAiSuggestion, true)}
+                      className="px-2.5 py-1 rounded-md border border-teal-300 bg-white hover:bg-teal-50 text-teal-900 text-[11px] font-semibold"
+                    >
+                      Fill Empty Fields Only
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="draft-ai-dismiss-compare-btn"
+                      onClick={handleRejectAiSuggestion}
+                      className="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+                    >
+                      Keep My Edits
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                  <div className="p-2 rounded bg-white border border-slate-200">
+                    <p className="font-semibold text-slate-700 mb-0.5">Current Draft</p>
+                    <p className="font-medium text-slate-900">{title || '—'}</p>
+                    <p className="text-slate-600 line-clamp-3 mt-0.5">{description || '—'}</p>
+                  </div>
+                  <div className="p-2 rounded bg-white border border-indigo-200">
+                    <p className="font-semibold text-indigo-900 mb-0.5">
+                      {pendingAiSuggestion.external_ai_used
+                        ? 'New AI-Assisted Suggestion'
+                        : 'New Deterministic Synthesis'}
+                    </p>
+                    <p className="font-medium text-slate-900">
+                      {pendingAiSuggestion.suggested_title}
+                    </p>
+                    <p className="text-slate-600 line-clamp-3 mt-0.5">
+                      {pendingAiSuggestion.problem_summary}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(aiProvenance || aiAssistResult) && (() => {
+              const readinessBadge = getDraftReadinessBadge({
+                readinessState:
+                  aiAssistResult?.readiness_state ||
+                  initialDraft?.draft_readiness_state ||
+                  (typeof aiProvenance?.readiness_state === 'string'
+                    ? aiProvenance.readiness_state
+                    : undefined),
+                readinessLabel: aiAssistResult?.readiness_label,
+                aiContextStale: Boolean(initialDraft?.ai_context_stale && !aiAssistResult),
+                humanEdited: isDirty || Boolean(aiProvenance?.human_edited),
+                workflowStatus: initialDraft?.workflow_status,
+              });
+              const availabilityState =
+                aiAssistResult?.ai_availability_state ||
+                (typeof aiProvenance?.ai_availability_state === 'string'
+                  ? aiProvenance.ai_availability_state
+                  : undefined);
+              const availabilityLabel = availabilityState
+                ? DRAFT_AI_AVAILABILITY_LABELS[availabilityState] || availabilityState
+                : null;
+              const missingList = aiAssistResult?.missing_information || [];
+              const ambiguitiesList = aiAssistResult?.ambiguities || [];
+              const conflictsList = aiAssistResult?.conflicting_evidence || [];
+
+              return (
+                <div
+                  data-testid="ai-suggestion-warnings"
+                  className="p-3 rounded-lg bg-white border border-teal-200 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        data-testid="draft-readiness-badge"
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${readinessBadge.style}`}
+                      >
+                        {readinessBadge.label}
+                      </span>
+                      {availabilityLabel && (
+                        <span
+                          data-testid="draft-ai-availability-badge"
+                          className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-medium"
+                        >
+                          {availabilityLabel}
+                        </span>
+                      )}
+                      {uncertainFields.size > 0 && (
+                        <span className="text-[11px] text-slate-600">
+                          Review fields: {Array.from(uncertainFields).join(', ')}
+                        </span>
+                      )}
+                    </div>
+                    {(aiAssistResult || preAiSnapshot) && !pendingAiSuggestion && (
+                      <button
+                        type="button"
+                        data-testid="draft-ai-reject-btn"
+                        onClick={handleRejectAiSuggestion}
+                        className="px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[10px] font-semibold"
+                      >
+                        Reject AI Suggestion
+                      </button>
+                    )}
+                  </div>
+                  {aiAssistResult?.evidence_summary && (
+                    <p className="text-[11px] text-slate-700">
+                      <strong>Evidence summary:</strong> {aiAssistResult.evidence_summary}
+                    </p>
+                  )}
+                  {conflictsList.length > 0 && (
+                    <div
+                      data-testid="draft-ai-conflicts"
+                      className="p-2 rounded bg-orange-50 border border-orange-200 text-[11px] text-orange-900"
+                    >
+                      <p className="font-semibold mb-0.5">Conflicting Source Information:</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {conflictsList.map((c, i) => (
+                          <li key={`conf-${i}`}>{c}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {(missingList.length > 0 || ambiguitiesList.length > 0) && (
+                    <div
+                      data-testid="draft-ai-missing-info"
+                      className="p-2 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-900"
+                    >
+                      <p className="font-semibold mb-0.5">Missing or Ambiguous Information:</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {missingList.map((m, i) => (
+                          <li key={`miss-${i}`}>{m}</li>
+                        ))}
+                        {ambiguitiesList.map((a, i) => (
+                          <li key={`amb-${i}`}>{a}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {aiAssistResult && aiAssistResult.verification_warnings.length > 0 && (
+                    <ul className="list-disc pl-4 text-[11px] text-amber-800 space-y-0.5">
+                      {aiAssistResult.verification_warnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })()}
           </section>
         )}
 

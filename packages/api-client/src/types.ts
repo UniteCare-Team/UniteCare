@@ -2313,6 +2313,9 @@ export interface NeedDraftDetail extends NeedDraftListItem {
   policy_label: string;
   fields_requiring_confirmation: string[];
   ai_provenance?: Record<string, unknown> | null;
+  draft_readiness_state?: NeedDraftReadinessState | string | null;
+  ai_context_stale?: boolean;
+  ai_context_stale_reason?: string | null;
   submitted_for_approval_at?: string | null;
   approved_at?: string | null;
   approved_by_name?: string | null;
@@ -2350,9 +2353,29 @@ export interface NeedDraftCreateInput {
 
 export interface NeedDraftUpdateInput extends Partial<NeedDraftCreateInput> {}
 
+export type NeedDraftReadinessState =
+  | 'ready_for_human_review'
+  | 'needs_clarification'
+  | 'conflicting_source_information'
+  | 'insufficient_evidence'
+  | 'ai_unavailable'
+  | 'stale_draft'
+  | 'human_edited'
+  | 'human_submitted';
+
+export type NeedDraftAiAvailabilityState =
+  | 'ai_disabled'
+  | 'ai_unavailable'
+  | 'quota_exhausted'
+  | 'cooldown_active'
+  | 'user_preference_disabled'
+  | 'privacy_blocked'
+  | 'ai_generated';
+
 export interface NeedDraftAiAssistRequest {
   assessment_group_id?: string | null;
   source_submission_ids?: string[];
+  draft_id?: string | null;
 }
 
 export interface AiSourceReportReference {
@@ -2382,6 +2405,18 @@ export interface NeedDraftAiAssistResponse {
   uncertain_fields: string[];
   verification_warnings: string[];
   ai_provenance: Record<string, unknown>;
+  readiness_state?: NeedDraftReadinessState | string;
+  readiness_label?: string;
+  ai_availability_state?: NeedDraftAiAvailabilityState | string;
+  external_ai_used?: boolean;
+  human_review_required?: boolean;
+  missing_information?: string[];
+  ambiguities?: string[];
+  conflicting_evidence?: string[];
+  relevant_time_window?: string | null;
+  evidence_strength?: string | null;
+  source_context_fingerprint?: string | null;
+  deterministic_baseline?: Record<string, unknown>;
 }
 
 export interface ApprovalQueueItem extends NeedDraftListItem {

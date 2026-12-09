@@ -141,6 +141,51 @@ def _default_structured_payload(
             "human_review_required": True,
         }
 
+    if task_id == TaskIdentifier.NEED_DRAFT_ASSISTANCE.value:
+        sources = minimized_payload.get("sources") or []
+        baseline = minimized_payload.get("deterministic_draft") or {}
+        conflicts = list(minimized_payload.get("deterministic_conflicts") or [])
+        missing = list(minimized_payload.get("deterministic_missing_fields") or [])
+        source_refs = [
+            str(s.get("source_reference_id"))
+            for s in sources
+            if isinstance(s, dict) and s.get("source_reference_id")
+        ]
+        if conflicts:
+            readiness = "conflicting_source_information"
+        elif missing:
+            readiness = "needs_clarification"
+        elif not sources:
+            readiness = "insufficient_evidence"
+        else:
+            readiness = "ready_for_human_review"
+        return {
+            "readiness_state": readiness,
+            "draft_title": str(
+                baseline.get("suggested_title")
+                or "Community Need Draft (Review Required)"
+            )[:200],
+            "need_description": (
+                f"Structured draft prepared from {len(sources)} source report(s) for officer review. "
+                + str(
+                    baseline.get("problem_summary") or "Source summary pending review."
+                )
+            )[:2000],
+            "resource_category": baseline.get("category"),
+            "requested_resources": list(baseline.get("recommended_resources") or []),
+            "relevant_time_window": baseline.get("relevant_time_window"),
+            "general_locality": baseline.get("locality"),
+            "source_references": source_refs,
+            "missing_information": missing,
+            "ambiguities": [],
+            "conflicting_evidence": conflicts,
+            "evidence_strength": "moderate" if sources and not conflicts else "weak",
+            "review_warnings": [
+                "Mock provider output; not valid for production verification. Human review required before submission."
+            ],
+            "human_review_required": True,
+        }
+
     if task_id == TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value:
         kind = str(minimized_payload.get("document_kind") or "ngo_document")
         return {

@@ -26,6 +26,8 @@ from app.ai.schemas import (
     MatchingVerificationInput,
     MatchingVerificationOutput,
     ModelSpec,
+    NeedDraftAssistanceInput,
+    NeedDraftAssistanceOutput,
     RetryPolicy,
     SemanticEmbeddingInput,
     SemanticEmbeddingOutput,
@@ -734,6 +736,60 @@ def build_default_task_registry() -> TaskRegistry:
             data_classification=DataClassification.MINIMIZED_NON_PII,
             allow_external_provider=True,
             requires_human_review=False,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 11. Need Draft Assistance & Submission Readiness (Phase 5)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.NEED_DRAFT_ASSISTANCE.value,
+            purpose=(
+                "Transform reviewed non-PII field reports and deterministic synthesis into a "
+                "clear, evidence-grounded Need Draft with missing-field and conflict detection "
+                "for mandatory human officer review."
+            ),
+            required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=NeedDraftAssistanceInput,
+            output_schema=NeedDraftAssistanceOutput,
+            primary_model="llama-3.3-70b-versatile",
+            fallback_models=(
+                "meta/llama-3.1-8b-instruct",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.GROQ,
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.OPENROUTER,
+                AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "You are an evidence-grounded UniteCare Need Draft assistant. Use ONLY the "
+                "explicitly supplied non-PII source summaries and deterministic baseline. "
+                "NEVER fabricate quantities, units, dates, locations, beneficiary counts, "
+                "urgency, or resource requirements. NEVER convert vague statements into precise "
+                "facts. NEVER silently resolve conflicting source statements — expose every "
+                "conflict in conflicting_evidence. NEVER claim that the need is verified, "
+                "approved, eligible, fulfilled, auto-submitted, or guaranteed aid. "
+                "Return strict JSON with readiness_state in [ready_for_human_review, "
+                "needs_clarification, conflicting_source_information, insufficient_evidence], "
+                "draft_title, need_description, resource_category, requested_resources, "
+                "relevant_time_window, general_locality, source_references, missing_information, "
+                "ambiguities, conflicting_evidence, evidence_strength in [strong, moderate, "
+                "weak, insufficient], review_warnings, and human_review_required=true."
+            ),
+            max_input_bytes=24576,
+            max_output_tokens=1024,
+            timeout_seconds=10.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=100,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
             allows_mock_in_production=False,
             enabled=True,
         )

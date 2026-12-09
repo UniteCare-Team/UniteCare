@@ -482,6 +482,58 @@ class Settings(BaseSettings):
             "AI_CLUSTER_MAX_MEMBERS",
         ),
     )
+    ai_need_draft_assistance_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_DRAFT_ASSISTANCE_ENABLED",
+            "AI_NEED_DRAFT_ASSISTANCE_ENABLED",
+        ),
+    )
+    ai_need_draft_max_source_chars: int = Field(
+        default=12000,
+        ge=1000,
+        le=50000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_DRAFT_MAX_SOURCE_CHARS",
+            "AI_NEED_DRAFT_MAX_SOURCE_CHARS",
+        ),
+    )
+    ai_need_draft_max_output_chars: int = Field(
+        default=4000,
+        ge=500,
+        le=12000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_DRAFT_MAX_OUTPUT_CHARS",
+            "AI_NEED_DRAFT_MAX_OUTPUT_CHARS",
+        ),
+    )
+    ai_need_draft_max_attempts: int = Field(
+        default=2,
+        ge=1,
+        le=3,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_DRAFT_MAX_ATTEMPTS",
+            "AI_NEED_DRAFT_MAX_ATTEMPTS",
+        ),
+    )
+    ai_need_draft_ttl_hours: int = Field(
+        default=168,
+        ge=1,
+        le=720,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_DRAFT_TTL_HOURS",
+            "AI_NEED_DRAFT_TTL_HOURS",
+        ),
+    )
+    ai_need_draft_regeneration_cooldown_seconds: int = Field(
+        default=10,
+        ge=0,
+        le=300,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_DRAFT_REGENERATION_COOLDOWN_SECONDS",
+            "AI_NEED_DRAFT_REGENERATION_COOLDOWN_SECONDS",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(
