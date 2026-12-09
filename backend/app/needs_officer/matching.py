@@ -499,7 +499,7 @@ def fetch_optional_embedding(
     rate-limited (429), quota-exhausted, or temporarily unreachable.
     """
     cfg = settings or get_settings()
-    if not cfg.semantic_matching_enabled:
+    if not cfg.ai_enabled or not cfg.semantic_matching_enabled:
         return None
     if cfg.ai_provider.strip().lower() != "gemini" or not cfg.gemini_api_key:
         return None

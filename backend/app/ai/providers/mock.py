@@ -1,0 +1,308 @@
+"""Deterministic Mock AI Provider for offline Phase 1 testing without API credits.
+
+Safety rule:
+- `MockAIProvider` is strictly for automated tests and local development.
+- The Unified AI Gateway refuses `MockAIProvider` in staging/production and
+  never allows mock responses to bypass production context verification.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict, deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from app.ai.enums import (
+    AIErrorCategory,
+    AIProviderId,
+    ContextVerificationStatus,
+    TaskIdentifier,
+)
+from app.ai.exceptions import (
+    AIProviderExecutionError,
+    AIRateLimitError,
+    AITimeoutError,
+)
+from app.ai.providers.base import (
+    AIProviderAdapter,
+    ProviderCallRequest,
+    ProviderCallResult,
+)
+
+
+class MockScenario(StrEnum):
+    """Controllable mock execution outcomes for gateway testing."""
+
+    SUCCESS = "success"
+    TIMEOUT = "timeout"
+    RATE_LIMITED = "rate_limited"
+    TRANSIENT_ERROR = "transient_error"
+    PERMANENT_ERROR = "permanent_error"
+    MALFORMED_OUTPUT = "malformed_output"
+    INVALID_SCHEMA_OUTPUT = "invalid_schema_output"
+
+
+@dataclass(frozen=True, slots=True)
+class MockBehavior:
+    """Single scripted behavior step for a mock model or task."""
+
+    scenario: MockScenario = MockScenario.SUCCESS
+    retry_after_seconds: float | None = None
+    verification_status: ContextVerificationStatus = (
+        ContextVerificationStatus.NEEDS_HUMAN_REVIEW
+    )
+    custom_structured_output: dict[str, Any] | None = None
+    custom_output_text: str | None = None
+    input_tokens: int = 32
+    output_tokens: int = 48
+
+
+def _default_structured_payload(
+    task_id: str,
+    minimized_payload: dict[str, Any],
+    *,
+    verification_status: ContextVerificationStatus,
+) -> dict[str, Any]:
+    if task_id == TaskIdentifier.NEED_MATCHING_VERIFICATION.value:
+        src_ref = str(
+            (minimized_payload.get("source_candidate") or {}).get("reference_id")
+            or "src"
+        )
+        tgt_ref = str(
+            (minimized_payload.get("target_candidate") or {}).get("reference_id")
+            or "tgt"
+        )
+        return {
+            "verification_status": verification_status.value,
+            "explanation": (
+                f"Mock context assessment for candidates {src_ref} and {tgt_ref}: "
+                "requires officer review against local field context."
+            ),
+            "supporting_factors": ["Shared operational category or locality context"],
+            "limitations": [
+                "Mock provider output; not valid for production verification"
+            ],
+            "conflicting_signals": [],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.NEED_CLUSTERING_VERIFICATION.value:
+        cluster_ref = str(minimized_payload.get("cluster_reference_id") or "cluster")
+        return {
+            "verification_status": verification_status.value,
+            "explanation": (
+                f"Mock cluster cohesion review for {cluster_ref}: "
+                "officer confirmation required before finalizing group."
+            ),
+            "supporting_factors": [
+                "Candidate group shares deterministic cluster signals"
+            ],
+            "limitations": [
+                "Mock provider output; not valid for production verification"
+            ],
+            "conflicting_signals": [],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value:
+        kind = str(minimized_payload.get("document_kind") or "ngo_document")
+        return {
+            "summary": f"Mock structured extraction summary for {kind} (review required).",
+            "detected_fields": {"document_kind": kind},
+            "uncertain_fields": ["registration_validity"],
+            "warnings": ["AI assistance only; human compliance verification required."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.FIELD_REPORT_UNDERSTANDING.value:
+        return {
+            "suggested_title": "Draft Field Need Summary",
+            "summary": "Mock field report summary prepared for human review.",
+            "suggested_category": None,
+            "suggested_urgency": None,
+            "uncertain_fields": ["affected_families_count", "urgency"],
+            "missing_fields": ["pin_code"],
+            "warnings": ["Review and confirm every field manually before submission."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.INVENTORY_ASSISTANCE.value:
+        return {
+            "recommended_items": [],
+            "rationale": "Mock non-authoritative inventory guidance based on supplied summary.",
+            "warnings": ["Confirm physical stock availability manually."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.MULTILINGUAL_TRANSLATION.value:
+        src = str(minimized_payload.get("source_text") or "")
+        target_lang = str(minimized_payload.get("target_language") or "en")
+        return {
+            "translated_text": f"[mock:{target_lang}] {src}",
+            "detected_source_language": str(
+                minimized_payload.get("source_language") or "en"
+            ),
+            "warnings": ["Verify translated terms with local staff."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.TEXT_SUMMARIZATION.value:
+        return {
+            "summary": "Mock concise summary of minimized operational text.",
+            "key_points": ["Human review required before acting on summary."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.IMAGE_DOCUMENT_OCR.value:
+        return {
+            "transcribed_text": "Mock OCR transcription from attached evidence.",
+            "warnings": ["Confirm numbers and names against original image."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.AUDIO_SPEECH_PROCESSING.value:
+        return {
+            "transcript": "Mock audio transcript.",
+            "detected_language": str(minimized_payload.get("language_hint") or "en"),
+            "warnings": ["Verify transcript accuracy manually."],
+            "human_review_required": True,
+        }
+
+    if task_id == TaskIdentifier.SEMANTIC_EMBEDDING.value:
+        dim = int(minimized_payload.get("output_dimensionality") or 128)
+        vec = [round(1.0 / (i + 1), 6) for i in range(min(dim, 16))]
+        return {"dimensions": len(vec), "vector": vec}
+
+    return {"result": "mock_ok", "human_review_required": True}
+
+
+class MockAIProvider(AIProviderAdapter):
+    """Deterministic in-memory provider supporting scripted test scenarios."""
+
+    provider_id = AIProviderId.MOCK
+    is_mock = True
+    is_external = False
+
+    def __init__(
+        self,
+        *,
+        default_verification_status: ContextVerificationStatus = (
+            ContextVerificationStatus.NEEDS_HUMAN_REVIEW
+        ),
+        custom_handler: Callable[[ProviderCallRequest], ProviderCallResult]
+        | None = None,
+    ) -> None:
+        self._default_verification_status = default_verification_status
+        self._custom_handler = custom_handler
+        self._queues: dict[str, deque[MockBehavior]] = defaultdict(deque)
+        self.call_history: list[dict[str, Any]] = []
+
+    def enqueue_behavior(self, key: str, behavior: MockBehavior) -> None:
+        """Queue a scripted behavior for a model_id, task_id, or '*'."""
+        self._queues[key].append(behavior)
+
+    def reset(self) -> None:
+        self._queues.clear()
+        self.call_history.clear()
+
+    def _next_behavior(self, request: ProviderCallRequest) -> MockBehavior:
+        for key in (request.model_id, request.task.task_id, "*"):
+            q = self._queues.get(key)
+            if q:
+                return q.popleft()
+        return MockBehavior(
+            scenario=MockScenario.SUCCESS,
+            verification_status=self._default_verification_status,
+        )
+
+    def invoke(self, request: ProviderCallRequest) -> ProviderCallResult:
+        self.call_history.append(
+            {
+                "request_id": request.request_id,
+                "task_id": request.task.task_id,
+                "model_id": request.model_id,
+                "attachment_count": len(request.attachments),
+                "timeout_seconds": request.timeout_seconds,
+            }
+        )
+
+        if self._custom_handler is not None:
+            return self._custom_handler(request)
+
+        behavior = self._next_behavior(request)
+
+        if behavior.scenario == MockScenario.TIMEOUT:
+            raise AITimeoutError(
+                f"Mock timeout after {request.timeout_seconds}s on model '{request.model_id}'.",
+                provider_id=self.provider_id.value,
+                model_id=request.model_id,
+            )
+
+        if behavior.scenario == MockScenario.RATE_LIMITED:
+            raise AIRateLimitError(
+                f"Mock rate limit (429) on model '{request.model_id}'.",
+                retry_after_seconds=behavior.retry_after_seconds,
+                provider_id=self.provider_id.value,
+                model_id=request.model_id,
+            )
+
+        if behavior.scenario == MockScenario.TRANSIENT_ERROR:
+            raise AIProviderExecutionError(
+                f"Mock transient service error (503) on '{request.model_id}'.",
+                error_category=AIErrorCategory.TRANSIENT_ERROR,
+                retryable=True,
+                provider_id=self.provider_id.value,
+                model_id=request.model_id,
+            )
+
+        if behavior.scenario == MockScenario.PERMANENT_ERROR:
+            raise AIProviderExecutionError(
+                f"Mock permanent provider error (400) on '{request.model_id}'.",
+                error_category=AIErrorCategory.PERMANENT_ERROR,
+                retryable=False,
+                provider_id=self.provider_id.value,
+                model_id=request.model_id,
+            )
+
+        if behavior.scenario == MockScenario.MALFORMED_OUTPUT:
+            return ProviderCallResult(
+                output_text="{not valid json",
+                structured_output=None,
+                input_tokens=behavior.input_tokens,
+                output_tokens=10,
+                raw_model_id=request.model_id,
+            )
+
+        if behavior.scenario == MockScenario.INVALID_SCHEMA_OUTPUT:
+            return ProviderCallResult(
+                output_text='{"unexpected": "shape"}',
+                structured_output={"unexpected": "shape"},
+                input_tokens=behavior.input_tokens,
+                output_tokens=12,
+                raw_model_id=request.model_id,
+            )
+
+        structured = (
+            behavior.custom_structured_output
+            if behavior.custom_structured_output is not None
+            else _default_structured_payload(
+                request.task.task_id,
+                request.minimized_payload,
+                verification_status=behavior.verification_status,
+            )
+        )
+        text_out = (
+            behavior.custom_output_text
+            if behavior.custom_output_text is not None
+            else json.dumps(structured)
+        )
+        return ProviderCallResult(
+            output_text=text_out,
+            structured_output=structured,
+            input_tokens=behavior.input_tokens,
+            output_tokens=behavior.output_tokens,
+            raw_model_id=request.model_id,
+        )
