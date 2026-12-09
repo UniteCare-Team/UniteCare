@@ -1,0 +1,98 @@
+"""Enumerations for the UniteCare Unified AI Gateway (Phase 1)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class Modality(StrEnum):
+    """Supported input/output modalities across task-specific AI clusters."""
+
+    TEXT = "text"
+    STRUCTURED_JSON = "structured_json"
+    IMAGE = "image"
+    DOCUMENT_PDF = "document_pdf"
+    AUDIO = "audio"
+    EMBEDDING = "embedding"
+
+
+class DataClassification(StrEnum):
+    """Privacy classification controlling whether data may leave the backend."""
+
+    PUBLIC = "public"
+    INTERNAL_OPERATIONAL = "internal_operational"
+    MINIMIZED_NON_PII = "minimized_non_pii"
+    CONFIDENTIAL_PII = "confidential_pii"
+    RESTRICTED_IDENTITY = "restricted_identity"
+
+
+class ContextVerificationStatus(StrEnum):
+    """Structured AI assessment outcomes for Algorithm + AI Context Verification.
+
+    AI must independently evaluate supplied context and never blindly agree with
+    the deterministic candidate-generation algorithm.
+    """
+
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    INSUFFICIENT_CONTEXT = "insufficient_context"
+    CONFLICTING_CONTEXT = "conflicting_context"
+    NEEDS_HUMAN_REVIEW = "needs_human_review"
+
+
+class AIProviderId(StrEnum):
+    """Logical provider identifiers supported by the gateway abstraction."""
+
+    MOCK = "mock"
+    LOCAL_DETERMINISTIC = "local"
+    GEMINI = "gemini"
+    NVIDIA_NIM = "nvidia_nim"
+    GROQ = "groq"
+    CLOUDFLARE_WORKERS_AI = "cloudflare_workers_ai"
+    OPENROUTER = "openrouter"
+
+
+class AIErrorCategory(StrEnum):
+    """Structured failure categories for predictable degradation to manual workflows."""
+
+    AI_DISABLED = "ai_disabled"
+    USER_PREFERENCE_DISABLED = "user_preference_disabled"
+    TASK_NOT_FOUND = "task_not_found"
+    TASK_DISABLED = "task_disabled"
+    INPUT_VALIDATION_ERROR = "input_validation_error"
+    OUTPUT_VALIDATION_ERROR = "output_validation_error"
+    CAPABILITY_MISMATCH = "capability_mismatch"
+    PRIVACY_POLICY_BLOCKED = "privacy_policy_blocked"
+    BILLING_POLICY_BLOCKED = "billing_policy_blocked"
+    MOCK_FORBIDDEN_IN_PRODUCTION = "mock_forbidden_in_production"
+    PROVIDER_NOT_CONFIGURED = "provider_not_configured"
+    PROVIDER_IN_COOLDOWN = "provider_in_cooldown"
+    QUOTA_EXHAUSTED = "quota_exhausted"
+    TIMEOUT = "timeout"
+    RATE_LIMITED = "rate_limited"
+    TRANSIENT_ERROR = "transient_error"
+    PERMANENT_ERROR = "permanent_error"
+    NO_ELIGIBLE_MODEL = "no_eligible_model"
+
+
+class CooldownState(StrEnum):
+    """Circuit-breaker / cooldown states for provider-model endpoints."""
+
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class TaskIdentifier(StrEnum):
+    """Canonical task identifiers for UniteCare task-specific AI clusters."""
+
+    NEED_MATCHING_VERIFICATION = "need_matching_verification"
+    NEED_CLUSTERING_VERIFICATION = "need_clustering_verification"
+    NGO_DOCUMENT_UNDERSTANDING = "ngo_document_understanding"
+    FIELD_REPORT_UNDERSTANDING = "field_report_understanding"
+    INVENTORY_ASSISTANCE = "inventory_assistance"
+    MULTILINGUAL_TRANSLATION = "multilingual_translation"
+    TEXT_SUMMARIZATION = "text_summarization"
+    IMAGE_DOCUMENT_OCR = "image_document_ocr"
+    AUDIO_SPEECH_PROCESSING = "audio_speech_processing"
+    SEMANTIC_EMBEDDING = "semantic_embedding"

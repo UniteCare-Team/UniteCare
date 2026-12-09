@@ -1,0 +1,666 @@
+"""Model Registry and Task Registry for UniteCare task-specific AI clusters."""
+
+from __future__ import annotations
+
+from app.ai.enums import (
+    AIErrorCategory,
+    AIProviderId,
+    DataClassification,
+    Modality,
+    TaskIdentifier,
+)
+from app.ai.schemas import (
+    AudioSpeechInput,
+    AudioSpeechOutput,
+    CapabilityProfile,
+    ClusteringVerificationInput,
+    ClusteringVerificationOutput,
+    DocumentUnderstandingInput,
+    DocumentUnderstandingOutput,
+    FieldReportUnderstandingInput,
+    FieldReportUnderstandingOutput,
+    ImageDocumentOcrInput,
+    ImageDocumentOcrOutput,
+    InventoryAssistanceInput,
+    InventoryAssistanceOutput,
+    MatchingVerificationInput,
+    MatchingVerificationOutput,
+    ModelSpec,
+    RetryPolicy,
+    SemanticEmbeddingInput,
+    SemanticEmbeddingOutput,
+    SummarizationInput,
+    SummarizationOutput,
+    TaskConfig,
+    TranslationInput,
+    TranslationOutput,
+)
+
+# Default model IDs used in registries
+MOCK_TEXT_STRUCTURED_MODEL = "mock-text-structured-v1"
+MOCK_TEXT_ONLY_MODEL = "mock-text-only-v1"
+MOCK_MULTIMODAL_VISION_MODEL = "mock-multimodal-vision-v1"
+MOCK_AUDIO_MODEL = "mock-audio-v1"
+MOCK_EMBEDDING_MODEL = "mock-embedding-v1"
+
+
+class ModelRegistry:
+    """Catalog of known models and their declared capabilities & free-tier status."""
+
+    def __init__(self) -> None:
+        self._models: dict[str, ModelSpec] = {}
+
+    def register(self, spec: ModelSpec) -> None:
+        self._models[spec.model_id] = spec
+
+    def get(self, model_id: str) -> ModelSpec | None:
+        return self._models.get(model_id)
+
+    def list_models(self) -> list[ModelSpec]:
+        return list(self._models.values())
+
+
+class TaskRegistry:
+    """Registry of explicit task-specific AI cluster configurations."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[str, TaskConfig] = {}
+
+    def register(self, config: TaskConfig) -> None:
+        self._tasks[config.task_id] = config
+
+    def get(self, task_id: str) -> TaskConfig | None:
+        return self._tasks.get(task_id)
+
+    def list_tasks(self) -> list[TaskConfig]:
+        return list(self._tasks.values())
+
+
+def build_default_model_registry() -> ModelRegistry:
+    """Create the default Phase 1 ModelRegistry with mock and candidate model specs.
+
+    External models remain inactive until their provider is explicitly enabled,
+    configured with backend-only keys, and allowlisted under zero-billing rules.
+    """
+    registry = ModelRegistry()
+
+    # Deterministic mock models (test/dev only; blocked in production)
+    registry.register(
+        ModelSpec(
+            model_id=MOCK_TEXT_STRUCTURED_MODEL,
+            provider_id=AIProviderId.MOCK,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_embeddings=False,
+                max_input_tokens=16384,
+                max_output_tokens=2048,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Deterministic mock text + structured JSON model for offline tests.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id=MOCK_TEXT_ONLY_MODEL,
+            provider_id=AIProviderId.MOCK,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT,),
+                output_modalities=(Modality.TEXT,),
+                supports_structured_json=False,
+                supports_embeddings=False,
+                max_input_tokens=8192,
+                max_output_tokens=1024,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Mock text-only model (used to verify capability rejection on multimodal/JSON tasks).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id=MOCK_MULTIMODAL_VISION_MODEL,
+            provider_id=AIProviderId.MOCK,
+            capabilities=CapabilityProfile(
+                input_modalities=(
+                    Modality.TEXT,
+                    Modality.STRUCTURED_JSON,
+                    Modality.IMAGE,
+                    Modality.DOCUMENT_PDF,
+                ),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_embeddings=False,
+                max_input_tokens=32768,
+                max_output_tokens=2048,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Deterministic mock multimodal vision/PDF model for offline tests.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id=MOCK_AUDIO_MODEL,
+            provider_id=AIProviderId.MOCK,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.AUDIO),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_embeddings=False,
+                max_input_tokens=8192,
+                max_output_tokens=1024,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Deterministic mock audio/speech model for offline capability tests.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id=MOCK_EMBEDDING_MODEL,
+            provider_id=AIProviderId.MOCK,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT,),
+                output_modalities=(Modality.EMBEDDING,),
+                supports_structured_json=False,
+                supports_embeddings=True,
+                max_input_tokens=2048,
+                max_output_tokens=1,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Deterministic mock embedding model for offline similarity tests.",
+        )
+    )
+
+    # Candidate free-tier / open-tier external models (inactive in Phase 1 by default)
+    registry.register(
+        ModelSpec(
+            model_id="llama-3.3-70b-versatile",
+            provider_id=AIProviderId.GROQ,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=32768,
+                max_output_tokens=2048,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Candidate Groq free-tier reasoning/verification model (Phase 2/3).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="meta/llama-3.1-8b-instruct",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=16384,
+                max_output_tokens=1024,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Candidate NVIDIA NIM free developer tier fallback model (Phase 2).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="@cf/meta/llama-3.1-8b-instruct",
+            provider_id=AIProviderId.CLOUDFLARE_WORKERS_AI,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=8192,
+                max_output_tokens=1024,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Candidate Cloudflare Workers AI free daily neuron tier model (Phase 2).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="gemini-2.5-flash",
+            provider_id=AIProviderId.GEMINI,
+            capabilities=CapabilityProfile(
+                input_modalities=(
+                    Modality.TEXT,
+                    Modality.STRUCTURED_JSON,
+                    Modality.IMAGE,
+                    Modality.DOCUMENT_PDF,
+                ),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=65536,
+                max_output_tokens=2048,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Candidate Gemini free-tier multimodal model subject to privacy/terms review.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="gemini-embedding-001",
+            provider_id=AIProviderId.GEMINI,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT,),
+                output_modalities=(Modality.EMBEDDING,),
+                supports_structured_json=False,
+                supports_embeddings=True,
+                max_input_tokens=2048,
+                max_output_tokens=1,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Existing optional semantic embedding model in backend/app/core/config.py.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="meta-llama/llama-3.3-70b-instruct:free",
+            provider_id=AIProviderId.OPENROUTER,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                max_input_tokens=32768,
+                max_output_tokens=2048,
+            ),
+            is_free_tier_approved=True,
+            is_paid=False,
+            notes="Candidate OpenRouter explicit ':free' route only.",
+        )
+    )
+
+    # Deprecated models explicitly retained as blocked entries for safety visibility
+    registry.register(
+        ModelSpec(
+            model_id="text-embedding-004",
+            provider_id=AIProviderId.GEMINI,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT,),
+                output_modalities=(Modality.EMBEDDING,),
+                supports_embeddings=True,
+            ),
+            is_free_tier_approved=False,
+            is_paid=False,
+            is_deprecated=True,
+            notes="Retired Gemini embedding model; blocked by policy.",
+        )
+    )
+
+    return registry
+
+
+def build_default_task_registry() -> TaskRegistry:
+    """Create the default Phase 1 TaskRegistry with UniteCare's task-specific AI clusters."""
+    registry = TaskRegistry()
+
+    standard_retry = RetryPolicy(
+        max_retries=1,
+        initial_backoff_seconds=0.1,
+        max_backoff_seconds=1.0,
+        retryable_categories=(
+            AIErrorCategory.TIMEOUT,
+            AIErrorCategory.TRANSIENT_ERROR,
+        ),
+    )
+
+    # 1. Need Matching Context Verification (Algorithm + AI Context Verification Rule)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.NEED_MATCHING_VERIFICATION.value,
+            purpose=(
+                "Independently verify context compatibility between deterministic "
+                "candidate need submissions before presenting an AI-assisted match."
+            ),
+            required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=MatchingVerificationInput,
+            output_schema=MatchingVerificationOutput,
+            primary_model="llama-3.3-70b-versatile",
+            fallback_models=(
+                "meta/llama-3.1-8b-instruct",
+                "meta-llama/llama-3.3-70b-instruct:free",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.GROQ,
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.OPENROUTER,
+                AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "Assess the anonymized candidate pair independently. Do not blindly agree "
+                "with deterministic scores. Return verification_status as one of: "
+                "supported, unsupported, insufficient_context, conflicting_context, needs_human_review."
+            ),
+            max_input_bytes=16384,
+            max_output_tokens=768,
+            timeout_seconds=8.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=150,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            requires_context_verification=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 2. Need Clustering & Group Formation Verification
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.NEED_CLUSTERING_VERIFICATION.value,
+            purpose=(
+                "Verify contextual cohesion and conflicts across deterministic candidate "
+                "assessment group members before suggesting a cluster."
+            ),
+            required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=ClusteringVerificationInput,
+            output_schema=ClusteringVerificationOutput,
+            primary_model="llama-3.3-70b-versatile",
+            fallback_models=(
+                "meta/llama-3.1-8b-instruct",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.GROQ,
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.OPENROUTER,
+                AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "Evaluate whether candidate reports represent a cohesive operational need group. "
+                "Flag conflicting counts, domains, or locations explicitly."
+            ),
+            max_input_bytes=24576,
+            max_output_tokens=1024,
+            timeout_seconds=10.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=100,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            requires_context_verification=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 3. NGO Document Understanding (Assistive Only — Never Verifies Legal Identity)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value,
+            purpose=(
+                "Assist Platform Admins by summarizing uploaded NGO compliance text; "
+                "human review remains strictly authoritative."
+            ),
+            required_input_modalities=(Modality.TEXT,),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=DocumentUnderstandingInput,
+            output_schema=DocumentUnderstandingOutput,
+            primary_model="gemini-2.5-flash",
+            fallback_models=(
+                "meta/llama-3.1-8b-instruct",
+                MOCK_MULTIMODAL_VISION_MODEL,
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.GEMINI,
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.MOCK,
+            ),
+            max_input_bytes=32768,
+            max_output_tokens=1024,
+            timeout_seconds=12.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=80,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 4. Field Report Understanding
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.FIELD_REPORT_UNDERSTANDING.value,
+            purpose="Structure field observations into editable draft suggestions without inventing facts.",
+            required_input_modalities=(Modality.TEXT,),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=FieldReportUnderstandingInput,
+            output_schema=FieldReportUnderstandingOutput,
+            primary_model="gemini-2.5-flash",
+            fallback_models=(
+                "llama-3.3-70b-versatile",
+                MOCK_MULTIMODAL_VISION_MODEL,
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.GEMINI,
+                AIProviderId.GROQ,
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.MOCK,
+            ),
+            max_input_bytes=32768,
+            max_output_tokens=1024,
+            timeout_seconds=10.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=150,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 5. Inventory Assistance
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.INVENTORY_ASSISTANCE.value,
+            purpose="Suggest non-authoritative resource/kit groupings for approved operational summaries.",
+            required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=InventoryAssistanceInput,
+            output_schema=InventoryAssistanceOutput,
+            primary_model="meta/llama-3.1-8b-instruct",
+            fallback_models=(
+                "@cf/meta/llama-3.1-8b-instruct",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.CLOUDFLARE_WORKERS_AI,
+                AIProviderId.GROQ,
+                AIProviderId.MOCK,
+            ),
+            max_input_bytes=16384,
+            max_output_tokens=768,
+            timeout_seconds=8.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=100,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 6. Translation and Multilingual Processing
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.MULTILINGUAL_TRANSLATION.value,
+            purpose="Translate minimized operational text across English, Hindi, Bengali, and regional languages.",
+            required_input_modalities=(Modality.TEXT,),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=TranslationInput,
+            output_schema=TranslationOutput,
+            primary_model="@cf/meta/llama-3.1-8b-instruct",
+            fallback_models=(
+                "llama-3.3-70b-versatile",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.CLOUDFLARE_WORKERS_AI,
+                AIProviderId.GROQ,
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.MOCK,
+            ),
+            max_input_bytes=16384,
+            max_output_tokens=1536,
+            timeout_seconds=8.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=150,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 7. Text Summarization
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
+            purpose="Summarize minimized non-PII field reports and assessment discussions.",
+            required_input_modalities=(Modality.TEXT,),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=SummarizationInput,
+            output_schema=SummarizationOutput,
+            primary_model="meta/llama-3.1-8b-instruct",
+            fallback_models=(
+                "@cf/meta/llama-3.1-8b-instruct",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.NVIDIA_NIM,
+                AIProviderId.CLOUDFLARE_WORKERS_AI,
+                AIProviderId.GROQ,
+                AIProviderId.MOCK,
+            ),
+            max_input_bytes=24576,
+            max_output_tokens=768,
+            timeout_seconds=8.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=150,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 8. Image / Document OCR Understanding (Multimodal)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.IMAGE_DOCUMENT_OCR.value,
+            purpose="Extract readable text from uploaded field survey photos or scanned PDFs.",
+            required_input_modalities=(Modality.IMAGE,),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=ImageDocumentOcrInput,
+            output_schema=ImageDocumentOcrOutput,
+            primary_model="gemini-2.5-flash",
+            fallback_models=(MOCK_MULTIMODAL_VISION_MODEL,),
+            allowed_providers=(AIProviderId.GEMINI, AIProviderId.MOCK),
+            max_input_bytes=5_242_880,
+            max_output_tokens=2048,
+            timeout_seconds=12.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=180,
+            max_daily_requests=80,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 9. Audio / Speech Processing (Disabled by default until Phase 7)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.AUDIO_SPEECH_PROCESSING.value,
+            purpose="Transcribe field voice memos where a supported audio provider is configured.",
+            required_input_modalities=(Modality.AUDIO,),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=AudioSpeechInput,
+            output_schema=AudioSpeechOutput,
+            primary_model=MOCK_AUDIO_MODEL,
+            fallback_models=(),
+            allowed_providers=(AIProviderId.MOCK,),
+            max_input_bytes=5_242_880,
+            max_output_tokens=1024,
+            timeout_seconds=15.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=180,
+            max_daily_requests=50,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=False,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=False,
+        )
+    )
+
+    # 10. Semantic Embedding (for candidate pre-scoring only; never final match authority)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.SEMANTIC_EMBEDDING.value,
+            purpose="Compute non-PII vector embeddings to assist candidate retrieval.",
+            required_input_modalities=(Modality.TEXT,),
+            required_output_modalities=(Modality.EMBEDDING,),
+            requires_structured_json=False,
+            requires_embeddings=True,
+            input_schema=SemanticEmbeddingInput,
+            output_schema=SemanticEmbeddingOutput,
+            primary_model="gemini-embedding-001",
+            fallback_models=(MOCK_EMBEDDING_MODEL,),
+            allowed_providers=(AIProviderId.GEMINI, AIProviderId.MOCK),
+            max_input_bytes=8192,
+            max_output_tokens=16,
+            timeout_seconds=8.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=180,
+            max_daily_requests=300,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=False,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    return registry

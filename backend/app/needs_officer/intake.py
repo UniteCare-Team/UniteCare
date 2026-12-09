@@ -197,7 +197,9 @@ _DEPRECATED_VISION_MODELS: frozenset[str] = frozenset(
 def _try_gemini_vision_ocr(
     raw: bytes, mime_type: str, settings: Settings
 ) -> str | None:
-    """Optional free-tier Gemini Vision OCR when explicitly configured with a current model."""
+    """Optional free-tier Gemini Vision OCR when explicitly enabled and configured."""
+    if not settings.ai_enabled:
+        return None
     if settings.ai_provider.strip().lower() != "gemini" or not settings.gemini_api_key:
         return None
     model = (settings.ai_model or "").strip()

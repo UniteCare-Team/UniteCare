@@ -5,6 +5,7 @@ Aggregates all API v1 domain routers under the /api/v1 prefix.
 
 from fastapi import APIRouter
 
+from app.api.v1.ai import router as ai_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.auth_otp import router as auth_otp_router
 from app.api.v1.auth_session import router as auth_session_router
@@ -58,6 +59,9 @@ router.include_router(needs_router, prefix="/needs", tags=["Community Needs"])
 router.include_router(
     needs_officer_router, prefix="/needs-officer", tags=["Needs Officer Workspace"]
 )
+
+# Unified AI Gateway (Phase 1 Foundation)
+router.include_router(ai_router, prefix="/ai", tags=["AI Gateway"])
 
 # Alias for explicit import conventions
 api_v1_router = router

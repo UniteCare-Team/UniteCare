@@ -406,6 +406,107 @@ class Settings(BaseSettings):
     similarity_background_reconcile_seconds: int = Field(default=60, ge=10, le=3600)
     similarity_stale_job_minutes: int = Field(default=10, ge=1, le=120)
 
+    # Unified AI Gateway & Strict Zero-Billing Policy Settings (server-side only)
+    ai_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("UNITECARE_AI_ENABLED", "AI_ENABLED"),
+    )
+    ai_allow_paid_models: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_ALLOW_PAID_MODELS", "AI_ALLOW_PAID_MODELS"
+        ),
+    )
+    ai_allow_billing_upgrade: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_ALLOW_BILLING_UPGRADE", "AI_ALLOW_BILLING_UPGRADE"
+        ),
+    )
+    ai_allow_automatic_credit_purchase: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE",
+            "AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE",
+        ),
+    )
+    ai_allow_mock_provider: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_ALLOW_MOCK_PROVIDER", "AI_ALLOW_MOCK_PROVIDER"
+        ),
+    )
+    ai_enabled_providers: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_ENABLED_PROVIDERS", "AI_ENABLED_PROVIDERS"
+        ),
+    )
+    ai_allowed_models: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_ALLOWED_MODELS", "AI_ALLOWED_MODELS"
+        ),
+    )
+    ai_enabled_tasks: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("UNITECARE_AI_ENABLED_TASKS", "AI_ENABLED_TASKS"),
+    )
+    ai_disabled_tasks: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_DISABLED_TASKS", "AI_DISABLED_TASKS"
+        ),
+    )
+    ai_provider_daily_request_limit: int = Field(
+        default=200,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_PROVIDER_DAILY_REQUEST_LIMIT",
+            "AI_PROVIDER_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_task_daily_request_limit: int = Field(
+        default=100,
+        ge=1,
+        le=100000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_TASK_DAILY_REQUEST_LIMIT",
+            "AI_TASK_DAILY_REQUEST_LIMIT",
+        ),
+    )
+    ai_max_input_bytes: int = Field(
+        default=32768,
+        ge=256,
+        le=10_485_760,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MAX_INPUT_BYTES", "AI_MAX_INPUT_BYTES"
+        ),
+    )
+    ai_max_output_tokens: int = Field(
+        default=1024,
+        ge=16,
+        le=8192,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_MAX_OUTPUT_TOKENS", "AI_MAX_OUTPUT_TOKENS"
+        ),
+    )
+    ai_cooldown_seconds: int = Field(
+        default=120,
+        ge=1,
+        le=3600,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_COOLDOWN_SECONDS", "AI_COOLDOWN_SECONDS"
+        ),
+    )
+    ai_max_retries: int = Field(
+        default=1,
+        ge=0,
+        le=3,
+        validation_alias=AliasChoices("UNITECARE_AI_MAX_RETRIES", "AI_MAX_RETRIES"),
+    )
+
     # Optional Zero-Cost AI / Semantic / OCR Provider Settings (server-side only)
     ai_provider: str = Field(
         default="local",
@@ -441,7 +542,60 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    ai_request_timeout_seconds: float = Field(default=8.0, ge=1.0, le=30.0)
+    nvidia_nim_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "NVIDIA_NIM_API_KEY", "UNITECARE_NVIDIA_NIM_API_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    groq_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GROQ_API_KEY", "UNITECARE_GROQ_API_KEY"),
+        repr=False,
+        exclude=True,
+    )
+    cloudflare_ai_api_token: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "CLOUDFLARE_AI_API_TOKEN", "UNITECARE_CLOUDFLARE_AI_API_TOKEN"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    cloudflare_account_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "CLOUDFLARE_ACCOUNT_ID", "UNITECARE_CLOUDFLARE_ACCOUNT_ID"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    openrouter_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "OPENROUTER_API_KEY", "UNITECARE_OPENROUTER_API_KEY"
+        ),
+        repr=False,
+        exclude=True,
+    )
+    ai_request_timeout_seconds: float = Field(default=8.0, ge=0.1, le=30.0)
+
+    @model_validator(mode="after")
+    def validate_ai_zero_billing_and_mock_safety(self) -> Settings:
+        """Enforce strict zero-billing invariants and forbid mock AI in staging/production."""
+        if self.ai_allow_mock_provider and (self.is_production or self.is_staging):
+            raise ValueError(
+                f"Security violation: AI_ALLOW_MOCK_PROVIDER is strictly forbidden in "
+                f"'{self.environment}' environment."
+            )
+        if self.ai_allow_billing_upgrade or self.ai_allow_automatic_credit_purchase:
+            raise ValueError(
+                "Zero-billing policy violation: AI_ALLOW_BILLING_UPGRADE and "
+                "AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE must remain false."
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_test_token_disclosure(self) -> Settings:
