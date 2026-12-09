@@ -75,6 +75,9 @@ from app.needs_officer.schemas import (
     FieldSubmissionCreateRequest,
     FieldSubmissionDetailResponse,
     FieldSubmissionListResponse,
+    InventoryAssistanceResponse,
+    InventoryCatalogResponse,
+    InventoryRecommendRequest,
     MatchingEngineStatusResponse,
     MatchingReconcileResponse,
     NeedApprovalDecisionRequest,
@@ -193,6 +196,40 @@ def get_categories_skills_catalog(
 ) -> CategorySkillsCatalogResponse:
     """Return centralized category-to-skills reference catalog."""
     return NeedsOfficerService.get_categories_skills_catalog()
+
+
+@router.get("/reference/inventory-catalog", response_model=InventoryCatalogResponse)
+def get_inventory_catalog(
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    category: Annotated[NeedCategory | None, Query()] = None,
+) -> InventoryCatalogResponse:
+    """Return active, verified resource items and kits strictly for authorized NGO officers."""
+    try:
+        return service.get_inventory_catalog(principal, category=category)
+    except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post("/inventory/recommend", response_model=InventoryAssistanceResponse)
+def recommend_inventory_items(
+    payload: InventoryRecommendRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> InventoryAssistanceResponse:
+    """Recommend verified catalog items and kits without inventing stock or mutating inventory."""
+    try:
+        res = service.recommend_inventory(principal, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
 
 
 # =============================================================================

@@ -115,6 +115,23 @@ class DocumentUnderstandingState(StrEnum):
     HUMAN_REVIEWED = "human_reviewed"
 
 
+class InventoryAssistanceState(StrEnum):
+    """Explicit lifecycle state for catalog-grounded inventory assistance.
+
+    Catalog recommendations NEVER confirm live warehouse stock or guarantee fulfillment.
+    """
+
+    RECOMMENDED_FOR_HUMAN_REVIEW = "recommended_for_human_review"
+    PARTIAL_RECOMMENDATION = "partial_recommendation"
+    INSUFFICIENT_CONTEXT = "insufficient_context"
+    NO_SUITABLE_CATALOG_ITEMS = "no_suitable_catalog_items"
+    INCOMPATIBILITY_WARNING = "incompatibility_warning"
+    PRIVACY_BLOCKED = "privacy_blocked"
+    AI_UNAVAILABLE = "ai_unavailable"
+    STALE_CONTEXT = "stale_context"
+    HUMAN_REVIEWED = "human_reviewed"
+
+
 class AIProviderId(StrEnum):
     """Logical provider identifiers supported by the gateway abstraction."""
 

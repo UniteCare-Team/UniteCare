@@ -20,6 +20,8 @@ import {
   type NeedResourceRequirement,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
+import { readPortalAiPreference } from '@/lib/ai-preferences';
+import { InventoryAssistancePanel } from './InventoryAssistancePanel';
 import type { InvestigationTabKey } from './WorkflowStepper';
 import {
   CATEGORY_LABELS,
@@ -322,13 +324,25 @@ export function WorkOrderPane({
           </div>
 
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold text-slate-700">
+              <p className="text-[11px] font-semibold text-slate-700">
               {isFood
                 ? 'Food Ration / Kit Allocation & Unmet Need'
                 : isMedical
                 ? 'Medical / Clinical Items & Support Breakdown'
                 : 'Operational Resource Breakdown'}
             </p>
+            <InventoryAssistancePanel
+              submissionId={submission.id}
+              branchId={submission.branch_id || null}
+              category={submission.category || 'other'}
+              urgency={submission.urgency}
+              operationalSummary={`${submission.title}. ${submission.description}`.trim()}
+              affectedPeopleCount={submission.affected_people_count ?? null}
+              affectedFamiliesCount={submission.affected_families_count ?? null}
+              aiAssistEnabled={readPortalAiPreference()}
+              disabled={isLocked || submitting}
+              onAddResource={(item) => setRequiredItems((prev) => [...prev, item])}
+            />
             <div className="space-y-1.5">
               {unmetSummary.map((item, idx) => (
                 <div

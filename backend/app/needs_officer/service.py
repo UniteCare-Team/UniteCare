@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.ai.enums import ClusterEligibilityState
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.identity.contracts import AuthenticatedPrincipal
 from app.identity.enums import IdentifierType
 from app.identity.service import IdentityService
@@ -55,8 +55,11 @@ from app.needs_officer.authorization import (
 )
 from app.needs_officer.catalog import (
     CATEGORY_SKILL_GROUPS,
+    RESOURCE_CATALOG_VERSION,
     SKILL_CATALOG_DEFINITIONS,
+    compute_resource_catalog_fingerprint,
     get_allowed_skills_for_category,
+    get_verified_resource_catalog,
     validate_and_normalize_skills,
 )
 from app.needs_officer.enums import (
@@ -149,6 +152,15 @@ from app.needs_officer.schemas import (
     FieldSubmissionListResponse,
     GroupConflictItem,
     GroupConflictValueItem,
+    InventoryAssistanceResponse,
+    InventoryCatalogItemResponse,
+    InventoryCatalogKitComponentResponse,
+    InventoryCatalogKitResponse,
+    InventoryCatalogResponse,
+    InventoryCommitmentSnapshotItemResponse,
+    InventoryIncompatibleEntryResponse,
+    InventoryRecommendedEntryResponse,
+    InventoryRecommendRequest,
     LinkedAssessmentGroupSummary,
     MatchingEngineStatusResponse,
     MatchingReconcileResponse,
@@ -612,12 +624,14 @@ class NeedsOfficerService:
         session: Session,
         *,
         storage: BaseFileStorage | None = None,
+        settings: Settings | None = None,
     ) -> None:
         self._session = session
         self._repo = NeedsOfficerRepository(session)
         self._authz = NeedsOfficerAuthorizationResolver(session)
         self._identity = IdentityService(session)
         self._storage = storage
+        self._settings = settings
         self.pending_matching_job_ids: list[UUID] = []
 
     def _count_suggested_matches(self, submission_id: UUID) -> int:
@@ -1261,6 +1275,237 @@ class NeedsOfficerService:
                 )
                 for cat in SKILL_CATALOG_DEFINITIONS
             ],
+        )
+
+    def get_inventory_catalog(
+        self,
+        principal: AuthenticatedPrincipal,
+        *,
+        category: NeedCategory | None = None,
+    ) -> InventoryCatalogResponse:
+        """Return active, verified resource items and kits strictly for authorized NGO officers."""
+        ctx = self._authz.resolve(principal)
+        enforce_officer_workspace_access(ctx)
+        all_items, _ = get_verified_resource_catalog()
+        item_label_map = {i.code: i.label for i in all_items}
+        items, kits = get_verified_resource_catalog(category=category)
+        return InventoryCatalogResponse(
+            catalog_version=RESOURCE_CATALOG_VERSION,
+            catalog_fingerprint=compute_resource_catalog_fingerprint(),
+            items=[
+                InventoryCatalogItemResponse(
+                    code=item.code,
+                    label=item.label,
+                    category=item.category,
+                    default_unit=item.default_unit,
+                    allowed_units=list(item.allowed_units),
+                    description=item.description,
+                    requires_cold_chain=item.requires_cold_chain,
+                    requires_clinical_oversight=item.requires_clinical_oversight,
+                    incompatible_with=list(item.incompatible_with),
+                    compatibility_notes=item.compatibility_notes,
+                )
+                for item in items
+            ],
+            kits=[
+                InventoryCatalogKitResponse(
+                    code=kit.code,
+                    label=kit.label,
+                    category=kit.category,
+                    default_unit=kit.default_unit,
+                    description=kit.description,
+                    components=[
+                        InventoryCatalogKitComponentResponse(
+                            item_code=comp_code,
+                            label=item_label_map.get(comp_code, comp_code),
+                            quantity_per_kit=qty,
+                            unit=unit,
+                        )
+                        for comp_code, qty, unit in kit.component_items
+                    ],
+                    compatibility_notes=kit.compatibility_notes,
+                )
+                for kit in kits
+            ],
+        )
+
+    def recommend_inventory(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: InventoryRecommendRequest,
+    ) -> InventoryAssistanceResponse:
+        """Provide catalog-grounded, non-authoritative supply recommendations via UnifiedAIGateway."""
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.inventory_assistance import (
+            INVENTORY_PROVENANCE_KEY,
+            recommend_inventory_for_context,
+        )
+
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        need: CommunityNeed | None = None
+        sub: FieldSubmission | None = None
+
+        if payload.need_id is not None:
+            need = self._repo.get_internal_need_by_id(payload.need_id)
+            if need is None:
+                raise NeedsOfficerNotFoundError("Community Need was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=need.submitting_organization_id
+                or need.verified_by_organization_id,
+                entity_branch_id=need.branch_id,
+                entity_label="community need",
+            )
+
+        if payload.submission_id is not None:
+            sub = self._repo.get_submission_by_id(payload.submission_id)
+            if sub is None:
+                raise NeedsOfficerNotFoundError("Field Submission was not found.")
+            enforce_entity_scope(
+                ctx,
+                entity_org_id=sub.organization_id,
+                entity_branch_id=sub.branch_id,
+                entity_label="field submission",
+            )
+
+        target_branch_id: UUID | None = (
+            need.branch_id
+            if need is not None
+            else (sub.branch_id if sub is not None else payload.branch_id)
+        )
+        if target_branch_id is not None:
+            resolve_branch_for_write(ctx, target_branch_id)
+        elif payload.branch_id is not None:
+            resolve_branch_for_write(ctx, payload.branch_id)
+
+        resolved_category = (
+            payload.category.value
+            if payload.category is not None
+            else (
+                need.category
+                if need is not None
+                else (sub.category if sub is not None else NeedCategory.OTHER.value)
+            )
+        )
+        resolved_urgency = (
+            payload.urgency.value
+            if payload.urgency is not None
+            else (
+                need.urgency
+                if need is not None
+                else (sub.urgency if sub is not None else NeedUrgency.MEDIUM.value)
+            )
+        )
+        summary_parts: list[str] = []
+        if payload.operational_summary and payload.operational_summary.strip():
+            summary_parts.append(payload.operational_summary.strip())
+        elif need is not None:
+            summary_parts.append(f"{need.title}. {need.description}")
+        elif sub is not None:
+            summary_parts.append(f"{sub.title}. {sub.description}")
+        operational_summary = " ".join(summary_parts).strip()
+
+        ref_id = (
+            f"need-{str(need.id)[:8]}"
+            if need is not None
+            else (
+                f"sub-{str(sub.id)[:8]}"
+                if sub is not None
+                else f"org-{str(ctx.organization_id)[:8]}"
+            )
+        )
+        user_pref = resolve_user_ai_assist_enabled(self._session, principal.user_id)
+        result = recommend_inventory_for_context(
+            db=self._session,
+            reference_id=ref_id,
+            category=resolved_category,
+            urgency=resolved_urgency,
+            operational_summary=operational_summary,
+            affected_people_count=payload.affected_people_count,
+            affected_families_count=payload.affected_families_count,
+            need=need,
+            submission=sub,
+            user_ai_assist_enabled=user_pref,
+            settings=self._settings or get_settings(),
+        )
+
+        # Store non-authoritative provenance on Need Draft ONLY (never mutating required_resources or state)
+        if (
+            need is not None
+            and need.workflow_status == NeedWorkflowStatus.DRAFT.value
+            and result.provenance
+        ):
+            updated_prov = dict(need.ai_provenance or {})
+            updated_prov[INVENTORY_PROVENANCE_KEY] = dict(result.provenance)
+            need.ai_provenance = updated_prov
+            self._session.flush()
+
+        audit_entity_type = (
+            AuditEntityType.COMMUNITY_NEED
+            if need is not None
+            else (
+                AuditEntityType.FIELD_SUBMISSION
+                if sub is not None
+                else AuditEntityType.COMMUNITY_NEED
+            )
+        )
+        audit_entity_id = (
+            need.id
+            if need is not None
+            else (sub.id if sub is not None else ctx.organization_id)
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=audit_entity_type,
+            entity_id=audit_entity_id,
+            action="inventory.ai_assistance_evaluated",
+            branch_id=target_branch_id,
+            details={
+                "category": resolved_category,
+                "assistance_state": result.assistance_state.value,
+                "ai_availability_state": result.ai_availability_state,
+                "external_ai_used": result.external_ai_used,
+                "catalog_version": result.catalog_version,
+                "catalog_fingerprint": result.catalog_fingerprint,
+                "recommended_codes": [r.catalog_code for r in result.recommendations],
+                "stock_verified": False,
+            },
+        )
+
+        return InventoryAssistanceResponse(
+            assistance_state=result.assistance_state.value,
+            state_label=result.state_label,
+            ai_availability_state=result.ai_availability_state,
+            external_ai_used=result.external_ai_used,
+            catalog_verified=result.catalog_verified,
+            stock_verified=result.stock_verified,
+            stock_verification_note=result.stock_verification_note,
+            human_review_required=result.human_review_required,
+            catalog_version=result.catalog_version,
+            catalog_fingerprint=result.catalog_fingerprint,
+            source_context_fingerprint=result.source_context_fingerprint,
+            recommendations=[
+                InventoryRecommendedEntryResponse(**r.model_dump())
+                for r in result.recommendations
+            ],
+            incompatible_items=[
+                InventoryIncompatibleEntryResponse(**inc.model_dump())
+                for inc in result.incompatible_items
+            ],
+            commitment_snapshot=[
+                InventoryCommitmentSnapshotItemResponse(**snap.model_dump())
+                for snap in result.commitment_snapshot
+            ],
+            missing_context=result.missing_context,
+            warnings=result.warnings,
+            rationale=result.rationale,
+            stale=result.stale,
+            stale_reason=result.stale_reason,
+            provenance=result.provenance,
         )
 
     # ------------------------------------------------------------------
@@ -4066,6 +4311,9 @@ class NeedsOfficerService:
             from app.needs_officer.draft_assistance import (
                 invalidate_stale_drafts_for_submission,
             )
+            from app.needs_officer.inventory_assistance import (
+                invalidate_stale_inventory_assistance_for_submission,
+            )
             from app.needs_officer.matching_verification import (
                 invalidate_stale_matches_for_submission,
             )
@@ -4074,6 +4322,7 @@ class NeedsOfficerService:
             invalidate_stale_matches_for_submission(self._session, sub.id)
             invalidate_stale_clusters_for_submission(self._session, sub.id)
             invalidate_stale_drafts_for_submission(self._session, sub.id)
+            invalidate_stale_inventory_assistance_for_submission(self._session, sub.id)
             invalidate_submission_understanding(sub, reason="submission_corrected")
             self._session.flush()
             job = enqueue_matching_job(self._session, sub, trigger_reason="corrected")
@@ -5063,6 +5312,36 @@ class NeedsOfficerService:
                 "AI draft context is stale because linked source report(s) changed; review or regenerate before submitting"
             )
 
+        from app.needs_officer.inventory_assistance import (
+            INVENTORY_PROVENANCE_KEY,
+            compute_inventory_context_fingerprint,
+            is_inventory_assistance_stale,
+        )
+
+        inv_prov = (
+            need.ai_provenance.get(INVENTORY_PROVENANCE_KEY)
+            if isinstance(need.ai_provenance, dict)
+            and isinstance(need.ai_provenance.get(INVENTORY_PROVENANCE_KEY), dict)
+            else None
+        )
+        inv_stale = False
+        inv_stale_reason: str | None = None
+        if inv_prov is not None:
+            cur_cat_fp = compute_resource_catalog_fingerprint()
+            cur_inv_fp = compute_inventory_context_fingerprint(
+                category=need.category,
+                urgency=need.urgency,
+                operational_summary=f"{need.title}. {need.description}",
+                need=need,
+                catalog_fingerprint=cur_cat_fp,
+            )
+            inv_stale, inv_stale_reason = is_inventory_assistance_stale(
+                inv_prov,
+                current_fingerprint=cur_inv_fp,
+                current_catalog_fingerprint=cur_cat_fp,
+                ttl_hours=get_settings().ai_inventory_assistance_ttl_hours,
+            )
+
         policy = self._get_or_default_policy(ctx.organization_id)
         req_count, _, policy_label = self._evaluate_policy_for_need(policy, need)
         if req_count >= 2:
@@ -5145,6 +5424,9 @@ class NeedsOfficerService:
             draft_readiness_state=draft_readiness_state,
             ai_context_stale=ai_context_stale,
             ai_context_stale_reason=ai_context_stale_reason,
+            inventory_assistance_stale=inv_stale,
+            inventory_assistance_stale_reason=inv_stale_reason,
+            inventory_assistance_provenance=inv_prov,
             submitted_for_approval_at=_ensure_utc(need.submitted_for_approval_at),
             approved_at=_ensure_utc(need.approved_at),
             approved_by_name=(
@@ -5536,6 +5818,10 @@ class NeedsOfficerService:
             if getattr(payload, fname, None) is not None
         ]
         if human_edit_fields and isinstance(need.ai_provenance, dict):
+            from app.needs_officer.inventory_assistance import (
+                invalidate_stale_inventory_assistance_for_need,
+            )
+
             updated_prov = dict(need.ai_provenance)
             prev_edited = list(updated_prov.get("human_edited_fields") or [])
             updated_prov["human_edited"] = True
@@ -5544,6 +5830,9 @@ class NeedsOfficerService:
                 dict.fromkeys([*prev_edited, *human_edit_fields])
             )[:25]
             need.ai_provenance = updated_prov
+            invalidate_stale_inventory_assistance_for_need(
+                self._session, need, reason="need_draft_updated"
+            )
 
         if payload.source_submission_ids is not None:
             existing_links = self._repo.load_source_submission_links(need.id)

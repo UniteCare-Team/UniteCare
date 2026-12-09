@@ -69,8 +69,14 @@ This roadmap sequences UniteCare's task-specific, multimodal AI rollout while pr
 
 ---
 
-## Phase 7: Inventory Assistance & Task-Specific Recommendations
-- Activate `inventory_assistance` task cluster to suggest non-authoritative resource/kit breakdowns grounded strictly in verified item catalogs (`backend/app/needs_officer/catalog.py`) without hallucinating stock or quantities.
+## Phase 7 (Completed — Disabled by Default Pending Operational Approval): Inventory Assistance & Task-Specific Recommendations
+- Audited existing `catalog.py`, Need/Work Order resource flows, `InventoryObligationChecker`, and NGO Portal resource UI (`docs/ai/PHASE_7_INVENTORY_ASSISTANCE_AUDIT.md`).
+- Extended `backend/app/needs_officer/catalog.py` with a deterministic **Verified Resource Item & Kit Catalog** (`ResourceItemDefinition`, `ResourceKitDefinition`, `get_verified_resource_catalog`, `filter_candidate_catalog_for_context`, `compute_resource_catalog_fingerprint`), preserving 100% of existing Category & Skill catalog APIs.
+- Extended `InventoryAssistanceState`, `InventoryAssistanceInput`/`InventoryAssistanceOutput`, `CatalogCandidateItemSummary`, `InventoryCommitmentSnapshotItem`, `InventoryRecommendedEntry`, `InventoryIncompatibleEntry`, and prohibited stock/authority claim checks in `backend/app/ai/`, plus `TaskIdentifier.INVENTORY_ASSISTANCE` prompt & offline `MockAIProvider` support.
+- Implemented privacy-safe, catalog-grounded inventory assistance orchestration (`backend/app/needs_officer/inventory_assistance.py`) routed exclusively through `UnifiedAIGateway`, strictly separating `catalog_verified` (`True`) from `stock_verified` (`False`), stripping fabricated quantities/stock/expiry/batch/price/guarantee claims, detecting catalog incompatibilities, and enforcing proactive + live-read staleness invalidation (zero new DB migrations; single Alembic head remains `0022_ai_cluster_context_verification`).
+- Added authorized `GET /api/v1/needs-officer/reference/inventory-catalog` and `POST /api/v1/needs-officer/inventory/recommend`, `@unitecare/api-client` bindings, and NGO Portal `InventoryAssistancePanel` inside `NeedDraftEditor` and `WorkOrderPane` with explicit human "Add to Supply List" confirmation and zero automatic inventory mutations.
+- Added `UNITECARE_AI_INVENTORY_ASSISTANCE_ENABLED=false` feature flag and server-side item/source/TTL/regeneration-cooldown limits.
+- See `docs/ai/PHASE_7_COMPLETION_REPORT.md` for full verification details.
 
 ---
 
