@@ -23,8 +23,13 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from app.ai.enums import MatchEligibilityState
+from app.ai.enums import ClusterEligibilityState, MatchEligibilityState
 from app.core.config import Settings, get_settings
+from app.needs_officer.clustering_verification import (
+    compute_cluster_context_fingerprint,
+    invalidate_cluster_verification,
+    verify_candidate_cluster,
+)
 from app.needs_officer.enums import (
     AssessmentGroupStatus,
     FieldSubmissionStatus,
@@ -296,6 +301,7 @@ def _upsert_suggested_cluster(
         if (
             not _is_group_locked(grp)
             and grp.group_origin == GroupOrigin.SYSTEM_SUGGESTED.value
+            and grp.human_review_decision != "rejected"
         ):
             target_group = grp
             break
@@ -321,6 +327,7 @@ def _upsert_suggested_cluster(
             group_origin=GroupOrigin.SYSTEM_SUGGESTED.value,
             is_finalized=False,
             cluster_version=1,
+            cluster_eligibility_state=ClusterEligibilityState.CANDIDATE_CLUSTER.value,
             similarity_summary={
                 "max_similarity_score": score,
                 "confidence_band": band.value,
@@ -349,6 +356,9 @@ def _upsert_suggested_cluster(
             "updated_at": _utcnow().isoformat(),
         }
         target_group.cluster_version = (target_group.cluster_version or 1) + 1
+        invalidate_cluster_verification(
+            target_group, reason="candidate_cluster_updated"
+        )
 
     # Ensure both submissions are linked idempotently
     for idx, member_sub in enumerate((sub_b, sub_a)):
@@ -411,6 +421,8 @@ def process_submission_matching(
     clusters_touched = 0
     finalized_alerts = 0
     ai_verifications_run = 0
+    ai_cluster_verifications_run = 0
+    touched_cluster_ids: list[UUID] = []
 
     for cand, pg_lm_sim, pg_loc_sim in candidates:
         norm_b = cand.normalized_matching_data
@@ -541,6 +553,49 @@ def process_submission_matching(
         )
         if grp is not None:
             clusters_touched += 1
+            if grp.id not in touched_cluster_ids:
+                touched_cluster_ids.append(grp.id)
+
+    # Phase 4: Task-specific AI group context verification (disabled by default via feature flags)
+    if cfg.ai_enabled and cfg.ai_cluster_verification_enabled and touched_cluster_ids:
+        for grp_id in touched_cluster_ids:
+            if (
+                ai_cluster_verifications_run
+                >= cfg.ai_cluster_verification_max_clusters_per_job
+            ):
+                break
+            grp_obj = session.scalar(
+                select(AssessmentGroup)
+                .where(AssessmentGroup.id == grp_id)
+                .options(
+                    selectinload(AssessmentGroup.submission_links).selectinload(
+                        AssessmentGroupSubmission.submission
+                    )
+                )
+            )
+            if grp_obj is None or _is_group_locked(grp_obj):
+                continue
+            if grp_obj.human_review_decision in ("confirmed", "rejected"):
+                continue
+            links = list(grp_obj.submission_links or [])
+            current_fp = compute_cluster_context_fingerprint(grp_obj, links)
+            needs_cluster_verification = (
+                grp_obj.ai_context_fingerprint != current_fp
+                or grp_obj.cluster_eligibility_state
+                in (
+                    ClusterEligibilityState.CANDIDATE_CLUSTER.value,
+                    ClusterEligibilityState.STALE.value,
+                    ClusterEligibilityState.VERIFICATION_PENDING.value,
+                )
+            )
+            if needs_cluster_verification:
+                verify_candidate_cluster(
+                    session,
+                    grp_obj,
+                    links=links,
+                    settings=cfg,
+                )
+                ai_cluster_verifications_run += 1
 
     submission.matching_status = MatchingStatus.COMPLETED.value
     submission.matching_updated_at = _utcnow()
@@ -553,6 +608,7 @@ def process_submission_matching(
         "clusters_touched": clusters_touched,
         "finalized_group_alerts": finalized_alerts,
         "ai_verifications_run": ai_verifications_run,
+        "ai_cluster_verifications_run": ai_cluster_verifications_run,
     }
 
 

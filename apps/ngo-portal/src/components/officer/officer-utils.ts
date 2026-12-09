@@ -87,6 +87,63 @@ export const CONFIDENCE_BAND_STYLES: Record<SimilarityConfidenceBand, string> = 
   low_similarity: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
+export const CLUSTER_ELIGIBILITY_LABELS: Record<string, string> = {
+  candidate_cluster: 'Deterministic Candidate Cluster — Not AI Verified',
+  verification_pending: 'Verification Pending — Unverified',
+  verification_supported: 'AI-Supported Candidate Cluster — Human Review Required',
+  verification_unsupported: 'Unsupported Cluster — Review Required',
+  verification_insufficient: 'Insufficient Context — Unverified',
+  verification_conflicting: 'Conflicting Context — Human Review Required',
+  verification_unavailable: 'Verification Unavailable — Unverified',
+  human_review_required: 'Human Review Required — Unverified',
+  human_confirmed: 'Human-Confirmed Cluster',
+  human_rejected: 'Human-Rejected Cluster',
+  stale: 'Stale Verification — Re-Verification Needed',
+};
+
+export const CLUSTER_ELIGIBILITY_STYLES: Record<string, string> = {
+  candidate_cluster: 'bg-slate-100 text-slate-700 border-slate-300',
+  verification_pending: 'bg-sky-50 text-sky-800 border-sky-200',
+  verification_supported: 'bg-teal-50 text-teal-900 border-teal-300',
+  verification_unsupported: 'bg-rose-50 text-rose-800 border-rose-200',
+  verification_insufficient: 'bg-amber-50 text-amber-900 border-amber-200',
+  verification_conflicting: 'bg-orange-50 text-orange-900 border-orange-300',
+  verification_unavailable: 'bg-slate-100 text-slate-600 border-slate-300',
+  human_review_required: 'bg-amber-50 text-amber-900 border-amber-200',
+  human_confirmed: 'bg-emerald-50 text-emerald-900 border-emerald-300',
+  human_rejected: 'bg-rose-100 text-rose-900 border-rose-300',
+  stale: 'bg-amber-100 text-amber-950 border-amber-300',
+};
+
+export function getClusterEligibilityBadge(group: {
+  cluster_eligibility_state?: string | null;
+  cluster_presentation_label?: string | null;
+  is_ai_supported_cluster?: boolean | null;
+  ai_verification_stale?: boolean | null;
+  is_finalized?: boolean | null;
+  human_review_decision?: string | null;
+}): { state: string; label: string; style: string; isAiSupported: boolean } {
+  let state = group.cluster_eligibility_state || 'candidate_cluster';
+  if (group.is_finalized || group.human_review_decision === 'confirmed') {
+    state = 'human_confirmed';
+  } else if (group.human_review_decision === 'rejected') {
+    state = 'human_rejected';
+  } else if (group.ai_verification_stale) {
+    state = 'stale';
+  }
+  const isAiSupported =
+    Boolean(group.is_ai_supported_cluster) &&
+    state === 'verification_supported' &&
+    !group.ai_verification_stale;
+  const label =
+    group.cluster_presentation_label ||
+    CLUSTER_ELIGIBILITY_LABELS[state] ||
+    CLUSTER_ELIGIBILITY_LABELS.candidate_cluster;
+  const style =
+    CLUSTER_ELIGIBILITY_STYLES[state] || CLUSTER_ELIGIBILITY_STYLES.candidate_cluster;
+  return { state, label, style, isAiSupported };
+}
+
 export const WORKFLOW_STATUS_LABELS: Record<NeedWorkflowStatus, string> = {
   draft: 'Draft',
   pending_approval: 'Pending Approval',

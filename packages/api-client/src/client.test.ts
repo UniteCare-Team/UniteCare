@@ -1237,3 +1237,85 @@ test('ApiClient supports Phase 3 verifySimilarityMatch and ai.getStatus endpoint
   assert.equal(calls[1].url, 'https://api.unitecare.test/api/v1/needs-officer/matches/match-1/verify');
   assert.equal(calls[1].method, 'POST');
 });
+
+test('Phase 4 cluster context verification and human review endpoints', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ url, method, body });
+
+    if (url.endsWith('/verify')) {
+      return new Response(
+        JSON.stringify({
+          id: 'grp-1',
+          title: 'Suggested: Food & Nutrition — Gosaba Block',
+          status: 'suggested',
+          submission_count: 2,
+          has_conflicts: false,
+          cluster_eligibility_state: 'verification_unavailable',
+          is_ai_supported_cluster: false,
+          cluster_presentation_label: 'Verification Unavailable — Unverified Candidate Cluster',
+          human_review_required: true,
+          ai_verification_status: 'unavailable',
+          ai_verification_stale: false,
+          created_by_name: 'Officer A',
+          created_at: '2026-12-09T10:00:00Z',
+          updated_at: '2026-12-09T10:00:00Z',
+          submissions: [],
+          conflicts: [],
+          audit_history: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        id: 'grp-1',
+        title: 'Suggested: Food & Nutrition — Gosaba Block',
+        status: 'in_review',
+        submission_count: 2,
+        has_conflicts: false,
+        cluster_eligibility_state: 'human_confirmed',
+        is_ai_supported_cluster: false,
+        cluster_presentation_label: 'Human-Confirmed Cluster',
+        human_review_required: false,
+        human_review_decision: 'confirmed',
+        created_by_name: 'Officer A',
+        created_at: '2026-12-09T10:00:00Z',
+        updated_at: '2026-12-09T10:05:00Z',
+        submissions: [],
+        conflicts: [],
+        audit_history: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const verified = await client.needsOfficer.verifyAssessmentGroup('grp-1');
+  assert.equal(verified.is_ai_supported_cluster, false);
+  assert.equal(verified.cluster_eligibility_state, 'verification_unavailable');
+  assert.equal(calls[0].url, 'https://api.unitecare.test/api/v1/needs-officer/groups/grp-1/verify');
+  assert.equal(calls[0].method, 'POST');
+
+  const reviewed = await client.needsOfficer.reviewAssessmentGroup('grp-1', {
+    decision: 'confirmed',
+    notes: 'Officer verified manually',
+  });
+  assert.equal(reviewed.human_review_decision, 'confirmed');
+  assert.equal(reviewed.cluster_eligibility_state, 'human_confirmed');
+  assert.equal(calls[1].url, 'https://api.unitecare.test/api/v1/needs-officer/groups/grp-1/review');
+  assert.equal(calls[1].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[1].body || '{}'), {
+    decision: 'confirmed',
+    notes: 'Officer verified manually',
+  });
+});

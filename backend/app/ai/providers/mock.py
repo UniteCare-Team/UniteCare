@@ -99,17 +99,45 @@ def _default_structured_payload(
         cluster_ref = str(minimized_payload.get("cluster_reference_id") or "cluster")
         return {
             "verification_status": verification_status.value,
+            "cluster_reference": cluster_ref,
             "explanation": (
                 f"Mock cluster cohesion review for {cluster_ref}: "
                 "officer confirmation required before finalizing group."
             ),
             "supporting_factors": [
-                "Candidate group shares deterministic cluster signals"
+                "Candidate group shares consistent domain and locality signals across members"
             ],
             "limitations": [
                 "Mock provider output; not valid for production verification"
             ],
             "conflicting_signals": [],
+            "missing_context": [],
+            "group_cohesion_assessment": (
+                "cohesive"
+                if verification_status == ContextVerificationStatus.SUPPORTED
+                else "insufficient"
+            ),
+            "resource_compatibility": (
+                "compatible"
+                if verification_status == ContextVerificationStatus.SUPPORTED
+                else "uncertain"
+            ),
+            "location_time_compatibility": (
+                "compatible"
+                if verification_status == ContextVerificationStatus.SUPPORTED
+                else "uncertain"
+            ),
+            "duplicate_or_overlap_concerns": [],
+            "recommended_action": (
+                "keep_group"
+                if verification_status == ContextVerificationStatus.SUPPORTED
+                else "needs_human_review"
+            ),
+            "evidence_strength": (
+                "moderate"
+                if verification_status == ContextVerificationStatus.SUPPORTED
+                else "weak"
+            ),
             "human_review_required": True,
         }
 

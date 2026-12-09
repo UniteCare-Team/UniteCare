@@ -1451,6 +1451,24 @@ export class ApiClient {
       );
     },
 
+    verifyAssessmentGroup: async (groupId: string): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/verify`,
+        'POST'
+      );
+    },
+
+    reviewAssessmentGroup: async (
+      groupId: string,
+      payload: { decision: 'confirmed' | 'rejected'; notes?: string | null }
+    ): Promise<AssessmentGroupDetail> => {
+      return this.request<AssessmentGroupDetail>(
+        `/needs-officer/groups/${groupId}/review`,
+        'POST',
+        payload
+      );
+    },
+
     decideSimilarityMatch: async (
       matchId: string,
       payload: { decision: SimilarityDecisionState; notes?: string | null }

@@ -2063,6 +2063,7 @@ export interface MatchingEngineStatusResponse {
   last_completed_at?: string | null;
   semantic_matching_enabled: boolean;
   ai_matching_verification_enabled?: boolean;
+  ai_cluster_verification_enabled?: boolean;
   ai_provider: string;
 }
 
@@ -2145,6 +2146,21 @@ export interface AssessmentGroupMemberSubmission {
   submission: FieldSubmissionListItem;
 }
 
+export type ClusterEligibilityState =
+  | 'candidate_cluster'
+  | 'verification_pending'
+  | 'verification_supported'
+  | 'verification_unsupported'
+  | 'verification_insufficient'
+  | 'verification_conflicting'
+  | 'verification_unavailable'
+  | 'human_review_required'
+  | 'human_confirmed'
+  | 'human_rejected'
+  | 'stale';
+
+export type ClusterHumanReviewDecision = 'confirmed' | 'rejected';
+
 export interface AssessmentGroupListItem {
   id: string;
   title: string;
@@ -2175,6 +2191,25 @@ export interface AssessmentGroupListItem {
   linked_need_id?: string | null;
   linked_need_title?: string | null;
   linked_need_workflow_status?: NeedWorkflowStatus | null;
+  cluster_eligibility_state?: ClusterEligibilityState | string;
+  is_ai_supported_cluster?: boolean;
+  cluster_presentation_label?: string;
+  human_review_required?: boolean;
+  ai_verification_status?: string | null;
+  ai_verification_stale?: boolean;
+  ai_verified_at?: string | null;
+  ai_verification_explanation?: string | null;
+  ai_supporting_factors?: string[];
+  ai_conflicting_signals?: string[];
+  ai_limitations?: string[];
+  ai_missing_context?: string[];
+  ai_group_cohesion_assessment?: string | null;
+  ai_recommended_action?: string | null;
+  ai_evidence_strength?: string | null;
+  ai_verification_provenance?: Record<string, unknown> | null;
+  human_review_decision?: ClusterHumanReviewDecision | null;
+  human_reviewed_at?: string | null;
+  human_review_notes?: string | null;
   created_by_name: string;
   created_at: string;
   updated_at: string;

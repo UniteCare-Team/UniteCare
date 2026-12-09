@@ -44,7 +44,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.ai.enums import ContextVerificationStatus, MatchEligibilityState
+from app.ai.enums import (
+    ClusterEligibilityState,
+    ContextVerificationStatus,
+    MatchEligibilityState,
+)
 from app.database.base import Base
 from app.needs.enums import NeedCategory, NeedUrgency
 from app.needs_officer.enums import (
@@ -98,6 +102,10 @@ _AI_VERIFICATION_STATUS_VALUES = ", ".join(
 _MATCH_ELIGIBILITY_STATE_VALUES = ", ".join(
     f"'{s.value}'" for s in MatchEligibilityState
 )
+_CLUSTER_ELIGIBILITY_STATE_VALUES = ", ".join(
+    f"'{s.value}'" for s in ClusterEligibilityState
+)
+_CLUSTER_HUMAN_REVIEW_DECISION_VALUES = "'confirmed', 'rejected'"
 _MATCHING_JOB_STATUS_VALUES = ", ".join(f"'{s.value}'" for s in MatchingJobStatus)
 _GROUP_REL_VALUES = ", ".join(f"'{r.value}'" for r in GroupSubmissionRelation)
 _SOURCE_LINK_VALUES = ", ".join(f"'{t.value}'" for t in NeedSourceLinkType)
@@ -549,9 +557,30 @@ class AssessmentGroup(Base):
             f"group_origin IN ({_GROUP_ORIGIN_VALUES})",
             name="ck_assessment_groups_origin_valid",
         ),
+        CheckConstraint(
+            f"cluster_eligibility_state IN ({_CLUSTER_ELIGIBILITY_STATE_VALUES})",
+            name="ck_assessment_groups_eligibility_valid",
+        ),
+        CheckConstraint(
+            f"ai_verification_status IS NULL OR ai_verification_status IN ({_AI_VERIFICATION_STATUS_VALUES})",
+            name="ck_assessment_groups_ai_status_valid",
+        ),
+        CheckConstraint(
+            f"human_review_decision IS NULL OR human_review_decision IN ({_CLUSTER_HUMAN_REVIEW_DECISION_VALUES})",
+            name="ck_assessment_groups_human_review_decision_valid",
+        ),
         Index("ix_assessment_groups_org_status", "organization_id", "status"),
         Index("ix_assessment_groups_org_branch", "organization_id", "branch_id"),
         Index("ix_assessment_groups_org_origin", "organization_id", "group_origin"),
+        Index(
+            "ix_assessment_groups_org_eligibility",
+            "organization_id",
+            "cluster_eligibility_state",
+        ),
+        Index(
+            "ix_assessment_groups_verification_status",
+            "ai_verification_status",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -601,6 +630,38 @@ class AssessmentGroup(Base):
     similarity_summary: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, nullable=True
     )
+    # Phase 4 AI group context verification, eligibility lifecycle, provenance & human review
+    ai_verification_status: Mapped[str | None] = mapped_column(
+        String(32), nullable=True
+    )
+    cluster_eligibility_state: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default=ClusterEligibilityState.CANDIDATE_CLUSTER.value,
+        server_default=text(f"'{ClusterEligibilityState.CANDIDATE_CLUSTER.value}'"),
+    )
+    ai_context_fingerprint: Mapped[str | None] = mapped_column(
+        String(64), nullable=True
+    )
+    ai_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    ai_verification_result: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    ai_verification_provenance: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON, nullable=True
+    )
+    human_review_decision: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    human_reviewed_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    human_reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    human_review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_user_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
