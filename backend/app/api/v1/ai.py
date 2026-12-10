@@ -1,4 +1,4 @@
-"FastAPI v1 endpoints for the UniteCare Unified AI Gateway (Phase 2)."
+"""FastAPI v1 endpoints for the UniteCare Unified AI Gateway (Phase 2)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,11 @@ from app.ai.dependencies import get_ai_gateway, resolve_user_ai_assist_enabled
 from app.ai.enums import AIProviderId
 from app.ai.gateway import UnifiedAIGateway
 from app.ai.schemas import AIGatewayStatusResponse
-from app.ai.smoke_test import SmokeTestRequest, SmokeTestResult, run_controlled_provider_smoke_test
+from app.ai.smoke_test import (
+    SmokeTestRequest,
+    SmokeTestResult,
+    run_controlled_provider_smoke_test,
+)
 from app.auth.contracts import SecurityAuditLogger
 from app.auth.dependencies import get_audit_logger
 from app.core.config import get_settings
