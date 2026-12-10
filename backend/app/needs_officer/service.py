@@ -177,6 +177,8 @@ from app.needs_officer.schemas import (
     NeedDraftListItem,
     NeedDraftListResponse,
     NeedDraftUpdateRequest,
+    NeedIntakeAiExtractRequest,
+    NeedIntakeAiExtractResponse,
     NeedRequestAcceptInput,
     NeedRequestAcceptResponse,
     NeedRequestInquiryInput,
@@ -4568,6 +4570,66 @@ class NeedsOfficerService:
             raise NeedsOfficerValidationError(str(exc)) from exc
         return SubmissionIntakeExtractResponse(**result)
 
+    def extract_need_intake_with_ai(
+        self,
+        principal: AuthenticatedPrincipal,
+        payload: NeedIntakeAiExtractRequest,
+    ) -> NeedIntakeAiExtractResponse:
+        """Transform unstructured NGO requirement text into structured draft suggestions via UnifiedAIGateway."""
+        from app.ai.dependencies import resolve_user_ai_assist_enabled
+        from app.needs_officer.intake_ai import extract_need_intake_with_gateway
+
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        resolved_branch_id = (
+            resolve_branch_for_write(ctx, payload.branch_id)
+            if payload.branch_id is not None
+            else (
+                ctx.accessible_branches[0].id
+                if not ctx.is_org_wide_scope and len(ctx.accessible_branches) == 1
+                else None
+            )
+        )
+        branch_name = None
+        if resolved_branch_id is not None:
+            branch_names = self._repo.load_branch_names({resolved_branch_id})
+            branch_name = branch_names.get(resolved_branch_id)
+
+        user_ai_assist_enabled = resolve_user_ai_assist_enabled(
+            self._session, principal.user_id
+        )
+        result = extract_need_intake_with_gateway(
+            self._session,
+            requirement_text=payload.requirement_text,
+            organization_id=ctx.organization_id,
+            branch_name=branch_name,
+            language_hint=payload.language_hint,
+            user_ai_assist_enabled=user_ai_assist_enabled,
+            settings=self._settings or get_settings(),
+        )
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=ctx.organization_id,
+            action="intake.ai_extracted",
+            branch_id=resolved_branch_id,
+            details={
+                "success": result.success,
+                "ai_availability_state": result.ai_availability_state,
+                "external_ai_used": result.external_ai_used,
+                "provider_id": result.provider_id,
+                "model_id": result.model_id,
+                "error_category": result.error_category,
+                "suggested_fields": result.suggested_fields,
+                "human_review_required": True,
+                "auto_submitted": False,
+            },
+        )
+        return result
+
     def correct_field_submission(
         self,
         principal: AuthenticatedPrincipal,
@@ -5996,6 +6058,24 @@ class NeedsOfficerService:
                 "title": need.title,
                 "source_submissions_count": len(validated_subs),
                 "assessment_group_id": str(group.id) if group else None,
+                "ai_intake_assisted": bool(
+                    isinstance(need.ai_provenance, dict)
+                    and need.ai_provenance.get("task_id") == "need_intake_extraction"
+                ),
+                "external_ai_used": bool(
+                    isinstance(need.ai_provenance, dict)
+                    and need.ai_provenance.get("external_ai_used")
+                ),
+                "provider_id": (
+                    need.ai_provenance.get("provider_id")
+                    if isinstance(need.ai_provenance, dict)
+                    else None
+                ),
+                "model_id": (
+                    need.ai_provenance.get("model_id")
+                    if isinstance(need.ai_provenance, dict)
+                    else None
+                ),
             },
         )
         return self._build_draft_detail(need, ctx)

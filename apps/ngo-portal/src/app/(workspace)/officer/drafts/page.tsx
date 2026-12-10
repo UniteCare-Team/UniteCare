@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, FileEdit, Loader2, Plus } from 'lucide-react';
+import { AlertCircle, FileEdit, Loader2, Plus, Sparkles } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
   type NeedDraftListItem,
@@ -54,14 +54,24 @@ export default function OfficerNeedDraftsPage() {
             before submitting for approval.
           </p>
         </div>
-        <Link
-          href="/officer/drafts/new"
-          data-testid="new-need-draft-btn"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold self-start"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Need Draft</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <Link
+            href="/officer/drafts/new?intake=ai"
+            data-testid="ai-need-intake-cta"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-600 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-semibold"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-teal-700" />
+            <span>AI-Assisted Need Intake</span>
+          </Link>
+          <Link
+            href="/officer/drafts/new"
+            data-testid="new-need-draft-btn"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Need Draft</span>
+          </Link>
+        </div>
       </div>
 
       {error && (

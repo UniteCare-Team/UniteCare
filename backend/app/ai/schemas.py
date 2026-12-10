@@ -365,6 +365,68 @@ class NeedDraftSourceSummary(BaseModel):
     submitted_date_utc: str | None = Field(default=None, max_length=32)
 
 
+class NeedIntakeResourceItem(BaseModel):
+    """Structured resource/item entry extracted from unstructured NGO intake notes."""
+
+    name: str = Field(..., min_length=1, max_length=200)
+    quantity: float | None = Field(default=None, ge=0)
+    unit: str | None = Field(default=None, max_length=64)
+
+
+class NeedIntakeLocationOutput(BaseModel):
+    """Structured location fields extracted ONLY when present in unstructured input."""
+
+    address_line: str | None = Field(default=None, max_length=500)
+    locality: str | None = Field(default=None, max_length=150)
+    city: str | None = Field(default=None, max_length=100)
+    district: str | None = Field(default=None, max_length=100)
+    state_province: str | None = Field(default=None, max_length=100)
+    pin_code: str | None = Field(default=None, max_length=16)
+    country_code: str | None = Field(default=None, max_length=8)
+
+
+class NeedIntakeExtractionInput(BaseModel):
+    """Privacy-minimized input for `need_intake_extraction`."""
+
+    requirement_text: str = Field(..., min_length=10, max_length=6000)
+    branch_name: str | None = Field(default=None, max_length=160)
+    language_hint: str = Field(default="auto", max_length=16)
+    allowed_categories: list[str] = Field(default_factory=list)
+    allowed_urgencies: list[str] = Field(default_factory=list)
+
+
+class NeedIntakeExtractionOutput(BaseModel):
+    """Strict validated structured output for AI-assisted NGO Need Intake."""
+
+    title: str | None = Field(default=None, max_length=200)
+    category: str | None = Field(default=None, max_length=64)
+    subcategory: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=4000)
+    required_resources: list[NeedIntakeResourceItem] = Field(default_factory=list)
+    location: NeedIntakeLocationOutput = Field(default_factory=NeedIntakeLocationOutput)
+    urgency: str | None = Field(default=None, max_length=32)
+    requested_deadline_text: str | None = Field(default=None, max_length=120)
+    target_date: str | None = Field(default=None, max_length=32)
+    beneficiary_description: str | None = Field(default=None, max_length=500)
+    supporting_information: str | None = Field(default=None, max_length=1000)
+    missing_information: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    validation_warnings: list[str] = Field(default_factory=list)
+    human_review_required: bool = True
+
+    def has_prohibited_authority_claims(self) -> bool:
+        """Detect prohibited verification/approval claims in AI intake output."""
+        combined = " ".join(
+            [
+                self.title or "",
+                self.description or "",
+                self.supporting_information or "",
+                *self.validation_warnings,
+            ]
+        )
+        return bool(_PROHIBITED_AUTHORITY_CLAIMS_RE.search(combined))
+
+
 class NeedDraftSuggestedResource(BaseModel):
     """Evidence-grounded resource requirement item inside an AI-assisted Need Draft."""
 

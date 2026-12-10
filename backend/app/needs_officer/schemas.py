@@ -527,6 +527,51 @@ class SubmissionIntakeExtractResponse(BaseModel):
     intake_provenance: dict[str, Any] = Field(default_factory=dict)
 
 
+class NeedIntakeAiExtractRequest(BaseOfficerSchema):
+    requirement_text: str = Field(..., min_length=10, max_length=6000)
+    branch_id: UUID | None = None
+    language_hint: str = Field(default="auto", max_length=16)
+
+
+class NeedIntakeAiExtractResponse(BaseModel):
+    success: bool = False
+    ai_availability_state: str = "ai_disabled"
+    external_ai_used: bool = False
+    human_review_required: bool = True
+    provider_id: str | None = None
+    model_id: str | None = None
+    gateway_request_id: str | None = None
+    error_category: str | None = None
+    error_message: str | None = None
+
+    title: str | None = None
+    category: NeedCategory | None = None
+    subcategory: str | None = None
+    description: str | None = None
+    required_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
+
+    address_line: str | None = None
+    locality: str | None = None
+    city: str | None = None
+    district: str | None = None
+    state_province: str | None = None
+    pin_code: str | None = None
+    country_code: str | None = None
+
+    urgency: NeedUrgency | None = None
+    requested_deadline_text: str | None = None
+    target_date: date | None = None
+    beneficiary_description: str | None = None
+    supporting_information: str | None = None
+
+    missing_information: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    validation_warnings: list[str] = Field(default_factory=list)
+    suggested_fields: list[str] = Field(default_factory=list)
+    redacted_fields: list[str] = Field(default_factory=list)
+    ai_provenance: dict[str, Any] = Field(default_factory=dict)
+
+
 class SubmissionCorrectionRequest(BaseOfficerSchema):
     title: str | None = Field(default=None, min_length=3, max_length=200)
     description: str | None = Field(default=None, min_length=10, max_length=5000)

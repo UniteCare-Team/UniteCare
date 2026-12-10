@@ -2207,4 +2207,11 @@ test('ApiClient deliveries namespace serializes Stage F/G delivery, evidence, ve
   const aiSummary = await client.deliveries.summarizeImpact({ need_id: 'need-1' });
   assert.equal(aiSummary.ai_enabled, false);
   assert.equal(aiSummary.publishable_without_review, false);
+
+  const intakeRes = await client.needsOfficer.extractNeedIntakeWithAi({
+    requirement_text:
+      'Our community centre in Kolkata needs 200 food packets for families affected by flooding.',
+  });
+  assert.ok(calls.some((c) => c.url.endsWith('/needs-officer/intake/ai-extract') && c.method === 'POST'));
+  assert.ok(intakeRes);
 });

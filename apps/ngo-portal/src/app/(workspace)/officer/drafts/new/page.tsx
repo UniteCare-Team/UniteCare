@@ -13,6 +13,7 @@ function NewNeedDraftContent() {
   const groupId = searchParams?.get('groupId') || null;
   const singleSubId = searchParams?.get('submissionId') || null;
   const multiSubIdsRaw = searchParams?.get('submissionIds') || '';
+  const focusAiIntake = searchParams?.get('intake') === 'ai';
 
   const submissionIds = multiSubIdsRaw
     ? multiSubIdsRaw.split(',').filter(Boolean)
@@ -117,6 +118,7 @@ function NewNeedDraftContent() {
           initialGroupId={groupId}
           initialSubmissionIds={submissionIds}
           initialSourceSubmissions={sourceSummaries}
+          focusAiIntake={focusAiIntake}
         />
       )}
     </div>

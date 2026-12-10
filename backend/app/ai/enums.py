@@ -251,6 +251,7 @@ class TaskIdentifier(StrEnum):
     NEED_MATCHING_VERIFICATION = "need_matching_verification"
     NEED_CLUSTERING_VERIFICATION = "need_clustering_verification"
     NEED_DRAFT_ASSISTANCE = "need_draft_assistance"
+    NEED_INTAKE_EXTRACTION = "need_intake_extraction"
     NGO_DOCUMENT_UNDERSTANDING = "ngo_document_understanding"
     FIELD_REPORT_UNDERSTANDING = "field_report_understanding"
     INVENTORY_ASSISTANCE = "inventory_assistance"

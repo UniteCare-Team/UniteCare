@@ -682,6 +682,22 @@ class Settings(BaseSettings):
             "AI_IMPACT_SUMMARIZATION_ENABLED",
         ),
     )
+    ai_need_intake_extraction_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_INTAKE_EXTRACTION_ENABLED",
+            "AI_NEED_INTAKE_EXTRACTION_ENABLED",
+        ),
+    )
+    ai_need_intake_max_chars: int = Field(
+        default=4000,
+        ge=200,
+        le=10000,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_NEED_INTAKE_MAX_CHARS",
+            "AI_NEED_INTAKE_MAX_CHARS",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(

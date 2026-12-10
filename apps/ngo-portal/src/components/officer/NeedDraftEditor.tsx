@@ -25,6 +25,7 @@ import {
   type NeedCategory,
   type NeedDraftAiAssistResponse,
   type NeedDraftDetail,
+  type NeedIntakeAiExtractResponse,
   type NeedResourceRequirement,
   type NeedUrgency,
   type SkillCatalogCategoryItem,
@@ -51,6 +52,7 @@ import { UrgencySlider } from '@/components/officer/UrgencySlider';
 import { CategorySkillSelector } from '@/components/officer/CategorySkillSelector';
 import { InventoryAssistancePanel } from '@/components/officer/InventoryAssistancePanel';
 import { MultilingualTranslationPanel } from '@/components/officer/MultilingualTranslationPanel';
+import { NeedIntakeAiPanel } from '@/components/officer/NeedIntakeAiPanel';
 import {
   DEFAULT_SKILL_CATALOG,
   type SelectedSkillDraftItem,
@@ -70,6 +72,7 @@ export interface NeedDraftEditorProps {
   initialGroupId?: string | null;
   initialSubmissionIds?: string[];
   initialSourceSubmissions?: SourceSubmissionSummary[];
+  focusAiIntake?: boolean;
 }
 
 export function NeedDraftEditor({
@@ -78,6 +81,7 @@ export function NeedDraftEditor({
   initialGroupId = null,
   initialSubmissionIds = [],
   initialSourceSubmissions = [],
+  focusAiIntake = false,
 }: NeedDraftEditorProps) {
   const router = useRouter();
   const { context, selectedBranchId, refreshCounts } = useOfficerWorkspace();
@@ -689,6 +693,118 @@ export function NeedDraftEditor({
     setIsDirty(true);
   };
 
+  const applyIntakeExtraction = (
+    extraction: NeedIntakeAiExtractResponse,
+    onlyEmpty: boolean
+  ) => {
+    if (!onlyEmpty) {
+      setPreAiSnapshot({
+        title,
+        description,
+        category,
+        urgency,
+        locality,
+        city,
+        district,
+        stateProvince,
+        pinCode,
+        countryCode,
+        requiredResources,
+        aiProvenance,
+        suggestedFields,
+        humanEditedFields,
+      });
+    }
+
+    const populated: string[] = [];
+    const canFill = (fieldKey: string, currentlyEmpty: boolean) =>
+      !onlyEmpty || (currentlyEmpty && !humanEditedFields.includes(fieldKey));
+
+    if (extraction.title && canFill('title', !title.trim())) {
+      setTitle(extraction.title);
+      populated.push('title');
+    }
+    if (extraction.description && canFill('description', !description.trim())) {
+      setDescription(extraction.description);
+      populated.push('description');
+    }
+    if (extraction.category && canFill('category', !primaryCategoryManuallySet)) {
+      setCategory(extraction.category);
+      setPrimaryCategoryManuallySet(true);
+      populated.push('category');
+    }
+    if (extraction.urgency && canFill('urgency', !humanEditedFields.includes('urgency'))) {
+      setUrgency(extraction.urgency);
+      populated.push('urgency');
+    }
+    if (extraction.address_line && canFill('address_line', !addressLine.trim())) {
+      setAddressLine(extraction.address_line);
+      populated.push('address_line');
+    }
+    if (extraction.locality && canFill('locality', !locality.trim())) {
+      setLocality(extraction.locality);
+      populated.push('locality');
+    }
+    if (extraction.city && canFill('city', !city.trim())) {
+      setCity(extraction.city);
+      populated.push('city');
+    }
+    if (extraction.district && canFill('district', !district.trim())) {
+      setDistrict(extraction.district);
+      populated.push('district');
+    }
+    if (extraction.state_province && canFill('state_province', !stateProvince.trim())) {
+      setStateProvince(extraction.state_province);
+      populated.push('state_province');
+    }
+    if (extraction.pin_code && canFill('pin_code', !pinCode.trim())) {
+      setPinCode(extraction.pin_code);
+      populated.push('pin_code');
+    }
+    if (extraction.country_code && (!onlyEmpty || !countryCode.trim())) {
+      setCountryCode(extraction.country_code);
+    }
+    if (
+      (extraction.required_resources || []).length > 0 &&
+      canFill('required_resources', requiredResources.length === 0)
+    ) {
+      setRequiredResources(extraction.required_resources);
+      populated.push('required_resources');
+    }
+    if (extraction.target_date && canFill('target_date', !targetDate.trim())) {
+      setTargetDate(extraction.target_date);
+      populated.push('target_date');
+    }
+    if (
+      extraction.requested_deadline_text &&
+      canFill('timeframe_label', !timeframeLabel.trim())
+    ) {
+      setTimeframeLabel(extraction.requested_deadline_text);
+      populated.push('timeframe_label');
+    }
+
+    if (!onlyEmpty) {
+      setSuggestedFields(populated);
+      setHumanEditedFields((prev) => prev.filter((f) => !populated.includes(f)));
+    } else {
+      setSuggestedFields((prev) => Array.from(new Set([...prev, ...populated])));
+    }
+
+    setAiProvenance({
+      ...extraction.ai_provenance,
+      suggested_fields: !onlyEmpty
+        ? populated
+        : Array.from(new Set([...suggestedFields, ...populated])),
+    });
+    setIsDirty(true);
+    setBannerError(null);
+    setBannerSuccess(
+      extraction.external_ai_used
+        ? `AI extracted structured fields via ${extraction.provider_id || 'provider'} (${extraction.model_id || 'model'}). Review, complete missing details, and confirm every field before submitting.`
+        : 'Offline test AI extraction populated draft suggestions. Review and edit every field before submitting.'
+    );
+  };
+
   const handleRejectAiSuggestion = () => {
     if (pendingAiSuggestion) {
       setPendingAiSuggestion(null);
@@ -941,6 +1057,20 @@ export function NeedDraftEditor({
           <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
             {catalogError}
           </div>
+        )}
+
+        {/* AI-Assisted Unstructured Need Intake (Standalone New Need Draft Mode) */}
+        {mode === 'create' && !canUseAiAssist && (
+          <NeedIntakeAiPanel
+            branchId={branchId || null}
+            aiAssistEnabled={aiAssistEnabled}
+            aiPrefSaving={aiPrefSaving}
+            onToggleAiAssist={handleToggleAiAssist}
+            hasExistingEdits={isDirty || Boolean(title.trim() || description.trim())}
+            onApplyExtraction={applyIntakeExtraction}
+            onClearAiIntake={handleRejectAiSuggestion}
+            focusOnMount={focusAiIntake}
+          />
         )}
 
         {/* Assistive AI Synthesis Bar (Strictly Non-PII, Officer Review Required) */}
@@ -1288,6 +1418,7 @@ export function NeedDraftEditor({
             <div className="sm:col-span-2">
               <label htmlFor="need-address-line" className="block font-semibold text-slate-700 mb-1">
                 Private Address / Site Details <span className="text-rose-600">*</span>
+                {renderFieldReviewBadge('address_line')}
               </label>
               <input
                 id="need-address-line"
@@ -1296,7 +1427,7 @@ export function NeedDraftEditor({
                 value={addressLine}
                 onChange={(e) => {
                   setAddressLine(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('address_line');
                 }}
                 placeholder="Street, ward, shelter landmark (private to your NGO)"
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
@@ -1757,6 +1888,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-target-date" className="block font-semibold text-slate-700 mb-1">
                 Target Date (Optional)
+                {renderFieldReviewBadge('target_date')}
               </label>
               <input
                 id="need-target-date"
@@ -1764,7 +1896,7 @@ export function NeedDraftEditor({
                 value={targetDate}
                 onChange={(e) => {
                   setTargetDate(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('target_date');
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
               />
@@ -1772,6 +1904,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-timeframe" className="block font-semibold text-slate-700 mb-1">
                 Timeframe Note (Optional)
+                {renderFieldReviewBadge('timeframe_label')}
               </label>
               <input
                 id="need-timeframe"
@@ -1779,7 +1912,7 @@ export function NeedDraftEditor({
                 value={timeframeLabel}
                 onChange={(e) => {
                   setTimeframeLabel(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('timeframe_label');
                 }}
                 placeholder="e.g. Within 72 hours"
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
@@ -1954,6 +2087,48 @@ export function NeedDraftEditor({
             </ul>
           )}
         </section>
+
+        {(aiProvenance || (initialDraft?.audit_history && initialDraft.audit_history.length > 0)) && (
+          <section
+            data-testid="sidebar-ai-audit-trail"
+            className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2.5 text-xs"
+          >
+            <h2 className="text-sm font-bold text-slate-900">AI Provenance &amp; Audit Trail</h2>
+            {aiProvenance && (
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1 text-[11px]">
+                <p className="font-semibold text-slate-800">
+                  {aiProvenance.external_ai_used
+                    ? `AI Assisted (${String(aiProvenance.provider_id || 'provider')} / ${String(aiProvenance.model_id || 'model')})`
+                    : aiProvenance.mode === 'gateway_ai_need_intake'
+                      ? 'Offline AI Test Stub Used'
+                      : 'Deterministic Synthesis Baseline'}
+                </p>
+                {humanEditedFields.length > 0 && (
+                  <p className="text-emerald-800">
+                    Human-edited/confirmed fields: {humanEditedFields.join(', ')}
+                  </p>
+                )}
+                {suggestedFields.length > 0 && (
+                  <p className="text-amber-900">
+                    Pending officer review: {suggestedFields.join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
+            {initialDraft?.audit_history && initialDraft.audit_history.length > 0 && (
+              <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                {initialDraft.audit_history.slice(0, 8).map((entry) => (
+                  <li key={entry.id} className="py-1.5 text-[11px]">
+                    <p className="font-semibold text-slate-800">{entry.action}</p>
+                    <p className="text-slate-500">
+                      {entry.actor_name} • {formatOfficerDate(entry.created_at)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
 
       {/* Need Draft Preview & Final Officer Review Modal */}
