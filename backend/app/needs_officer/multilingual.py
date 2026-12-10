@@ -704,7 +704,7 @@ def translate_operational_text(
         supported_languages=sorted(supported_langs.keys()),
     )
 
-    resolved_gateway = gateway or resolve_ai_gateway(session, cfg)
+    resolved_gateway = resolve_ai_gateway(db=session, settings=cfg, gateway=gateway)
     ai_response = resolved_gateway.execute(
         AIRequest(
             task_id=TaskIdentifier.MULTILINGUAL_TRANSLATION.value,

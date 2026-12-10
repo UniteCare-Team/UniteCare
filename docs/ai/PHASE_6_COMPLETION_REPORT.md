@@ -3,10 +3,10 @@
 ## 1. Executive Summary
 
 - **Phase:** Phase 6 — NGO Document & Field-Report Understanding
-- **Status:** Implemented, verified offline across all workspaces, committed, pushed, and Pull Request opened (**NOT merged**; AI remains **disabled by default** in production)
+- **Status:** Implemented, verified offline across all workspaces, and merged into `main` (AI remains **disabled by default** in production and **not live-tested** with external providers)
 - **Feature Branch:** `feature/phase-6-ngo-document-field-report-understanding` (branched from merged `main` at Phase 5 merge commit `28b72cb9be17590ded577d94bb2da60df253f88e`, PR #64)
 - **Implementation Commit SHA:** `9d80c11e21865bcd801e942f1f144cb876f589ff`
-- **Pull Request:** https://github.com/UniteCare-Team/UniteCare/pull/65 (**OPEN / NOT MERGED**)
+- **Pull Request:** https://github.com/UniteCare-Team/UniteCare/pull/65 (**MERGED** into `main` at `1fb0fc9ec957332ffd1bbf182cda90b393070918` on `2026-12-09T13:40:49Z`)
 - **Alembic Migration Head:** `0022_ai_cluster_context_verification` (single coherent head; **zero new database migrations required**)
 
 ---

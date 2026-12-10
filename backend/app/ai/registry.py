@@ -439,6 +439,7 @@ def build_default_task_registry() -> TaskRegistry:
             primary_model="llama-3.3-70b-versatile",
             fallback_models=(
                 "meta/llama-3.1-8b-instruct",
+                "meta-llama/llama-3.3-70b-instruct:free",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
@@ -495,7 +496,9 @@ def build_default_task_registry() -> TaskRegistry:
             output_schema=DocumentUnderstandingOutput,
             primary_model="gemini-2.5-flash",
             fallback_models=(
+                "llama-3.3-70b-versatile",
                 "meta/llama-3.1-8b-instruct",
+                "meta-llama/llama-3.3-70b-instruct:free",
                 MOCK_MULTIMODAL_VISION_MODEL,
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
@@ -541,6 +544,8 @@ def build_default_task_registry() -> TaskRegistry:
             primary_model="gemini-2.5-flash",
             fallback_models=(
                 "llama-3.3-70b-versatile",
+                "meta/llama-3.1-8b-instruct",
+                "meta-llama/llama-3.3-70b-instruct:free",
                 MOCK_MULTIMODAL_VISION_MODEL,
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
@@ -589,6 +594,7 @@ def build_default_task_registry() -> TaskRegistry:
             output_schema=InventoryAssistanceOutput,
             primary_model="meta/llama-3.1-8b-instruct",
             fallback_models=(
+                "llama-3.3-70b-versatile",
                 "@cf/meta/llama-3.1-8b-instruct",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
@@ -687,6 +693,7 @@ def build_default_task_registry() -> TaskRegistry:
             primary_model="meta/llama-3.1-8b-instruct",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct",
+                "llama-3.1-8b-instant",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
@@ -811,6 +818,7 @@ def build_default_task_registry() -> TaskRegistry:
             primary_model="llama-3.3-70b-versatile",
             fallback_models=(
                 "meta/llama-3.1-8b-instruct",
+                "meta-llama/llama-3.3-70b-instruct:free",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(

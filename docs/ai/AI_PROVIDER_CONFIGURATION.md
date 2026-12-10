@@ -4,7 +4,7 @@
 
 By default across development, staging, and production:
 - `UNITECARE_AI_ENABLED=false` — External AI gateway execution is **OFF**.
-- `UNITECARE_AI_ALLOW_PAID_MODELS=false` — Paid models are strictly blocked.
+- `UNITECARE_AI_ALLOW_PAID_MODELS=false` — Paid models are strictly blocked (startup validator rejects `true` in `staging` and `production`).
 - `UNITECARE_AI_ALLOW_BILLING_UPGRADE=false` — Startup validator rejects `true`.
 - `UNITECARE_AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE=false` — Startup validator rejects `true`.
 - `UNITECARE_AI_ALLOW_MOCK_PROVIDER=false` — Disabled by default; startup validator forbids `true` in `staging` and `production`.
@@ -46,7 +46,8 @@ List-type variables accept either JSON arrays (`["groq","nvidia_nim"]`) or comma
 | `UNITECARE_AI_TASK_DAILY_REQUEST_LIMIT` | `AI_TASK_DAILY_REQUEST_LIMIT` | `100` | No | Persistent daily request cap per task |
 | `UNITECARE_AI_MAX_INPUT_BYTES` | `AI_MAX_INPUT_BYTES` | `32768` | No | Global ceiling on serialized text input bytes |
 | `UNITECARE_AI_MAX_OUTPUT_TOKENS` | `AI_MAX_OUTPUT_TOKENS` | `1024` | No | Global ceiling on completion output tokens |
-| `UNITECARE_AI_REQUEST_TIMEOUT_SECONDS` | `AI_REQUEST_TIMEOUT_SECONDS` | `8.0` | No | Per-request HTTP timeout ceiling |
+| `UNITECARE_AI_MULTILINGUAL_ADDITIONAL_LANGUAGES` | `AI_MULTILINGUAL_ADDITIONAL_LANGUAGES` | `[]` | No | Optional regional translation language codes (JSON array or comma-separated string) |
+| `UNITECARE_AI_REQUEST_TIMEOUT_SECONDS` | `AI_REQUEST_TIMEOUT_SECONDS` | `8.0` | No | Per-request HTTP timeout ceiling (bounded `0.1`–`30.0` seconds) |
 | `UNITECARE_AI_COOLDOWN_SECONDS` | `AI_COOLDOWN_SECONDS` | `120` | No | Default persistent cooldown window |
 | `UNITECARE_AI_COOLDOWN_FAILURE_THRESHOLD` | `AI_COOLDOWN_FAILURE_THRESHOLD` | `3` | No | Consecutive transient failures before opening circuit |
 | `UNITECARE_AI_MAX_RETRIES` | `AI_MAX_RETRIES` | `1` | No | Maximum bounded retries on suitable transient failures (never retries 429/402) |
@@ -106,5 +107,5 @@ To add a new free-tier model without touching application business logic:
 ## 5. Local Development & Production Deployment Guidance
 
 - **Local Development (Offline / Zero-Cost):** Keep `UNITECARE_AI_ENABLED=false` (default) or enable `UNITECARE_AI_ALLOW_MOCK_PROVIDER=true` with `UNITECARE_AI_ENABLED=true` in `development`/`test` only.
-- **Database Migration Deployment:** Run `cd backend && uv run alembic upgrade head` (applies `0020_ai_gateway_persistent_accounting`, adding 3 additive tables with zero impact on existing tables).
+- **Database Migration Deployment:** Run `cd backend && uv run alembic upgrade head` (applies AI migrations `0020_ai_gateway_persistent_accounting`, `0021_ai_matching_context_verification`, and `0022_ai_cluster_context_verification`; current single head is `0022_ai_cluster_context_verification`). For Phase 3–8 per-task feature flags and current audit findings, see `docs/ai/UNITECARE_AI_COMPLETION_AUDIT.md`.
 - **Production Posture:** Keep `UNITECARE_AI_ENABLED=false` and `UNITECARE_AI_ENABLED_PROVIDERS=[]` until explicit operational approval and live free-tier account verification are completed. Do not overwrite existing production environment secrets.

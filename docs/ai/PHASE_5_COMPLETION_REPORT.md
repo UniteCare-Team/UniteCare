@@ -5,7 +5,7 @@
 **Branch:** `feature/phase-5-ai-assisted-need-drafting`  
 **Base Commit:** `c5a862505b7da9f9ff0d0fdf5d28a06fa6087fb0` (`main`, after PR #60, #61, #62, #63 merged)  
 **Alembic Head:** `0022_ai_cluster_context_verification` (no new migration required; reused `CommunityNeed.ai_provenance`)  
-**Pull Request:** https://github.com/UniteCare-Team/UniteCare/pull/64 (PR #64 — OPEN, targeting `main`)  
+**Pull Request:** https://github.com/UniteCare-Team/UniteCare/pull/64 (PR #64 — **MERGED** into `main` at `28b72cb9be17590ded577d94bb2da60df253f88e` on `2026-12-09T13:00:52Z`; AI remains disabled by default and not live-tested)  
 **Implementation Commit SHA:** `999209d2c984aea0407a8c80e47ef4d1f0b532ac`
 
 ---

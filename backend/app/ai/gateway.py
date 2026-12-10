@@ -70,6 +70,25 @@ from app.core.config import Settings, get_settings
 
 logger = logging.getLogger("unitecare.ai.gateway")
 
+# Authoritative mapping from registered tasks to their dedicated Settings feature flags.
+# Keeping this mapping in UnifiedAIGateway guarantees `/api/v1/ai/status` and `execute()`
+# share the exact same task-enablement policy enforced by the Needs Officer services.
+_TASK_SETTINGS_FLAGS: dict[str, str] = {
+    TaskIdentifier.NEED_MATCHING_VERIFICATION.value: "ai_matching_verification_enabled",
+    TaskIdentifier.NEED_CLUSTERING_VERIFICATION.value: "ai_cluster_verification_enabled",
+    TaskIdentifier.NEED_DRAFT_ASSISTANCE.value: "ai_need_draft_assistance_enabled",
+    TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value: (
+        "ai_ngo_document_field_report_understanding_enabled"
+    ),
+    TaskIdentifier.FIELD_REPORT_UNDERSTANDING.value: (
+        "ai_ngo_document_field_report_understanding_enabled"
+    ),
+    TaskIdentifier.INVENTORY_ASSISTANCE.value: "ai_inventory_assistance_enabled",
+    TaskIdentifier.MULTILINGUAL_TRANSLATION.value: "ai_multilingual_translation_enabled",
+    TaskIdentifier.AUDIO_SPEECH_PROCESSING.value: "ai_audio_speech_processing_enabled",
+    TaskIdentifier.SEMANTIC_EMBEDDING.value: "semantic_matching_enabled",
+}
+
 
 class UnifiedAIGateway:
     """Centralized, task-specific, zero-billing-safe AI gateway."""
@@ -126,6 +145,13 @@ class UnifiedAIGateway:
         disabled = {t.strip() for t in self._settings.ai_disabled_tasks if t.strip()}
         if task.task_id in disabled:
             return False
+        flag_attr = _TASK_SETTINGS_FLAGS.get(task.task_id)
+        if flag_attr is not None:
+            # Deferred/registry-disabled tasks (e.g. audio_speech_processing) stay
+            # disabled unless both the task definition and dedicated flag are enabled.
+            if not task.enabled:
+                return False
+            return bool(getattr(self._settings, flag_attr, False))
         enabled_override = {
             t.strip() for t in self._settings.ai_enabled_tasks if t.strip()
         }

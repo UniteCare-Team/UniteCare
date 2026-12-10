@@ -332,6 +332,7 @@ class Settings(BaseSettings):
         "ai_cloudflare_allowed_models",
         "ai_openrouter_allowed_models",
         "ai_gemini_allowed_models",
+        "ai_multilingual_additional_languages",
         mode="after",
     )
     @classmethod
@@ -645,7 +646,7 @@ class Settings(BaseSettings):
             "AI_MULTILINGUAL_TRANSLATION_REGENERATION_COOLDOWN_SECONDS",
         ),
     )
-    ai_multilingual_additional_languages: list[str] = Field(
+    ai_multilingual_additional_languages: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_AI_MULTILINGUAL_ADDITIONAL_LANGUAGES",
@@ -930,7 +931,15 @@ class Settings(BaseSettings):
         repr=False,
         exclude=True,
     )
-    ai_request_timeout_seconds: float = Field(default=8.0, ge=0.1, le=30.0)
+    ai_request_timeout_seconds: float = Field(
+        default=8.0,
+        ge=0.1,
+        le=30.0,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_REQUEST_TIMEOUT_SECONDS",
+            "AI_REQUEST_TIMEOUT_SECONDS",
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_ai_zero_billing_and_mock_safety(self) -> Settings:
@@ -938,6 +947,11 @@ class Settings(BaseSettings):
         if self.ai_allow_mock_provider and (self.is_production or self.is_staging):
             raise ValueError(
                 f"Security violation: AI_ALLOW_MOCK_PROVIDER is strictly forbidden in "
+                f"'{self.environment}' environment."
+            )
+        if self.ai_allow_paid_models and (self.is_production or self.is_staging):
+            raise ValueError(
+                f"Zero-billing policy violation: AI_ALLOW_PAID_MODELS is strictly forbidden in "
                 f"'{self.environment}' environment."
             )
         if self.ai_allow_billing_upgrade or self.ai_allow_automatic_credit_purchase:
