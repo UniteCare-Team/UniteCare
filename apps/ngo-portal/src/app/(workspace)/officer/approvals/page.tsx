@@ -92,6 +92,15 @@ export default function OfficerApprovalQueuePage() {
                       {URGENCY_LABELS[item.urgency]}
                     </span>
                     <span
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                        item.is_sensitive_or_high_impact
+                          ? 'bg-amber-50 border-amber-300 text-amber-900'
+                          : 'bg-slate-100 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {item.is_sensitive_or_high_impact ? 'Sensitive' : 'Standard'}
+                    </span>
+                    <span
                       className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${WORKFLOW_STATUS_STYLES[item.workflow_status]}`}
                     >
                       {WORKFLOW_STATUS_LABELS[item.workflow_status]}

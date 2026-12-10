@@ -121,6 +121,7 @@ from app.needs_officer.schemas import (
     ApprovedNeedsListResponse,
     AssessmentGroupAddSubmissionRequest,
     AssessmentGroupCreateRequest,
+    AssessmentGroupDeleteResponse,
     AssessmentGroupDetailResponse,
     AssessmentGroupFinalizeRequest,
     AssessmentGroupListItem,
@@ -168,6 +169,7 @@ from app.needs_officer.schemas import (
     MultilingualTranslateResponse,
     NeedApprovalDecisionRequest,
     NeedApprovalRecordResponse,
+    NeedApprovalSensitivityUpdateRequest,
     NeedDraftAiAssistRequest,
     NeedDraftAiAssistResponse,
     NeedDraftCreateRequest,
@@ -920,36 +922,23 @@ class NeedsOfficerService:
     def _evaluate_policy_for_need(
         self, policy: NgoNeedApprovalPolicy, need: CommunityNeed
     ) -> tuple[int, str, str]:
-        """Return (required_approvers_count, policy_code, human_policy_label)."""
-        is_high_impact = bool(need.is_sensitive_or_high_impact)
-        if (
-            policy.require_additional_approval_for_critical
-            and need.urgency == NeedUrgency.CRITICAL.value
-        ):
-            is_high_impact = True
-        if (
-            policy.high_manpower_threshold is not None
-            and need.manpower_required
-            and (need.min_manpower_required or 0) >= policy.high_manpower_threshold
-        ):
-            is_high_impact = True
+        """Return (required_approvers_count, policy_code, human_policy_label).
 
-        if is_high_impact and policy.sensitive_required_approvers >= 2:
+        Authoritative sensitivity-based approval rule:
+        - Not sensitive (any urgency, including critical): one authorized officer.
+        - Sensitive (any urgency, including low): two independent authorized officers.
+        """
+        del policy
+        if bool(need.is_sensitive_or_high_impact):
             return (
                 2,
-                "two_step_sensitive_high_impact",
-                "Two-Step Approval (Sensitive / High-Impact Need — requires additional authorized approver)",
-            )
-        if policy.ordinary_required_approvers >= 2:
-            return (
-                2,
-                "two_step_organization_policy",
-                "Two-Step Approval (Organization Policy requires 2 approvers)",
+                "two_step_sensitive",
+                "Sensitive need — two independent officer approvals required.",
             )
         return (
             1,
             "standard_single_officer",
-            "Standard Policy (One authorized Needs Officer may approve)",
+            "Standard verification — one officer approval required.",
         )
 
     def _compute_missing_required_fields(self, need: CommunityNeed) -> list[str]:
@@ -2014,6 +2003,7 @@ class NeedsOfficerService:
         principal: AuthenticatedPrincipal,
         *,
         status: FieldSubmissionStatus | None = None,
+        queue_scope: str | None = None,
         urgency: NeedUrgency | None = None,
         category: NeedCategory | None = None,
         verification_state: SubmissionVerificationState | None = None,
@@ -2030,6 +2020,12 @@ class NeedsOfficerService:
         enforce_officer_workspace_access(ctx)
         assert ctx.organization_id is not None
 
+        effective_queue_scope = (
+            queue_scope
+            if queue_scope in ("active", "progressed", "all")
+            else ("all" if status is not None else "active")
+        )
+
         branch_filter = resolve_branch_filter(ctx, branch_id)
         if sort_by == "triage_priority":
             # Fetch up to 200 matching rows to sort accurately by operational triage score
@@ -2037,6 +2033,7 @@ class NeedsOfficerService:
                 organization_id=ctx.organization_id,
                 allowed_branch_ids=branch_filter,
                 status=status.value if status else None,
+                queue_scope=effective_queue_scope,
                 urgency=urgency.value if urgency else None,
                 category=category.value if category else None,
                 verification_state=(
@@ -2066,6 +2063,7 @@ class NeedsOfficerService:
                 organization_id=ctx.organization_id,
                 allowed_branch_ids=branch_filter,
                 status=status.value if status else None,
+                queue_scope=effective_queue_scope,
                 urgency=urgency.value if urgency else None,
                 category=category.value if category else None,
                 verification_state=(
@@ -4321,6 +4319,113 @@ class NeedsOfficerService:
         assert loaded is not None
         return self._build_group_detail(loaded)
 
+    def delete_assessment_group(
+        self,
+        principal: AuthenticatedPrincipal,
+        group_id: UUID,
+        *,
+        reason: str | None = None,
+    ) -> AssessmentGroupDeleteResponse:
+        """Delete an Assessment Group safely while preserving all underlying source records."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        group = self._repo.get_group_by_id(group_id, load_links=True)
+        if group is None:
+            raise NeedsOfficerNotFoundError("Assessment group was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=group.organization_id,
+            entity_branch_id=group.branch_id,
+            entity_label="assessment group",
+        )
+
+        # Safeguard: never delete a group that already produced approved or approval-pending Needs
+        linked_needs = list(
+            self._session.scalars(
+                select(CommunityNeed).where(
+                    CommunityNeed.assessment_group_id == group.id
+                )
+            ).all()
+        )
+        protected_needs = [
+            n
+            for n in linked_needs
+            if n.workflow_status
+            in (
+                NeedWorkflowStatus.APPROVED.value,
+                NeedWorkflowStatus.PENDING_APPROVAL.value,
+                NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value,
+            )
+        ]
+        if protected_needs:
+            raise NeedsOfficerConflictError(
+                "This Assessment Group has already produced an approved or approval-pending "
+                "Community Need and cannot be deleted to preserve operational traceability."
+            )
+
+        # Detach any draft/returned/rejected Needs without deleting them or their source evidence links
+        detached_need_ids: list[UUID] = []
+        for need in linked_needs:
+            need.assessment_group_id = None
+            detached_need_ids.append(need.id)
+
+        # Clear target_group_id pointers on similarity matches so no dangling references remain
+        linked_matches = list(
+            self._session.scalars(
+                select(SubmissionSimilarityMatch).where(
+                    SubmissionSimilarityMatch.target_group_id == group.id
+                )
+            ).all()
+        )
+        for match in linked_matches:
+            match.target_group_id = None
+
+        # Detach all member associations while keeping underlying FieldSubmissions & attachments intact
+        detached_submission_ids: list[UUID] = [
+            lnk.submission_id for lnk in (group.submission_links or [])
+        ]
+        group.submission_links.clear()
+        self._session.flush()
+
+        group_title = group.title
+        prev_status = group.status
+        group_branch_id = group.branch_id
+        clean_reason = reason.strip() if reason and reason.strip() else None
+
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.ASSESSMENT_GROUP,
+            entity_id=group.id,
+            action="group.deleted",
+            branch_id=group_branch_id,
+            from_status=prev_status,
+            to_status="deleted",
+            reason=clean_reason,
+            details={
+                "title": group_title,
+                "detached_submission_ids": [
+                    str(sid) for sid in detached_submission_ids
+                ],
+                "detached_need_ids": [str(nid) for nid in detached_need_ids],
+                "underlying_records_preserved": True,
+            },
+        )
+        self._repo.delete_group(group)
+
+        return AssessmentGroupDeleteResponse(
+            deleted_group_id=group_id,
+            title=group_title,
+            detached_submission_ids=detached_submission_ids,
+            detached_need_ids=detached_need_ids,
+            message=(
+                f"Assessment Group '{group_title}' was deleted. "
+                f"{len(detached_submission_ids)} member association(s) were removed and all original records remain intact."
+            ),
+        )
+
     def remove_submission_from_group(
         self,
         principal: AuthenticatedPrincipal,
@@ -6039,6 +6144,10 @@ class NeedsOfficerService:
             need.contact_email = payload.contact_email.strip().lower() or None
         if payload.is_sensitive_or_high_impact is not None:
             need.is_sensitive_or_high_impact = payload.is_sensitive_or_high_impact
+        # Always keep required_approvals_count synchronized with current sensitivity classification
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, _, _ = self._evaluate_policy_for_need(policy, need)
+        need.required_approvals_count = req_count
         if payload.ai_provenance is not None:
             need.ai_provenance = _sanitize_ai_provenance(payload.ai_provenance)
 
@@ -6761,14 +6870,14 @@ class NeedsOfficerService:
             cycle_approvals = self._current_cycle_approvals(
                 n, approvals_map.get(n.id, [])
             )
-            _, _, policy_label = self._evaluate_policy_for_need(policy, n)
+            req_count, _, policy_label = self._evaluate_policy_for_need(policy, n)
             can_approve, cannot_reason = self._check_caller_can_approve_now(
                 ctx, n, policy, cycle_approvals
             )
             items.append(
                 ApprovalQueueItem(
                     **base.model_dump(),
-                    required_approvals_count=n.required_approvals_count,
+                    required_approvals_count=req_count,
                     completed_approvals_count=len(cycle_approvals),
                     policy_label=policy_label,
                     is_sensitive_or_high_impact=n.is_sensitive_or_high_impact,
@@ -6907,7 +7016,8 @@ class NeedsOfficerService:
         all_records = self._repo.load_approval_records(need.id)
         cycle_approvals = self._current_cycle_approvals(need, all_records)
         req_count, policy_code, _ = self._evaluate_policy_for_need(policy, need)
-        effective_required = max(need.required_approvals_count, req_count)
+        need.required_approvals_count = req_count
+        effective_required = req_count
         step_number = 2 if len(cycle_approvals) >= 1 else 1
         prev_status = need.workflow_status
 
@@ -7012,11 +7122,23 @@ class NeedsOfficerService:
                 raise NeedsOfficerAuthorizationError(
                     "Only an authorized Needs Officer may decide on initial approval."
                 )
-            if not payload.reason or len(payload.reason.strip()) < 5:
-                raise NeedsOfficerValidationError(
-                    "A clear reason (at least 5 characters) is required when returning or rejecting a Need."
+            raw_reason = (payload.reason or "").strip()
+            if payload.decision == NeedApprovalDecision.REJECTED:
+                if len(raw_reason) < 5:
+                    raise NeedsOfficerValidationError(
+                        "A clear reason (at least 5 characters) is required when rejecting a Need."
+                    )
+                audit_reason = raw_reason
+                stored_reason: str | None = raw_reason
+            else:
+                # Return for correction opens the existing Need Draft directly without blocking modal friction
+                audit_reason = (
+                    raw_reason
+                    if raw_reason
+                    else "Returned for officer review and correction."
                 )
-            reason_clean = payload.reason.strip()
+                stored_reason = raw_reason if raw_reason else None
+
             now = _utcnow()
             self._repo.add_approval_record(
                 NeedApprovalRecord(
@@ -7027,7 +7149,7 @@ class NeedsOfficerService:
                     approver_role=ctx.primary_actor_role,
                     decision=payload.decision.value,
                     policy_applied=policy_code,
-                    reason=reason_clean,
+                    reason=audit_reason,
                     decided_at=now,
                 )
             )
@@ -7037,7 +7159,7 @@ class NeedsOfficerService:
             else:
                 need.workflow_status = NeedWorkflowStatus.REJECTED.value
                 action_name = "need.rejected"
-            need.rejection_or_return_reason = reason_clean
+            need.rejection_or_return_reason = stored_reason
             self._session.flush()
 
             self._record_audit(
@@ -7048,10 +7170,77 @@ class NeedsOfficerService:
                 branch_id=need.branch_id,
                 from_status=prev_status,
                 to_status=need.workflow_status,
-                reason=reason_clean,
+                reason=audit_reason,
                 details={"policy_applied": policy_code},
             )
 
+        return self.get_approval_detail(principal, need.id)
+
+    def update_need_approval_sensitivity(
+        self,
+        principal: AuthenticatedPrincipal,
+        need_id: UUID,
+        payload: NeedApprovalSensitivityUpdateRequest,
+    ) -> ApprovalDetailResponse:
+        """Update sensitivity before final approval and recalculate approval requirement."""
+        ctx = self._authz.resolve(principal)
+        enforce_unrestricted(ctx)
+        enforce_officer_workspace_access(ctx)
+        assert ctx.organization_id is not None
+
+        need = self._repo.get_internal_need_by_id(need_id)
+        if (
+            need is None
+            or need.visibility_scope != NeedVisibilityScope.NGO_INTERNAL.value
+        ):
+            raise NeedsOfficerNotFoundError("Need approval item was not found.")
+        enforce_entity_scope(
+            ctx,
+            entity_org_id=need.submitting_organization_id,
+            entity_branch_id=need.branch_id,
+            entity_label="need approval record",
+        )
+        if need.workflow_status not in (
+            NeedWorkflowStatus.PENDING_APPROVAL.value,
+            NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value,
+        ):
+            raise NeedsOfficerConflictError(
+                f"Sensitivity cannot be changed on approval queue when Need is in status '{need.workflow_status}'."
+            )
+
+        prev_sensitive = bool(need.is_sensitive_or_high_impact)
+        prev_status = need.workflow_status
+        need.is_sensitive_or_high_impact = bool(payload.is_sensitive_or_high_impact)
+
+        policy = self._get_or_default_policy(ctx.organization_id)
+        req_count, policy_code, _ = self._evaluate_policy_for_need(policy, need)
+        need.required_approvals_count = req_count
+
+        # If sensitivity was removed while awaiting a 2nd approver, return to pending_approval so 1 officer can complete verification cleanly without silently auto-approving.
+        if (
+            not need.is_sensitive_or_high_impact
+            and need.workflow_status
+            == NeedWorkflowStatus.AWAITING_ADDITIONAL_APPROVAL.value
+        ):
+            need.workflow_status = NeedWorkflowStatus.PENDING_APPROVAL.value
+
+        self._session.flush()
+        self._record_audit(
+            ctx=ctx,
+            entity_type=AuditEntityType.COMMUNITY_NEED,
+            entity_id=need.id,
+            action="need.sensitivity_updated",
+            branch_id=need.branch_id,
+            from_status=prev_status,
+            to_status=need.workflow_status,
+            reason=payload.reason.strip() if payload.reason else None,
+            details={
+                "from_sensitive": prev_sensitive,
+                "to_sensitive": need.is_sensitive_or_high_impact,
+                "required_approvals_count": req_count,
+                "policy_applied": policy_code,
+            },
+        )
         return self.get_approval_detail(principal, need.id)
 
     def get_approval_policy(

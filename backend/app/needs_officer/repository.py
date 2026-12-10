@@ -30,11 +30,13 @@ from app.needs.enums import (
 )
 from app.needs.models import CommunityNeed, NeedLifecycleAuditLog
 from app.needs_officer.enums import (
+    AssessmentGroupStatus,
     AttachmentKind,
     AuditEntityType,
     ClinicalReviewStatus,
     DuplicateReviewState,
     FieldSubmissionStatus,
+    GroupOrigin,
     SubmissionVerificationState,
 )
 from app.needs_officer.models import (
@@ -662,6 +664,7 @@ class NeedsOfficerRepository:
         organization_id: UUID,
         allowed_branch_ids: frozenset[UUID] | None = None,
         status: str | None = None,
+        queue_scope: str | None = None,
         urgency: str | None = None,
         category: str | None = None,
         verification_state: str | None = None,
@@ -679,6 +682,43 @@ class NeedsOfficerRepository:
             if not allowed_branch_ids:
                 return [], 0
             filters.append(FieldSubmission.branch_id.in_(list(allowed_branch_ids)))
+        if queue_scope in ("active", "progressed"):
+            officer_group_subq = (
+                select(AssessmentGroupSubmission.submission_id)
+                .join(
+                    AssessmentGroup,
+                    AssessmentGroup.id == AssessmentGroupSubmission.group_id,
+                )
+                .where(
+                    AssessmentGroup.group_origin != GroupOrigin.SYSTEM_SUGGESTED.value,
+                    AssessmentGroup.status != AssessmentGroupStatus.CLOSED.value,
+                )
+                .scalar_subquery()
+            )
+            need_source_subq = (
+                select(NeedSourceSubmission.submission_id)
+                .join(CommunityNeed, CommunityNeed.id == NeedSourceSubmission.need_id)
+                .where(
+                    CommunityNeed.workflow_status != NeedWorkflowStatus.REJECTED.value
+                )
+                .scalar_subquery()
+            )
+            progressed_clause = or_(
+                FieldSubmission.status.in_(
+                    [
+                        FieldSubmissionStatus.PROCESSED.value,
+                        FieldSubmissionStatus.REJECTED.value,
+                        FieldSubmissionStatus.DUPLICATE_LINKED.value,
+                    ]
+                ),
+                FieldSubmission.linked_need_id.is_not(None),
+                FieldSubmission.id.in_(officer_group_subq),
+                FieldSubmission.id.in_(need_source_subq),
+            )
+            if queue_scope == "active":
+                filters.append(~progressed_clause)
+            else:
+                filters.append(progressed_clause)
         if status:
             filters.append(FieldSubmission.status == status)
         if urgency:
@@ -909,6 +949,10 @@ class NeedsOfficerRepository:
 
     def delete_group_submission_link(self, link: AssessmentGroupSubmission) -> None:
         self._session.delete(link)
+        self._session.flush()
+
+    def delete_group(self, group: AssessmentGroup) -> None:
+        self._session.delete(group)
         self._session.flush()
 
     def get_group_ids_for_submission(self, submission_id: UUID) -> list[UUID]:

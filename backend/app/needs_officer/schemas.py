@@ -824,6 +824,17 @@ class AssessmentGroupReviewRequest(BaseOfficerSchema):
     notes: str | None = Field(default=None, max_length=2000)
 
 
+class AssessmentGroupDeleteResponse(BaseModel):
+    deleted_group_id: UUID
+    title: str
+    detached_submission_ids: list[UUID] = Field(default_factory=list)
+    detached_need_ids: list[UUID] = Field(default_factory=list)
+    message: str
+
+
+SubmissionQueueScope = Literal["active", "progressed", "all"]
+
+
 class GroupConflictValueItem(BaseModel):
     submission_id: UUID
     submission_title: str
@@ -1194,6 +1205,11 @@ class ApprovalDetailResponse(NeedDraftDetailResponse):
 class NeedApprovalDecisionRequest(BaseOfficerSchema):
     decision: NeedApprovalDecision
     reason: str | None = Field(default=None, max_length=2000)
+
+
+class NeedApprovalSensitivityUpdateRequest(BaseOfficerSchema):
+    is_sensitive_or_high_impact: bool
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class NgoNeedApprovalPolicyResponse(BaseModel):

@@ -97,3 +97,5 @@ During manual testing, the team noted that an NGO **Inventory** module was not a
    - Verify the right pane states `Translation Unavailable — Manual Entry Optional` (never `AI-Assisted Translation`).
    - Verify manual human translation can be typed and applied cleanly without altering original text or duplicating notices on save/reopen.
 5. Only after **MT-05** passes cleanly on staging should the team decide on controlled single-provider activation for **MT-06 through MT-16**.
+
+> **Follow-up Workflow Simplification:** See [`NEEDS_OFFICER_WORKFLOW_SIMPLIFICATION.md`](./NEEDS_OFFICER_WORKFLOW_SIMPLIFICATION.md) for subsequent Assessment Group deletion, sensitivity-only approval correction, direct Return-for-Correction navigation, active incoming Field Submissions queue rules, and Need Officer UX simplification. MT-05 remains pending live staging manual acceptance.

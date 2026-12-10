@@ -73,6 +73,8 @@ export default function OfficerAssessmentGroupDetailPage({
   const [otherGroups, setOtherGroups] = useState<AssessmentGroupListItem[]>([]);
   const [movingSubId, setMovingSubId] = useState<string | null>(null);
   const [moveTargetGroupId, setMoveTargetGroupId] = useState('');
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
 
   const loadGroup = useCallback(async () => {
     setLoading(true);
@@ -234,6 +236,22 @@ export default function OfficerAssessmentGroupDetailPage({
       query.set('submissionIds', selectedForDraft.join(','));
     }
     router.push(`/officer/drafts/new?${query.toString()}`);
+  };
+
+  const handleDeleteGroup = async () => {
+    if (!group) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.needsOfficer.deleteGroup(group.id, deleteReason.trim() || undefined);
+      setDeleteModalOpen(false);
+      router.push('/officer/groups');
+    } catch (err) {
+      setDeleteModalOpen(false);
+      setError(getSafeUserErrorMessage(err, 'Unable to delete this Assessment Group.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleFinalizeGroup = async () => {
@@ -588,6 +606,18 @@ export default function OfficerAssessmentGroupDetailPage({
               Create Need Draft ({selectedForDraft.length} selected)
             </button>
           )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setDeleteReason('');
+              setDeleteModalOpen(true);
+            }}
+            data-testid="group-detail-delete-btn"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold disabled:opacity-50"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Delete Group
+          </button>
         </div>
       </div>
 
@@ -598,6 +628,72 @@ export default function OfficerAssessmentGroupDetailPage({
         >
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {deleteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="delete-group-confirm-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden text-xs">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900">Delete Assessment Group</h2>
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                aria-label="Close delete dialog"
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-slate-700">
+                Delete <strong className="text-slate-900">{group.title}</strong>?
+              </p>
+              <p className="text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                Deleting this group removes its membership associations only. All underlying field
+                submissions, attachments, and community needs remain intact and can be investigated
+                or grouped again.
+              </p>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Reason (Optional — recorded in audit log)
+                </label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="e.g. Reports belong to separate incidents"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setDeleteModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleDeleteGroup}
+                  data-testid="confirm-delete-group-btn"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Delete Group</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

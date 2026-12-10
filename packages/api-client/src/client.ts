@@ -45,6 +45,7 @@ import type {
   ApproveMembershipRequestPayload,
   ApprovedNeedsListResponse,
   AssessmentGroupDetail,
+  AssessmentGroupDeleteResponse,
   AssessmentGroupListResponse,
   AssessmentGroupStatus,
   AssignmentCompleteInput,
@@ -172,6 +173,7 @@ import type {
   SubmissionClinicalReviewInput,
   SubmissionContactLogCreateInput,
   SubmissionDuplicateReviewInput,
+  SubmissionQueueScope,
   SubmissionUnderstandInput,
   SubmissionVerificationState,
   SubmissionVerificationUpdateInput,
@@ -1135,6 +1137,7 @@ export class ApiClient {
     // Field Submissions
     listSubmissions: async (query?: {
       status?: FieldSubmissionStatus | string;
+      queue_scope?: SubmissionQueueScope;
       urgency?: NeedUrgency | string;
       category?: NeedCategory | string;
       verification_state?: SubmissionVerificationState | string;
@@ -1386,6 +1389,18 @@ export class ApiClient {
       );
     },
 
+    deleteGroup: async (
+      groupId: string,
+      reason?: string | null
+    ): Promise<AssessmentGroupDeleteResponse> => {
+      return this.request<AssessmentGroupDeleteResponse>(
+        `/needs-officer/groups/${groupId}`,
+        'DELETE',
+        undefined,
+        reason && reason.trim() ? { reason: reason.trim() } : undefined
+      );
+    },
+
     addSubmissionToGroup: async (
       groupId: string,
       payload: {
@@ -1634,6 +1649,17 @@ export class ApiClient {
       return this.request<ApprovalDetailResponse>(
         `/needs-officer/approvals/${needId}/decision`,
         'POST',
+        payload
+      );
+    },
+
+    updateApprovalSensitivity: async (
+      needId: string,
+      payload: { is_sensitive_or_high_impact: boolean; reason?: string | null }
+    ): Promise<ApprovalDetailResponse> => {
+      return this.request<ApprovalDetailResponse>(
+        `/needs-officer/approvals/${needId}/sensitivity`,
+        'PATCH',
         payload
       );
     },

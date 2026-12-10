@@ -394,19 +394,18 @@ export default function GovernancePolicyPage() {
                 />
               </div>
               <div className="space-y-2 pt-2">
-                <label className="flex items-center gap-2 text-xs text-slate-700">
+                <label className="flex items-center gap-2 text-xs text-slate-500">
                   <input
                     type="checkbox"
-                    checked={needPolicy.require_additional_approval_for_critical}
-                    onChange={(e) =>
-                      setNeedPolicy({
-                        ...needPolicy,
-                        require_additional_approval_for_critical: e.target.checked,
-                      })
-                    }
+                    disabled
+                    checked={false}
                     className="rounded border-slate-300 text-teal-600"
                   />
-                  <span>Require additional approver for Critical urgency Needs</span>
+                  <span>
+                    Approval count is governed strictly by sensitivity classification (non-sensitive
+                    needs require 1 officer at any urgency; sensitive needs require 2 independent
+                    officers).
+                  </span>
                 </label>
                 <label className="flex items-center gap-2 text-xs text-slate-700">
                   <input
