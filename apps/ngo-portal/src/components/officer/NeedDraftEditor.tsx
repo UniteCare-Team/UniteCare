@@ -903,16 +903,22 @@ export function NeedDraftEditor({
         data-testid="need-draft-form"
         className="lg:col-span-2 space-y-5"
       >
-        {initialDraft?.workflow_status === 'returned_for_correction' &&
-          initialDraft.rejection_or_return_reason && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
-              <p className="font-bold flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-rose-700" />
-                Returned for Correction
+        {initialDraft?.workflow_status === 'returned_for_correction' && (
+          <div
+            data-testid="draft-returned-for-correction-banner"
+            className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1"
+          >
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-amber-700" />
+              Returned for correction — review and update the highlighted information.
+            </p>
+            {initialDraft.rejection_or_return_reason && (
+              <p className="text-amber-900">
+                Reviewer note: {initialDraft.rejection_or_return_reason}
               </p>
-              <p>{initialDraft.rejection_or_return_reason}</p>
-            </div>
-          )}
+            )}
+          </div>
+        )}
 
         {bannerError && (
           <div
@@ -1781,21 +1787,38 @@ export function NeedDraftEditor({
             </div>
           </div>
 
-          <label className="flex items-center gap-2 pt-1 text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isSensitive}
-              onChange={(e) => {
-                setIsSensitive(e.target.checked);
-                setIsDirty(true);
-              }}
-              className="rounded border-slate-300 text-teal-600"
-            />
-            <span>
-              Flag as sensitive / high-impact Need (triggers additional approver check under NGO
-              policy)
-            </span>
-          </label>
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <label className="flex items-center gap-2 text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="draft-sensitive-checkbox"
+                checked={isSensitive}
+                onChange={(e) => {
+                  setIsSensitive(e.target.checked);
+                  setIsDirty(true);
+                }}
+                className="rounded border-slate-300 text-teal-600"
+              />
+              <span className="font-semibold">
+                Mark as sensitive need (requires two independent officer approvals)
+              </span>
+            </label>
+            <p
+              data-testid="draft-approval-policy-label"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                isSensitive
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isSensitive
+                  ? 'Sensitive need — two independent officer approvals required.'
+                  : 'Standard verification — one officer approval required.'}
+              </span>
+            </p>
+          </div>
         </section>
 
         {/* Action Footer */}

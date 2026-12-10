@@ -6,6 +6,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Clock,
   FileEdit,
   Inbox,
@@ -15,6 +16,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -42,13 +44,16 @@ import {
 } from '@/components/officer/officer-utils';
 
 export default function OfficerAssessmentGroupsPage() {
-  const { selectedBranchId } = useOfficerWorkspace();
+  const { selectedBranchId, refreshCounts } = useOfficerWorkspace();
   const [groups, setGroups] = useState<AssessmentGroupListItem[]>([]);
   const [catalogCategories, setCatalogCategories] = useState<
     { category: NeedCategory; label: string }[]
   >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AssessmentGroupListItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [urgencyFilter, setUrgencyFilter] = useState<string>('');
@@ -148,6 +153,25 @@ export default function OfficerAssessmentGroupsPage() {
     }
     return copy;
   }, [groups, sortBy]);
+
+  const handleConfirmDeleteGroup = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await apiClient.needsOfficer.deleteGroup(deleteTarget.id);
+      setDeleteTarget(null);
+      setSelectedForMerge((prev) => prev.filter((id) => id !== res.deleted_group_id));
+      setFeedback(res.message);
+      await Promise.all([loadGroups(), refreshCounts()]);
+    } catch (err) {
+      setDeleteTarget(null);
+      setError(getSafeUserErrorMessage(err, 'Unable to delete this Assessment Group.'));
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const openCreateModal = async () => {
     setCreateError(null);
@@ -408,6 +432,16 @@ export default function OfficerAssessmentGroupsPage() {
         </div>
       )}
 
+      {feedback && (
+        <div
+          data-testid="groups-feedback-banner"
+          className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
       {/* Priority-Ordered Group Cards */}
       {loading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 flex flex-col items-center justify-center text-slate-500">
@@ -627,6 +661,16 @@ export default function OfficerAssessmentGroupsPage() {
                         <span>Create Draft</span>
                       </Link>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(g)}
+                      data-testid={`delete-group-btn-${g.id}`}
+                      aria-label={`Delete group ${g.title}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-800 text-[11px] font-semibold"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete</span>
+                    </button>
                     <Link
                       href={`/officer/groups/${g.id}`}
                       data-testid={`open-group-btn-${g.id}`}
@@ -640,6 +684,60 @@ export default function OfficerAssessmentGroupsPage() {
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Delete Assessment Group Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="delete-group-confirm-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden text-xs">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900">Delete Assessment Group</h2>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close delete dialog"
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-slate-700">
+                Delete <strong className="text-slate-900">{deleteTarget.title}</strong>?
+              </p>
+              <p className="text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                Deleting this group removes its membership associations only. All original field
+                submissions, attachments, and community needs remain intact and can be assigned to
+                another valid group.
+              </p>
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleConfirmDeleteGroup}
+                  data-testid="confirm-delete-group-btn"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{deleting ? 'Deleting...' : 'Delete Group'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

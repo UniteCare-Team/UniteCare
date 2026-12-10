@@ -535,20 +535,36 @@ export function NeedInvestigationWorkspace({
   const contactLogs = submission.contact_verification_logs || [];
   const dupCount = submission.duplicate_candidates?.length || 0;
 
+  const locationSummary = [
+    submission.locality,
+    submission.city,
+    submission.state_province,
+    submission.pin_code ? `PIN ${submission.pin_code}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   return (
     <section
       data-testid="officer-investigation-workspace"
       className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden space-y-4 p-4"
     >
-      {/* Header */}
-      <div className="space-y-2">
+      {/* Clear Action-Oriented Header */}
+      <div
+        data-testid="officer-submission-summary-header"
+        className="space-y-2.5 pb-3 border-b border-slate-100"
+      >
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="space-y-0.5">
             <p className="text-[11px] font-semibold text-teal-700">
-              {submission.beneficiary_alias || `Case #${submission.id.slice(0, 6).toUpperCase()}`} •{' '}
+              {submission.beneficiary_alias || `Ref #${submission.id.slice(0, 8).toUpperCase()}`} •{' '}
               {CATEGORY_LABELS[(submission.category || 'other') as keyof typeof CATEGORY_LABELS]}
             </p>
             <h2 className="text-base font-bold text-slate-900">{submission.title}</h2>
+            <p className="text-[11px] text-slate-600">
+              {locationSummary || 'Location pending'} • Reported by{' '}
+              <span className="font-medium text-slate-800">{submission.submitter_name}</span>
+            </p>
           </div>
           <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
             <Lock className="w-3 h-3" /> Private NGO Evidence
@@ -588,93 +604,131 @@ export function NeedInvestigationWorkspace({
         </div>
       )}
 
-      {/* Non-Linear 4-Stage Workflow Stepper */}
-      <WorkflowStepper
-        submission={submission}
-        onJumpToTab={onTabChange}
-        onRequestClarification={() => openModal('clarification')}
-      />
-
-      {/* Officer Action Bar (preserves all existing test IDs) */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-3">
-        {submission.status !== 'under_review' &&
-          submission.status !== 'processed' &&
-          submission.status !== 'rejected' && (
+      {/* Primary Next Step + Organized Secondary Actions (preserves all capabilities & test IDs) */}
+      <div className="space-y-2 border-b border-slate-200 pb-3">
+        <div
+          data-testid="officer-primary-actions-bar"
+          className="flex flex-wrap items-center gap-2"
+        >
+          {submission.status === 'submitted' && (
             <button
               type="button"
               disabled={busy}
               onClick={handleStartReview}
               data-testid="action-start-review"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               Mark Under Review
             </button>
           )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => openModal('group')}
-          data-testid="action-add-to-group"
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold"
-        >
-          <Layers className="w-3.5 h-3.5 text-teal-600" />
-          Add to Assessment Group
-        </button>
-        <button
-          type="button"
-          onClick={() => router.push(`/officer/drafts/new?submissionId=${submission.id}`)}
-          data-testid="action-create-need-draft"
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold"
-        >
-          <FileEdit className="w-3.5 h-3.5" />
-          Create Need Draft
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => openModal('link_need')}
-          data-testid="action-link-need"
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold"
-        >
-          <Link2 className="w-3.5 h-3.5 text-slate-600" />
-          Link to Existing Need
-        </button>
-        {submission.status !== 'processed' && submission.status !== 'rejected' && (
-          <>
+          {submission.status === 'clarification_required' && (
             <button
               type="button"
               disabled={busy}
-              onClick={() => openModal('clarification')}
-              data-testid="action-request-clarification"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold"
+              onClick={handleStartReview}
+              data-testid="action-start-review"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
             >
-              <MessageSquareWarning className="w-3.5 h-3.5" />
-              Request Clarification
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Resume Review
             </button>
+          )}
+          {submission.linked_need_id ? (
+            <button
+              type="button"
+              onClick={() => router.push(`/officer/drafts/${submission.linked_need_id}`)}
+              data-testid="action-create-need-draft"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+            >
+              <FileEdit className="w-3.5 h-3.5" />
+              Continue Need Draft
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => router.push(`/officer/drafts/new?submissionId=${submission.id}`)}
+              data-testid="action-create-need-draft"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+            >
+              <FileEdit className="w-3.5 h-3.5" />
+              Create Need Draft
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => openModal('group')}
+            data-testid="action-add-to-group"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold"
+          >
+            <Layers className="w-3.5 h-3.5 text-teal-600" />
+            Assign to Assessment Group
+          </button>
+        </div>
+
+        <details
+          data-testid="officer-more-actions-disclosure"
+          className="text-[11px]"
+        >
+          <summary className="cursor-pointer font-semibold text-slate-600 hover:text-slate-900 select-none">
+            More actions (Link existing need, clarification, duplicate, reject)
+          </summary>
+          <div className="flex flex-wrap items-center gap-1.5 pt-2">
             <button
               type="button"
               disabled={busy}
-              onClick={() => openModal('duplicate')}
-              data-testid="action-mark-duplicate"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+              onClick={() => openModal('link_need')}
+              data-testid="action-link-need"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-semibold"
             >
-              <Copy className="w-3.5 h-3.5" />
-              Mark Duplicate
+              <Link2 className="w-3.5 h-3.5 text-slate-600" />
+              Link to Existing Need
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => openModal('reject')}
-              data-testid="action-reject-submission"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-semibold"
-            >
-              <XCircle className="w-3.5 h-3.5" />
-              Reject
-            </button>
-          </>
-        )}
+            {submission.status !== 'processed' && submission.status !== 'rejected' && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openModal('clarification')}
+                  data-testid="action-request-clarification"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-semibold"
+                >
+                  <MessageSquareWarning className="w-3.5 h-3.5" />
+                  Request Clarification
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openModal('duplicate')}
+                  data-testid="action-mark-duplicate"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Mark Duplicate
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openModal('reject')}
+                  data-testid="action-reject-submission"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[11px] font-semibold"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Reject
+                </button>
+              </>
+            )}
+          </div>
+        </details>
       </div>
+
+      {/* Compact Workflow Progress */}
+      <WorkflowStepper
+        submission={submission}
+        onJumpToTab={onTabChange}
+        onRequestClarification={() => openModal('clarification')}
+      />
 
       {/* Investigation Tabs */}
       <div

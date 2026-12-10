@@ -2254,6 +2254,16 @@ export interface AssessmentGroupDetail extends AssessmentGroupListItem {
   audit_history: OfficerAuditLogItem[];
 }
 
+export interface AssessmentGroupDeleteResponse {
+  deleted_group_id: string;
+  title: string;
+  detached_submission_ids: string[];
+  detached_need_ids: string[];
+  message: string;
+}
+
+export type SubmissionQueueScope = 'active' | 'progressed' | 'all';
+
 export interface SkillRequirementInput {
   category_code?: string | null;
   category_label?: string | null;

@@ -55,6 +55,7 @@ from app.needs_officer.schemas import (
     ApprovedNeedsListResponse,
     AssessmentGroupAddSubmissionRequest,
     AssessmentGroupCreateRequest,
+    AssessmentGroupDeleteResponse,
     AssessmentGroupDetailResponse,
     AssessmentGroupFinalizeRequest,
     AssessmentGroupListResponse,
@@ -83,6 +84,7 @@ from app.needs_officer.schemas import (
     MultilingualTranslateRequest,
     MultilingualTranslateResponse,
     NeedApprovalDecisionRequest,
+    NeedApprovalSensitivityUpdateRequest,
     NeedDraftAiAssistRequest,
     NeedDraftAiAssistResponse,
     NeedDraftCreateRequest,
@@ -112,6 +114,7 @@ from app.needs_officer.schemas import (
     SubmissionIntakeExtractRequest,
     SubmissionIntakeExtractResponse,
     SubmissionLinkNeedRequest,
+    SubmissionQueueScope,
     SubmissionRejectRequest,
     SubmissionReviewNotesUpdate,
     SubmissionStartReviewRequest,
@@ -303,6 +306,7 @@ def list_field_submissions(
     status_filter: Annotated[
         FieldSubmissionStatus | None, Query(alias="status")
     ] = None,
+    queue_scope: Annotated[SubmissionQueueScope | None, Query()] = None,
     urgency: Annotated[NeedUrgency | None, Query()] = None,
     category: Annotated[NeedCategory | None, Query()] = None,
     verification_state: Annotated[SubmissionVerificationState | None, Query()] = None,
@@ -322,6 +326,7 @@ def list_field_submissions(
         return service.list_field_submissions(
             principal,
             status=status_filter,
+            queue_scope=queue_scope,
             urgency=urgency,
             category=category,
             verification_state=verification_state,
@@ -890,6 +895,25 @@ def update_assessment_group(
         raise _map_exception(exc) from exc
 
 
+@router.delete("/groups/{group_id}", response_model=AssessmentGroupDeleteResponse)
+def delete_assessment_group(
+    group_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+    reason: Annotated[str | None, Query(max_length=500)] = None,
+) -> AssessmentGroupDeleteResponse:
+    try:
+        res = service.delete_assessment_group(principal, group_id, reason=reason)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
 @router.post(
     "/groups/{group_id}/submissions", response_model=AssessmentGroupDetailResponse
 )
@@ -1363,6 +1387,25 @@ def decide_need_approval(
 ) -> ApprovalDetailResponse:
     try:
         res = service.decide_need_approval(principal, need_id, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.patch("/approvals/{need_id}/sensitivity", response_model=ApprovalDetailResponse)
+def update_need_approval_sensitivity(
+    need_id: UUID,
+    payload: NeedApprovalSensitivityUpdateRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ApprovalDetailResponse:
+    try:
+        res = service.update_need_approval_sensitivity(principal, need_id, payload)
         db.commit()
         return res
     except Exception as exc:

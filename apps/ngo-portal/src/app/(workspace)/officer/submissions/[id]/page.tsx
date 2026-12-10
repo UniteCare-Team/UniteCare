@@ -128,7 +128,7 @@ export default function OfficerSubmissionDetailPage({
         </Link>
       </div>
 
-      {/* Structured Volunteer Intake & Continuous Similarity Matches */}
+      {/* Progressive Disclosure: Location Details & Related Reports */}
       {(submission.pin_code ||
         submission.ward_or_gp ||
         submission.landmark ||
@@ -136,16 +136,20 @@ export default function OfficerSubmissionDetailPage({
         submission.additional_feedback ||
         submission.matching_status ||
         (submission.similarity_matches && submission.similarity_matches.length > 0)) && (
-        <div
+        <details
+          open={Boolean(submission.similarity_matches && submission.similarity_matches.length > 0)}
           data-testid="submission-similarity-context"
-          className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3 text-xs"
+          className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs text-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <summary className="flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none list-none">
             <div className="flex flex-wrap items-center gap-2">
               <Sparkles className="w-4 h-4 text-teal-600" />
-              <h2 className="font-bold text-slate-900">
-                Structured Source Location &amp; Continuous Similarity Matches
-              </h2>
+              <span className="font-bold text-slate-900">
+                Location Details &amp; Related Reports
+                {submission.similarity_matches && submission.similarity_matches.length > 0
+                  ? ` (${submission.similarity_matches.length})`
+                  : ''}
+              </span>
               {submission.matching_status && (
                 <span
                   className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${MATCHING_STATUS_STYLES[submission.matching_status]}`}
@@ -168,7 +172,9 @@ export default function OfficerSubmissionDetailPage({
                 ))}
               </div>
             )}
-          </div>
+          </summary>
+
+          <div className="space-y-3 pt-3 mt-3 border-t border-slate-100">
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] text-slate-700">
             {submission.pin_code && (
@@ -330,7 +336,8 @@ export default function OfficerSubmissionDetailPage({
               </div>
             </div>
           )}
-        </div>
+          </div>
+        </details>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

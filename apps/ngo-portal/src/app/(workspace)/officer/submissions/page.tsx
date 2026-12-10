@@ -21,6 +21,7 @@ import {
   type FieldSubmissionListItem,
   type FieldSubmissionStatus,
   type NeedUrgency,
+  type SubmissionQueueScope,
 } from '@unitecare/api-client';
 import { apiClient } from '@/lib/api';
 import { useOfficerWorkspace } from '@/lib/officer-context';
@@ -50,6 +51,9 @@ function OfficerSubmissionsContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [queueScope, setQueueScope] = useState<SubmissionQueueScope>(
+    searchParams?.get('status') ? 'all' : 'active'
+  );
   const [statusFilter, setStatusFilter] = useState<string>(
     searchParams?.get('status') || ''
   );
@@ -98,7 +102,7 @@ function OfficerSubmissionsContent() {
 
   useEffect(() => {
     setPage(0);
-  }, [statusFilter, urgencyFilter, categoryFilter, selectedBranchId, dateFrom, dateTo]);
+  }, [queueScope, statusFilter, urgencyFilter, categoryFilter, selectedBranchId, dateFrom, dateTo]);
 
   const loadSubmissions = useCallback(async () => {
     setLoading(true);
@@ -106,6 +110,7 @@ function OfficerSubmissionsContent() {
     try {
       const res = await apiClient.needsOfficer.listSubmissions({
         status: statusFilter || undefined,
+        queue_scope: statusFilter ? 'all' : queueScope,
         urgency: urgencyFilter || undefined,
         category: categoryFilter || undefined,
         branch_id: selectedBranchId || undefined,
@@ -124,7 +129,7 @@ function OfficerSubmissionsContent() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, urgencyFilter, categoryFilter, selectedBranchId, dateFrom, dateTo, debouncedSearch, page]);
+  }, [queueScope, statusFilter, urgencyFilter, categoryFilter, selectedBranchId, dateFrom, dateTo, debouncedSearch, page]);
 
   useEffect(() => {
     loadSubmissions();
@@ -193,8 +198,9 @@ function OfficerSubmissionsContent() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Permanent log of original volunteer and field worker reports (duplicates are always
-            preserved alongside source evidence).
+            {queueScope === 'active'
+              ? 'Incoming field reports awaiting officer review or assignment. Progressed items move to History while preserving original records.'
+              : 'Progressed field reports already assigned to an Assessment Group, Need Draft, or completed workflow (original records preserved).'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start">
@@ -219,9 +225,41 @@ function OfficerSubmissionsContent() {
         </div>
       </div>
 
-      {/* Compact Search + Optional Filter Panel */}
+      {/* Compact Search + Queue Scope Toggle + Optional Filter Panel */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <button
+              type="button"
+              data-testid="submissions-queue-active-btn"
+              onClick={() => {
+                setStatusFilter('');
+                setQueueScope('active');
+              }}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                queueScope === 'active' && !statusFilter
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Incoming Queue
+            </button>
+            <button
+              type="button"
+              data-testid="submissions-queue-progressed-btn"
+              onClick={() => {
+                setStatusFilter('');
+                setQueueScope('progressed');
+              }}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${
+                queueScope === 'progressed' && !statusFilter
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Progressed / History
+            </button>
+          </div>
           <div className="relative flex-1 min-w-[220px] max-w-md">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input

@@ -1862,3 +1862,85 @@ test('BUG-MT05-04: NeedDraft create, update, assist, and approval preserve optio
   const approval = await client.needsOfficer.getApproval('draft-pin-1');
   assert.equal(approval.pin_code, '743370');
 });
+
+test('Needs Officer workflow simplification endpoints: deleteGroup, updateApprovalSensitivity, direct return, and queue_scope', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    calls.push({
+      url,
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    if (url.includes('/needs-officer/groups/grp-1') && init?.method === 'DELETE') {
+      return new Response(
+        JSON.stringify({
+          deleted_group_id: 'grp-1',
+          title: 'Invalid Group',
+          detached_submission_ids: ['sub-1'],
+          detached_need_ids: [],
+          message: 'Assessment Group deleted.',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.includes('/needs-officer/submissions')) {
+      return new Response(
+        JSON.stringify({ items: [], total: 0, skip: 0, limit: 25 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'need-1',
+        title: 'Clean Water Need',
+        description: 'Operational water need.',
+        category: 'food_and_nutrition',
+        urgency: 'critical',
+        workflow_status: 'pending_approval',
+        city: 'Kolkata',
+        state_province: 'West Bengal',
+        country_code: 'IN',
+        required_skills: [],
+        manpower_required: false,
+        required_resources: [],
+        is_sensitive_or_high_impact: false,
+        required_approvals_count: 1,
+        policy_label: 'Standard verification — one officer approval required.',
+        fields_requiring_confirmation: [],
+        source_submissions_count: 1,
+        source_submissions: [],
+        approval_history: [],
+        audit_history: [],
+        created_by_name: 'Officer One',
+        missing_required_fields: [],
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T00:00:00Z',
+        completed_approvals_count: 0,
+        can_caller_approve_now: true,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const del = await client.needsOfficer.deleteGroup('grp-1', 'Unrelated reports');
+  assert.equal(del.deleted_group_id, 'grp-1');
+  assert.equal(calls[0].method, 'DELETE');
+  assert.ok(calls[0].url.includes('reason=Unrelated+reports'));
+
+  await client.needsOfficer.listSubmissions({ queue_scope: 'active' });
+  assert.ok(calls[1].url.includes('queue_scope=active'));
+
+  const sens = await client.needsOfficer.updateApprovalSensitivity('need-1', {
+    is_sensitive_or_high_impact: false,
+  });
+  assert.equal(sens.required_approvals_count, 1);
+  assert.equal(calls[2].method, 'PATCH');
+  assert.ok(calls[2].url.endsWith('/needs-officer/approvals/need-1/sensitivity'));
+});

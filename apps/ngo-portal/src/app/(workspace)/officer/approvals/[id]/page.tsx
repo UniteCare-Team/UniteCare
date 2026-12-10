@@ -2,6 +2,7 @@
 
 import React, { use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   AlertTriangle,
@@ -36,7 +37,8 @@ export default function OfficerApprovalDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { refreshCounts } = useOfficerWorkspace();
+  const router = useRouter();
+  const { context, refreshCounts } = useOfficerWorkspace();
 
   const [detail, setDetail] = useState<ApprovalDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,6 +46,7 @@ export default function OfficerApprovalDetailPage({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [sensitivityUpdating, setSensitivityUpdating] = useState(false);
 
   const [confirmDecision, setConfirmDecision] = useState<NeedApprovalDecision | null>(null);
   const [decisionReason, setDecisionReason] = useState('');
@@ -64,6 +67,49 @@ export default function OfficerApprovalDetailPage({
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  const handleDirectReturnForCorrection = async () => {
+    setSubmitting(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await apiClient.needsOfficer.decideApproval(id, {
+        decision: 'returned_for_correction',
+      });
+      await refreshCounts();
+      router.push(`/officer/drafts/${id}`);
+    } catch (err) {
+      setActionError(
+        getSafeUserErrorMessage(err, 'Unable to open Need Draft for correction.')
+      );
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleSensitivity = async (nextSensitive: boolean) => {
+    if (!detail) return;
+    setSensitivityUpdating(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const updated = await apiClient.needsOfficer.updateApprovalSensitivity(id, {
+        is_sensitive_or_high_impact: nextSensitive,
+      });
+      setDetail(updated);
+      setActionSuccess(
+        nextSensitive
+          ? 'Marked as sensitive — two independent officer approvals are now required.'
+          : 'Removed sensitive classification — standard verification (one officer approval) now applies.'
+      );
+      await refreshCounts();
+    } catch (err) {
+      setActionError(
+        getSafeUserErrorMessage(err, 'Unable to update sensitivity classification.')
+      );
+    } finally {
+      setSensitivityUpdating(false);
+    }
+  };
 
   const handleConfirmDecision = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,6 +191,16 @@ export default function OfficerApprovalDetailPage({
           >
             {URGENCY_LABELS[detail.urgency]} Urgency
           </span>
+          <span
+            data-testid="approval-sensitivity-badge"
+            className={`px-2 py-0.5 rounded-full border font-semibold ${
+              detail.is_sensitive_or_high_impact
+                ? 'bg-amber-50 border-amber-300 text-amber-900'
+                : 'bg-slate-100 border-slate-200 text-slate-700'
+            }`}
+          >
+            {detail.is_sensitive_or_high_impact ? 'Sensitive Need' : 'Standard (Non-Sensitive)'}
+          </span>
           <span className="text-slate-600 font-medium">
             Approvals: {detail.completed_approvals_count} / {detail.required_approvals_count}
           </span>
@@ -177,11 +233,35 @@ export default function OfficerApprovalDetailPage({
 
       {/* Policy & Action Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="text-xs space-y-1">
-          <p className="font-bold text-slate-900 flex items-center gap-1.5">
+        <div className="text-xs space-y-1.5">
+          <p
+            data-testid="approval-policy-label"
+            className="font-bold text-slate-900 flex items-center gap-1.5"
+          >
             <ShieldCheck className="w-4 h-4 text-teal-600" />
-            <span>Applicable Policy: {detail.policy_label}</span>
+            <span>
+              {detail.is_sensitive_or_high_impact
+                ? 'Sensitive need — two independent officer approvals required.'
+                : 'Standard verification — one officer approval required.'}
+            </span>
           </p>
+          {isDecidable && context?.can_manage_drafts && (
+            <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="approval-sensitivity-toggle"
+                disabled={sensitivityUpdating || submitting}
+                checked={detail.is_sensitive_or_high_impact}
+                onChange={(e) => handleToggleSensitivity(e.target.checked)}
+                className="rounded border-slate-300 text-teal-600"
+              />
+              <span>
+                {sensitivityUpdating
+                  ? 'Updating sensitivity...'
+                  : 'Sensitive need (requires 2 independent officers; urgency alone does not require dual approval)'}
+              </span>
+            </label>
+          )}
           {!detail.can_caller_approve_now && detail.cannot_approve_reason && (
             <p className="text-amber-800 font-medium">{detail.cannot_approve_reason}</p>
           )}
@@ -204,10 +284,7 @@ export default function OfficerApprovalDetailPage({
             <button
               type="button"
               disabled={submitting}
-              onClick={() => {
-                setDecisionReason('');
-                setConfirmDecision('returned_for_correction');
-              }}
+              onClick={handleDirectReturnForCorrection}
               data-testid="approval-return-btn"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold"
             >

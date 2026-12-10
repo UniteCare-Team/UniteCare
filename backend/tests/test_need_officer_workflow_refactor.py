@@ -215,9 +215,17 @@ def test_groups_priority_sorting_category_filtering_and_duplicate_counts(
     assert len(groups_med.json()["items"]) == 1
     assert groups_med.json()["items"][0]["primary_category"] == "healthcare"
 
-    # Field submissions remain preserved and include clickable group linkage
-    subs_list = client.get(
+    # Active incoming Field Submissions queue excludes grouped submissions,
+    # while progressed/history view preserves them with clickable group linkage
+    active_list = client.get(
         "/api/v1/needs-officer/submissions",
+        headers=officer_headers,
+    )
+    assert active_list.status_code == 200
+    assert all(s["id"] != food_1_id for s in active_list.json()["items"])
+
+    subs_list = client.get(
+        "/api/v1/needs-officer/submissions?queue_scope=progressed",
         headers=officer_headers,
     )
     assert subs_list.status_code == 200
