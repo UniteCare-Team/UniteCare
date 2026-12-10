@@ -2,7 +2,7 @@
 
 ## 1. Provider Selection & Zero-Billing Configuration
 
-- **Primary Model:** `gemini-2.5-flash-lite` via Google Gemini Developer API (`GeminiProviderAdapter`)
+- **Primary Model:** `gemini-3.5-flash-lite` via Google Gemini Developer API (`GeminiProviderAdapter`, using `thinkingLevel=MINIMAL` and structured JSON; `gemini-2.5-flash-lite` kept for backward compatibility)
   - Free-tier condition: API key must come from a Google AI Studio project with **no Cloud Billing account linked** (Google enforces hard rate/quota limits with HTTP 429 rather than billing overages).
 - **Fallback Model:** `@cf/meta/llama-3.1-8b-instruct-fast` via Cloudflare Workers AI (`CloudflareWorkersAIAdapter`)
   - Free-tier condition: Must run on a **Cloudflare Workers Free** account (hard stop at 10,000 Neurons/day with $0 billing).
@@ -21,7 +21,7 @@ Configure these server-side environment variables in Render Dashboard (`unitecar
   - `UNITECARE_AI_ALLOW_MOCK_PROVIDER=false`
 - **Primary Zero-Billing Provider (Google AI Studio — no Cloud Billing linked):**
   - `GEMINI_ENABLED=true`
-  - `GEMINI_DEFAULT_MODEL=gemini-2.5-flash-lite`
+  - `GEMINI_DEFAULT_MODEL=gemini-3.5-flash-lite`
   - `GEMINI_API_KEY=<google-ai-studio-free-project-secret>`
   - `UNITECARE_AI_GEMINI_DAILY_REQUEST_LIMIT=100`
 - **Optional Free Fallback Provider (Cloudflare Workers Free plan only):**
@@ -38,7 +38,7 @@ Configure these server-side environment variables in Render Dashboard (`unitecar
 2. Open **AI Need Intake** from the Needs Officer sidebar (`AI Need Intake`), Officer Overview (`AI-Assisted Need Intake`), or `/officer/drafts/new?intake=ai`.
 3. Paste the complete synthetic requirement:
    > `Our community centre in Kolkata needs 200 food packets for families affected by flooding. We need delivery within two days. Please arrange assistance.`
-4. Click **Extract with AI** and observe the loading state followed by structured extraction (`Flood Relief Food Packets — Kolkata Community Centre`, category `food_and_nutrition`, urgency `high`, resource `200 Food Packets`, city `Kolkata`, requested deadline `within two days`).
+4. Click **Extract with AI** and observe the loading state followed by structured extraction (`Flood Relief Food Packets — Kolkata Community Centre`, category `food_and_nutrition`, urgency `high`, resource `200 Food Packets`, city `Kolkata`, requested deadline `within two days`) via `gemini` / `gemini-3.5-flash-lite`.
 5. Inspect the **Missing Information** and **Ambiguities** panels confirming that AI flagged missing fields (exact street address/locality, state/province, PIN code, NGO contact details, exact calendar target date, exact family count) instead of inventing them.
 6. Test incomplete/ambiguous edge case: clear and submit `"Need urgent help near the river bank soon."` to demonstrate AI leaves city/resources empty and lists every missing detail explicitly.
 7. Return to the Kolkata flood extraction, observe the amber **`Suggested — Review Required`** badges on populated fields, edit the title or complete missing fields (Street Address, `West Bengal`, NGO Contact Details) to see badges transition to **`Edited by Officer`**.

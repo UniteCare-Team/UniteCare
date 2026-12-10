@@ -282,17 +282,71 @@ def test_cloudflare_enabled_setting_isolated_from_secret_presence() -> None:
 def test_gemini_bounded_thinking_budget_and_empty_vs_valid_classification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Gemini disables thinking on bounded requests only when supported and distinguishes MAX_TOKENS exhaustion."""
+    """Gemini applies model-compatible minimal thinking (3.5 thinkingLevel, 2.5 thinkingBudget) and detects MAX_TOKENS."""
     sum_task = build_default_task_registry().get(
         TaskIdentifier.TEXT_SUMMARIZATION.value
     )
     assert sum_task is not None
     plain_task = sum_task.model_copy(update={"requires_structured_json": False})
     mr = build_default_model_registry()
-    flash_lite_spec = mr.get("gemini-2.5-flash-lite", provider_id=AIProviderId.GEMINI)
-    assert flash_lite_spec is not None
+    flash_lite_35_spec = mr.get(
+        "gemini-3.5-flash-lite", provider_id=AIProviderId.GEMINI
+    )
+    flash_lite_25_spec = mr.get(
+        "gemini-2.5-flash-lite", provider_id=AIProviderId.GEMINI
+    )
+    assert flash_lite_35_spec is not None
+    assert flash_lite_25_spec is not None
 
-    # 1. SDK path sends thinking_budget=0 for bounded gemini-2.5-flash-lite calls
+    # 1. SDK path sends thinkingLevel=MINIMAL for bounded gemini-3.5-flash-lite calls
+    sdk_35_bodies: list[dict[str, Any]] = []
+
+    def sdk_35_ok(req: httpx2.Request) -> httpx2.Response:
+        sdk_35_bodies.append(json.loads(req.content.decode("utf-8")))
+        return httpx2.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": "brief reasoning", "thought": True},
+                                {"text": "OK"},
+                            ]
+                        },
+                        "finishReason": "STOP",
+                    }
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 12,
+                    "candidatesTokenCount": 2,
+                    "thoughtsTokenCount": 1,
+                },
+            },
+        )
+
+    sdk_35_adapter = GeminiProviderAdapter(
+        api_key="AIzaSySDK35Bounded",
+        http_client=httpx2.Client(transport=httpx2.MockTransport(sdk_35_ok)),
+    )
+    res_35_ok = sdk_35_adapter.invoke(
+        ProviderCallRequest(
+            request_id="req-sdk-35-bounded",
+            task=plain_task,
+            model_id="gemini-3.5-flash-lite",
+            minimized_payload={"source_text": "Respond OK"},
+            max_output_tokens=16,
+            model_spec=flash_lite_35_spec,
+        )
+    )
+    assert res_35_ok.output_text == "OK"
+    tc_35 = sdk_35_bodies[0]["generationConfig"]["thinkingConfig"]
+    assert (
+        str(tc_35.get("thinkingLevel") or tc_35.get("thinking_level")).upper()
+        == "MINIMAL"
+    )
+
+    # 1b. Backward-compatible SDK path sends thinkingBudget=0 for bounded gemini-2.5-flash-lite calls
     sdk_bodies: list[dict[str, Any]] = []
 
     def sdk_ok(req: httpx2.Request) -> httpx2.Response:
@@ -330,7 +384,7 @@ def test_gemini_bounded_thinking_budget_and_empty_vs_valid_classification(
             model_id="gemini-2.5-flash-lite",
             minimized_payload={"source_text": "Respond OK"},
             max_output_tokens=16,
-            model_spec=flash_lite_spec,
+            model_spec=flash_lite_25_spec,
         )
     )
     assert res_ok.output_text == "OK"
@@ -422,7 +476,7 @@ def test_gemini_bounded_thinking_budget_and_empty_vs_valid_classification(
                 model_id="gemini-2.5-flash-lite",
                 minimized_payload={"source_text": "Respond OK"},
                 max_output_tokens=16,
-                model_spec=flash_lite_spec,
+                model_spec=flash_lite_25_spec,
             )
         )
     assert urllib_bodies[0]["generationConfig"]["thinkingConfig"] == {
@@ -450,7 +504,7 @@ def test_smoke_test_production_block_accounting_and_csrf_enforcement(
         gov_id_encryption_secret="G" * 32,
     )
     prod_res = run_controlled_provider_smoke_test(
-        SmokeTestRequest(provider="gemini", model="gemini-2.5-flash-lite"),
+        SmokeTestRequest(provider="gemini", model="gemini-3.5-flash-lite"),
         settings=cfg_prod,
     )
     assert prod_res.success is False
@@ -458,7 +512,7 @@ def test_smoke_test_production_block_accounting_and_csrf_enforcement(
 
     # 2. Smoke-test allowlist matches ONLY active verified-free entries
     assert STAGING_SMOKE_TEST_ALLOWLIST == {
-        AIProviderId.GEMINI: "gemini-2.5-flash-lite",
+        AIProviderId.GEMINI: "gemini-3.5-flash-lite",
         AIProviderId.CLOUDFLARE_WORKERS_AI: "@cf/meta/llama-3.1-8b-instruct-fast",
     }
     assert "synthetic_prompt" not in StagingAISmokeTestRequest.model_fields
@@ -489,7 +543,7 @@ def test_smoke_test_production_block_accounting_and_csrf_enforcement(
     )
     gw = build_ai_gateway(settings=cfg_staging)
     ok = run_controlled_provider_smoke_test(
-        SmokeTestRequest(provider="gemini", model="gemini-2.5-flash-lite"),
+        SmokeTestRequest(provider="gemini", model="gemini-3.5-flash-lite"),
         settings=cfg_staging,
         gateway=gw,
     )
@@ -558,7 +612,7 @@ def test_smoke_test_production_block_accounting_and_csrf_enforcement(
         with TestClient(app) as client:
             unauth = client.post(
                 "/api/v1/ai/smoke-test",
-                json={"provider_id": "gemini", "model_id": "gemini-2.5-flash-lite"},
+                json={"provider_id": "gemini", "model_id": "gemini-3.5-flash-lite"},
             )
             assert unauth.status_code == 401
 
@@ -572,7 +626,7 @@ def test_smoke_test_production_block_accounting_and_csrf_enforcement(
             no_csrf = client.post(
                 "/api/v1/ai/smoke-test",
                 headers={"Origin": "https://admin.unitecare.org"},
-                json={"provider_id": "gemini", "model_id": "gemini-2.5-flash-lite"},
+                json={"provider_id": "gemini", "model_id": "gemini-3.5-flash-lite"},
             )
             assert no_csrf.status_code == 403
 
@@ -584,7 +638,7 @@ def test_smoke_test_production_block_accounting_and_csrf_enforcement(
                     "Origin": "https://admin.unitecare.org",
                     "X-CSRF-Token": csrf_tok,
                 },
-                json={"provider_id": "gemini", "model_id": "gemini-2.5-flash-lite"},
+                json={"provider_id": "gemini", "model_id": "gemini-3.5-flash-lite"},
             )
             assert with_csrf.status_code == 200
             assert with_csrf.json()["success"] is True

@@ -28,7 +28,7 @@ from app.sessions.dependencies import get_current_principal
 router = APIRouter()
 
 STAGING_SMOKE_TEST_ALLOWLIST: dict[AIProviderId, str] = {
-    AIProviderId.GEMINI: "gemini-2.5-flash-lite",
+    AIProviderId.GEMINI: "gemini-3.5-flash-lite",
     AIProviderId.CLOUDFLARE_WORKERS_AI: "@cf/meta/llama-3.1-8b-instruct-fast",
 }
 STAGING_SMOKE_TEST_PROMPT = "Respond with exactly: OK"

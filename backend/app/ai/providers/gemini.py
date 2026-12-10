@@ -6,8 +6,8 @@ authentication (never passes `GEMINI_API_KEY` in URL query parameters).
 Security & zero-billing safeguards:
 - Explicitly blocks retired/deprecated models (`gemini-2.0-flash`, `gemini-1.5-*`,
   `text-embedding-004`, `embedding-001`).
-- Enforces explicit free-tier model allowlists (`gemini-flash-latest`, `gemini-2.5-flash`,
-  `gemini-embedding-001`, or explicit config allowlist).
+- Enforces explicit free-tier model allowlists (`gemini-3.5-flash-lite`,
+  `gemini-2.5-flash-lite`, `gemini-embedding-001`, or explicit config allowlist).
 - Detects safety-blocked responses (`promptFeedback.blockReason`, `finishReason` safety/prohibited)
   and filters internal `thought` parts so hidden reasoning is never exposed.
 - Normalizes auth, invalid-model, rate-limit, quota/billing, timeout, empty, and malformed
@@ -55,6 +55,7 @@ GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 DEFAULT_GEMINI_APPROVED_MODELS: frozenset[str] = frozenset(
     {
+        "gemini-3.5-flash-lite",
         "gemini-2.5-flash-lite",
         "gemini-embedding-001",
     }
@@ -72,6 +73,13 @@ DEPRECATED_GEMINI_MODELS: frozenset[str] = frozenset(
         "models/text-embedding-004",
         "embedding-001",
         "models/embedding-001",
+    }
+)
+
+# Pinned Gemini 3.5 models documented to accept `thinking_level="MINIMAL"` in ThinkingConfig.
+_THINKING_LEVEL_SUPPORTED_MODELS: frozenset[str] = frozenset(
+    {
+        "gemini-3.5-flash-lite",
     }
 )
 
@@ -133,6 +141,18 @@ class GeminiProviderAdapter(AIProviderAdapter):
         return sanitize_ai_error_message(cleaned)
 
     @staticmethod
+    def _supports_thinking_level(request: ProviderCallRequest, bare_model: str) -> bool:
+        if request.task.requires_embeddings:
+            return False
+        if (
+            request.model_spec is not None
+            and "thinking_level"
+            in request.model_spec.capabilities.supported_extra_params
+        ):
+            return True
+        return bare_model in _THINKING_LEVEL_SUPPORTED_MODELS
+
+    @staticmethod
     def _supports_thinking_budget(
         request: ProviderCallRequest, bare_model: str
     ) -> bool:
@@ -147,17 +167,33 @@ class GeminiProviderAdapter(AIProviderAdapter):
         return bare_model in _THINKING_BUDGET_SUPPORTED_MODELS
 
     @classmethod
-    def _should_disable_thinking(
-        cls, request: ProviderCallRequest, bare_model: str
-    ) -> bool:
-        """Disable thinking tokens on bounded/structured requests for supported models."""
-        if not cls._supports_thinking_budget(request, bare_model):
-            return False
+    def _should_minimize_thinking(cls, request: ProviderCallRequest) -> bool:
         return (
             request.max_output_tokens <= 256
             or request.task.task_id == "controlled_smoke_test"
             or request.task.requires_structured_json
         )
+
+    @classmethod
+    def _resolve_thinking_config(
+        cls, request: ProviderCallRequest, bare_model: str
+    ) -> tuple[genai_types.ThinkingConfig | None, dict[str, Any] | None]:
+        """Select model-compatible minimal-thinking config on bounded/structured requests."""
+        if not cls._should_minimize_thinking(request):
+            return None, None
+        if cls._supports_thinking_level(request, bare_model):
+            return (
+                genai_types.ThinkingConfig(
+                    thinking_level=genai_types.ThinkingLevel.MINIMAL
+                ),
+                {"thinkingLevel": "minimal"},
+            )
+        if cls._supports_thinking_budget(request, bare_model):
+            return (
+                genai_types.ThinkingConfig(thinking_budget=0),
+                {"thinkingBudget": 0},
+            )
+        return None, None
 
     def _raise_for_empty_text(
         self,
@@ -603,8 +639,9 @@ class GeminiProviderAdapter(AIProviderAdapter):
             "maxOutputTokens": request.max_output_tokens,
             "temperature": 0.1,
         }
-        if self._should_disable_thinking(request, bare_model):
-            gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+        _sdk_tc, rest_thinking_cfg = self._resolve_thinking_config(request, bare_model)
+        if rest_thinking_cfg is not None:
+            gen_config["thinkingConfig"] = rest_thinking_cfg
         if request.task.requires_structured_json and not is_ocr_task:
             gen_config["responseMimeType"] = "application/json"
 
@@ -737,10 +774,9 @@ class GeminiProviderAdapter(AIProviderAdapter):
             "max_output_tokens": request.max_output_tokens,
             "temperature": 0.1,
         }
-        if self._should_disable_thinking(request, bare_model):
-            config_kwargs["thinking_config"] = genai_types.ThinkingConfig(
-                thinking_budget=0
-            )
+        sdk_thinking_cfg, _rest_tc = self._resolve_thinking_config(request, bare_model)
+        if sdk_thinking_cfg is not None:
+            config_kwargs["thinking_config"] = sdk_thinking_cfg
         if request.task.requires_structured_json and not is_ocr_task:
             config_kwargs["response_mime_type"] = "application/json"
 

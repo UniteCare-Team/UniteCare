@@ -597,9 +597,45 @@ def build_default_model_registry() -> ModelRegistry:
     )
     registry.register(
         ModelSpec(
+            model_id="gemini-3.5-flash-lite",
+            provider_id=AIProviderId.GEMINI,
+            display_name="Gemini 3.5 Flash-Lite (Google AI Studio)",
+            model_family="gemini-3.5",
+            model_type=ModelType.VLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(
+                    Modality.TEXT,
+                    Modality.STRUCTURED_JSON,
+                    Modality.IMAGE,
+                    Modality.DOCUMENT_PDF,
+                ),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=65536,
+                max_output_tokens=2048,
+                context_limit=1048576,
+                supported_extra_params=("thinking_level",),
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://ai.google.dev/gemini-api/docs/models",
+            notes=(
+                "Pinned active current-generation Gemini 3.5 Flash-Lite model with Google AI Studio Free Tier "
+                "(requires project with no Cloud Billing linked; MINIMIZED_NON_PII only)."
+            ),
+        )
+    )
+    registry.register(
+        ModelSpec(
             model_id="gemini-2.5-flash-lite",
             provider_id=AIProviderId.GEMINI,
-            display_name="Gemini 2.5 Flash-Lite (Google AI Studio)",
+            display_name="Gemini 2.5 Flash-Lite (Google AI Studio — Legacy)",
             model_family="gemini-2.5",
             model_type=ModelType.VLM,
             capabilities=CapabilityProfile(
@@ -624,10 +660,10 @@ def build_default_model_registry() -> ModelRegistry:
             is_free_tier_approved=True,
             is_paid=False,
             last_verified_at="2026-12-10",
-            source_reference="https://ai.google.dev/gemini-api/docs/models",
+            source_reference="https://ai.google.dev/gemini-api/docs/deprecations",
             notes=(
-                "Pinned active Gemini Flash-Lite multimodal model with Google AI Studio Free Tier "
-                "(requires project with no Cloud Billing linked; MINIMIZED_NON_PII only)."
+                "Backward-compatible Gemini 2.5 Flash-Lite entry; new deployments should use gemini-3.5-flash-lite "
+                "due to December 2026 migration/capacity limits on Gemini 2.5 models."
             ),
         )
     )
@@ -840,7 +876,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=MatchingVerificationInput,
             output_schema=MatchingVerificationOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,
@@ -893,7 +929,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=ClusteringVerificationInput,
             output_schema=ClusteringVerificationOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,
@@ -949,7 +985,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=DocumentUnderstandingInput,
             output_schema=DocumentUnderstandingOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_MULTIMODAL_VISION_MODEL,
@@ -992,7 +1028,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=FieldReportUnderstandingInput,
             output_schema=FieldReportUnderstandingOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_MULTIMODAL_VISION_MODEL,
@@ -1039,7 +1075,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=InventoryAssistanceInput,
             output_schema=InventoryAssistanceOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,
@@ -1086,7 +1122,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=TranslationInput,
             output_schema=TranslationOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,
@@ -1129,7 +1165,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=SummarizationInput,
             output_schema=SummarizationOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,
@@ -1163,7 +1199,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=ImageDocumentOcrInput,
             output_schema=ImageDocumentOcrOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(MOCK_MULTIMODAL_VISION_MODEL,),
             allowed_providers=(AIProviderId.GEMINI, AIProviderId.MOCK),
             max_input_bytes=5_242_880,
@@ -1252,7 +1288,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=NeedDraftAssistanceInput,
             output_schema=NeedDraftAssistanceOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,
@@ -1305,7 +1341,7 @@ def build_default_task_registry() -> TaskRegistry:
             requires_structured_json=True,
             input_schema=NeedIntakeExtractionInput,
             output_schema=NeedIntakeExtractionOutput,
-            primary_model="gemini-2.5-flash-lite",
+            primary_model="gemini-3.5-flash-lite",
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct-fast",
                 MOCK_TEXT_STRUCTURED_MODEL,

@@ -1,12 +1,12 @@
 """Comprehensive automated tests for the AI-Assisted NGO Need Intake Showcase.
 
-Zero live billable requests; exercises both mocked Gemini SDK/HTTP transports (`gemini-2.5-flash-lite`)
+Zero live billable requests; exercises both mocked Gemini SDK/HTTP transports (`gemini-3.5-flash-lite`)
 and offline gateway/API integration tests. Covers every requirement:
 - Global `AI_ENABLED=false` and task `AI_NEED_INTAKE_EXTRACTION_ENABLED=false` defaults
 - Feature-specific isolation (enabling intake does NOT enable summarization, OCR, etc.)
 - Global `AI_ENABLED=false` cannot be bypassed by task flag alone
 - Staging/production refusal of mock AI providers (`MOCK_FORBIDDEN_IN_PRODUCTION`)
-- Valid structured Gemini `gemini-2.5-flash-lite` response & schema parsing
+- Valid structured Gemini `gemini-3.5-flash-lite` response & schema parsing
 - Malformed JSON / invalid schema / authority-claim rejection
 - Incomplete/ambiguous inputs flagging missing info + stripping hallucinated quantities/dates/cities
 - Timeout, provider unconfigured, quota exhaustion, privacy PII/confidential blocking
@@ -154,8 +154,14 @@ def _make_gemini_mock_transport(
     *,
     status_code: int = 200,
     raise_timeout: bool = False,
+    recorded_requests: list[tuple[str, dict[str, Any]]] | None = None,
 ) -> httpx2.MockTransport:
     def _handler(request: httpx2.Request) -> httpx2.Response:
+        if recorded_requests is not None:
+            body_obj = (
+                json.loads(request.content.decode("utf-8")) if request.content else {}
+            )
+            recorded_requests.append((str(request.url), body_obj))
         if raise_timeout:
             raise httpx2.ReadTimeout("simulated timeout", request=request)
         if status_code != 200:
@@ -203,7 +209,7 @@ def _showcase_settings(**overrides: Any) -> Settings:
         "ai_need_intake_extraction_enabled": True,
         "gemini_enabled": True,
         "gemini_api_key": "AIzaDummyShowcaseKeyForTests123456",
-        "gemini_default_model": "gemini-2.5-flash-lite",
+        "gemini_default_model": "gemini-3.5-flash-lite",
         "ai_allow_mock_provider": False,
         "ai_allow_paid_models": False,
         "ai_allow_billing_upgrade": False,
@@ -361,10 +367,13 @@ def test_valid_gemini_flash_lite_structured_intake_and_anti_hallucination() -> N
             ],
             "human_review_required": True,
         }
+        recorded: list[tuple[str, dict[str, Any]]] = []
         adapter = GeminiProviderAdapter(
             api_key=cfg.gemini_api_key,
             http_client=httpx2.Client(
-                transport=_make_gemini_mock_transport(gemini_json)
+                transport=_make_gemini_mock_transport(
+                    gemini_json, recorded_requests=recorded
+                )
             ),
         )
         gw = _build_gateway_with_gemini_adapter(cfg, adapter)
@@ -378,7 +387,16 @@ def test_valid_gemini_flash_lite_structured_intake_and_anti_hallucination() -> N
         assert res.success is True
         assert res.external_ai_used is True
         assert res.provider_id == "gemini"
-        assert res.model_id == "gemini-2.5-flash-lite"
+        assert res.model_id == "gemini-3.5-flash-lite"
+        assert len(recorded) == 1
+        assert "gemini-3.5-flash-lite:generateContent" in recorded[0][0]
+        gen_cfg = recorded[0][1].get("generationConfig", {})
+        assert gen_cfg.get("responseMimeType") == "application/json"
+        tc = gen_cfg.get("thinkingConfig", {})
+        assert (
+            str(tc.get("thinkingLevel") or tc.get("thinking_level")).upper()
+            == "MINIMAL"
+        )
         assert res.human_review_required is True
         assert res.category == NeedCategory.FOOD_AND_NUTRITION
         assert res.subcategory == "Flood Food Relief"
@@ -393,6 +411,61 @@ def test_valid_gemini_flash_lite_structured_intake_and_anti_hallucination() -> N
         assert res.required_resources[0].unit == "packets"
         assert any("State / Province" in m for m in res.missing_information)
         assert any("Water Bottles" in w for w in res.validation_warnings)
+
+        # Test Case A: Ambiguous/incomplete input produces warnings without invented details
+        ambiguous_json = {
+            "title": None,
+            "category": None,
+            "subcategory": None,
+            "description": "Urgent help requested near the river bank soon.",
+            "required_resources": [],
+            "location": {
+                "address_line": "Near the river bank",
+                "locality": None,
+                "city": None,
+                "district": None,
+                "state_province": None,
+                "pin_code": None,
+                "country_code": None,
+            },
+            "urgency": "high",
+            "requested_deadline_text": "soon",
+            "target_date": None,
+            "beneficiary_description": None,
+            "supporting_information": None,
+            "missing_information": [
+                "Specific resource/assistance needed",
+                "City / town",
+                "Exact quantity and units",
+            ],
+            "ambiguities": [
+                "'River bank' does not specify locality or city",
+                "'Soon' does not provide a clear calendar deadline",
+            ],
+            "validation_warnings": [
+                "Clarify required items, exact location, and affected beneficiaries."
+            ],
+            "human_review_required": True,
+        }
+        adapter_a = GeminiProviderAdapter(
+            api_key=cfg.gemini_api_key,
+            http_client=httpx2.Client(
+                transport=_make_gemini_mock_transport(ambiguous_json)
+            ),
+        )
+        res_a = extract_need_intake_with_gateway(
+            db,
+            requirement_text="Need urgent help near the river bank soon.",
+            organization_id=org.id,
+            settings=cfg,
+            gateway=_build_gateway_with_gemini_adapter(cfg, adapter_a),
+        )
+        assert res_a.success is True
+        assert res_a.required_resources == []
+        assert res_a.city is None
+        assert res_a.target_date is None
+        assert len(res_a.missing_information) >= 3
+        assert len(res_a.ambiguities) >= 2
     finally:
         db.close()
         engine.dispose()
