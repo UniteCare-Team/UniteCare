@@ -12,9 +12,9 @@ from app.auth.dependencies import get_audit_logger
 from app.core.config import Settings
 from app.database.session import get_db
 from app.identity.enums import AuthAssuranceLevel, RoleCode
+from app.api.v1 import ai as ai_api
 from app.main import app
 from app.sessions.dependencies import get_current_principal
-from app.api.v1 import ai as ai_api
 
 
 class FakeAuditLogger:
