@@ -769,3 +769,28 @@ class AIGatewayStatusResponse(BaseModel):
     configured_provider_categories: list[str] = Field(default_factory=list)
     providers: list[ProviderHealthStatus] = Field(default_factory=list)
     tasks: list[TaskAvailabilityItem] = Field(default_factory=list)
+
+
+class AISmokeTestRequest(BaseModel):
+    """Temporary staging-only smoke-test request for a single provider/model."""
+
+    provider_id: AIProviderId
+    model_id: str = Field(..., min_length=1, max_length=120)
+
+
+class AISmokeTestResponse(BaseModel):
+    """Non-secret outcome of a single staging-only AI provider smoke test."""
+
+    request_id: str
+    provider_id: AIProviderId
+    model_id: str
+    status: Literal["ok", "failed"]
+    environment: str
+    ai_enabled: bool
+    latency_ms: int
+    input_tokens: int = 0
+    output_tokens: int = 0
+    output_preview: str | None = None
+    error_category: AIErrorCategory | None = None
+    error_message: str | None = None
+    timestamp: str
