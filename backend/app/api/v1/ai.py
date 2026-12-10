@@ -77,38 +77,62 @@ def run_ai_smoke_test(
     if not settings.is_staging:
         if audit_logger is not None:
             audit_logger.log_auth_event(
-                "ai.smoke_test", user_id=principal.user_id,
-                details={"provider_id": payload.provider_id.value, "model_id": payload.model_id,
-                         "outcome": "rejected", "error_category": "environment_policy",
-                         "environment": settings.environment},
+                "ai.smoke_test",
+                user_id=principal.user_id,
+                details={
+                    "provider_id": payload.provider_id.value,
+                    "model_id": payload.model_id,
+                    "outcome": "rejected",
+                    "error_category": "environment_policy",
+                    "environment": settings.environment,
+                },
             )
-        raise HTTPException(status_code=403, detail="AI smoke test is only available in staging.")
+        raise HTTPException(
+            status_code=403, detail="AI smoke test is only available in staging."
+        )
 
     expected_model = STAGING_SMOKE_TEST_ALLOWLIST.get(payload.provider_id)
     if expected_model is None or payload.model_id != expected_model:
         if audit_logger is not None:
             audit_logger.log_auth_event(
-                "ai.smoke_test", user_id=principal.user_id,
-                details={"provider_id": payload.provider_id.value, "model_id": payload.model_id,
-                         "outcome": "rejected", "error_category": "allowlist_policy",
-                         "environment": settings.environment},
+                "ai.smoke_test",
+                user_id=principal.user_id,
+                details={
+                    "provider_id": payload.provider_id.value,
+                    "model_id": payload.model_id,
+                    "outcome": "rejected",
+                    "error_category": "allowlist_policy",
+                    "environment": settings.environment,
+                },
             )
-        raise HTTPException(status_code=400, detail="Provider/model pair is not allowlisted.")
+        raise HTTPException(
+            status_code=400, detail="Provider/model pair is not allowlisted."
+        )
 
     result = run_controlled_provider_smoke_test(
         SmokeTestRequest(
-            provider=payload.provider_id.value, model=payload.model_id,
-            synthetic_prompt=STAGING_SMOKE_TEST_PROMPT, timeout_seconds=8.0,
-            max_output_tokens=16, synthetic_data_confirmed=True,
+            provider=payload.provider_id.value,
+            model=payload.model_id,
+            synthetic_prompt=STAGING_SMOKE_TEST_PROMPT,
+            timeout_seconds=8.0,
+            max_output_tokens=16,
+            synthetic_data_confirmed=True,
         ),
-        settings=settings, gateway=gateway,
+        settings=settings,
+        gateway=gateway,
     )
     if audit_logger is not None:
         audit_logger.log_auth_event(
-            "ai.smoke_test", user_id=principal.user_id,
-            details={"provider_id": result.provider_id, "model_id": result.model_id,
-                     "outcome": "ok" if result.success else "failed",
-                     "error_category": result.error_category.value if result.error_category else None,
-                     "environment": settings.environment},
+            "ai.smoke_test",
+            user_id=principal.user_id,
+            details={
+                "provider_id": result.provider_id,
+                "model_id": result.model_id,
+                "outcome": "ok" if result.success else "failed",
+                "error_category": result.error_category.value
+                if result.error_category
+                else None,
+                "environment": settings.environment,
+            },
         )
     return result
