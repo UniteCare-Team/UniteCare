@@ -53,11 +53,21 @@ class NeedsRepository:
         return need
 
     def get_need_by_id(
-        self, need_id: UUID, *, load_collaborations: bool = True
+        self,
+        need_id: UUID,
+        *,
+        load_collaborations: bool = True,
+        for_update: bool = False,
     ) -> CommunityNeed | None:
         stmt = select(CommunityNeed).where(CommunityNeed.id == need_id)
         if load_collaborations:
             stmt = stmt.options(selectinload(CommunityNeed.collaborations))
+        if (
+            for_update
+            and self._session.bind is not None
+            and self._session.bind.dialect.name == "postgresql"
+        ):
+            stmt = stmt.with_for_update()
         return self._session.execute(stmt).scalar_one_or_none()
 
     def list_pool_needs(

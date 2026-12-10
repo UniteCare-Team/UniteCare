@@ -464,8 +464,8 @@ def review_need_collaboration(
 @router.patch(
     "/{need_id}/collaborations/{collaboration_id}",
     response_model=NeedCollaborationResponse,
-    summary="Update own NGO's collaboration status or progress",
-    description="Allows authorized users of the collaborating NGO to withdraw a pending request, start work, update progress/notes, or mark their own contribution completed.",
+    summary="Update, modify, or cancel own NGO's collaboration",
+    description="Allows authorized users of the collaborating NGO to modify contribution details, withdraw a pending request, start work, update progress/notes, cancel an active commitment with a reason, or mark their own contribution completed.",
 )
 def update_need_collaboration(
     need_id: UUID,

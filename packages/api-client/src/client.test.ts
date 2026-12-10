@@ -1944,3 +1944,51 @@ test('Needs Officer workflow simplification endpoints: deleteGroup, updateApprov
   assert.equal(calls[2].method, 'PATCH');
   assert.ok(calls[2].url.endsWith('/needs-officer/approvals/need-1/sensitivity'));
 });
+
+test('ApiClient needs.updateCollaboration serializes contribution modification and cancellation reason', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        id: 'collab-1',
+        need_id: 'need-1',
+        organization_id: 'org-2',
+        status: 'cancelled',
+        proposed_contribution: 'Updated 40 blankets',
+        contributed_resources: [{ name: 'Blankets', quantity: 40, unit: 'units' }],
+        cancellation_reason: 'Vehicle damaged in floodwaters',
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T01:00:00Z',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'tok-ngo-2',
+  });
+
+  const updated = await client.needs.updateCollaboration('need-1', 'collab-1', {
+    status: 'cancelled',
+    proposed_contribution: 'Updated 40 blankets',
+    contributed_resources: [{ name: 'Blankets', quantity: 40, unit: 'units' }],
+    reason: 'Vehicle damaged in floodwaters',
+  });
+  assert.equal(updated.status, 'cancelled');
+  assert.equal(updated.cancellation_reason, 'Vehicle damaged in floodwaters');
+  assert.equal(calls[0].method, 'PATCH');
+  assert.ok(calls[0].url.endsWith('/needs/need-1/collaborations/collab-1'));
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    status: 'cancelled',
+    proposed_contribution: 'Updated 40 blankets',
+    contributed_resources: [{ name: 'Blankets', quantity: 40, unit: 'units' }],
+    reason: 'Vehicle damaged in floodwaters',
+  });
+});

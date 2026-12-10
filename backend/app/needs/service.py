@@ -59,6 +59,7 @@ from app.needs.schemas import (
     CollaborationRequestCreate,
     CollaborationReviewRequest,
     CollaborationUpdateRequest,
+    ContributionSummaryResponse,
     MyReporterNeedsListResponse,
     NeedAcceptRequest,
     NeedAuditLogEntryResponse,
@@ -77,6 +78,7 @@ from app.needs.schemas import (
     NeedsCapabilitiesResponse,
     NeedVerificationRequest,
     ReporterSubmissionQueueResponse,
+    ResourceCoverageSummaryItem,
     ResourceRequirementSchema,
 )
 from app.onboarding.dependencies import get_file_storage
@@ -287,9 +289,227 @@ class NeedsService:
             reviewed_at=_ensure_utc(collab.reviewed_at),
             committed_at=_ensure_utc(collab.committed_at),
             completed_at=_ensure_utc(collab.completed_at),
+            cancelled_at=_ensure_utc(collab.cancelled_at),
+            cancellation_reason=collab.cancellation_reason,
             created_at=_ensure_utc(collab.created_at) or _utcnow(),
             updated_at=_ensure_utc(collab.updated_at) or _utcnow(),
         )
+
+    @staticmethod
+    def _resource_key(name: str, unit: str) -> tuple[str, str]:
+        return (name.strip().lower(), unit.strip().lower())
+
+    def _normalize_resource_items(
+        self, items: list[ResourceRequirementSchema]
+    ) -> list[dict[str, Any]]:
+        seen: set[tuple[str, str]] = set()
+        normalized: list[dict[str, Any]] = []
+        for item in items:
+            key = self._resource_key(item.name, item.unit)
+            if key in seen:
+                raise NeedsValidationError(
+                    f"Duplicate resource entry '{item.name} ({item.unit})' in a single contribution."
+                )
+            seen.add(key)
+            normalized.append(item.model_dump())
+        return normalized
+
+    def _build_contribution_summary(
+        self, need: CommunityNeed
+    ) -> ContributionSummaryResponse:
+        requested_count = 0
+        accepted_count = 0
+        in_progress_count = 0
+        completed_count = 0
+        cancelled_or_declined_count = 0
+
+        committed_map: dict[tuple[str, str], float] = {}
+        completed_map: dict[tuple[str, str], float] = {}
+        pending_map: dict[tuple[str, str], float] = {}
+        display_labels: dict[tuple[str, str], tuple[str, str]] = {}
+
+        for req in need.required_resources or []:
+            r_name = str(req.get("name", "")).strip()
+            r_unit = str(req.get("unit", "")).strip()
+            if r_name and r_unit:
+                display_labels.setdefault(
+                    self._resource_key(r_name, r_unit), (r_name, r_unit)
+                )
+
+        for c in need.collaborations or []:
+            if c.status == CollaborationStatus.REQUESTED.value:
+                requested_count += 1
+            elif c.status == CollaborationStatus.ACCEPTED.value:
+                accepted_count += 1
+            elif c.status == CollaborationStatus.IN_PROGRESS.value:
+                in_progress_count += 1
+            elif c.status == CollaborationStatus.COMPLETED.value:
+                completed_count += 1
+            elif c.status in (
+                CollaborationStatus.DECLINED.value,
+                CollaborationStatus.WITHDRAWN.value,
+                CollaborationStatus.CANCELLED.value,
+            ):
+                cancelled_or_declined_count += 1
+
+            for res in c.contributed_resources or []:
+                res_name = str(res.get("name", "")).strip()
+                res_unit = str(res.get("unit", "")).strip()
+                qty = float(res.get("quantity") or 0.0)
+                if not res_name or not res_unit or qty <= 0:
+                    continue
+                key = self._resource_key(res_name, res_unit)
+                display_labels.setdefault(key, (res_name, res_unit))
+                if c.status in (
+                    CollaborationStatus.ACCEPTED.value,
+                    CollaborationStatus.IN_PROGRESS.value,
+                    CollaborationStatus.COMPLETED.value,
+                ):
+                    committed_map[key] = committed_map.get(key, 0.0) + qty
+                if c.status == CollaborationStatus.COMPLETED.value:
+                    completed_map[key] = completed_map.get(key, 0.0) + qty
+                if c.status == CollaborationStatus.REQUESTED.value:
+                    pending_map[key] = pending_map.get(key, 0.0) + qty
+
+        coverage: list[ResourceCoverageSummaryItem] = []
+        handled_keys: set[tuple[str, str]] = set()
+        for req in need.required_resources or []:
+            r_name = str(req.get("name", "")).strip()
+            r_unit = str(req.get("unit", "")).strip()
+            req_qty = float(req.get("quantity") or 0.0)
+            key = self._resource_key(r_name, r_unit)
+            handled_keys.add(key)
+            committed = round(committed_map.get(key, 0.0), 4)
+            completed = round(completed_map.get(key, 0.0), 4)
+            pending = round(pending_map.get(key, 0.0), 4)
+            coverage.append(
+                ResourceCoverageSummaryItem(
+                    name=r_name,
+                    unit=r_unit,
+                    required_quantity=req_qty,
+                    committed_quantity=committed,
+                    completed_quantity=completed,
+                    pending_requested_quantity=pending,
+                    remaining_quantity=round(max(0.0, req_qty - committed), 4),
+                )
+            )
+
+        for key, (label_name, label_unit) in display_labels.items():
+            if key in handled_keys:
+                continue
+            committed = round(committed_map.get(key, 0.0), 4)
+            completed = round(completed_map.get(key, 0.0), 4)
+            pending = round(pending_map.get(key, 0.0), 4)
+            if committed <= 0 and completed <= 0 and pending <= 0:
+                continue
+            coverage.append(
+                ResourceCoverageSummaryItem(
+                    name=label_name,
+                    unit=label_unit,
+                    required_quantity=None,
+                    committed_quantity=committed,
+                    completed_quantity=completed,
+                    pending_requested_quantity=pending,
+                    remaining_quantity=None,
+                )
+            )
+
+        return ContributionSummaryResponse(
+            requested_count=requested_count,
+            accepted_count=accepted_count,
+            in_progress_count=in_progress_count,
+            completed_count=completed_count,
+            cancelled_or_declined_count=cancelled_or_declined_count,
+            resource_coverage=coverage,
+        )
+
+    def _assert_no_resource_overallocation(
+        self,
+        need: CommunityNeed,
+        candidate_resources: list[dict[str, Any]],
+        *,
+        exclude_collaboration_id: UUID | None = None,
+    ) -> None:
+        required_map: dict[tuple[str, str], tuple[str, float]] = {}
+        for req in need.required_resources or []:
+            r_name = str(req.get("name", "")).strip()
+            r_unit = str(req.get("unit", "")).strip()
+            req_qty = float(req.get("quantity") or 0.0)
+            if r_name and r_unit and req_qty > 0:
+                required_map[self._resource_key(r_name, r_unit)] = (r_name, req_qty)
+        if not required_map or not candidate_resources:
+            return
+
+        committed_map: dict[tuple[str, str], float] = {}
+        for c in need.collaborations or []:
+            if (
+                exclude_collaboration_id is not None
+                and c.id == exclude_collaboration_id
+            ):
+                continue
+            if c.status not in (
+                CollaborationStatus.ACCEPTED.value,
+                CollaborationStatus.IN_PROGRESS.value,
+                CollaborationStatus.COMPLETED.value,
+            ):
+                continue
+            for res in c.contributed_resources or []:
+                key = self._resource_key(
+                    str(res.get("name", "")), str(res.get("unit", ""))
+                )
+                committed_map[key] = committed_map.get(key, 0.0) + float(
+                    res.get("quantity") or 0.0
+                )
+
+        for item in candidate_resources:
+            item_name = str(item.get("name", "")).strip()
+            item_unit = str(item.get("unit", "")).strip()
+            item_qty = float(item.get("quantity") or 0.0)
+            key = self._resource_key(item_name, item_unit)
+            if key not in required_map:
+                continue
+            req_label, req_qty = required_map[key]
+            already_committed = committed_map.get(key, 0.0)
+            remaining = max(0.0, req_qty - already_committed)
+            if already_committed + item_qty > req_qty + 1e-9:
+                raise NeedNotEligibleError(
+                    f"Contribution for '{req_label}' ({item_qty:g} {item_unit}) exceeds remaining uncovered requirement ({remaining:g} {item_unit} of {req_qty:g} {item_unit})."
+                )
+
+    def _recalculate_need_status(self, need: CommunityNeed) -> None:
+        if need.status in (NeedStatus.CLOSED.value, NeedStatus.CANCELLED.value):
+            return
+        collabs = list(need.collaborations or [])
+        has_in_progress = any(
+            c.status == CollaborationStatus.IN_PROGRESS.value for c in collabs
+        )
+        has_accepted = any(
+            c.status == CollaborationStatus.ACCEPTED.value for c in collabs
+        )
+        has_completed = any(
+            c.status == CollaborationStatus.COMPLETED.value for c in collabs
+        )
+
+        if has_in_progress or (has_accepted and has_completed):
+            need.status = NeedStatus.IN_PROGRESS.value
+            return
+        if has_accepted:
+            need.status = NeedStatus.PARTIALLY_COMMITTED.value
+            return
+        if has_completed:
+            summary = self._build_contribution_summary(need)
+            has_unmet_required = any(
+                item.required_quantity is not None
+                and item.completed_quantity + 1e-9 < item.required_quantity
+                for item in summary.resource_coverage
+            )
+            need.status = (
+                NeedStatus.PARTIALLY_COMMITTED.value
+                if has_unmet_required
+                else NeedStatus.FULFILLED.value
+            )
+            return
+        need.status = NeedStatus.OPEN.value
 
     def _select_my_collaboration(
         self,
@@ -753,6 +973,7 @@ class NeedsService:
             **base_kwargs,
             can_review_collaborations=can_review,
             incoming_collaboration_requests=incoming_requests,
+            contribution_summary=self._build_contribution_summary(need),
         )
 
     def _allowed_next_statuses_for_owner(
@@ -766,9 +987,16 @@ class NeedsService:
         if current_status == CollaborationStatus.REQUESTED:
             return [CollaborationStatus.WITHDRAWN]
         if current_status == CollaborationStatus.ACCEPTED:
-            return [CollaborationStatus.IN_PROGRESS, CollaborationStatus.COMPLETED]
+            return [
+                CollaborationStatus.IN_PROGRESS,
+                CollaborationStatus.COMPLETED,
+                CollaborationStatus.CANCELLED,
+            ]
         if current_status == CollaborationStatus.IN_PROGRESS:
-            return [CollaborationStatus.COMPLETED]
+            return [
+                CollaborationStatus.COMPLETED,
+                CollaborationStatus.CANCELLED,
+            ]
         return []
 
     def _can_mutate_this_collaboration(
@@ -1930,7 +2158,9 @@ class NeedsService:
         enforce_can_request_collaboration(ctx)
         assert ctx.organization is not None
 
-        need = self._repo.get_need_by_id(need_id, load_collaborations=True)
+        need = self._repo.get_need_by_id(
+            need_id, load_collaborations=True, for_update=True
+        )
         if need is None:
             raise NeedNotFoundError(f"Community need '{need_id}' was not found.")
 
@@ -1986,6 +2216,11 @@ class NeedsService:
                     "The specified branch does not belong to your authorized organization."
                 )
 
+        normalized_resources = self._normalize_resource_items(
+            payload.contributed_resources
+        )
+        self._assert_no_resource_overallocation(need, normalized_resources)
+
         collab = NeedCollaboration(
             need_id=need.id,
             organization_id=ctx.organization.id,
@@ -1993,9 +2228,7 @@ class NeedsService:
             requested_by_user_id=principal.user_id,
             status=CollaborationStatus.REQUESTED.value,
             proposed_contribution=payload.proposed_contribution,
-            contributed_resources=[
-                r.model_dump() for r in payload.contributed_resources
-            ],
+            contributed_resources=normalized_resources,
             progress_percent=None,
             progress_notes=None,
         )
@@ -2006,6 +2239,21 @@ class NeedsService:
             raise DuplicateCollaborationRequestError(
                 "Your organization already has an active collaboration request for this need."
             ) from exc
+
+        self._record_audit(
+            need_id=need.id,
+            organization_id=ctx.organization.id,
+            actor_user_id=principal.user_id,
+            actor_role=self._primary_actor_role(ctx),
+            action="collaboration.requested",
+            from_state=None,
+            to_state=CollaborationStatus.REQUESTED.value,
+            details={
+                "collaboration_id": str(collab.id),
+                "branch_id": str(resolved_branch_id) if resolved_branch_id else None,
+                "resources_count": len(normalized_resources),
+            },
+        )
 
         org_names = self._load_org_names({collab.organization_id})
         branch_names = (
@@ -2023,7 +2271,9 @@ class NeedsService:
         """Approve or decline a pending collaboration request (Platform Admin or submitting NGO)."""
         ctx = self._authz.resolve(principal)
 
-        need = self._repo.get_need_by_id(need_id, load_collaborations=True)
+        need = self._repo.get_need_by_id(
+            need_id, load_collaborations=True, for_update=True
+        )
         if need is None:
             raise NeedNotFoundError(f"Community need '{need_id}' was not found.")
 
@@ -2050,14 +2300,29 @@ class NeedsService:
                 raise NeedNotEligibleError(
                     f"Cannot approve collaboration because need is '{need.status}'."
                 )
+            self._assert_no_resource_overallocation(
+                need,
+                list(collab.contributed_resources or []),
+                exclude_collaboration_id=collab.id,
+            )
             collab.status = CollaborationStatus.ACCEPTED.value
             collab.committed_at = now
             collab.progress_percent = 0
             collab.reviewed_by_user_id = principal.user_id
             collab.reviewed_at = now
             collab.decision_reason = payload.decision_reason
-            if need.status == NeedStatus.OPEN.value:
-                need.status = NeedStatus.PARTIALLY_COMMITTED.value
+            self._recalculate_need_status(need)
+            self._record_audit(
+                need_id=need.id,
+                organization_id=collab.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=self._primary_actor_role(ctx),
+                action="collaboration.approved",
+                from_state=CollaborationStatus.REQUESTED.value,
+                to_state=CollaborationStatus.ACCEPTED.value,
+                reason=payload.decision_reason,
+                details={"collaboration_id": str(collab.id)},
+            )
         else:
             if not payload.decision_reason or len(payload.decision_reason.strip()) < 3:
                 raise NeedsValidationError(
@@ -2067,6 +2332,17 @@ class NeedsService:
             collab.reviewed_by_user_id = principal.user_id
             collab.reviewed_at = now
             collab.decision_reason = payload.decision_reason.strip()
+            self._record_audit(
+                need_id=need.id,
+                organization_id=collab.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=self._primary_actor_role(ctx),
+                action="collaboration.declined",
+                from_state=CollaborationStatus.REQUESTED.value,
+                to_state=CollaborationStatus.DECLINED.value,
+                reason=collab.decision_reason,
+                details={"collaboration_id": str(collab.id)},
+            )
 
         self._session.flush()
         org_names = self._load_org_names({collab.organization_id})
@@ -2082,11 +2358,14 @@ class NeedsService:
         collaboration_id: UUID,
         payload: CollaborationUpdateRequest,
     ) -> NeedCollaborationResponse:
-        """Update the calling NGO's own collaboration status, progress, or withdraw a pending request."""
+        """Update, modify, or cancel the calling NGO's own collaboration."""
         ctx = self._authz.resolve(principal)
 
+        need = self._repo.get_need_by_id(
+            need_id, load_collaborations=True, for_update=True
+        )
         collab = self._repo.get_collaboration_by_id(collaboration_id)
-        if collab is None or collab.need_id != need_id:
+        if need is None or collab is None or collab.need_id != need_id:
             raise CollaborationNotFoundError(
                 f"Collaboration '{collaboration_id}' was not found for need '{need_id}'."
             )
@@ -2099,6 +2378,10 @@ class NeedsService:
 
         current_status = CollaborationStatus(collab.status)
         target_status = payload.status or current_status
+        is_modifying_details = (
+            payload.proposed_contribution is not None
+            or payload.contributed_resources is not None
+        )
 
         if target_status != current_status:
             allowed = self._allowed_next_statuses_for_owner(
@@ -2108,40 +2391,147 @@ class NeedsService:
                 raise InvalidCollaborationTransitionError(
                     f"Cannot transition collaboration from '{current_status.value}' to '{target_status.value}'."
                 )
+            if target_status == CollaborationStatus.CANCELLED:
+                reason_text = (payload.reason or payload.progress_notes or "").strip()
+                if len(reason_text) < 5:
+                    raise NeedsValidationError(
+                        "A cancellation reason of at least 5 characters is required."
+                    )
+                if is_modifying_details:
+                    raise NeedsValidationError(
+                        "Cannot modify contribution details while cancelling a collaboration."
+                    )
+                now = _utcnow()
+                collab.status = CollaborationStatus.CANCELLED.value
+                collab.cancelled_at = now
+                collab.cancelled_by_user_id = principal.user_id
+                collab.cancellation_reason = reason_text
+                if need.claimed_by_organization_id == collab.organization_id:
+                    need.claimed_by_organization_id = None
+                    need.claimed_by_user_id = None
+                    need.claimed_at = None
+                    need.occupancy_status = NeedOccupancyStatus.RELEASED_TO_POOL.value
+                    need.released_to_pool_at = now
+                    need.release_reason = reason_text
+                self._recalculate_need_status(need)
+                self._record_audit(
+                    need_id=need.id,
+                    organization_id=collab.organization_id,
+                    actor_user_id=principal.user_id,
+                    actor_role=self._primary_actor_role(ctx),
+                    action="collaboration.cancelled",
+                    from_state=current_status.value,
+                    to_state=CollaborationStatus.CANCELLED.value,
+                    reason=reason_text,
+                    details={"collaboration_id": str(collab.id)},
+                )
+                self._session.flush()
+                org_names = self._load_org_names({collab.organization_id})
+                branch_names = (
+                    self._load_branch_names({collab.branch_id})
+                    if collab.branch_id
+                    else {}
+                )
+                return self._serialize_collaboration(collab, org_names, branch_names)
+
+            if target_status == CollaborationStatus.WITHDRAWN and is_modifying_details:
+                raise NeedsValidationError(
+                    "Cannot modify contribution details while withdrawing a request."
+                )
+
             collab.status = target_status.value
 
-            if target_status == CollaborationStatus.IN_PROGRESS:
+            if target_status == CollaborationStatus.WITHDRAWN:
+                self._record_audit(
+                    need_id=need.id,
+                    organization_id=collab.organization_id,
+                    actor_user_id=principal.user_id,
+                    actor_role=self._primary_actor_role(ctx),
+                    action="collaboration.withdrawn",
+                    from_state=current_status.value,
+                    to_state=CollaborationStatus.WITHDRAWN.value,
+                    reason=payload.reason,
+                    details={"collaboration_id": str(collab.id)},
+                )
+            elif target_status == CollaborationStatus.IN_PROGRESS:
                 if collab.progress_percent is None:
                     collab.progress_percent = 10
-                if collab.need.status in (
-                    NeedStatus.OPEN.value,
-                    NeedStatus.PARTIALLY_COMMITTED.value,
-                ):
-                    collab.need.status = NeedStatus.IN_PROGRESS.value
-                if collab.need.claimed_by_organization_id == collab.organization_id:
-                    collab.need.occupancy_status = NeedOccupancyStatus.IN_PROGRESS.value
+                if need.claimed_by_organization_id == collab.organization_id:
+                    need.occupancy_status = NeedOccupancyStatus.IN_PROGRESS.value
+                self._record_audit(
+                    need_id=need.id,
+                    organization_id=collab.organization_id,
+                    actor_user_id=principal.user_id,
+                    actor_role=self._primary_actor_role(ctx),
+                    action="collaboration.started",
+                    from_state=current_status.value,
+                    to_state=CollaborationStatus.IN_PROGRESS.value,
+                    reason=payload.progress_notes,
+                    details={"collaboration_id": str(collab.id)},
+                )
             elif target_status == CollaborationStatus.COMPLETED:
                 collab.completed_at = _utcnow()
                 collab.progress_percent = 100
-                if collab.need.claimed_by_organization_id == collab.organization_id:
-                    collab.need.occupancy_status = NeedOccupancyStatus.COMPLETED.value
-                    collab.need.status = NeedStatus.FULFILLED.value
-                    self._record_audit(
-                        need_id=collab.need.id,
-                        organization_id=collab.organization_id,
-                        actor_user_id=principal.user_id,
-                        actor_role=self._primary_actor_role(ctx),
-                        action="need.completed",
-                        from_state=current_status.value,
-                        to_state=NeedOccupancyStatus.COMPLETED.value,
-                        reason=payload.progress_notes,
-                    )
+                if need.claimed_by_organization_id == collab.organization_id:
+                    need.occupancy_status = NeedOccupancyStatus.COMPLETED.value
+                self._record_audit(
+                    need_id=need.id,
+                    organization_id=collab.organization_id,
+                    actor_user_id=principal.user_id,
+                    actor_role=self._primary_actor_role(ctx),
+                    action="collaboration.completed",
+                    from_state=current_status.value,
+                    to_state=CollaborationStatus.COMPLETED.value,
+                    reason=payload.progress_notes,
+                    details={"collaboration_id": str(collab.id)},
+                )
+        elif is_modifying_details:
+            if current_status not in (
+                CollaborationStatus.REQUESTED,
+                CollaborationStatus.ACCEPTED,
+                CollaborationStatus.IN_PROGRESS,
+            ):
+                raise InvalidCollaborationTransitionError(
+                    f"Contribution details cannot be modified in status '{current_status.value}'."
+                )
         elif current_status not in (
             CollaborationStatus.ACCEPTED,
             CollaborationStatus.IN_PROGRESS,
         ):
             raise InvalidCollaborationTransitionError(
                 f"Progress updates are only permitted on accepted or in-progress commitments (current status: '{current_status.value}')."
+            )
+
+        if is_modifying_details:
+            prev_desc = collab.proposed_contribution
+            prev_res = list(collab.contributed_resources or [])
+            if payload.contributed_resources is not None:
+                normalized_res = self._normalize_resource_items(
+                    payload.contributed_resources
+                )
+                self._assert_no_resource_overallocation(
+                    need,
+                    normalized_res,
+                    exclude_collaboration_id=collab.id,
+                )
+                collab.contributed_resources = normalized_res
+            if payload.proposed_contribution is not None:
+                collab.proposed_contribution = payload.proposed_contribution
+            self._record_audit(
+                need_id=need.id,
+                organization_id=collab.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=self._primary_actor_role(ctx),
+                action="collaboration.modified",
+                from_state=current_status.value,
+                to_state=collab.status,
+                reason=payload.reason,
+                details={
+                    "collaboration_id": str(collab.id),
+                    "previous_resources_count": len(prev_res),
+                    "updated_resources_count": len(collab.contributed_resources or []),
+                    "description_changed": prev_desc != collab.proposed_contribution,
+                },
             )
 
         if payload.progress_percent is not None:
@@ -2163,16 +2553,40 @@ class NeedsService:
                 and payload.status is None
             ):
                 collab.status = CollaborationStatus.IN_PROGRESS.value
-                if collab.need.status in (
-                    NeedStatus.OPEN.value,
-                    NeedStatus.PARTIALLY_COMMITTED.value,
-                ):
-                    collab.need.status = NeedStatus.IN_PROGRESS.value
-                if collab.need.claimed_by_organization_id == collab.organization_id:
-                    collab.need.occupancy_status = NeedOccupancyStatus.IN_PROGRESS.value
+                if need.claimed_by_organization_id == collab.organization_id:
+                    need.occupancy_status = NeedOccupancyStatus.IN_PROGRESS.value
+                self._record_audit(
+                    need_id=need.id,
+                    organization_id=collab.organization_id,
+                    actor_user_id=principal.user_id,
+                    actor_role=self._primary_actor_role(ctx),
+                    action="collaboration.started",
+                    from_state=CollaborationStatus.ACCEPTED.value,
+                    to_state=CollaborationStatus.IN_PROGRESS.value,
+                    reason=payload.progress_notes,
+                    details={"collaboration_id": str(collab.id)},
+                )
 
         if payload.progress_notes is not None:
             collab.progress_notes = payload.progress_notes
+
+        prev_need_status = need.status
+        self._recalculate_need_status(need)
+        if (
+            prev_need_status != need.status
+            and need.status == NeedStatus.FULFILLED.value
+        ):
+            self._record_audit(
+                need_id=need.id,
+                organization_id=collab.organization_id,
+                actor_user_id=principal.user_id,
+                actor_role=self._primary_actor_role(ctx),
+                action="need.completed",
+                from_state=prev_need_status,
+                to_state=NeedStatus.FULFILLED.value,
+                reason=payload.progress_notes,
+                details={"collaboration_id": str(collab.id)},
+            )
 
         self._session.flush()
         org_names = self._load_org_names({collab.organization_id})

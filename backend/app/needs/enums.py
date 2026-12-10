@@ -125,6 +125,7 @@ class CollaborationStatus(StrEnum):
     - ACCEPTED: Collaboration request approved; NGO is committed.
     - IN_PROGRESS: NGO is actively delivering its contribution.
     - COMPLETED: NGO completed its committed contribution.
+    - CANCELLED: NGO cancelled an accepted or in-progress commitment with audit reason.
     """
 
     REQUESTED = "requested"
@@ -133,6 +134,7 @@ class CollaborationStatus(StrEnum):
     COMPLETED = "completed"
     DECLINED = "declined"
     WITHDRAWN = "withdrawn"
+    CANCELLED = "cancelled"
 
     @property
     def is_active_commitment(self) -> bool:

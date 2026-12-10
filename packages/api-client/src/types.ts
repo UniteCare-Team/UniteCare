@@ -1160,7 +1160,8 @@ export type CollaborationStatus =
   | 'in_progress'
   | 'completed'
   | 'declined'
-  | 'withdrawn';
+  | 'withdrawn'
+  | 'cancelled';
 
 export interface NeedResourceRequirement {
   name: string;
@@ -1191,8 +1192,29 @@ export interface NeedCollaborationDTO {
   reviewed_at?: string | null;
   committed_at?: string | null;
   completed_at?: string | null;
+  cancelled_at?: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ResourceCoverageSummaryItem {
+  name: string;
+  unit: string;
+  required_quantity?: number | null;
+  committed_quantity: number;
+  completed_quantity: number;
+  pending_requested_quantity: number;
+  remaining_quantity?: number | null;
+}
+
+export interface ContributionSummaryResponse {
+  requested_count: number;
+  accepted_count: number;
+  in_progress_count: number;
+  completed_count: number;
+  cancelled_or_declined_count: number;
+  resource_coverage: ResourceCoverageSummaryItem[];
 }
 
 export interface NeedsCapabilities {
@@ -1374,6 +1396,7 @@ export interface NeedPoolItem {
 export interface NeedDetailResponse extends NeedPoolItem {
   can_review_collaborations: boolean;
   incoming_collaboration_requests: NeedCollaborationDTO[];
+  contribution_summary?: ContributionSummaryResponse | null;
 }
 
 export interface NeedPoolListResponse {
@@ -1459,6 +1482,9 @@ export interface CollaborationUpdateInput {
   status?: CollaborationStatus | null;
   progress_percent?: number | null;
   progress_notes?: string | null;
+  proposed_contribution?: string | null;
+  contributed_resources?: NeedResourceRequirement[];
+  reason?: string | null;
 }
 
 export interface CollaborationReviewInput {
