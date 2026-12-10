@@ -41,7 +41,8 @@ def _principal(role: RoleCode, aal: AuthAssuranceLevel):
 
 def test_staging_smoke_test_requires_platform_admin_and_aal2(monkeypatch) -> None:
     monkeypatch.setattr(
-        ai_api, "get_settings",
+        ai_api,
+        "get_settings",
         lambda: Settings(environment="staging", ai_enabled=False),
     )
     app.dependency_overrides[get_ai_gateway] = lambda: object()
@@ -70,7 +71,8 @@ def test_staging_smoke_test_requires_platform_admin_and_aal2(monkeypatch) -> Non
 
 def test_staging_smoke_test_rejects_non_staging(monkeypatch) -> None:
     monkeypatch.setattr(
-        ai_api, "get_settings",
+        ai_api,
+        "get_settings",
         lambda: Settings(environment="production", ai_enabled=False),
     )
     app.dependency_overrides[get_current_principal] = lambda: _principal(
@@ -90,7 +92,8 @@ def test_staging_smoke_test_rejects_non_staging(monkeypatch) -> None:
 
 def test_staging_smoke_test_rejects_non_allowlisted_model(monkeypatch) -> None:
     monkeypatch.setattr(
-        ai_api, "get_settings",
+        ai_api,
+        "get_settings",
         lambda: Settings(environment="staging", ai_enabled=False),
     )
     app.dependency_overrides[get_current_principal] = lambda: _principal(
@@ -108,7 +111,9 @@ def test_staging_smoke_test_rejects_non_allowlisted_model(monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
-def test_staging_smoke_test_uses_fixed_synthetic_prompt_and_existing_safe_runner(monkeypatch) -> None:
+def test_staging_smoke_test_uses_fixed_synthetic_prompt_and_existing_safe_runner(
+    monkeypatch,
+) -> None:
     settings = Settings(environment="staging", ai_enabled=False)
     monkeypatch.setattr(ai_api, "get_settings", lambda: settings)
     captured = {}
