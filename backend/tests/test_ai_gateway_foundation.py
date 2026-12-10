@@ -594,6 +594,7 @@ def test_privacy_boundary_blocks_confidential_data_on_external_and_minimizes_pii
 
     # 2. Confidential PII / Restricted Identity blocked from external provider
     ext_settings = _base_test_settings(
+        ai_matching_verification_enabled=True,
         ai_allow_mock_provider=False,
         ai_enabled_providers=["groq"],
         groq_api_key="dummy-groq-key-for-policy-test",
@@ -613,7 +614,10 @@ def test_privacy_boundary_blocks_confidential_data_on_external_and_minimizes_pii
 def test_matching_context_verification_supports_independent_statuses() -> None:
     """Matching verification returns structured verification statuses and enforces human review."""
     mock = MockAIProvider()
-    gw = build_ai_gateway(settings=_base_test_settings(), mock_provider=mock)
+    gw = build_ai_gateway(
+        settings=_base_test_settings(ai_matching_verification_enabled=True),
+        mock_provider=mock,
+    )
     payload = MatchingVerificationInput.model_validate(_sample_matching_payload())
 
     # Conflicting context status
