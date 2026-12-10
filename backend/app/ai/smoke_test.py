@@ -16,7 +16,12 @@ from app.ai.enums import AIErrorCategory, AIProviderId, DataClassification, Moda
 from app.ai.exceptions import AIGatewayError
 from app.ai.providers.base import ProviderCallRequest, ProviderRegistry
 from app.ai.registry import ModelRegistry, build_default_model_registry
-from app.ai.schemas import AISmokeTestRequest, AISmokeTestResponse, TaskConfig
+from app.ai.schemas import (
+    AISmokeTestRequest,
+    AISmokeTestResponse,
+    RetryPolicy,
+    TaskConfig,
+)
 from app.core.config import Settings
 
 SMOKE_TEST_ALLOWLIST: dict[AIProviderId, str] = {
@@ -54,7 +59,7 @@ def _build_synthetic_task(provider_id: AIProviderId, model_id: str) -> TaskConfi
         requires_structured_json=False,
         max_output_tokens=SMOKE_TEST_MAX_OUTPUT_TOKENS,
         timeout_seconds=SMOKE_TEST_TIMEOUT_SECONDS,
-        max_retries=0,
+        retry_policy=RetryPolicy(max_retries=0),
         allows_mock_in_production=False,
         requires_context_verification=False,
     )
@@ -69,9 +74,9 @@ def run_provider_smoke_test(
     model_registry: ModelRegistry | None = None,
 ) -> AISmokeTestResponse:
     """Execute a single bounded synthetic smoke test against one allowlisted provider/model."""
-    if settings.is_production:
+    if not settings.is_staging:
         raise SmokeTestRejectedError(
-            "AI smoke test is unavailable in production.",
+            "AI smoke test is only available in staging.",
             status_code=403,
         )
 

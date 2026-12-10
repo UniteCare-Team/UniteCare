@@ -120,13 +120,15 @@ def test_smoke_test_succeeds_for_each_allowlisted_provider_with_ai_disabled(
     assert result.provider_id == provider_id
     assert result.model_id == model_id
     assert len(adapter.calls) == 1
+    assert adapter.calls[0].task.retry_policy.max_retries == 0
     assert adapter.calls[0].task.fallback_models == ()
     assert adapter.calls[0].max_output_tokens == 16
     assert adapter.calls[0].timeout_seconds == 8.0
 
 
-def test_smoke_test_rejects_production_environment() -> None:
-    settings = SimpleNamespace(is_production=True)
+@pytest.mark.parametrize("env_name", ["development", "test", "production"])
+def test_smoke_test_rejects_non_staging_environments(env_name: str) -> None:
+    settings = SimpleNamespace(is_staging=False, environment=env_name)
     reg = _make_registry(AIProviderId.GROQ)
 
     with pytest.raises(SmokeTestRejectedError) as exc_info:
