@@ -34,6 +34,7 @@ export const WORKSPACE_ROUTES = [
   '/needs/pool',
   '/needs/reporter-submissions',
   '/needs/active',
+  '/assignments',
   '/achievements',
   '/membership-requests',
   '/administrators',
@@ -149,6 +150,16 @@ const BRANCH_VIEW_ROLES = new Set([
   'platform_admin',
 ]);
 
+const ASSIGNMENT_COORDINATOR_ROLES = new Set([
+  'ngo_owner',
+  'ngo_hq_admin',
+  'branch_admin',
+  'department_operations_manager',
+  'needs_officer',
+  'field_coordinator',
+  'platform_admin',
+]);
+
 const OPERATIONAL_STAFF_ROLES = new Set([
   'ngo_owner',
   'ngo_hq_admin',
@@ -217,6 +228,11 @@ export function isRouteAuthorizedForRoles(pathname: string, roles: string[]): bo
   // Branch directory & operations
   if (clean === '/branches' || clean.startsWith('/branches/')) {
     return hasBranchView;
+  }
+
+  // Volunteer assignment coordination
+  if (clean === '/assignments' || clean.startsWith('/assignments/')) {
+    return normalizedRoles.some((r) => ASSIGNMENT_COORDINATOR_ROLES.has(r));
   }
 
   // Needs Officer Workspace routes

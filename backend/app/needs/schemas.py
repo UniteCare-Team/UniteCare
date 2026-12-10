@@ -237,13 +237,21 @@ class CollaborationRequestCreate(BaseModel):
 
 
 class CollaborationUpdateRequest(BaseModel):
-    """Payload for an NGO to update its own collaboration progress or status."""
+    """Payload for an NGO to update, modify, or cancel its own collaboration."""
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     status: CollaborationStatus | None = None
     progress_percent: int | None = Field(default=None, ge=0, le=100)
     progress_notes: str | None = Field(default=None, max_length=2000)
+    proposed_contribution: str | None = Field(
+        default=None, min_length=5, max_length=2000
+    )
+    contributed_resources: list[ResourceRequirementSchema] | None = Field(
+        default=None,
+        max_length=25,
+    )
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 class CollaborationReviewRequest(BaseModel):
@@ -282,8 +290,33 @@ class NeedCollaborationResponse(BaseModel):
     reviewed_at: datetime | None = None
     committed_at: datetime | None = None
     completed_at: datetime | None = None
+    cancelled_at: datetime | None = None
+    cancellation_reason: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ResourceCoverageSummaryItem(BaseModel):
+    """Consolidated resource coverage across accepted, in-progress, completed, and requested contributions."""
+
+    name: str
+    unit: str
+    required_quantity: float | None = None
+    committed_quantity: float = 0.0
+    completed_quantity: float = 0.0
+    pending_requested_quantity: float = 0.0
+    remaining_quantity: float | None = None
+
+
+class ContributionSummaryResponse(BaseModel):
+    """Consolidated multi-NGO contribution summary against a verified community need."""
+
+    requested_count: int = 0
+    accepted_count: int = 0
+    in_progress_count: int = 0
+    completed_count: int = 0
+    cancelled_or_declined_count: int = 0
+    resource_coverage: list[ResourceCoverageSummaryItem] = Field(default_factory=list)
 
 
 class NeedsCapabilitiesResponse(BaseModel):
@@ -387,6 +420,7 @@ class NeedDetailResponse(NeedPoolItemResponse):
     incoming_collaboration_requests: list[NeedCollaborationResponse] = Field(
         default_factory=list
     )
+    contribution_summary: ContributionSummaryResponse | None = None
 
 
 class NeedPoolListResponse(BaseModel):

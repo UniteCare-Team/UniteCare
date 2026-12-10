@@ -116,6 +116,8 @@ export function formatCollaborationStatusLabel(
       return 'Declined';
     case 'withdrawn':
       return 'Withdrawn';
+    case 'cancelled':
+      return 'Cancelled';
     default:
       return String(status).replace(/_/g, ' ');
   }
@@ -134,6 +136,7 @@ export function getCollaborationStatusStyle(
     case 'completed':
       return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     case 'declined':
+    case 'cancelled':
       return 'bg-rose-50 text-rose-800 border-rose-200';
     default:
       return 'bg-slate-100 text-slate-600 border-slate-200';

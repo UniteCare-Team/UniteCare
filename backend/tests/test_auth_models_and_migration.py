@@ -302,7 +302,15 @@ def test_alembic_revision_chain_includes_0003() -> None:
     cfg = _build_alembic_config()
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0022_ai_cluster_context_verification"]
+    assert heads == ["0024_mt07_volunteer_assignment_coordination"]
+
+    rev_0024 = script.get_revision("0024_mt07_volunteer_assignment_coordination")
+    assert rev_0024 is not None
+    assert rev_0024.down_revision == "0023_mt07_multi_ngo_contribution_lifecycle"
+
+    rev_0023 = script.get_revision("0023_mt07_multi_ngo_contribution_lifecycle")
+    assert rev_0023 is not None
+    assert rev_0023.down_revision == "0022_ai_cluster_context_verification"
 
     rev_0022 = script.get_revision("0022_ai_cluster_context_verification")
     assert rev_0022 is not None

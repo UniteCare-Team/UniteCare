@@ -48,8 +48,10 @@ import type {
   AssessmentGroupDeleteResponse,
   AssessmentGroupListResponse,
   AssessmentGroupStatus,
+  AssignmentCancelInput,
   AssignmentCompleteInput,
   AssignmentProgressUpdateInput,
+  AssignmentReassignInput,
   AvailabilityStatusResponse,
   AvailabilityUpdateInput,
   Branch,
@@ -196,6 +198,8 @@ import type {
   MemberListResponse,
   MemberUpdateRequest,
   MemberAuditLogDTO,
+  OrganizationAssignmentDetailResponse,
+  OrganizationAssignmentListResponse,
   VolunteerInvitationCreateRequest,
   VolunteerInvitationDTO,
   GovernmentIDMetadataDTO,
@@ -204,6 +208,7 @@ import type {
   RecoveryAuthorizeRequest,
   RecoveryAuthorizeResponse,
   UserProfileDTO,
+  VolunteerAssignmentStatus,
   VolunteerTaskAssignmentActionResponse,
   VolunteerTaskAssignmentCreateInput,
   VolunteerTaskAssignmentDTO,
@@ -3354,6 +3359,61 @@ export class ApiClient {
     ): Promise<VolunteerTaskAssignmentDTO> => {
       return this.request<VolunteerTaskAssignmentDTO>(
         `/organizations/${organizationId}/assignments`,
+        'POST',
+        payload
+      );
+    },
+
+    listOrganizationAssignments: (
+      organizationId: string,
+      params?: {
+        need_id?: string;
+        collaboration_id?: string;
+        branch_id?: string;
+        assigned_user_id?: string;
+        status?: VolunteerAssignmentStatus | string;
+      }
+    ): Promise<OrganizationAssignmentListResponse> => {
+      const sp = new URLSearchParams();
+      if (params?.need_id) sp.set('need_id', params.need_id);
+      if (params?.collaboration_id) sp.set('collaboration_id', params.collaboration_id);
+      if (params?.branch_id) sp.set('branch_id', params.branch_id);
+      if (params?.assigned_user_id) sp.set('assigned_user_id', params.assigned_user_id);
+      if (params?.status && params.status !== 'all') sp.set('status', params.status);
+      const qs = sp.toString() ? `?${sp.toString()}` : '';
+      return this.request<OrganizationAssignmentListResponse>(
+        `/organizations/${organizationId}/assignments${qs}`
+      );
+    },
+
+    getOrganizationAssignment: (
+      organizationId: string,
+      assignmentId: string
+    ): Promise<OrganizationAssignmentDetailResponse> => {
+      return this.request<OrganizationAssignmentDetailResponse>(
+        `/organizations/${organizationId}/assignments/${assignmentId}`
+      );
+    },
+
+    cancelOrganizationAssignment: (
+      organizationId: string,
+      assignmentId: string,
+      payload: AssignmentCancelInput
+    ): Promise<VolunteerTaskAssignmentDTO> => {
+      return this.request<VolunteerTaskAssignmentDTO>(
+        `/organizations/${organizationId}/assignments/${assignmentId}/cancel`,
+        'POST',
+        payload
+      );
+    },
+
+    reassignOrganizationAssignment: (
+      organizationId: string,
+      assignmentId: string,
+      payload: AssignmentReassignInput
+    ): Promise<VolunteerTaskAssignmentDTO> => {
+      return this.request<VolunteerTaskAssignmentDTO>(
+        `/organizations/${organizationId}/assignments/${assignmentId}/reassign`,
         'POST',
         payload
       );

@@ -48,9 +48,22 @@ export default function NeedDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [proposedContribution, setProposedContribution] = useState('');
+  const [proposedResources, setProposedResources] = useState<
+    Array<{ name: string; quantity: string; unit: string }>
+  >([]);
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Modify or cancel own collaboration
+  const [editingCollab, setEditingCollab] = useState(false);
+  const [editContributionText, setEditContributionText] = useState('');
+  const [editResources, setEditResources] = useState<
+    Array<{ name: string; quantity: string; unit: string }>
+  >([]);
+  const [editReason, setEditReason] = useState('');
+  const [cancellingCollab, setCancellingCollab] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
 
   // Incoming collaboration review state (only shown if detail.can_review_collaborations)
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -183,10 +196,21 @@ export default function NeedDetailPage() {
     setActionError(null);
     setFeedback(null);
     try {
+      const normalizedResources = proposedResources
+        .filter((r) => r.name.trim() && r.unit.trim() && Number(r.quantity) > 0)
+        .map((r) => ({
+          name: r.name.trim(),
+          quantity: Number(r.quantity),
+          unit: r.unit.trim(),
+        }));
       await apiClient.needs.requestCollaboration(detail.id, {
         proposed_contribution: proposedContribution.trim(),
+        ...(normalizedResources.length > 0
+          ? { contributed_resources: normalizedResources }
+          : {}),
       });
       setProposedContribution('');
+      setProposedResources([]);
       setFeedback(
         'Collaboration request submitted with status "Requested (Pending Approval)".'
       );
@@ -197,6 +221,87 @@ export default function NeedDetailPage() {
     } catch (err) {
       setActionError(
         getSafeUserErrorMessage(err, 'Unable to submit collaboration request.')
+      );
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
+  const handleOpenEditCollab = () => {
+    if (!detail?.my_collaboration) return;
+    setEditContributionText(detail.my_collaboration.proposed_contribution);
+    setEditResources(
+      (detail.my_collaboration.contributed_resources || []).map((r) => ({
+        name: r.name,
+        quantity: String(r.quantity),
+        unit: r.unit,
+      }))
+    );
+    setEditReason('');
+    setEditingCollab(true);
+    setCancellingCollab(false);
+  };
+
+  const handleSaveModifiedCollab = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail?.my_collaboration) return;
+    if (editContributionText.trim().length < 5) {
+      setActionError('Contribution description must be at least 5 characters.');
+      return;
+    }
+    setSubmittingRequest(true);
+    setActionError(null);
+    setFeedback(null);
+    try {
+      const normalized = editResources
+        .filter((r) => r.name.trim() && r.unit.trim() && Number(r.quantity) > 0)
+        .map((r) => ({
+          name: r.name.trim(),
+          quantity: Number(r.quantity),
+          unit: r.unit.trim(),
+        }));
+      await apiClient.needs.updateCollaboration(detail.id, detail.my_collaboration.id, {
+        proposed_contribution: editContributionText.trim(),
+        contributed_resources: normalized,
+        reason: editReason.trim() || null,
+      });
+      setEditingCollab(false);
+      setEditReason('');
+      setFeedback('Contribution details updated and recorded in the audit trail.');
+      await loadDetail();
+      if (refreshDashboard) await refreshDashboard();
+    } catch (err) {
+      setActionError(
+        getSafeUserErrorMessage(err, 'Unable to modify contribution details.')
+      );
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
+  const handleCancelCollaboration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail?.my_collaboration) return;
+    if (cancelReason.trim().length < 5) {
+      setActionError('Please enter a cancellation reason (at least 5 characters).');
+      return;
+    }
+    setSubmittingRequest(true);
+    setActionError(null);
+    setFeedback(null);
+    try {
+      await apiClient.needs.updateCollaboration(detail.id, detail.my_collaboration.id, {
+        status: 'cancelled',
+        reason: cancelReason.trim(),
+      });
+      setCancellingCollab(false);
+      setCancelReason('');
+      setFeedback('Commitment cancelled and recorded in the audit trail.');
+      await loadDetail();
+      if (refreshDashboard) await refreshDashboard();
+    } catch (err) {
+      setActionError(
+        getSafeUserErrorMessage(err, 'Unable to cancel commitment.')
       );
     } finally {
       setSubmittingRequest(false);
@@ -533,6 +638,75 @@ export default function NeedDetailPage() {
           )}
         </div>
 
+        {/* Consolidated Multi-NGO Contribution Coverage */}
+        {detail.contribution_summary &&
+          (detail.contribution_summary.resource_coverage.length > 0 ||
+            detail.contribution_summary.requested_count > 0 ||
+            detail.contribution_summary.accepted_count > 0 ||
+            detail.contribution_summary.in_progress_count > 0 ||
+            detail.contribution_summary.completed_count > 0) && (
+            <div
+              data-testid="detail-contribution-summary"
+              className="pt-3 border-t border-slate-100 space-y-2.5 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-bold uppercase tracking-wider text-slate-500">
+                  Consolidated Multi-NGO Coverage
+                </h2>
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                    Pending Review: {detail.contribution_summary.requested_count}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                    Accepted: {detail.contribution_summary.accepted_count}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                    In Progress: {detail.contribution_summary.in_progress_count}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Completed: {detail.contribution_summary.completed_count}
+                  </span>
+                </div>
+              </div>
+              {detail.contribution_summary.resource_coverage.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 uppercase">
+                        <th className="py-2 px-3">Resource</th>
+                        <th className="py-2 px-3">Required</th>
+                        <th className="py-2 px-3">Confirmed Committed</th>
+                        <th className="py-2 px-3">Pending Proposals</th>
+                        <th className="py-2 px-3">Remaining Gap</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {detail.contribution_summary.resource_coverage.map((item, idx) => (
+                        <tr key={`cov-${idx}`}>
+                          <td className="py-2 px-3 font-semibold text-slate-800">
+                            {item.name} ({item.unit})
+                          </td>
+                          <td className="py-2 px-3 text-slate-700">
+                            {item.required_quantity != null ? item.required_quantity : '—'}
+                          </td>
+                          <td className="py-2 px-3 font-semibold text-teal-700">
+                            {item.committed_quantity}
+                          </td>
+                          <td className="py-2 px-3 text-amber-800">
+                            {item.pending_requested_quantity}
+                          </td>
+                          <td className="py-2 px-3 font-semibold text-slate-800">
+                            {item.remaining_quantity != null ? item.remaining_quantity : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
         {/* GPS, Evidence & Advisory Review Signals */}
         {(detail.geo_latitude != null ||
           (detail.evidence_attachments && detail.evidence_attachments.length > 0) ||
@@ -714,11 +888,200 @@ export default function NeedDetailPage() {
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
                 <p className="font-semibold text-slate-700">Proposed Contribution</p>
                 <p className="text-slate-600">{myCollab.proposed_contribution}</p>
+                {myCollab.contributed_resources.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1.5">
+                    {myCollab.contributed_resources.map((r, i) => (
+                      <span
+                        key={`my-res-${i}`}
+                        className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] text-slate-700"
+                      >
+                        {r.name}: <strong>{r.quantity}</strong> {r.unit}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
+              {myCollab.cancellation_reason && (
+                <p className="text-rose-700">
+                  <strong>Cancellation reason:</strong> {myCollab.cancellation_reason}
+                </p>
+              )}
               {myCollab.decision_reason && (
                 <p className="text-slate-600">
                   <strong>Review note:</strong> {myCollab.decision_reason}
                 </p>
+              )}
+              {(myCollab.status === 'requested' ||
+                myCollab.status === 'accepted' ||
+                myCollab.status === 'in_progress') && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="detail-edit-collab-btn"
+                    onClick={handleOpenEditCollab}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+                  >
+                    Modify Contribution
+                  </button>
+                  {(myCollab.status === 'accepted' ||
+                    myCollab.status === 'in_progress') && (
+                    <button
+                      type="button"
+                      data-testid="detail-cancel-collab-btn"
+                      onClick={() => {
+                        setCancellingCollab((prev) => !prev);
+                        setEditingCollab(false);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 font-semibold"
+                    >
+                      Cancel Commitment
+                    </button>
+                  )}
+                </div>
+              )}
+              {editingCollab && (
+                <form
+                  onSubmit={handleSaveModifiedCollab}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5"
+                >
+                  <p className="font-bold text-slate-800">Modify Contribution Details</p>
+                  <textarea
+                    rows={2}
+                    required
+                    value={editContributionText}
+                    onChange={(e) => setEditContributionText(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700">Itemized Resources</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditResources((prev) => [
+                            ...prev,
+                            { name: '', quantity: '1', unit: 'units' },
+                          ])
+                        }
+                        className="text-[11px] font-semibold text-teal-700 hover:underline"
+                      >
+                        + Add Resource
+                      </button>
+                    </div>
+                    {editResources.map((row, idx) => (
+                      <div key={`edit-res-row-${idx}`} className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={row.name}
+                          onChange={(e) =>
+                            setEditResources((prev) =>
+                              prev.map((it, i) =>
+                                i === idx ? { ...it, name: e.target.value } : it
+                              )
+                            )
+                          }
+                          placeholder="Resource name"
+                          className="flex-1 px-2 py-1 rounded border border-slate-300 bg-white text-xs"
+                        />
+                        <input
+                          type="number"
+                          min="0.1"
+                          step="any"
+                          value={row.quantity}
+                          onChange={(e) =>
+                            setEditResources((prev) =>
+                              prev.map((it, i) =>
+                                i === idx ? { ...it, quantity: e.target.value } : it
+                              )
+                            )
+                          }
+                          placeholder="Qty"
+                          className="w-20 px-2 py-1 rounded border border-slate-300 bg-white text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={row.unit}
+                          onChange={(e) =>
+                            setEditResources((prev) =>
+                              prev.map((it, i) =>
+                                i === idx ? { ...it, unit: e.target.value } : it
+                              )
+                            )
+                          }
+                          placeholder="Unit"
+                          className="w-24 px-2 py-1 rounded border border-slate-300 bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditResources((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="px-2 py-1 rounded border border-slate-300 bg-white text-rose-700"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={editReason}
+                    onChange={(e) => setEditReason(e.target.value)}
+                    placeholder="Optional audit note for modification..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={submittingRequest}
+                      className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold"
+                    >
+                      Save Changes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCollab(false)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+              {cancellingCollab && (
+                <form
+                  onSubmit={handleCancelCollaboration}
+                  className="p-3 rounded-xl border border-rose-200 bg-rose-50 space-y-2"
+                >
+                  <p className="font-bold text-rose-900">
+                    Cancel Accepted Commitment (Audit Reason Required)
+                  </p>
+                  <input
+                    type="text"
+                    required
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder="Explain why your NGO is cancelling this commitment..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={submittingRequest}
+                      data-testid="detail-confirm-cancel-collab-btn"
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                    >
+                      Confirm Cancellation
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCancellingCollab(false)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                    >
+                      Keep Commitment
+                    </button>
+                  </div>
+                </form>
               )}
               {isActiveCommitment && (
                 <div className="space-y-3 pt-1">
@@ -764,6 +1127,16 @@ export default function NeedDetailPage() {
                       <ClipboardCheck className="w-4 h-4" />
                       <span>Manage in My Active Needs</span>
                     </Link>
+                    {(myCollab.status === 'accepted' || myCollab.status === 'in_progress') && (
+                      <Link
+                        href={`/assignments?need_id=${detail.id}&collaboration_id=${myCollab.id}`}
+                        data-testid="detail-coordinate-volunteers-link"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold"
+                      >
+                        <Users className="w-4 h-4" />
+                        <span>Coordinate Volunteer Assignments</span>
+                      </Link>
+                    )}
                   </div>
                 </div>
               )}
@@ -794,6 +1167,86 @@ export default function NeedDetailPage() {
                 placeholder="Describe what your NGO can contribute..."
                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-700">
+                    Itemized Resource Commitment (Optional)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstReq = detail.required_resources[0];
+                      setProposedResources((prev) => [
+                        ...prev,
+                        firstReq
+                          ? {
+                              name: firstReq.name,
+                              quantity: String(firstReq.quantity),
+                              unit: firstReq.unit,
+                            }
+                          : { name: '', quantity: '1', unit: 'units' },
+                      ]);
+                    }}
+                    className="text-[11px] font-semibold text-teal-700 hover:underline"
+                  >
+                    + Add Resource Item
+                  </button>
+                </div>
+                {proposedResources.map((row, idx) => (
+                  <div key={`req-res-row-${idx}`} className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={row.name}
+                      onChange={(e) =>
+                        setProposedResources((prev) =>
+                          prev.map((it, i) =>
+                            i === idx ? { ...it, name: e.target.value } : it
+                          )
+                        )
+                      }
+                      placeholder="Resource name"
+                      className="flex-1 px-2 py-1 rounded border border-slate-300 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="any"
+                      value={row.quantity}
+                      onChange={(e) =>
+                        setProposedResources((prev) =>
+                          prev.map((it, i) =>
+                            i === idx ? { ...it, quantity: e.target.value } : it
+                          )
+                        )
+                      }
+                      placeholder="Qty"
+                      className="w-20 px-2 py-1 rounded border border-slate-300 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={row.unit}
+                      onChange={(e) =>
+                        setProposedResources((prev) =>
+                          prev.map((it, i) =>
+                            i === idx ? { ...it, unit: e.target.value } : it
+                          )
+                        )
+                      }
+                      placeholder="Unit"
+                      className="w-24 px-2 py-1 rounded border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProposedResources((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="px-2 py-1 rounded border border-slate-300 text-rose-700"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
               <button
                 type="submit"
                 disabled={submittingRequest}

@@ -1944,3 +1944,145 @@ test('Needs Officer workflow simplification endpoints: deleteGroup, updateApprov
   assert.equal(calls[2].method, 'PATCH');
   assert.ok(calls[2].url.endsWith('/needs-officer/approvals/need-1/sensitivity'));
 });
+
+test('ApiClient needs.updateCollaboration serializes contribution modification and cancellation reason', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        id: 'collab-1',
+        need_id: 'need-1',
+        organization_id: 'org-2',
+        status: 'cancelled',
+        proposed_contribution: 'Updated 40 blankets',
+        contributed_resources: [{ name: 'Blankets', quantity: 40, unit: 'units' }],
+        cancellation_reason: 'Vehicle damaged in floodwaters',
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T01:00:00Z',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'tok-ngo-2',
+  });
+
+  const updated = await client.needs.updateCollaboration('need-1', 'collab-1', {
+    status: 'cancelled',
+    proposed_contribution: 'Updated 40 blankets',
+    contributed_resources: [{ name: 'Blankets', quantity: 40, unit: 'units' }],
+    reason: 'Vehicle damaged in floodwaters',
+  });
+  assert.equal(updated.status, 'cancelled');
+  assert.equal(updated.cancellation_reason, 'Vehicle damaged in floodwaters');
+  assert.equal(calls[0].method, 'PATCH');
+  assert.ok(calls[0].url.endsWith('/needs/need-1/collaborations/collab-1'));
+  assert.deepEqual(JSON.parse(calls[0].body || '{}'), {
+    status: 'cancelled',
+    proposed_contribution: 'Updated 40 blankets',
+    contributed_resources: [{ name: 'Blankets', quantity: 40, unit: 'units' }],
+    reason: 'Vehicle damaged in floodwaters',
+  });
+});
+
+test('ApiClient members assignment coordination methods call expected NGO endpoints', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({
+      url,
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    if (url.includes('/assignments?')) {
+      return new Response(
+        JSON.stringify({
+          items: [],
+          total: 0,
+          counts_by_status: { pending_acceptance: 0 },
+          can_manage_assignments: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/assignments/asgn-1')) {
+      return new Response(
+        JSON.stringify({
+          assignment: {
+            id: 'asgn-1',
+            organization_id: 'org-1',
+            assigned_user_id: 'vol-1',
+            title: 'Water Kit Dispatch',
+            description: 'Distribute water kits.',
+            required_skills: [],
+            urgency: 'high',
+            status: 'pending_acceptance',
+            progress_percent: 0,
+            completion_evidence: [],
+            created_at: '2026-12-10T00:00:00Z',
+            updated_at: '2026-12-10T00:00:00Z',
+          },
+          audit_history: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'asgn-2',
+        organization_id: 'org-1',
+        assigned_user_id: 'vol-2',
+        title: 'Water Kit Dispatch',
+        description: 'Distribute water kits.',
+        required_skills: [],
+        urgency: 'high',
+        status: url.endsWith('/cancel') ? 'cancelled' : 'pending_acceptance',
+        progress_percent: 0,
+        completion_evidence: [],
+        reassigned_from_assignment_id: url.endsWith('/reassign') ? 'asgn-1' : null,
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T00:00:00Z',
+      }),
+      { status: url.endsWith('/reassign') ? 201 : 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'tok-coord',
+  });
+
+  const listRes = await client.members.listOrganizationAssignments('org-1', {
+    need_id: 'need-1',
+    status: 'accepted',
+  });
+  assert.equal(listRes.can_manage_assignments, true);
+  assert.ok(calls[0].url.includes('/organizations/org-1/assignments?'));
+  assert.ok(calls[0].url.includes('need_id=need-1'));
+  assert.ok(calls[0].url.includes('status=accepted'));
+
+  const detail = await client.members.getOrganizationAssignment('org-1', 'asgn-1');
+  assert.equal(detail.assignment.id, 'asgn-1');
+
+  const cancelled = await client.members.cancelOrganizationAssignment('org-1', 'asgn-1', {
+    reason: 'Road blocked by flood',
+  });
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(calls[2].method, 'POST');
+
+  const reassigned = await client.members.reassignOrganizationAssignment('org-1', 'asgn-1', {
+    new_assigned_user_id: 'vol-2',
+    reason: 'Closer branch volunteer available',
+  });
+  assert.equal(reassigned.reassigned_from_assignment_id, 'asgn-1');
+  assert.equal(calls[3].method, 'POST');
+});

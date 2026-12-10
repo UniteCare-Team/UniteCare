@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.otp.delivery import (
@@ -19,10 +20,11 @@ from app.auth.otp.delivery import (
     render_invite_message,
 )
 from app.core.config import Settings, get_settings
-from app.governance.enums import MembershipRequestStatus
-from app.governance.models import OrganizationMembershipRequest
+from app.governance.enums import MembershipRequestStatus, OwnerStatus
+from app.governance.models import OrganizationMembershipRequest, OrganizationOwner
 from app.identity.contracts import AuthenticatedPrincipal, ScopeContext
 from app.identity.enums import (
+    AccountStatus,
     AuthAssuranceLevel,
     IdentifierType,
     RoleCode,
@@ -60,7 +62,15 @@ from app.members.models import (
     VolunteerInvitation,
     WorkerProfile,
 )
+from app.needs.enums import (
+    CollaborationStatus,
+    NeedStatus,
+    NeedVerificationStatus,
+    NeedWorkflowStatus,
+)
+from app.needs.models import CommunityNeed, NeedCollaboration
 from app.onboarding.document_validation import detect_document_format_from_bytes
+from app.organizations.enums import OrganizationStatus, VerificationStatus
 from app.organizations.models import Organization, OrganizationBranch
 from app.volunteers.enums import VolunteerApplicationStatus
 from app.volunteers.models import VolunteerApplication
@@ -2235,6 +2245,18 @@ class MemberService:
             if assignment.branch_id
             else None
         )
+        need = (
+            self._session.get(CommunityNeed, assignment.need_id)
+            if assignment.need_id
+            else None
+        )
+        assigned_user = self._session.get(UserAccount, assignment.assigned_user_id)
+        membership = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == assignment.assigned_user_id,
+                OrganizationMembership.organization_id == assignment.organization_id,
+            )
+        ).scalar_one_or_none()
         return {
             "id": assignment.id,
             "organization_id": assignment.organization_id,
@@ -2242,7 +2264,11 @@ class MemberService:
             "branch_id": assignment.branch_id,
             "branch_name": branch.name if branch else None,
             "need_id": assignment.need_id,
+            "need_title": need.title if need else None,
+            "collaboration_id": assignment.collaboration_id,
             "assigned_user_id": assignment.assigned_user_id,
+            "assigned_user_name": assigned_user.full_name if assigned_user else None,
+            "assigned_member_code": membership.member_code if membership else None,
             "assigned_by_user_id": assignment.assigned_by_user_id,
             "title": assignment.title,
             "description": assignment.description,
@@ -2267,6 +2293,11 @@ class MemberService:
             "completed_at": assignment.completed_at,
             "declined_at": assignment.declined_at,
             "decline_reason": assignment.decline_reason,
+            "cancelled_at": assignment.cancelled_at,
+            "cancelled_by_user_id": assignment.cancelled_by_user_id,
+            "cancellation_reason": assignment.cancellation_reason,
+            "reassigned_from_assignment_id": assignment.reassigned_from_assignment_id,
+            "reassignment_reason": assignment.reassignment_reason,
             "created_at": assignment.created_at,
             "updated_at": assignment.updated_at,
         }
@@ -2316,18 +2347,37 @@ class MemberService:
             profile, user_id=principal.user_id
         )
 
-    def _assert_can_dispatch_assignments(
+    def _resolve_assignment_coordinator_scope(
         self,
         principal: AuthenticatedPrincipal,
         organization_id: UUID,
-        branch_id: UUID | None,
-    ) -> None:
+    ) -> tuple[bool, set[UUID]]:
         if not principal.is_active or principal.is_restricted:
-            raise MemberForbiddenError("Account cannot dispatch assignments.")
-        dispatch_roles = {
-            RoleCode.PLATFORM_ADMIN.value,
+            raise MemberForbiddenError(
+                "Account cannot coordinate volunteer assignments."
+            )
+        actor_account = self._session.get(UserAccount, principal.user_id)
+        if actor_account is None or actor_account.status != AccountStatus.ACTIVE.value:
+            raise MemberForbiddenError("Account is not active.")
+        org = self._session.get(Organization, organization_id)
+        if org is None:
+            raise MemberNotFoundError("Organization not found.")
+        if (
+            org.status != OrganizationStatus.ACTIVE.value
+            or org.verification_status != VerificationStatus.VERIFIED.value
+        ):
+            raise MemberForbiddenError(
+                "Only active, verified organizations may coordinate volunteer assignments."
+            )
+
+        org_wide_roles = {
             RoleCode.NGO_OWNER.value,
             RoleCode.NGO_HQ_ADMIN.value,
+            RoleCode.DEPARTMENT_OPERATIONS_MANAGER.value,
+            RoleCode.NEEDS_OFFICER.value,
+            RoleCode.FIELD_COORDINATOR.value,
+        }
+        branch_roles = {
             RoleCode.BRANCH_ADMIN.value,
             RoleCode.DEPARTMENT_OPERATIONS_MANAGER.value,
             RoleCode.NEEDS_OFFICER.value,
@@ -2343,51 +2393,65 @@ class MemberService:
             .scalars()
             .all()
         )
+        is_org_wide = False
+        allowed_branch_ids: set[UUID] = set()
         for grant in grants:
             if grant.role_code == RoleCode.PLATFORM_ADMIN.value:
-                return
-            if grant.role_code not in dispatch_roles:
-                continue
+                return True, set()
             if (
-                grant.scope_type == ScopeType.ORGANIZATION.value
+                grant.role_code in org_wide_roles
+                and grant.scope_type == ScopeType.ORGANIZATION.value
                 and grant.scope_id == organization_id
             ):
-                return
-            if grant.scope_type == ScopeType.BRANCH.value and grant.scope_id:
+                is_org_wide = True
+            elif (
+                grant.role_code in branch_roles
+                and grant.scope_type == ScopeType.BRANCH.value
+                and grant.scope_id
+            ):
                 branch = self._session.get(OrganizationBranch, grant.scope_id)
-                if (
-                    branch
-                    and branch.organization_id == organization_id
-                    and (branch_id is None or branch_id == branch.id)
-                ):
-                    return
-        raise MemberForbiddenError(
-            "You do not have permission to dispatch assignments for this organization."
-        )
+                if branch and branch.organization_id == organization_id:
+                    allowed_branch_ids.add(branch.id)
 
-    def create_volunteer_assignment(
+        if not is_org_wide:
+            owner_row = self._session.execute(
+                select(OrganizationOwner).where(
+                    OrganizationOwner.user_id == principal.user_id,
+                    OrganizationOwner.organization_id == organization_id,
+                    OrganizationOwner.status == OwnerStatus.ACTIVE.value,
+                )
+            ).scalar_one_or_none()
+            if owner_row is not None:
+                is_org_wide = True
+
+        if not is_org_wide and not allowed_branch_ids:
+            raise MemberForbiddenError(
+                "You do not have permission to coordinate assignments for this organization."
+            )
+        return is_org_wide, allowed_branch_ids
+
+    def _validate_assignment_eligibility(
         self,
         *,
-        principal: AuthenticatedPrincipal,
         organization_id: UUID,
+        is_org_wide: bool,
+        allowed_branch_ids: set[UUID],
         assigned_user_id: UUID,
-        title: str,
-        description: str,
-        branch_id: UUID | None = None,
-        need_id: UUID | None = None,
-        instructions: str | None = None,
-        location_text: str | None = None,
-        city: str | None = None,
-        state_province: str | None = None,
-        required_skills: list[str] | None = None,
-        urgency: SubmissionUrgency = SubmissionUrgency.MEDIUM,
-        scheduled_date: datetime | None = None,
-        due_at: datetime | None = None,
-        coordinator_name: str | None = None,
-        coordinator_phone: str | None = None,
-        coordinator_email: str | None = None,
-    ) -> dict[str, Any]:
-        self._assert_can_dispatch_assignments(principal, organization_id, branch_id)
+        branch_id: UUID | None,
+        need_id: UUID | None,
+        collaboration_id: UUID | None,
+        exclude_assignment_id: UUID | None = None,
+    ) -> tuple[OrganizationMembership, UUID | None, UUID | None, UUID | None]:
+        if branch_id is not None:
+            self._assert_branch_in_org(organization_id, branch_id)
+
+        target_user = self._session.get(UserAccount, assigned_user_id)
+        if target_user is None:
+            raise MemberNotFoundError("Target volunteer account was not found.")
+        if target_user.status != AccountStatus.ACTIVE.value:
+            raise MemberForbiddenError(
+                f"Cannot assign volunteer whose account status is '{target_user.status}'."
+            )
 
         membership = self._session.execute(
             select(OrganizationMembership).where(
@@ -2400,11 +2464,192 @@ class MemberService:
             raise MemberValidationError(
                 "Target user does not hold an active membership in this organization."
             )
+        if (
+            membership.role_code == RoleCode.VOLUNTEER.value
+            and not membership.is_primary_ngo
+        ):
+            raise MemberForbiddenError(
+                "Volunteer assignments must respect the volunteer's active primary NGO."
+            )
+
+        if (
+            membership.branch_id is not None
+            and branch_id is not None
+            and membership.branch_id != branch_id
+        ):
+            raise MemberForbiddenError(
+                "Cannot assign a branch-scoped volunteer to a different branch."
+            )
+
+        resolved_branch_id = branch_id or membership.branch_id
+        if not is_org_wide and (
+            resolved_branch_id is None or resolved_branch_id not in allowed_branch_ids
+        ):
+            raise MemberForbiddenError(
+                "Branch coordinators may only manage assignments within their assigned branch."
+            )
+
+        collab: NeedCollaboration | None = None
+        resolved_need_id = need_id
+        if collaboration_id is not None:
+            collab = self._session.get(NeedCollaboration, collaboration_id)
+            if collab is None:
+                raise MemberNotFoundError("Referenced collaboration was not found.")
+            if collab.organization_id != organization_id:
+                raise MemberForbiddenError(
+                    "Cannot assign volunteers to another organization's contribution."
+                )
+            if collab.status not in {
+                CollaborationStatus.ACCEPTED.value,
+                CollaborationStatus.IN_PROGRESS.value,
+            }:
+                raise MemberConflictError(
+                    f"Cannot assign volunteers to a collaboration in status '{collab.status}'."
+                )
+            if resolved_need_id is not None and resolved_need_id != collab.need_id:
+                raise MemberValidationError(
+                    "Provided collaboration_id does not belong to the specified need_id."
+                )
+            resolved_need_id = collab.need_id
+
+        if resolved_need_id is not None:
+            need = self._session.get(CommunityNeed, resolved_need_id)
+            if need is None:
+                raise MemberNotFoundError("Referenced community need was not found.")
+            if (
+                need.workflow_status != NeedWorkflowStatus.APPROVED.value
+                or need.verification_status != NeedVerificationStatus.VERIFIED.value
+            ):
+                raise MemberConflictError(
+                    "Volunteer assignments require an approved, verified community need."
+                )
+            if need.status in {
+                NeedStatus.FULFILLED.value,
+                NeedStatus.CLOSED.value,
+                NeedStatus.CANCELLED.value,
+            }:
+                raise MemberConflictError(
+                    f"Cannot assign volunteers because the need is '{need.status}'."
+                )
+            if collab is None:
+                org_collabs = (
+                    self._session.execute(
+                        select(NeedCollaboration).where(
+                            NeedCollaboration.need_id == resolved_need_id,
+                            NeedCollaboration.organization_id == organization_id,
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                active_collab = next(
+                    (
+                        c
+                        for c in org_collabs
+                        if c.status
+                        in {
+                            CollaborationStatus.ACCEPTED.value,
+                            CollaborationStatus.IN_PROGRESS.value,
+                        }
+                    ),
+                    None,
+                )
+                if active_collab is None:
+                    if org_collabs:
+                        raise MemberConflictError(
+                            f"Organization contribution for this need is '{org_collabs[0].status}' and not active for volunteer dispatch."
+                        )
+                    raise MemberForbiddenError(
+                        "Your organization does not have an accepted contribution to coordinate volunteers for this need."
+                    )
+                collab = active_collab
+
+            if (
+                collab.branch_id is not None
+                and resolved_branch_id is not None
+                and collab.branch_id != resolved_branch_id
+            ):
+                raise MemberForbiddenError(
+                    "Assignment branch does not match the branch authorized on this contribution."
+                )
+            if resolved_branch_id is None and collab.branch_id is not None:
+                if not is_org_wide and collab.branch_id not in allowed_branch_ids:
+                    raise MemberForbiddenError(
+                        "Branch coordinators cannot dispatch assignments for another branch's contribution."
+                    )
+                resolved_branch_id = collab.branch_id
+
+            dup_stmt = select(VolunteerAssignment).where(
+                VolunteerAssignment.organization_id == organization_id,
+                VolunteerAssignment.need_id == resolved_need_id,
+                VolunteerAssignment.assigned_user_id == assigned_user_id,
+                VolunteerAssignment.status.in_(
+                    [
+                        VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+                        VolunteerAssignmentStatus.ACCEPTED.value,
+                        VolunteerAssignmentStatus.IN_PROGRESS.value,
+                    ]
+                ),
+            )
+            if exclude_assignment_id is not None:
+                dup_stmt = dup_stmt.where(
+                    VolunteerAssignment.id != exclude_assignment_id
+                )
+            if self._session.execute(dup_stmt).scalar_one_or_none() is not None:
+                raise MemberConflictError(
+                    "Volunteer already has an active or pending assignment for this need."
+                )
+
+        return (
+            membership,
+            resolved_branch_id,
+            resolved_need_id,
+            collab.id if collab else None,
+        )
+
+    def create_volunteer_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        assigned_user_id: UUID,
+        title: str,
+        description: str,
+        branch_id: UUID | None = None,
+        need_id: UUID | None = None,
+        collaboration_id: UUID | None = None,
+        instructions: str | None = None,
+        location_text: str | None = None,
+        city: str | None = None,
+        state_province: str | None = None,
+        required_skills: list[str] | None = None,
+        urgency: SubmissionUrgency = SubmissionUrgency.MEDIUM,
+        scheduled_date: datetime | None = None,
+        due_at: datetime | None = None,
+        coordinator_name: str | None = None,
+        coordinator_phone: str | None = None,
+        coordinator_email: str | None = None,
+    ) -> dict[str, Any]:
+        is_org_wide, allowed_branch_ids = self._resolve_assignment_coordinator_scope(
+            principal, organization_id
+        )
+        membership, resolved_branch_id, resolved_need_id, resolved_collab_id = (
+            self._validate_assignment_eligibility(
+                organization_id=organization_id,
+                is_org_wide=is_org_wide,
+                allowed_branch_ids=allowed_branch_ids,
+                assigned_user_id=assigned_user_id,
+                branch_id=branch_id,
+                need_id=need_id,
+                collaboration_id=collaboration_id,
+            )
+        )
 
         assignment = VolunteerAssignment(
             organization_id=organization_id,
-            branch_id=branch_id or membership.branch_id,
-            need_id=need_id,
+            branch_id=resolved_branch_id,
+            need_id=resolved_need_id,
+            collaboration_id=resolved_collab_id,
             assigned_user_id=assigned_user_id,
             assigned_by_user_id=principal.user_id,
             title=title.strip(),
@@ -2428,9 +2673,425 @@ class MemberService:
             coordinator_phone=coordinator_phone.strip() if coordinator_phone else None,
             coordinator_email=coordinator_email.strip() if coordinator_email else None,
         )
-        self._session.add(assignment)
+        try:
+            self._session.add(assignment)
+            self._session.flush()
+        except IntegrityError as exc:
+            raise MemberConflictError(
+                "Volunteer already has an active or pending assignment for this need."
+            ) from exc
+
+        self._audit(
+            organization_id=organization_id,
+            membership_id=membership.id,
+            branch_id=assignment.branch_id,
+            target_user_id=assigned_user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_CREATED,
+            details={
+                "assignment_id": str(assignment.id),
+                "need_id": str(assignment.need_id) if assignment.need_id else None,
+                "collaboration_id": (
+                    str(assignment.collaboration_id)
+                    if assignment.collaboration_id
+                    else None
+                ),
+                "status": assignment.status,
+            },
+        )
         self._session.flush()
         return self._serialize_volunteer_assignment(assignment)
+
+    def list_organization_assignments(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        need_id: UUID | None = None,
+        collaboration_id: UUID | None = None,
+        branch_id: UUID | None = None,
+        assigned_user_id: UUID | None = None,
+        status_filter: str | None = None,
+    ) -> dict[str, Any]:
+        is_org_wide, allowed_branch_ids = self._resolve_assignment_coordinator_scope(
+            principal, organization_id
+        )
+        base_stmt = select(VolunteerAssignment).where(
+            VolunteerAssignment.organization_id == organization_id
+        )
+        if not is_org_wide:
+            base_stmt = base_stmt.where(
+                VolunteerAssignment.branch_id.in_(allowed_branch_ids)
+            )
+            if branch_id is not None:
+                self._assert_branch_in_org(organization_id, branch_id)
+                if branch_id not in allowed_branch_ids:
+                    raise MemberForbiddenError(
+                        "Branch coordinators may only filter assignments within their assigned branch."
+                    )
+                base_stmt = base_stmt.where(VolunteerAssignment.branch_id == branch_id)
+        elif branch_id is not None:
+            self._assert_branch_in_org(organization_id, branch_id)
+            base_stmt = base_stmt.where(VolunteerAssignment.branch_id == branch_id)
+
+        if need_id is not None:
+            base_stmt = base_stmt.where(VolunteerAssignment.need_id == need_id)
+        if collaboration_id is not None:
+            base_stmt = base_stmt.where(
+                VolunteerAssignment.collaboration_id == collaboration_id
+            )
+        if assigned_user_id is not None:
+            base_stmt = base_stmt.where(
+                VolunteerAssignment.assigned_user_id == assigned_user_id
+            )
+
+        all_matching_for_counts = self._session.execute(base_stmt).scalars().all()
+        counts_by_status = {s.value: 0 for s in VolunteerAssignmentStatus}
+        for row in all_matching_for_counts:
+            counts_by_status[row.status] = counts_by_status.get(row.status, 0) + 1
+
+        filtered_stmt = base_stmt
+        if status_filter and status_filter != "all":
+            filtered_stmt = filtered_stmt.where(
+                VolunteerAssignment.status == status_filter
+            )
+        rows = (
+            self._session.execute(
+                filtered_stmt.order_by(VolunteerAssignment.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+        return {
+            "items": [self._serialize_volunteer_assignment(row) for row in rows],
+            "total": len(rows),
+            "counts_by_status": counts_by_status,
+            "can_manage_assignments": True,
+        }
+
+    def _load_org_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        assignment_id: UUID,
+        for_update: bool = False,
+    ) -> tuple[VolunteerAssignment, bool, set[UUID]]:
+        is_org_wide, allowed_branch_ids = self._resolve_assignment_coordinator_scope(
+            principal, organization_id
+        )
+        stmt = select(VolunteerAssignment).where(
+            VolunteerAssignment.id == assignment_id
+        )
+        if (
+            for_update
+            and self._session.bind
+            and self._session.bind.dialect.name == "postgresql"
+        ):
+            stmt = stmt.with_for_update()
+        assignment = self._session.execute(stmt).scalar_one_or_none()
+        if assignment is None or assignment.organization_id != organization_id:
+            raise MemberNotFoundError("Volunteer assignment was not found.")
+        if not is_org_wide and (
+            assignment.branch_id is None
+            or assignment.branch_id not in allowed_branch_ids
+        ):
+            raise MemberForbiddenError(
+                "Branch coordinators may only manage assignments within their assigned branch."
+            )
+        return assignment, is_org_wide, allowed_branch_ids
+
+    def get_organization_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        assignment_id: UUID,
+    ) -> dict[str, Any]:
+        assignment, _, _ = self._load_org_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assignment_id=assignment_id,
+        )
+        all_logs = (
+            self._session.execute(
+                select(MemberAuditLog)
+                .where(MemberAuditLog.organization_id == organization_id)
+                .order_by(MemberAuditLog.created_at.asc())
+            )
+            .scalars()
+            .all()
+        )
+        aid = str(assignment.id)
+        prev_id = (
+            str(assignment.reassigned_from_assignment_id)
+            if assignment.reassigned_from_assignment_id
+            else None
+        )
+        relevant_logs = [
+            {
+                "id": log.id,
+                "membership_id": log.membership_id,
+                "organization_id": log.organization_id,
+                "branch_id": log.branch_id,
+                "target_user_id": log.target_user_id,
+                "actor_user_id": log.actor_user_id,
+                "action": log.action,
+                "details": log.details,
+                "created_at": log.created_at,
+            }
+            for log in all_logs
+            if isinstance(log.details, dict)
+            and (
+                log.details.get("assignment_id") == aid
+                or (prev_id and log.details.get("assignment_id") == prev_id)
+            )
+        ]
+        return {
+            "assignment": self._serialize_volunteer_assignment(assignment),
+            "audit_history": relevant_logs,
+        }
+
+    def cancel_organization_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        assignment_id: UUID,
+        reason: str,
+    ) -> dict[str, Any]:
+        clean_reason = reason.strip()
+        if len(clean_reason) < 5:
+            raise MemberValidationError(
+                "A cancellation reason of at least 5 characters is required."
+            )
+        assignment, _, _ = self._load_org_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assignment_id=assignment_id,
+            for_update=True,
+        )
+        if assignment.status not in {
+            VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+            VolunteerAssignmentStatus.ACCEPTED.value,
+            VolunteerAssignmentStatus.IN_PROGRESS.value,
+        }:
+            raise MemberConflictError(
+                f"Cannot cancel assignment from status '{assignment.status}'."
+            )
+
+        prev_status = assignment.status
+        now = _utcnow()
+        assignment.status = VolunteerAssignmentStatus.CANCELLED.value
+        assignment.cancelled_at = now
+        assignment.cancelled_by_user_id = principal.user_id
+        assignment.cancellation_reason = clean_reason
+        self._session.flush()
+
+        membership = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == assignment.assigned_user_id,
+                OrganizationMembership.organization_id == organization_id,
+            )
+        ).scalar_one_or_none()
+        profile = self._session.execute(
+            select(WorkerProfile).where(
+                WorkerProfile.user_id == assignment.assigned_user_id
+            )
+        ).scalar_one_or_none()
+        if profile is not None:
+            self._sync_availability_from_assignments(
+                profile,
+                user_id=assignment.assigned_user_id,
+                just_completed=(
+                    prev_status
+                    in {
+                        VolunteerAssignmentStatus.ACCEPTED.value,
+                        VolunteerAssignmentStatus.IN_PROGRESS.value,
+                    }
+                ),
+            )
+
+        self._audit(
+            organization_id=organization_id,
+            membership_id=membership.id if membership else None,
+            branch_id=assignment.branch_id,
+            target_user_id=assignment.assigned_user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_CANCELLED,
+            details={
+                "assignment_id": str(assignment.id),
+                "need_id": str(assignment.need_id) if assignment.need_id else None,
+                "collaboration_id": (
+                    str(assignment.collaboration_id)
+                    if assignment.collaboration_id
+                    else None
+                ),
+                "from_status": prev_status,
+                "to_status": assignment.status,
+                "reason": clean_reason,
+            },
+        )
+        self._session.flush()
+        return self._serialize_volunteer_assignment(assignment)
+
+    def reassign_organization_assignment(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        organization_id: UUID,
+        assignment_id: UUID,
+        new_assigned_user_id: UUID,
+        branch_id: UUID | None = None,
+        reason: str,
+        instructions: str | None = None,
+    ) -> dict[str, Any]:
+        clean_reason = reason.strip()
+        if len(clean_reason) < 5:
+            raise MemberValidationError(
+                "A reassignment reason of at least 5 characters is required."
+            )
+        old_assignment, is_org_wide, allowed_branch_ids = self._load_org_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assignment_id=assignment_id,
+            for_update=True,
+        )
+        if old_assignment.status not in {
+            VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+            VolunteerAssignmentStatus.ACCEPTED.value,
+            VolunteerAssignmentStatus.IN_PROGRESS.value,
+        }:
+            raise MemberConflictError(
+                f"Cannot reassign assignment from status '{old_assignment.status}'."
+            )
+        if new_assigned_user_id == old_assignment.assigned_user_id:
+            raise MemberValidationError(
+                "Reassignment target must be a different active volunteer."
+            )
+
+        target_branch_id = branch_id or old_assignment.branch_id
+        new_membership, resolved_branch_id, resolved_need_id, resolved_collab_id = (
+            self._validate_assignment_eligibility(
+                organization_id=organization_id,
+                is_org_wide=is_org_wide,
+                allowed_branch_ids=allowed_branch_ids,
+                assigned_user_id=new_assigned_user_id,
+                branch_id=target_branch_id,
+                need_id=old_assignment.need_id,
+                collaboration_id=old_assignment.collaboration_id,
+                exclude_assignment_id=old_assignment.id,
+            )
+        )
+
+        now = _utcnow()
+        prev_status = old_assignment.status
+        old_assignment.status = VolunteerAssignmentStatus.CANCELLED.value
+        old_assignment.cancelled_at = now
+        old_assignment.cancelled_by_user_id = principal.user_id
+        old_assignment.cancellation_reason = f"Reassigned: {clean_reason}"
+        self._session.flush()
+
+        old_profile = self._session.execute(
+            select(WorkerProfile).where(
+                WorkerProfile.user_id == old_assignment.assigned_user_id
+            )
+        ).scalar_one_or_none()
+        if old_profile is not None:
+            self._sync_availability_from_assignments(
+                old_profile,
+                user_id=old_assignment.assigned_user_id,
+                just_completed=(
+                    prev_status
+                    in {
+                        VolunteerAssignmentStatus.ACCEPTED.value,
+                        VolunteerAssignmentStatus.IN_PROGRESS.value,
+                    }
+                ),
+            )
+
+        new_assignment = VolunteerAssignment(
+            organization_id=organization_id,
+            branch_id=resolved_branch_id,
+            need_id=resolved_need_id,
+            collaboration_id=resolved_collab_id,
+            assigned_user_id=new_assigned_user_id,
+            assigned_by_user_id=principal.user_id,
+            title=old_assignment.title,
+            description=old_assignment.description,
+            instructions=(
+                instructions.strip()
+                if instructions is not None and instructions.strip()
+                else old_assignment.instructions
+            ),
+            location_text=old_assignment.location_text,
+            city=old_assignment.city,
+            state_province=old_assignment.state_province,
+            required_skills=list(old_assignment.required_skills or []),
+            urgency=old_assignment.urgency,
+            status=VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+            scheduled_date=old_assignment.scheduled_date,
+            due_at=old_assignment.due_at,
+            coordinator_name=old_assignment.coordinator_name,
+            coordinator_phone=old_assignment.coordinator_phone,
+            coordinator_email=old_assignment.coordinator_email,
+            reassigned_from_assignment_id=old_assignment.id,
+            reassignment_reason=clean_reason,
+        )
+        try:
+            self._session.add(new_assignment)
+            self._session.flush()
+        except IntegrityError as exc:
+            raise MemberConflictError(
+                "Target volunteer already has an active or pending assignment for this need."
+            ) from exc
+
+        old_membership = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == old_assignment.assigned_user_id,
+                OrganizationMembership.organization_id == organization_id,
+            )
+        ).scalar_one_or_none()
+        self._audit(
+            organization_id=organization_id,
+            membership_id=old_membership.id if old_membership else None,
+            branch_id=old_assignment.branch_id,
+            target_user_id=old_assignment.assigned_user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_CANCELLED,
+            details={
+                "assignment_id": str(old_assignment.id),
+                "reassigned_to_assignment_id": str(new_assignment.id),
+                "reassigned_to_user_id": str(new_assigned_user_id),
+                "from_status": prev_status,
+                "to_status": old_assignment.status,
+                "reason": clean_reason,
+            },
+        )
+        self._audit(
+            organization_id=organization_id,
+            membership_id=new_membership.id,
+            branch_id=new_assignment.branch_id,
+            target_user_id=new_assigned_user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_REASSIGNED,
+            details={
+                "assignment_id": str(new_assignment.id),
+                "reassigned_from_assignment_id": str(old_assignment.id),
+                "previous_user_id": str(old_assignment.assigned_user_id),
+                "need_id": str(new_assignment.need_id)
+                if new_assignment.need_id
+                else None,
+                "collaboration_id": (
+                    str(new_assignment.collaboration_id)
+                    if new_assignment.collaboration_id
+                    else None
+                ),
+                "reason": clean_reason,
+            },
+        )
+        self._session.flush()
+        return self._serialize_volunteer_assignment(new_assignment)
 
     def list_my_volunteer_assignments(
         self,
@@ -2490,10 +3151,33 @@ class MemberService:
         )
         return self._serialize_volunteer_assignment(assignment)
 
+    def _assert_assignment_need_and_collab_eligible(
+        self, assignment: VolunteerAssignment
+    ) -> None:
+        if assignment.need_id is not None:
+            need = self._session.get(CommunityNeed, assignment.need_id)
+            if need is None or need.status in {
+                NeedStatus.FULFILLED.value,
+                NeedStatus.CLOSED.value,
+                NeedStatus.CANCELLED.value,
+            }:
+                raise MemberConflictError(
+                    "Referenced community need is no longer active for this assignment."
+                )
+        if assignment.collaboration_id is not None:
+            collab = self._session.get(NeedCollaboration, assignment.collaboration_id)
+            if collab is None or collab.status not in {
+                CollaborationStatus.ACCEPTED.value,
+                CollaborationStatus.IN_PROGRESS.value,
+            }:
+                raise MemberConflictError(
+                    "Referenced organization contribution is no longer active for this assignment."
+                )
+
     def accept_my_assignment(
         self, *, principal: AuthenticatedPrincipal, assignment_id: UUID
     ) -> dict[str, Any]:
-        if principal.is_restricted:
+        if principal.is_restricted or not principal.is_active:
             raise MemberForbiddenError("Restricted accounts cannot accept assignments.")
         assignment = self._load_my_assignment(
             principal=principal, assignment_id=assignment_id, for_update=True
@@ -2513,10 +3197,24 @@ class MemberService:
             raise MemberForbiddenError(
                 "Active membership in the issuing NGO is required to accept this assignment."
             )
+        self._assert_assignment_need_and_collab_eligible(assignment)
 
         now = _utcnow()
         assignment.status = VolunteerAssignmentStatus.ACCEPTED.value
         assignment.accepted_at = now
+        self._audit(
+            organization_id=assignment.organization_id,
+            membership_id=active_mem.id,
+            branch_id=assignment.branch_id,
+            target_user_id=principal.user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_ACCEPTED,
+            details={
+                "assignment_id": str(assignment.id),
+                "from_status": VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+                "to_status": assignment.status,
+            },
+        )
         self._session.flush()
 
         profile = self._ensure_profile_for_availability(principal)
@@ -2535,7 +3233,7 @@ class MemberService:
         assignment_id: UUID,
         reason: str | None = None,
     ) -> dict[str, Any]:
-        if principal.is_restricted:
+        if principal.is_restricted or not principal.is_active:
             raise MemberForbiddenError("Restricted accounts cannot modify assignments.")
         assignment = self._load_my_assignment(
             principal=principal, assignment_id=assignment_id, for_update=True
@@ -2545,10 +3243,29 @@ class MemberService:
                 f"Assignment cannot be declined from status '{assignment.status}'."
             )
 
+        clean_reason = reason.strip() if reason and reason.strip() else None
         assignment.status = VolunteerAssignmentStatus.DECLINED.value
         assignment.declined_at = _utcnow()
-        assignment.decline_reason = (
-            reason.strip() if reason and reason.strip() else None
+        assignment.decline_reason = clean_reason
+        mem = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == principal.user_id,
+                OrganizationMembership.organization_id == assignment.organization_id,
+            )
+        ).scalar_one_or_none()
+        self._audit(
+            organization_id=assignment.organization_id,
+            membership_id=mem.id if mem else None,
+            branch_id=assignment.branch_id,
+            target_user_id=principal.user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_DECLINED,
+            details={
+                "assignment_id": str(assignment.id),
+                "from_status": VolunteerAssignmentStatus.PENDING_ACCEPTANCE.value,
+                "to_status": assignment.status,
+                "reason": clean_reason,
+            },
         )
         self._session.flush()
 
@@ -2570,7 +3287,7 @@ class MemberService:
         progress_percent: int | None = None,
         progress_notes: str | None = None,
     ) -> dict[str, Any]:
-        if principal.is_restricted:
+        if principal.is_restricted or not principal.is_active:
             raise MemberForbiddenError(
                 "Restricted accounts cannot update assignment progress."
             )
@@ -2584,6 +3301,9 @@ class MemberService:
             raise MemberConflictError(
                 f"Progress can only be updated on accepted or in-progress assignments (current: '{assignment.status}')."
             )
+        self._assert_assignment_need_and_collab_eligible(assignment)
+
+        prev_status = assignment.status
         if new_status is not None:
             if new_status == VolunteerAssignmentStatus.COMPLETED:
                 raise MemberValidationError(
@@ -2612,6 +3332,31 @@ class MemberService:
         if progress_notes is not None:
             assignment.progress_notes = progress_notes.strip() or None
 
+        if (
+            prev_status == VolunteerAssignmentStatus.ACCEPTED.value
+            and assignment.status == VolunteerAssignmentStatus.IN_PROGRESS.value
+        ):
+            mem = self._session.execute(
+                select(OrganizationMembership).where(
+                    OrganizationMembership.user_id == principal.user_id,
+                    OrganizationMembership.organization_id
+                    == assignment.organization_id,
+                )
+            ).scalar_one_or_none()
+            self._audit(
+                organization_id=assignment.organization_id,
+                membership_id=mem.id if mem else None,
+                branch_id=assignment.branch_id,
+                target_user_id=principal.user_id,
+                actor_user_id=principal.user_id,
+                action=MemberAuditAction.ASSIGNMENT_STARTED,
+                details={
+                    "assignment_id": str(assignment.id),
+                    "from_status": prev_status,
+                    "to_status": assignment.status,
+                },
+            )
+
         self._session.flush()
         profile = self._ensure_profile_for_availability(principal)
         availability = self._sync_availability_from_assignments(
@@ -2630,7 +3375,7 @@ class MemberService:
         completion_notes: str | None = None,
         completion_evidence: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        if principal.is_restricted:
+        if principal.is_restricted or not principal.is_active:
             raise MemberForbiddenError(
                 "Restricted accounts cannot complete assignments."
             )
@@ -2644,7 +3389,19 @@ class MemberService:
             raise MemberConflictError(
                 f"Assignment cannot be completed from status '{assignment.status}'."
             )
+        active_mem = self._session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.user_id == principal.user_id,
+                OrganizationMembership.organization_id == assignment.organization_id,
+                OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+            )
+        ).scalar_one_or_none()
+        if active_mem is None:
+            raise MemberForbiddenError(
+                "Active membership in the issuing NGO is required to complete this assignment."
+            )
 
+        prev_status = assignment.status
         now = _utcnow()
         assignment.status = VolunteerAssignmentStatus.COMPLETED.value
         assignment.completed_at = now
@@ -2664,6 +3421,20 @@ class MemberService:
                 *(assignment.completion_evidence or []),
                 *normalized_ev,
             ]
+        self._audit(
+            organization_id=assignment.organization_id,
+            membership_id=active_mem.id,
+            branch_id=assignment.branch_id,
+            target_user_id=principal.user_id,
+            actor_user_id=principal.user_id,
+            action=MemberAuditAction.ASSIGNMENT_COMPLETED,
+            details={
+                "assignment_id": str(assignment.id),
+                "from_status": prev_status,
+                "to_status": assignment.status,
+                "evidence_count": len(assignment.completion_evidence or []),
+            },
+        )
         self._session.flush()
 
         profile = self._ensure_profile_for_availability(principal)

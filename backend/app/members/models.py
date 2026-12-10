@@ -381,6 +381,20 @@ class VolunteerAssignment(Base):
         Index("ix_vol_assignments_user_status", "assigned_user_id", "status"),
         Index("ix_vol_assignments_org_status", "organization_id", "status"),
         Index("ix_vol_assignments_need_id", "need_id"),
+        Index("ix_vol_assignments_collaboration_id", "collaboration_id"),
+        Index(
+            "uq_vol_assignments_active_need_user",
+            "organization_id",
+            "need_id",
+            "assigned_user_id",
+            unique=True,
+            postgresql_where=text(
+                "need_id IS NOT NULL AND status IN ('pending_acceptance', 'accepted', 'in_progress')"
+            ),
+            sqlite_where=text(
+                "need_id IS NOT NULL AND status IN ('pending_acceptance', 'accepted', 'in_progress')"
+            ),
+        ),
         CheckConstraint(
             "urgency IN ('low', 'medium', 'high', 'critical')",
             name="ck_vol_assignments_urgency_valid",
@@ -405,6 +419,9 @@ class VolunteerAssignment(Base):
     )
     need_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("community_needs.id", ondelete="SET NULL"), nullable=True
+    )
+    collaboration_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("need_collaborations.id", ondelete="SET NULL"), nullable=True
     )
     assigned_user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
@@ -457,6 +474,19 @@ class VolunteerAssignment(Base):
         DateTime(timezone=True), nullable=True
     )
     decline_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    cancellation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reassigned_from_assignment_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("volunteer_assignments.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reassignment_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=_utcnow,

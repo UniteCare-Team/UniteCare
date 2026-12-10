@@ -190,6 +190,28 @@ export function VolunteerAssignmentsScreen() {
     }
   };
 
+  const handleStartAssignment = async (assignmentId: string) => {
+    setActionBusy(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await authService.updateMyAssignmentProgress(assignmentId, {
+        status: 'in_progress',
+        progress_percent: 10,
+        progress_notes: 'Started field assignment execution.',
+      });
+      setAvailability(res.availability);
+      setSuccessMsg('Assignment started and marked In Progress.');
+      await loadAll();
+    } catch (err) {
+      if (!handleApiError(err)) {
+        setError(err instanceof Error ? err.message : 'Unable to start assignment.');
+      }
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleUpdateProgress = async (assignmentId: string) => {
     setActionBusy(true);
     setError(null);
@@ -253,10 +275,10 @@ export function VolunteerAssignmentsScreen() {
       setCompletionEvidence([]);
       setSuccessMsg(
         res.availability.is_locked
-          ? `Assignment completed! Availability remains locked because you still have ${res.availability.active_assignments_count} other active assignment(s).`
+          ? `Task completion reported to your NGO coordinator. Availability remains locked because you still have ${res.availability.active_assignments_count} other active assignment(s). Assistance delivery verification is finalized by NGO officers.`
           : res.availability.is_available
-            ? 'Assignment completed! Your availability has been automatically unlocked and turned ON.'
-            : 'Assignment completed and availability unlocked.'
+            ? 'Task completion reported to your NGO coordinator and availability unlocked. Assistance delivery verification is finalized by NGO officers.'
+            : 'Task completion reported to your NGO coordinator and availability unlocked.'
       );
       await Promise.all([loadAll(), refreshProfile()]);
     } catch (err) {
@@ -426,8 +448,26 @@ export function VolunteerAssignmentsScreen() {
             ) : null}
             {selectedAssignment.completion_notes ? (
               <View style={styles.instructionsBox}>
-                <Text style={styles.subLabel}>Completion Summary</Text>
+                <Text style={styles.subLabel}>Task Completion Summary</Text>
                 <Text style={styles.bodyText}>{selectedAssignment.completion_notes}</Text>
+              </View>
+            ) : null}
+            {selectedAssignment.decline_reason ? (
+              <View style={styles.instructionsBox}>
+                <Text style={styles.subLabel}>Decline Reason</Text>
+                <Text style={styles.bodyText}>{selectedAssignment.decline_reason}</Text>
+              </View>
+            ) : null}
+            {selectedAssignment.cancellation_reason ? (
+              <View style={styles.instructionsBox}>
+                <Text style={styles.subLabel}>Cancellation Notice</Text>
+                <Text style={styles.bodyText}>{selectedAssignment.cancellation_reason}</Text>
+              </View>
+            ) : null}
+            {selectedAssignment.reassignment_reason ? (
+              <View style={styles.instructionsBox}>
+                <Text style={styles.subLabel}>Reassignment Context</Text>
+                <Text style={styles.bodyText}>{selectedAssignment.reassignment_reason}</Text>
               </View>
             ) : null}
           </SectionCard>
@@ -480,10 +520,17 @@ export function VolunteerAssignmentsScreen() {
             </SectionCard>
           ) : null}
 
-          {/* Active Assignment Actions: Update Progress & Complete */}
+          {/* Active Assignment Actions: Start, Update Progress & Complete */}
           {isActive && !user?.isRestricted ? (
             <SectionCard title="Update or Complete Assignment">
               <View style={styles.actionStack}>
+                {selectedAssignment.status === 'accepted' && !showProgressBox && !showCompleteBox ? (
+                  <MobileButton
+                    label="Start Assignment"
+                    loading={actionBusy}
+                    onPress={() => void handleStartAssignment(selectedAssignment.id)}
+                  />
+                ) : null}
                 {!showProgressBox ? (
                   <MobileButton
                     label="Update Progress"
@@ -669,7 +716,7 @@ export function VolunteerAssignmentsScreen() {
             },
             {
               value: 'closed',
-              label: `Declined (${assignments.filter((a) => a.status === 'declined' || a.status === 'cancelled').length})`,
+              label: `Closed (${assignments.filter((a) => a.status === 'declined' || a.status === 'cancelled').length})`,
             },
           ]}
         />

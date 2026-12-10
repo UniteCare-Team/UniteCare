@@ -1481,7 +1481,7 @@ def test_migration_0022_single_head_and_upgrade_downgrade_reupgrade() -> None:
     cfg.set_main_option("script_location", "migrations")
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0022_ai_cluster_context_verification"]
+    assert len(heads) == 1
     rev = script.get_revision("0022_ai_cluster_context_verification")
     assert rev is not None
     assert rev.down_revision == "0021_ai_matching_context_verification"

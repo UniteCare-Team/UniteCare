@@ -112,6 +112,14 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
         badgeType: 'active_needs',
       },
       {
+        id: 'volunteer-assignments',
+        labelKey: 'nav_volunteer_assignments',
+        fallbackLabel: 'Volunteer Assignments',
+        href: '/assignments',
+        icon: ClipboardList,
+        moduleKey: 'active_needs',
+      },
+      {
         id: 'needs-officer-workspace',
         labelKey: 'nav_needs_officer_workspace',
         fallbackLabel: 'Needs Officer Workspace',
@@ -219,6 +227,23 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
   const isOfficerMode = pathname.startsWith('/officer') || isDedicatedNeedsOfficer;
 
   const isItemVisible = (item: NavItemConfig): boolean => {
+    if (
+      item.id === 'volunteer-assignments' &&
+      userRoles.length > 0 &&
+      !userRoles.some((r) =>
+        [
+          'ngo_owner',
+          'ngo_hq_admin',
+          'branch_admin',
+          'department_operations_manager',
+          'needs_officer',
+          'field_coordinator',
+          'platform_admin',
+        ].includes(r)
+      )
+    ) {
+      return false;
+    }
     if (item.requiredCapability && organization?.capabilities) {
       if (!organization.capabilities[item.requiredCapability]) {
         return false;

@@ -1160,7 +1160,8 @@ export type CollaborationStatus =
   | 'in_progress'
   | 'completed'
   | 'declined'
-  | 'withdrawn';
+  | 'withdrawn'
+  | 'cancelled';
 
 export interface NeedResourceRequirement {
   name: string;
@@ -1191,8 +1192,29 @@ export interface NeedCollaborationDTO {
   reviewed_at?: string | null;
   committed_at?: string | null;
   completed_at?: string | null;
+  cancelled_at?: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ResourceCoverageSummaryItem {
+  name: string;
+  unit: string;
+  required_quantity?: number | null;
+  committed_quantity: number;
+  completed_quantity: number;
+  pending_requested_quantity: number;
+  remaining_quantity?: number | null;
+}
+
+export interface ContributionSummaryResponse {
+  requested_count: number;
+  accepted_count: number;
+  in_progress_count: number;
+  completed_count: number;
+  cancelled_or_declined_count: number;
+  resource_coverage: ResourceCoverageSummaryItem[];
 }
 
 export interface NeedsCapabilities {
@@ -1374,6 +1396,7 @@ export interface NeedPoolItem {
 export interface NeedDetailResponse extends NeedPoolItem {
   can_review_collaborations: boolean;
   incoming_collaboration_requests: NeedCollaborationDTO[];
+  contribution_summary?: ContributionSummaryResponse | null;
 }
 
 export interface NeedPoolListResponse {
@@ -1459,6 +1482,9 @@ export interface CollaborationUpdateInput {
   status?: CollaborationStatus | null;
   progress_percent?: number | null;
   progress_notes?: string | null;
+  proposed_contribution?: string | null;
+  contributed_resources?: NeedResourceRequirement[];
+  reason?: string | null;
 }
 
 export interface CollaborationReviewInput {
@@ -2919,7 +2945,11 @@ export interface VolunteerTaskAssignmentDTO {
   branch_id?: string | null;
   branch_name?: string | null;
   need_id?: string | null;
+  need_title?: string | null;
+  collaboration_id?: string | null;
   assigned_user_id: string;
+  assigned_user_name?: string | null;
+  assigned_member_code?: string | null;
   assigned_by_user_id?: string | null;
   title: string;
   description: string;
@@ -2944,8 +2974,25 @@ export interface VolunteerTaskAssignmentDTO {
   completed_at?: string | null;
   declined_at?: string | null;
   decline_reason?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by_user_id?: string | null;
+  cancellation_reason?: string | null;
+  reassigned_from_assignment_id?: string | null;
+  reassignment_reason?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface OrganizationAssignmentListResponse {
+  items: VolunteerTaskAssignmentDTO[];
+  total: number;
+  counts_by_status: Record<string, number>;
+  can_manage_assignments: boolean;
+}
+
+export interface OrganizationAssignmentDetailResponse {
+  assignment: VolunteerTaskAssignmentDTO;
+  audit_history: MemberAuditLogDTO[];
 }
 
 export interface VolunteerTaskAssignmentActionResponse {
@@ -2963,6 +3010,7 @@ export interface VolunteerTaskAssignmentCreateInput {
   assigned_user_id: string;
   branch_id?: string | null;
   need_id?: string | null;
+  collaboration_id?: string | null;
   title: string;
   description: string;
   instructions?: string | null;
@@ -2987,6 +3035,17 @@ export interface AssignmentProgressUpdateInput {
 export interface AssignmentCompleteInput {
   completion_notes?: string | null;
   completion_evidence?: AssignmentCompletionEvidenceItem[];
+}
+
+export interface AssignmentCancelInput {
+  reason: string;
+}
+
+export interface AssignmentReassignInput {
+  new_assigned_user_id: string;
+  branch_id?: string | null;
+  reason: string;
+  instructions?: string | null;
 }
 
 export interface EligibleVolunteerBranchDTO {
