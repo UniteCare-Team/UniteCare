@@ -555,6 +555,59 @@ class TestChange2SensitivityApprovalPolicy:
         )
         assert s1.status_code == 200
         assert s1.json()["workflow_status"] == "awaiting_additional_approval"
+        assert (
+            client.post(
+                f"/api/v1/needs-officer/approvals/{draft_b['id']}/decision",
+                headers=o1,
+                json={"decision": "approved"},
+            ).status_code
+            == 403
+        )
+        s2 = client.post(
+            f"/api/v1/needs-officer/approvals/{draft_b['id']}/decision",
+            headers=o2,
+            json={"decision": "approved"},
+        )
+        assert s2.status_code == 200
+        assert s2.json()["workflow_status"] == "approved"
+        assert len(s2.json()["approval_history"]) == 2
+
+        # 3. Also verify toggling non-sensitive -> sensitive directly on approval queue before final approval
+        draft_c = _create_draft(
+            client, o1, branch.id, urgency="low", is_sensitive=False
+        )
+        assert (
+            client.post(
+                f"/api/v1/needs-officer/drafts/{draft_c['id']}/submit", headers=o1
+            ).json()["required_approvals_count"]
+            == 1
+        )
+        toggled_on = client.patch(
+            f"/api/v1/needs-officer/approvals/{draft_c['id']}/sensitivity",
+            headers=o1,
+            json={"is_sensitive_or_high_impact": True},
+        )
+        assert toggled_on.status_code == 200, toggled_on.text
+        assert toggled_on.json()["required_approvals_count"] == 2
+        assert (
+            toggled_on.json()["policy_label"]
+            == "Sensitive need — two independent officer approvals required."
+        )
+        c_step1 = client.post(
+            f"/api/v1/needs-officer/approvals/{draft_c['id']}/decision",
+            headers=o1,
+            json={"decision": "approved"},
+        )
+        assert c_step1.status_code == 200
+        assert c_step1.json()["workflow_status"] == "awaiting_additional_approval"
+        c_step2 = client.post(
+            f"/api/v1/needs-officer/approvals/{draft_c['id']}/decision",
+            headers=o2,
+            json={"decision": "approved"},
+        )
+        assert c_step2.status_code == 200
+        assert c_step2.json()["workflow_status"] == "approved"
+        assert len(c_step2.json()["approval_history"]) == 2
 
 
 # =============================================================================

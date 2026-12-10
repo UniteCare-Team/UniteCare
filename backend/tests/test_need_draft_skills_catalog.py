@@ -98,7 +98,7 @@ def test_multi_category_skills_persist_validate_and_flow_to_active_need(
     db_session: Session,  # noqa: F811
     test_settings: Settings,  # noqa: F811
 ):
-    _, hq, headers, _, admin_headers = _setup_org_and_officer(db_session, test_settings)
+    _, hq, headers, _, _ = _setup_org_and_officer(db_session, test_settings)
 
     # 1. Create a draft with skills across Medical, Food, and Field & Operations
     #    including one skill with count=0 (work-in-progress draft)
@@ -227,6 +227,8 @@ def test_multi_category_skills_persist_validate_and_flow_to_active_need(
     updated = patch_res.json()
     assert updated["category"] == "food_and_nutrition"
     assert updated["urgency"] == "critical"
+    assert updated["is_sensitive_or_high_impact"] is False
+    assert updated["required_approvals_count"] == 1
     assert len(updated["required_skills"]) == 3
     assert sum(s["min_people"] for s in updated["required_skills"]) == 9
 
@@ -247,28 +249,33 @@ def test_multi_category_skills_persist_validate_and_flow_to_active_need(
     )
     assert submit_res.status_code == 200, submit_res.text
     assert submit_res.json()["workflow_status"] == "pending_approval"
+    assert submit_res.json()["required_approvals_count"] == 1
 
-    # 8. Critical urgency triggers dual approval: step 1 (officer) -> step 2 (admin) -> Active Need
-    step1_res = client.post(
+    # 8. Non-sensitive critical-urgency need requires single officer approval -> Active Need
+    approve_res = client.post(
         f"/api/v1/needs-officer/approvals/{draft_id}/decision",
         json={"decision": "approved", "reason": "Verified staffing and field evidence"},
         headers=headers,
     )
-    assert step1_res.status_code == 200, step1_res.text
-    assert step1_res.json()["workflow_status"] == "awaiting_additional_approval"
-
-    step2_res = client.post(
-        f"/api/v1/needs-officer/approvals/{draft_id}/decision",
-        json={
-            "decision": "approved",
-            "reason": "Second-level approval for critical need",
-        },
-        headers=admin_headers,
-    )
-    assert step2_res.status_code == 200, step2_res.text
-    approved_detail = step2_res.json()
+    assert approve_res.status_code == 200, approve_res.text
+    approved_detail = approve_res.json()
     assert approved_detail["workflow_status"] == "approved"
+    assert approved_detail["urgency"] == "critical"
+    assert approved_detail["is_sensitive_or_high_impact"] is False
+    assert approved_detail["required_approvals_count"] == 1
     assert len(approved_detail["required_skills"]) == 3
+    assert [s["category_code"] for s in approved_detail["required_skills"]] == [
+        "healthcare",
+        "food_and_nutrition",
+        "field_and_operations",
+    ]
+    assert {
+        s["skill_code"]: s["min_people"] for s in approved_detail["required_skills"]
+    } == {
+        "first_aid_emergency_response": 3,
+        "cooking_and_meal_prep": 4,
+        "logistics_and_driving": 2,
+    }
     assert sum(s["min_people"] for s in approved_detail["required_skills"]) == 9
 
     approved_list = client.get("/api/v1/needs-officer/approved", headers=headers)
