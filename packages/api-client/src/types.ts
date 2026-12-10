@@ -2488,6 +2488,47 @@ export interface NeedDraftAiAssistResponse {
   deterministic_baseline?: Record<string, unknown>;
 }
 
+export interface NeedIntakeAiExtractRequest {
+  requirement_text: string;
+  branch_id?: string | null;
+  language_hint?: string;
+}
+
+export interface NeedIntakeAiExtractResponse {
+  success: boolean;
+  ai_availability_state: string;
+  external_ai_used: boolean;
+  human_review_required: boolean;
+  provider_id?: string | null;
+  model_id?: string | null;
+  gateway_request_id?: string | null;
+  error_category?: string | null;
+  error_message?: string | null;
+  title?: string | null;
+  category?: NeedCategory | null;
+  subcategory?: string | null;
+  description?: string | null;
+  required_resources: NeedResourceRequirement[];
+  address_line?: string | null;
+  locality?: string | null;
+  city?: string | null;
+  district?: string | null;
+  state_province?: string | null;
+  pin_code?: string | null;
+  country_code?: string | null;
+  urgency?: NeedUrgency | null;
+  requested_deadline_text?: string | null;
+  target_date?: string | null;
+  beneficiary_description?: string | null;
+  supporting_information?: string | null;
+  missing_information: string[];
+  ambiguities: string[];
+  validation_warnings: string[];
+  suggested_fields: string[];
+  redacted_fields: string[];
+  ai_provenance: Record<string, unknown>;
+}
+
 export interface ApprovalQueueItem extends NeedDraftListItem {
   required_approvals_count: number;
   completed_approvals_count: number;

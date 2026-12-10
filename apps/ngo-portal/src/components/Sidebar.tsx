@@ -26,6 +26,7 @@ import {
   LogOut,
   ArrowLeft,
   ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
@@ -289,6 +290,14 @@ export function Sidebar({ onNavigate, showCloseButton = false, onClose }: Sideba
         label: t.nav_officer_overview || 'Overview',
         href: '/officer/overview',
         icon: LayoutDashboard,
+        visible: canFullWorkspace,
+        badge: 0,
+      },
+      {
+        id: 'officer-ai-intake',
+        label: 'AI Need Intake',
+        href: '/officer/drafts/new?intake=ai',
+        icon: Sparkles,
         visible: canFullWorkspace,
         badge: 0,
       },

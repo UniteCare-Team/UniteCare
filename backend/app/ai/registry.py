@@ -34,6 +34,8 @@ from app.ai.schemas import (
     ModelSpec,
     NeedDraftAssistanceInput,
     NeedDraftAssistanceOutput,
+    NeedIntakeExtractionInput,
+    NeedIntakeExtractionOutput,
     RetryPolicy,
     SemanticEmbeddingInput,
     SemanticEmbeddingOutput,
@@ -1289,7 +1291,69 @@ def build_default_task_registry() -> TaskRegistry:
         )
     )
 
-    # 12. Verified Impact Summarization (Phase 9 / MT-07 Stage G — strictly disabled by default)
+    # 12. Need Intake Extraction from Unstructured NGO Requirements
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.NEED_INTAKE_EXTRACTION.value,
+            purpose=(
+                "Transform unstructured NGO requirement text into a strict validated "
+                "Community Need draft schema with missing-information and ambiguity warnings "
+                "without inventing facts."
+            ),
+            required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=NeedIntakeExtractionInput,
+            output_schema=NeedIntakeExtractionOutput,
+            primary_model="gemini-2.5-flash-lite",
+            fallback_models=(
+                "@cf/meta/llama-3.1-8b-instruct-fast",
+                MOCK_TEXT_STRUCTURED_MODEL,
+            ),
+            allowed_providers=(
+                AIProviderId.GEMINI,
+                AIProviderId.CLOUDFLARE_WORKERS_AI,
+                AIProviderId.MOCK,
+            ),
+            prompt_template=(
+                "You are an evidence-grounded UniteCare NGO Need Intake assistant. Extract a "
+                "structured Community Need draft STRICTLY from `requirement_text` using JSON. "
+                "NEVER invent missing quantities, units, street addresses, wards, cities, districts, "
+                "states, PIN codes, calendar YYYY-MM-DD dates, beneficiary headcounts, or contacts. "
+                "Leave absent values null and list every missing detail in `missing_information`. "
+                "Output JSON object with exact keys: "
+                "title (concise string or null), "
+                "category (one of `allowed_categories`, else null), "
+                "subcategory (short domain label e.g. 'Flood Food Relief' or null), "
+                "description (clear summary strictly reflecting `requirement_text`, or null), "
+                "required_resources (array of {name, quantity, unit}), "
+                "location ({address_line, locality, city, district, state_province, pin_code, country_code} — null when omitted), "
+                "urgency (one of `allowed_urgencies` ONLY if urgency/deadline signal exists, else null), "
+                "requested_deadline_text (relative/explicit deadline phrase from text or null), "
+                "target_date (YYYY-MM-DD ONLY if explicit calendar date is stated, else null), "
+                "beneficiary_description (non-PII description of affected community or null), "
+                "supporting_information (explicit situational context or null), "
+                "missing_information (array of concrete missing details user should fill), "
+                "ambiguities (array of unclear/underspecified points in input), "
+                "validation_warnings (array of human verification reminders), "
+                "and human_review_required=true. "
+                "NEVER claim the need is verified, approved, submitted, or guaranteed assistance."
+            ),
+            max_input_bytes=16384,
+            max_output_tokens=1024,
+            timeout_seconds=10.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=120,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 13. Verified Impact Summarization (Phase 9 / MT-07 Stage G — strictly disabled by default)
     registry.register(
         TaskConfig(
             task_id=TaskIdentifier.IMPACT_SUMMARIZATION.value,

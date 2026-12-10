@@ -91,6 +91,8 @@ from app.needs_officer.schemas import (
     NeedDraftDetailResponse,
     NeedDraftListResponse,
     NeedDraftUpdateRequest,
+    NeedIntakeAiExtractRequest,
+    NeedIntakeAiExtractResponse,
     NeedRequestAcceptInput,
     NeedRequestAcceptResponse,
     NeedRequestInquiryInput,
@@ -384,6 +386,28 @@ def extract_submission_intake(
     try:
         return service.extract_submission_intake(principal, payload)
     except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
+        raise _map_exception(exc) from exc
+
+
+@router.post(
+    "/intake/ai-extract",
+    response_model=NeedIntakeAiExtractResponse,
+)
+def extract_need_intake_with_ai(
+    payload: NeedIntakeAiExtractRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[NeedsOfficerService, Depends(get_needs_officer_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> NeedIntakeAiExtractResponse:
+    """Generative AI Need Intake extraction for unstructured NGO requirements."""
+    try:
+        res = service.extract_need_intake_with_ai(principal, payload)
+        db.commit()
+        return res
+    except Exception as exc:
+        db.rollback()
         if isinstance(exc, HTTPException):
             raise
         raise _map_exception(exc) from exc

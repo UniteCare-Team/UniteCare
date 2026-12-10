@@ -396,8 +396,22 @@ export default function OfficerApprovalDetailPage({
           </div>
 
           {detail.ai_provenance && (
-            <div className="pt-3 border-t border-slate-100 text-[11px] text-amber-800">
-              AI-assisted draft synthesis was used before officer verification and review.
+            <div
+              data-testid="approval-ai-provenance-summary"
+              className="pt-3 border-t border-slate-100 text-[11px] text-amber-900 space-y-1"
+            >
+              <p className="font-semibold">
+                {detail.ai_provenance.external_ai_used
+                  ? `AI-assisted intake/draft (${String(detail.ai_provenance.provider_id || 'provider')} / ${String(detail.ai_provenance.model_id || 'model')}) used prior to human officer review.`
+                  : 'AI-assisted draft synthesis was used before officer verification and review.'}
+              </p>
+              {Array.isArray(detail.ai_provenance.human_edited_fields) &&
+                detail.ai_provenance.human_edited_fields.length > 0 && (
+                  <p className="text-emerald-800">
+                    Officer edited/confirmed fields:{' '}
+                    {(detail.ai_provenance.human_edited_fields as string[]).join(', ')}
+                  </p>
+                )}
             </div>
           )}
 
@@ -501,6 +515,25 @@ export default function OfficerApprovalDetailPage({
               </ul>
             )}
           </section>
+
+          {detail.audit_history && detail.audit_history.length > 0 && (
+            <section
+              data-testid="approval-audit-history"
+              className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-2.5 text-xs"
+            >
+              <h2 className="text-sm font-bold text-slate-900">Audit Trail</h2>
+              <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                {detail.audit_history.map((log) => (
+                  <li key={log.id} className="py-1.5 text-[11px]">
+                    <p className="font-semibold text-slate-800">{log.action}</p>
+                    <p className="text-slate-500">
+                      {log.actor_name} • {formatOfficerDateTime(log.created_at)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       </div>
 

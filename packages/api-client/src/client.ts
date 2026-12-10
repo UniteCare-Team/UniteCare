@@ -132,6 +132,8 @@ import type {
   NeedDraftDetail,
   NeedDraftListResponse,
   NeedDraftUpdateInput,
+  NeedIntakeAiExtractRequest,
+  NeedIntakeAiExtractResponse,
   NeedEvidenceAttachmentSummary,
   NeedEvidenceUploadInput,
   NeedImpactSummaryResponse,
@@ -1638,6 +1640,16 @@ export class ApiClient {
     ): Promise<NeedDraftAiAssistResponse> => {
       return this.request<NeedDraftAiAssistResponse>(
         '/needs-officer/drafts/assist',
+        'POST',
+        payload
+      );
+    },
+
+    extractNeedIntakeWithAi: async (
+      payload: NeedIntakeAiExtractRequest
+    ): Promise<NeedIntakeAiExtractResponse> => {
+      return this.request<NeedIntakeAiExtractResponse>(
+        '/needs-officer/intake/ai-extract',
         'POST',
         payload
       );

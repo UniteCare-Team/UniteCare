@@ -81,6 +81,7 @@ _TASK_SETTINGS_FLAGS: dict[str, str] = {
     TaskIdentifier.NEED_MATCHING_VERIFICATION.value: "ai_matching_verification_enabled",
     TaskIdentifier.NEED_CLUSTERING_VERIFICATION.value: "ai_cluster_verification_enabled",
     TaskIdentifier.NEED_DRAFT_ASSISTANCE.value: "ai_need_draft_assistance_enabled",
+    TaskIdentifier.NEED_INTAKE_EXTRACTION.value: "ai_need_intake_extraction_enabled",
     TaskIdentifier.NGO_DOCUMENT_UNDERSTANDING.value: (
         "ai_ngo_document_field_report_understanding_enabled"
     ),

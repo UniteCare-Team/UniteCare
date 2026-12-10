@@ -370,6 +370,90 @@ def _default_structured_payload(
             "human_review_required": True,
         }
 
+    if task_id == TaskIdentifier.NEED_INTAKE_EXTRACTION.value:
+        text_val = str(minimized_payload.get("requirement_text") or "").strip()
+        lower = text_val.lower()
+        category = (
+            "food_and_nutrition"
+            if any(w in lower for w in ("food", "ration", "meal", "rice"))
+            else "disaster_relief"
+            if any(w in lower for w in ("flood", "cyclone", "storm", "disaster"))
+            else "healthcare"
+            if any(w in lower for w in ("medicine", "medical", "clinic", "doctor"))
+            else None
+        )
+        city = "Kolkata" if "kolkata" in lower else None
+        urgency = (
+            "high"
+            if any(
+                w in lower for w in ("within two days", "urgent", "immediately", "asap")
+            )
+            else None
+        )
+        resources: list[dict[str, Any]] = []
+        if "200" in lower and "food packet" in lower:
+            resources.append(
+                {"name": "Food Packets", "quantity": 200, "unit": "packets"}
+            )
+        missing: list[str] = []
+        if not city:
+            missing.append("City / town")
+        missing.extend(
+            [
+                "Street/site address or locality",
+                "State / Province",
+                "NGO contact details",
+            ]
+        )
+        return {
+            "title": (
+                "Flood Relief Food Packets — Kolkata"
+                if city == "Kolkata" and resources
+                else "Structured Community Need Draft (Review Required)"
+            ),
+            "category": category,
+            "subcategory": "Flood Food Relief"
+            if "flood" in lower and category == "food_and_nutrition"
+            else None,
+            "description": text_val[:500] if text_val else None,
+            "required_resources": resources,
+            "location": {
+                "address_line": None,
+                "locality": None,
+                "city": city,
+                "district": None,
+                "state_province": None,
+                "pin_code": None,
+                "country_code": None,
+            },
+            "urgency": urgency,
+            "requested_deadline_text": "within two days"
+            if "within two days" in lower
+            else None,
+            "target_date": None,
+            "beneficiary_description": (
+                "Families affected by flooding"
+                if "families affected by flooding" in lower
+                else None
+            ),
+            "supporting_information": (
+                "Request from community centre" if "community centre" in lower else None
+            ),
+            "missing_information": missing,
+            "ambiguities": (
+                [
+                    "Exact calendar deadline date not specified for 'within two days'",
+                    "Number of affected families unspecified",
+                ]
+                if "within two days" in lower
+                else []
+            ),
+            "validation_warnings": [
+                "Mock provider output; not valid for production verification. Officer review required before submission."
+            ],
+            "human_review_required": True,
+        }
+
     if task_id == TaskIdentifier.IMPACT_SUMMARIZATION.value:
         count = int(minimized_payload.get("verified_deliveries_count") or 0)
         qty = float(minimized_payload.get("total_verified_quantity") or 0.0)

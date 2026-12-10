@@ -16,6 +16,7 @@ import {
   Loader2,
   MessageSquareWarning,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import {
   getSafeUserErrorMessage,
@@ -79,6 +80,14 @@ export default function OfficerOverviewPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/officer/drafts/new?intake=ai"
+            data-testid="overview-ai-need-intake-cta"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors shadow-xs"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>AI-Assisted Need Intake</span>
+          </Link>
           <Link
             href="/officer/requests"
             data-testid="overview-open-requests-cta"
