@@ -370,6 +370,29 @@ def _default_structured_payload(
             "human_review_required": True,
         }
 
+    if task_id == TaskIdentifier.IMPACT_SUMMARIZATION.value:
+        count = int(minimized_payload.get("verified_deliveries_count") or 0)
+        qty = float(minimized_payload.get("total_verified_quantity") or 0.0)
+        excluded = int(minimized_payload.get("excluded_unverified_count") or 0)
+        refs = list(minimized_payload.get("source_impact_record_ids") or [])
+        return {
+            "summary": (
+                f"[AI-Generated Draft] Verified operational impact across {count} verified "
+                f"deliveries totaling {qty:g} delivered resource units "
+                f"({excluded} unverified/non-final deliveries excluded)."
+            ),
+            "key_points": [
+                f"Verified deliveries included: {count}",
+                f"Total verified resource quantity: {qty:g}",
+                f"Unverified/dispatched/failed/disputed records excluded: {excluded}",
+                "Mandatory human officer review required before publishing.",
+            ],
+            "source_impact_record_ids": [str(r) for r in refs[:50]],
+            "ai_generated_label": "AI-generated draft summary (requires human review)",
+            "human_review_required": True,
+            "publishable_without_review": False,
+        }
+
     if task_id == TaskIdentifier.IMAGE_DOCUMENT_OCR.value:
         return {
             "transcribed_text": "Mock OCR transcription from attached evidence.",

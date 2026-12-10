@@ -21,6 +21,8 @@ from app.ai.schemas import (
     FieldReportUnderstandingOutput,
     ImageDocumentOcrInput,
     ImageDocumentOcrOutput,
+    ImpactSummarizationInput,
+    ImpactSummarizationOutput,
     InventoryAssistanceInput,
     InventoryAssistanceOutput,
     MatchingVerificationInput,
@@ -850,6 +852,41 @@ def build_default_task_registry() -> TaskRegistry:
             max_daily_requests=100,
             data_classification=DataClassification.MINIMIZED_NON_PII,
             allow_external_provider=True,
+            requires_human_review=True,
+            allows_mock_in_production=False,
+            enabled=True,
+        )
+    )
+
+    # 12. Verified Impact Summarization (Phase 9 / MT-07 Stage G — strictly disabled by default)
+    registry.register(
+        TaskConfig(
+            task_id=TaskIdentifier.IMPACT_SUMMARIZATION.value,
+            purpose=(
+                "Summarize privacy-minimized, human-verified NeedImpactRecord aggregates "
+                "for mandatory human officer review. Never uses unverified deliveries."
+            ),
+            required_input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+            requires_structured_json=True,
+            input_schema=ImpactSummarizationInput,
+            output_schema=ImpactSummarizationOutput,
+            primary_model=MOCK_TEXT_STRUCTURED_MODEL,
+            fallback_models=(MOCK_TEXT_STRUCTURED_MODEL,),
+            allowed_providers=(AIProviderId.MOCK,),
+            prompt_template=(
+                "Summarize ONLY verified impact aggregates provided in structured JSON. "
+                "NEVER fabricate beneficiary counts, include PII, or treat unverified/"
+                "dispatched/failed/disputed deliveries as impact. Label output AI-generated."
+            ),
+            max_input_bytes=24576,
+            max_output_tokens=768,
+            timeout_seconds=8.0,
+            retry_policy=standard_retry,
+            cooldown_seconds=120,
+            max_daily_requests=100,
+            data_classification=DataClassification.MINIMIZED_NON_PII,
+            allow_external_provider=False,
             requires_human_review=True,
             allows_mock_in_production=False,
             enabled=True,

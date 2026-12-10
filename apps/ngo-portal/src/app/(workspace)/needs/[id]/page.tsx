@@ -1128,14 +1128,24 @@ export default function NeedDetailPage() {
                       <span>Manage in My Active Needs</span>
                     </Link>
                     {(myCollab.status === 'accepted' || myCollab.status === 'in_progress') && (
-                      <Link
-                        href={`/assignments?need_id=${detail.id}&collaboration_id=${myCollab.id}`}
-                        data-testid="detail-coordinate-volunteers-link"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold"
-                      >
-                        <Users className="w-4 h-4" />
-                        <span>Coordinate Volunteer Assignments</span>
-                      </Link>
+                      <>
+                        <Link
+                          href={`/assignments?need_id=${detail.id}&collaboration_id=${myCollab.id}`}
+                          data-testid="detail-coordinate-volunteers-link"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold"
+                        >
+                          <Users className="w-4 h-4" />
+                          <span>Coordinate Volunteer Assignments</span>
+                        </Link>
+                        <Link
+                          href={`/deliveries?need_id=${detail.id}&collaboration_id=${myCollab.id}`}
+                          data-testid="detail-manage-deliveries-link"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-800 font-semibold"
+                        >
+                          <ClipboardCheck className="w-4 h-4" />
+                          <span>Manage Deliveries & Impact</span>
+                        </Link>
+                      </>
                     )}
                   </div>
                 </div>

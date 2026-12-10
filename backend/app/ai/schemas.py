@@ -618,6 +618,32 @@ class SummarizationOutput(BaseModel):
     human_review_required: bool = True
 
 
+class ImpactSummarizationInput(BaseModel):
+    """Privacy-minimized verified impact aggregate payload for disabled-by-default AI summary."""
+
+    verified_deliveries_count: int = Field(..., ge=0)
+    partial_verified_deliveries_count: int = Field(default=0, ge=0)
+    total_verified_quantity: float = Field(default=0.0, ge=0.0)
+    excluded_unverified_count: int = Field(default=0, ge=0)
+    category_aggregates: list[dict[str, Any]] = Field(
+        default_factory=list, max_length=50
+    )
+    need_aggregates: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    period_aggregates: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    source_impact_record_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ImpactSummarizationOutput(BaseModel):
+    """Structured AI-generated impact narrative requiring human review before publication."""
+
+    summary: str = Field(..., min_length=5, max_length=3000)
+    key_points: list[str] = Field(default_factory=list)
+    source_impact_record_ids: list[str] = Field(default_factory=list)
+    ai_generated_label: str = "AI-generated draft summary (requires human review)"
+    human_review_required: bool = True
+    publishable_without_review: bool = False
+
+
 class ImageDocumentOcrInput(BaseModel):
     """Input for `image_document_ocr`."""
 

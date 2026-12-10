@@ -187,7 +187,11 @@ def test_alembic_single_head_and_ancestry() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0024_mt07_volunteer_assignment_coordination"]
+    assert heads == ["0025_mt07_assistance_delivery_and_impact"]
+
+    rev_0025 = script.get_revision("0025_mt07_assistance_delivery_and_impact")
+    assert rev_0025 is not None
+    assert rev_0025.down_revision == "0024_mt07_volunteer_assignment_coordination"
 
     rev_0024 = script.get_revision("0024_mt07_volunteer_assignment_coordination")
     assert rev_0024 is not None

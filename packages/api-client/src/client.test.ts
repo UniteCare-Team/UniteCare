@@ -2086,3 +2086,125 @@ test('ApiClient members assignment coordination methods call expected NGO endpoi
   assert.equal(reassigned.reassigned_from_assignment_id, 'asgn-1');
   assert.equal(calls[3].method, 'POST');
 });
+
+test('ApiClient deliveries namespace serializes Stage F/G delivery, evidence, verification, and impact calls', async () => {
+  const calls: Array<{ url: string; method: string; body?: string; idempotency?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    calls.push({
+      url,
+      method: init?.method || 'GET',
+      body: typeof init?.body === 'string' ? init.body : undefined,
+      idempotency: headers.get('Idempotency-Key') || undefined,
+    });
+    if (url.includes('/deliveries/impact/summary')) {
+      return new Response(
+        JSON.stringify({
+          total_verified_deliveries_count: 1,
+          partial_verified_deliveries_count: 0,
+          total_verified_quantity: 50,
+          excluded_counts: { dispatched: 1, failed: 0 },
+          need_affected_counts_note: 'Verified quantities exclude estimates.',
+          by_need: [],
+          by_organization: [],
+          by_branch: [],
+          by_contribution: [],
+          by_category: [],
+          by_period: [],
+          records: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (url.endsWith('/deliveries/impact/ai-summary')) {
+      return new Response(
+        JSON.stringify({
+          ai_generated: false,
+          fallback_used: true,
+          ai_enabled: false,
+          provider_id: 'local',
+          state: 'ai_disabled_deterministic_fallback',
+          human_review_required: true,
+          publishable_without_review: false,
+          summary: 'Deterministic summary',
+          key_points: [],
+          source_impact_record_ids: [],
+          verified_deliveries_count: 1,
+          excluded_unverified_count: 1,
+          privacy_redactions_applied: [],
+          warnings: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'dlv-1',
+        delivery_code: 'DLV-20261210-ABC123',
+        need_id: 'need-1',
+        collaboration_id: 'collab-1',
+        organization_id: 'org-1',
+        category: 'disaster_relief',
+        resource_name: 'Water Kits',
+        unit: 'kits',
+        expected_quantity: 50,
+        dispatched_quantity: 50,
+        reported_delivered_quantity: 50,
+        verified_delivered_quantity: url.endsWith('/verify') ? 50 : 0,
+        status: url.endsWith('/verify') ? 'verified' : 'delivered_awaiting_verification',
+        additional_evidence_requested: false,
+        created_by_user_id: 'u-1',
+        version: 2,
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T01:00:00Z',
+        evidence_count: 0,
+        evidence_items: [],
+        can_dispatch: false,
+        can_report: false,
+        can_verify: true,
+        can_reverse: false,
+        can_cancel: false,
+        can_upload_evidence: true,
+        verifications: [],
+        audit_logs: [],
+        impact_records: [],
+      }),
+      { status: url.includes('/organizations/') ? 201 : 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'tok-1',
+  });
+
+  const created = await client.deliveries.createOrganizationDelivery(
+    'org-1',
+    {
+      need_id: 'need-1',
+      collaboration_id: 'collab-1',
+      resource_name: 'Water Kits',
+      unit: 'kits',
+      expected_quantity: 50,
+    },
+    'idem-dlv-1'
+  );
+  assert.equal(created.delivery_code, 'DLV-20261210-ABC123');
+  assert.equal(calls[0].idempotency, 'idem-dlv-1');
+
+  const verified = await client.deliveries.verify('dlv-1', {
+    decision: 'approve_full',
+    verified_quantity: 50,
+    notes: 'Confirmed with signed handover receipt.',
+  });
+  assert.equal(verified.status, 'verified');
+
+  const impact = await client.deliveries.getImpactSummary({ need_id: 'need-1' });
+  assert.equal(impact.total_verified_quantity, 50);
+
+  const aiSummary = await client.deliveries.summarizeImpact({ need_id: 'need-1' });
+  assert.equal(aiSummary.ai_enabled, false);
+  assert.equal(aiSummary.publishable_without_review, false);
+});

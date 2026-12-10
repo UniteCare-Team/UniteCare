@@ -21,6 +21,7 @@ import {
   FileEdit,
   CheckSquare,
   CheckCircle2,
+  Truck,
   UserCircle,
   LogOut,
   ArrowLeft,
@@ -117,6 +118,14 @@ const NAVIGATION_GROUPS: NavGroupConfig[] = [
         fallbackLabel: 'Volunteer Assignments',
         href: '/assignments',
         icon: ClipboardList,
+        moduleKey: 'active_needs',
+      },
+      {
+        id: 'deliveries-impact',
+        labelKey: 'nav_deliveries_impact',
+        fallbackLabel: 'Deliveries & Impact',
+        href: '/deliveries',
+        icon: Truck,
         moduleKey: 'active_needs',
       },
       {

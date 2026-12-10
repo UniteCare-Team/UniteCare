@@ -184,7 +184,7 @@ def test_migration_0024_upgrade_downgrade_reupgrade(tmp_path) -> None:
     cfg = Config(str(ALEMBIC_INI_PATH))
     cfg.set_main_option("script_location", str(ALEMBIC_INI_PATH.parent / "migrations"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0024_mt07_volunteer_assignment_coordination"]
+    assert len(script.get_heads()) == 1
 
     mod = importlib.import_module(
         "migrations.versions.0024_mt07_volunteer_assignment_coordination"

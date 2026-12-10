@@ -12,10 +12,15 @@ import {
   ForbiddenError,
   RateLimitError,
   UnauthorizedError,
+  type AssistanceDeliveryDetailDTO,
   type AssignmentCompleteInput,
   type AssignmentProgressUpdateInput,
   type AvailabilityStatusResponse,
   type AvailabilityUpdateInput,
+  type DeliveryEvidenceSummaryDTO,
+  type DeliveryEvidenceUploadInput,
+  type DeliveryListResponse,
+  type DeliveryReportInput,
   type EligibleOrganizationListResponse,
   type IntegratedMembershipRequestCreate,
   type InvitationDetailsResponse,
@@ -660,6 +665,26 @@ export class MobileAuthService {
     payload: AssignmentCompleteInput
   ): Promise<VolunteerTaskAssignmentActionResponse> {
     return this.api.members.completeMyAssignment(assignmentId, payload);
+  }
+
+  async listMyDeliveries(statusFilter?: string): Promise<DeliveryListResponse> {
+    return this.api.deliveries.listMyDeliveries(
+      statusFilter ? { status: statusFilter } : undefined
+    );
+  }
+
+  async reportMyDelivery(
+    deliveryId: string,
+    payload: DeliveryReportInput
+  ): Promise<AssistanceDeliveryDetailDTO> {
+    return this.api.deliveries.report(deliveryId, payload);
+  }
+
+  async uploadMyDeliveryEvidence(
+    deliveryId: string,
+    payload: DeliveryEvidenceUploadInput
+  ): Promise<DeliveryEvidenceSummaryDTO> {
+    return this.api.deliveries.uploadEvidence(deliveryId, payload);
   }
 
   async logout(): Promise<void> {
