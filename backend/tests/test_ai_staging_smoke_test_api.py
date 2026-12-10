@@ -130,7 +130,7 @@ def test_staging_smoke_test_uses_fixed_synthetic_prompt_and_existing_safe_runner
         return SmokeTestResult(
             success=True,
             provider_id="gemini",
-            model_id="gemini-2.5-flash-lite",
+            model_id="gemini-3.5-flash-lite",
             error_category=None,
         )
 
@@ -145,7 +145,7 @@ def test_staging_smoke_test_uses_fixed_synthetic_prompt_and_existing_safe_runner
     try:
         response = TestClient(app).post(
             "/api/v1/ai/smoke-test",
-            json={"provider_id": "gemini", "model_id": "gemini-2.5-flash-lite"},
+            json={"provider_id": "gemini", "model_id": "gemini-3.5-flash-lite"},
         )
         assert response.status_code == 200
         assert response.json()["success"] is True

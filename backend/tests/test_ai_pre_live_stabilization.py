@@ -594,6 +594,7 @@ def test_bug3_gemini_and_cloudflare_configuration_supports_eligible_tasks_withou
         ai_allow_mock_provider=False,
         ai_enabled_providers=["gemini", "cloudflare_workers_ai"],
         ai_allowed_models=[
+            "gemini-3.5-flash-lite",
             "gemini-2.5-flash-lite",
             "gemini-embedding-001",
             "@cf/meta/llama-3.1-8b-instruct-fast",
