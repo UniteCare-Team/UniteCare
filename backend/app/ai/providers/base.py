@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.ai.enums import AIProviderId, DataClassification
-from app.ai.schemas import MultimodalAttachment, TaskConfig
+from app.ai.schemas import ModelSpec, MultimodalAttachment, TaskConfig
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +22,7 @@ class ProviderCallRequest:
     timeout_seconds: float = 8.0
     max_output_tokens: int = 1024
     prompt_template: str = ""
+    model_spec: ModelSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +34,8 @@ class ProviderCallResult:
     input_tokens: int = 0
     output_tokens: int = 0
     raw_model_id: str | None = None
+    has_reasoning: bool = False
+    reasoning_tokens: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +46,8 @@ class ProviderRuntimeConfig:
     enabled: bool = False
     api_key_configured: bool = False
     base_url: str | None = None
+    default_model: str | None = None
+    deployment_mode: str = "hosted"
     daily_request_limit: int = 200
     allowed_data_classifications: tuple[DataClassification, ...] = (
         DataClassification.PUBLIC,

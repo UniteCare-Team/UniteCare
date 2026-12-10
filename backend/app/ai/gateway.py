@@ -27,7 +27,10 @@ from app.ai.enums import (
     CooldownState,
     DataClassification,
     Modality,
+    ModelAvailabilityStatus,
+    PricingStatus,
     TaskIdentifier,
+    normalize_provider_id,
 )
 from app.ai.exceptions import (
     AIGatewayError,
@@ -61,6 +64,7 @@ from app.ai.schemas import (
     AIUsageSummary,
     MatchingVerificationInput,
     MatchingVerificationOutput,
+    ModelRegistryStatusItem,
     ModelSpec,
     ProviderHealthStatus,
     TaskAvailabilityItem,
@@ -87,6 +91,7 @@ _TASK_SETTINGS_FLAGS: dict[str, str] = {
     TaskIdentifier.MULTILINGUAL_TRANSLATION.value: "ai_multilingual_translation_enabled",
     TaskIdentifier.AUDIO_SPEECH_PROCESSING.value: "ai_audio_speech_processing_enabled",
     TaskIdentifier.SEMANTIC_EMBEDDING.value: "semantic_matching_enabled",
+    TaskIdentifier.IMPACT_SUMMARIZATION.value: "ai_impact_summarization_enabled",
 }
 
 
@@ -202,8 +207,20 @@ class UnifiedAIGateway:
         model_id: str,
         required_input_modalities: tuple[Modality, ...],
         classification: DataClassification,
+        provider_id: AIProviderId | None = None,
     ) -> tuple[ModelSpec | None, AIProviderAdapter | None, AIErrorCategory | None, str]:
-        spec = self._models.get(model_id)
+        disabled_models = {
+            m.strip() for m in self._settings.ai_disabled_models if m.strip()
+        }
+        if model_id in disabled_models:
+            return (
+                None,
+                None,
+                AIErrorCategory.NO_ELIGIBLE_MODEL,
+                f"Model '{model_id}' is disabled by configuration.",
+            )
+
+        spec = self._models.get(model_id, provider_id=provider_id)
         if spec is None:
             return (
                 None,
@@ -212,12 +229,31 @@ class UnifiedAIGateway:
                 f"Model '{model_id}' is not registered.",
             )
 
-        if spec.is_deprecated:
+        if spec.is_deprecated or spec.availability_status in (
+            ModelAvailabilityStatus.DEPRECATED,
+            ModelAvailabilityStatus.UNAVAILABLE,
+        ):
             return (
                 None,
                 None,
                 AIErrorCategory.NO_ELIGIBLE_MODEL,
-                f"Model '{model_id}' is deprecated.",
+                f"Model '{model_id}' is deprecated or unavailable.",
+            )
+
+        if spec.availability_status == ModelAvailabilityStatus.REQUIRES_VERIFICATION:
+            return (
+                None,
+                None,
+                AIErrorCategory.NO_ELIGIBLE_MODEL,
+                f"Model '{model_id}' requires live account/endpoint verification before use.",
+            )
+
+        if spec.supported_tasks and task.task_id not in spec.supported_tasks:
+            return (
+                None,
+                None,
+                AIErrorCategory.CAPABILITY_MISMATCH,
+                f"Model '{model_id}' is not enabled for task '{task.task_id}'.",
             )
 
         if task.allowed_providers and spec.provider_id not in task.allowed_providers:
@@ -230,13 +266,15 @@ class UnifiedAIGateway:
 
         # Free-tier & strict zero-billing policy checks
         if not self._settings.ai_allow_paid_models and (
-            spec.is_paid or not spec.is_free_tier_approved
+            spec.is_paid
+            or not spec.is_free_tier_approved
+            or spec.pricing_status != PricingStatus.VERIFIED_FREE
         ):
             return (
                 None,
                 None,
                 AIErrorCategory.BILLING_POLICY_BLOCKED,
-                f"Zero-billing policy blocks paid or unapproved model '{model_id}'.",
+                f"Zero-billing policy blocks paid or unverified model '{model_id}'.",
             )
 
         # Modality & capability check before selecting model
@@ -473,17 +511,8 @@ class UnifiedAIGateway:
         )
         attachment_bytes = sum(att.size_bytes for att in request.attachments)
 
-        # 6. Build candidate model sequence (preferred -> task override -> primary -> fallbacks)
-        override_model = (
-            self._settings.ai_task_model_overrides.get(task.task_id) or ""
-        ).strip() or None
-        raw_candidates = [
-            *([request.preferred_model] if request.preferred_model else []),
-            *([override_model] if override_model else []),
-            task.primary_model,
-            *task.fallback_models,
-        ]
-        candidate_models = list(dict.fromkeys(m for m in raw_candidates if m))
+        # 6. Build candidate (provider_id, model_id) sequence
+        candidate_pairs = self._resolve_candidate_pairs(task=task, request=request)
 
         last_error_category = AIErrorCategory.NO_ELIGIBLE_MODEL
         last_error_message = f"No eligible model available for task '{task.task_id}'."
@@ -491,12 +520,13 @@ class UnifiedAIGateway:
         total_attempts = 0
         fallback_used = False
 
-        for idx, model_id in enumerate(candidate_models):
+        for idx, (target_provider, model_id) in enumerate(candidate_pairs):
             spec, adapter, reject_cat, reject_msg = self._check_model_eligibility(
                 task=task,
                 model_id=model_id,
                 required_input_modalities=required_inputs,
                 classification=effective_classification,
+                provider_id=target_provider,
             )
             if spec is None or adapter is None:
                 if reject_cat is not None:
@@ -584,6 +614,7 @@ class UnifiedAIGateway:
                         ),
                         max_output_tokens=max_tokens,
                         prompt_template=task.prompt_template,
+                        model_spec=spec,
                     )
                     raw_res = adapter.invoke(call_req)
                     parsed_output, output_text = self._validate_and_parse_output(
@@ -655,6 +686,8 @@ class UnifiedAIGateway:
                             "fallback_used": fallback_used,
                             "human_review_required": task.requires_human_review,
                             "data_classification": effective_classification.value,
+                            "latency_ms": latency_ms,
+                            "has_reasoning": raw_res.has_reasoning,
                         },
                     )
                 except AIGatewayError as exc:
@@ -808,6 +841,96 @@ class UnifiedAIGateway:
         parsed = MatchingVerificationOutput.model_validate(response.structured_output)
         return response, parsed
 
+    def _parse_override_target(
+        self, raw_override: str
+    ) -> tuple[AIProviderId | None, str]:
+        cleaned = raw_override.strip()
+        if "::" in cleaned:
+            prov_str, model_str = cleaned.split("::", 1)
+            return normalize_provider_id(prov_str), model_str.strip()
+        if ":" in cleaned:
+            prefix, rest = cleaned.split(":", 1)
+            norm = normalize_provider_id(prefix)
+            if norm is not None and rest.strip() and rest.strip() != "free":
+                return norm, rest.strip()
+        return None, cleaned
+
+    def _resolve_candidate_pairs(
+        self,
+        *,
+        task: TaskConfig,
+        request: AIRequest | None = None,
+    ) -> list[tuple[AIProviderId | None, str]]:
+        raw_pairs: list[tuple[AIProviderId | None, str]] = []
+        allow_fallback = (
+            request.allow_fallback if request is not None else True
+        ) and task.allow_fallback
+
+        req_prov = request.preferred_provider if request is not None else None
+        req_model = (
+            (request.preferred_model or "").strip() if request is not None else ""
+        )
+
+        if req_model:
+            parsed_prov, parsed_model = self._parse_override_target(req_model)
+            raw_pairs.append((req_prov or parsed_prov, parsed_model))
+        elif req_prov is not None:
+            prov_cfg = self._providers.get_config(req_prov)
+            if prov_cfg is not None and prov_cfg.default_model:
+                raw_pairs.append((req_prov, prov_cfg.default_model.strip()))
+            for m in (task.primary_model, *task.fallback_models):
+                spec = self._models.get(m, provider_id=req_prov) or self._models.get(m)
+                if spec is not None and spec.provider_id == req_prov:
+                    raw_pairs.append((req_prov, m))
+
+        if req_prov is None:
+            route_cfg = self._settings.ai_task_routing.get(task.task_id)
+            if isinstance(route_cfg, dict):
+                r_prov = normalize_provider_id(route_cfg.get("provider"))
+                r_model = str(route_cfg.get("model") or "").strip()
+                if r_model:
+                    raw_pairs.append((r_prov, r_model))
+                elif r_prov is not None:
+                    prov_cfg = self._providers.get_config(r_prov)
+                    if prov_cfg is not None and prov_cfg.default_model:
+                        raw_pairs.append((r_prov, prov_cfg.default_model.strip()))
+
+            override_raw = (
+                self._settings.ai_task_model_overrides.get(task.task_id) or ""
+            ).strip()
+            if override_raw:
+                raw_pairs.append(self._parse_override_target(override_raw))
+
+            for cfg in self._providers.list_configs():
+                if (
+                    cfg.enabled
+                    and cfg.default_model
+                    and (
+                        not task.allowed_providers
+                        or cfg.provider_id in task.allowed_providers
+                    )
+                ):
+                    raw_pairs.append((cfg.provider_id, cfg.default_model.strip()))
+
+            raw_pairs.append((None, task.primary_model))
+            for fb in task.fallback_models:
+                if fb:
+                    raw_pairs.append((None, fb))
+
+        seen: set[tuple[str | None, str]] = set()
+        deduped: list[tuple[AIProviderId | None, str]] = []
+        for prov, mid in raw_pairs:
+            if not mid:
+                continue
+            key = (prov.value if prov else None, mid)
+            if key not in seen:
+                seen.add(key)
+                deduped.append((prov, mid))
+
+        if not allow_fallback and deduped:
+            return deduped[:1]
+        return deduped
+
     def _evaluate_task_availability(
         self,
         task: TaskConfig,
@@ -820,10 +943,10 @@ class UnifiedAIGateway:
         )
         task_requests = self._accountant.get_task_requests_today(task.task_id)
         task_quota_exhausted = task_requests >= task_limit
-        override_model = (
-            self._settings.ai_task_model_overrides.get(task.task_id) or ""
-        ).strip() or None
-        effective_primary = override_model or task.primary_model
+        candidate_pairs = self._resolve_candidate_pairs(task=task)
+        effective_primary = (
+            candidate_pairs[0][1] if candidate_pairs else task.primary_model
+        )
 
         available = False
         unavailable_reason: str | None = None
@@ -839,24 +962,14 @@ class UnifiedAIGateway:
         elif task_quota_exhausted:
             unavailable_reason = AIErrorCategory.QUOTA_EXHAUSTED.value
         else:
-            candidates = list(
-                dict.fromkeys(
-                    m
-                    for m in (
-                        *([override_model] if override_model else []),
-                        task.primary_model,
-                        *task.fallback_models,
-                    )
-                    if m
-                )
-            )
             reject_cats: list[AIErrorCategory] = []
-            for model_id in candidates:
+            for target_prov, model_id in candidate_pairs:
                 spec, adapter, reject_cat, _ = self._check_model_eligibility(
                     task=task,
                     model_id=model_id,
                     required_input_modalities=task.required_input_modalities,
                     classification=task.data_classification,
+                    provider_id=target_prov,
                 )
                 if spec is not None and adapter is not None:
                     available = True
@@ -908,6 +1021,16 @@ class UnifiedAIGateway:
         providers_status: list[ProviderHealthStatus] = []
         configured_categories: list[str] = []
 
+        disabled_models = {
+            m.strip() for m in self._settings.ai_disabled_models if m.strip()
+        }
+        all_registered_models = self._models.list_models()
+        default_models_by_provider = {
+            cfg.provider_id: cfg.default_model
+            for cfg in self._providers.list_configs()
+            if cfg.default_model
+        }
+
         for cfg in self._providers.list_configs():
             adapter = self._providers.get_adapter(cfg.provider_id)
             is_mock = bool(adapter.is_mock) if adapter else False
@@ -932,6 +1055,27 @@ class UnifiedAIGateway:
                 and not quota_exhausted
             )
 
+            last_health = "ok"
+            last_err_cat: AIErrorCategory | None = None
+            if not self._settings.ai_enabled:
+                last_health = "ai_disabled"
+                last_err_cat = AIErrorCategory.AI_DISABLED
+            elif not cfg.enabled:
+                last_health = "provider_disabled"
+                last_err_cat = AIErrorCategory.PROVIDER_NOT_CONFIGURED
+            elif mock_blocked:
+                last_health = "mock_forbidden"
+                last_err_cat = AIErrorCategory.MOCK_FORBIDDEN_IN_PRODUCTION
+            elif not is_mock and not cfg.api_key_configured:
+                last_health = "not_configured"
+                last_err_cat = AIErrorCategory.PROVIDER_NOT_CONFIGURED
+            elif cd_state == CooldownState.OPEN:
+                last_health = "cooldown_open"
+                last_err_cat = AIErrorCategory.PROVIDER_IN_COOLDOWN
+            elif quota_exhausted:
+                last_health = "quota_exhausted"
+                last_err_cat = AIErrorCategory.QUOTA_EXHAUSTED
+
             if cfg.api_key_configured and not is_mock:
                 if "external_free_tier" not in configured_categories:
                     configured_categories.append("external_free_tier")
@@ -942,6 +1086,16 @@ class UnifiedAIGateway:
                 and "mock_offline" not in configured_categories
             ):
                 configured_categories.append("mock_offline")
+
+            provider_models = [
+                m.model_id
+                for m in all_registered_models
+                if m.provider_id == cfg.provider_id
+                and not m.is_deprecated
+                and m.availability_status == ModelAvailabilityStatus.AVAILABLE
+                and m.pricing_status == PricingStatus.VERIFIED_FREE
+                and m.model_id not in disabled_models
+            ]
 
             providers_status.append(
                 ProviderHealthStatus(
@@ -956,6 +1110,49 @@ class UnifiedAIGateway:
                     requests_today=requests_today,
                     daily_limit=cfg.daily_request_limit,
                     quota_exhausted=quota_exhausted,
+                    default_model=cfg.default_model,
+                    available_models=provider_models,
+                    last_health_check=last_health,
+                    last_error_category=last_err_cat,
+                    base_url=cfg.base_url,
+                )
+            )
+
+        models_status: list[ModelRegistryStatusItem] = []
+        verified_free_count = 0
+        for spec in all_registered_models:
+            if spec.pricing_status == PricingStatus.VERIFIED_FREE:
+                verified_free_count += 1
+            eff_avail = (
+                ModelAvailabilityStatus.UNAVAILABLE
+                if spec.model_id in disabled_models
+                else spec.availability_status
+            )
+            models_status.append(
+                ModelRegistryStatusItem(
+                    provider_id=spec.provider_id,
+                    model_id=spec.model_id,
+                    display_name=spec.display_name,
+                    model_type=spec.model_type,
+                    input_modalities=list(spec.capabilities.input_modalities),
+                    output_modalities=list(spec.capabilities.output_modalities),
+                    availability_status=eff_avail,
+                    pricing_status=spec.pricing_status or PricingStatus.UNKNOWN,
+                    is_default_for_provider=(
+                        default_models_by_provider.get(spec.provider_id)
+                        == spec.model_id
+                    ),
+                    requests_today=self._accountant.get_model_requests_today(
+                        spec.provider_id, spec.model_id
+                    ),
+                    in_cooldown=self._cooldowns.is_in_cooldown(
+                        spec.provider_id, spec.model_id
+                    ),
+                    context_limit=(
+                        spec.capabilities.context_limit
+                        or spec.capabilities.max_input_tokens
+                    ),
+                    last_verified_at=spec.last_verified_at,
                 )
             )
 
@@ -992,6 +1189,9 @@ class UnifiedAIGateway:
             multi_instance_accounting_scope=self.accounting_scope,
             configured_provider_categories=configured_categories,
             providers=providers_status,
+            model_registry_count=len(models_status),
+            verified_free_model_count=verified_free_count,
+            models=models_status,
             tasks=tasks_status,
         )
 
@@ -1006,7 +1206,11 @@ def build_ai_gateway(
     """Build a configured `UnifiedAIGateway` from UniteCare application settings."""
     cfg = settings or get_settings()
     enabled_providers = {
-        p.strip().lower() for p in cfg.ai_enabled_providers if p.strip()
+        norm.value
+        for p in cfg.ai_enabled_providers
+        if p.strip()
+        for norm in (normalize_provider_id(p),)
+        if norm is not None
     }
 
     provider_registry = ProviderRegistry()
@@ -1031,48 +1235,76 @@ def build_ai_gateway(
     provider_registry.register(
         GroqProviderAdapter(
             api_key=cfg.groq_api_key,
+            base_url=cfg.groq_base_url,
             allowed_models=cfg.ai_groq_allowed_models or None,
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.GROQ,
-            enabled=AIProviderId.GROQ.value in enabled_providers,
+            enabled=(cfg.groq_enabled or AIProviderId.GROQ.value in enabled_providers),
             api_key_configured=bool(cfg.groq_api_key),
-            base_url="https://api.groq.com/openai/v1",
+            base_url=cfg.groq_base_url,
+            default_model=cfg.groq_default_model,
             daily_request_limit=(
                 cfg.ai_groq_daily_request_limit or cfg.ai_provider_daily_request_limit
             ),
             notes="Groq free-tier OpenAI-compatible adapter (explicit allowlist).",
         ),
     )
+    nvidia_deployment_mode = (
+        "self_hosted_nim" if cfg.nvidia_self_hosted_enabled else "hosted_catalog"
+    )
+    nvidia_effective_base_url = (
+        (cfg.nvidia_self_hosted_base_url or "")
+        if cfg.nvidia_self_hosted_enabled
+        else cfg.nvidia_base_url
+    )
+    nvidia_effective_key = (
+        cfg.nvidia_self_hosted_api_key
+        if cfg.nvidia_self_hosted_enabled
+        else cfg.nvidia_nim_api_key
+    )
     provider_registry.register(
         NvidiaNimProviderAdapter(
-            api_key=cfg.nvidia_nim_api_key,
+            api_key=nvidia_effective_key,
+            base_url=nvidia_effective_base_url,
             allowed_models=cfg.ai_nvidia_nim_allowed_models or None,
+            deployment_mode=nvidia_deployment_mode,
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.NVIDIA_NIM,
-            enabled=AIProviderId.NVIDIA_NIM.value in enabled_providers,
-            api_key_configured=bool(cfg.nvidia_nim_api_key),
-            base_url="https://integrate.api.nvidia.com/v1",
+            enabled=(
+                cfg.nvidia_enabled
+                or cfg.nvidia_self_hosted_enabled
+                or AIProviderId.NVIDIA_NIM.value in enabled_providers
+            ),
+            api_key_configured=bool(nvidia_effective_key),
+            base_url=nvidia_effective_base_url,
+            default_model=cfg.nvidia_default_model,
+            deployment_mode=nvidia_deployment_mode,
             daily_request_limit=(
                 cfg.ai_nvidia_nim_daily_request_limit
                 or cfg.ai_provider_daily_request_limit
             ),
-            notes="NVIDIA NIM developer free-tier adapter (prototyping/dev/research).",
+            notes="NVIDIA API Catalog multi-model adapter (one key, multiple catalog models).",
         ),
     )
     provider_registry.register(
         OpenRouterFreeProviderAdapter(
             api_key=cfg.openrouter_api_key,
+            base_url=cfg.openrouter_base_url,
             allowed_models=cfg.ai_openrouter_allowed_models or None,
             site_url=cfg.ai_openrouter_site_url,
             app_name=cfg.ai_openrouter_app_name,
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.OPENROUTER,
-            enabled=AIProviderId.OPENROUTER.value in enabled_providers,
+            enabled=(
+                cfg.openrouter_enabled
+                or AIProviderId.OPENROUTER.value in enabled_providers
+            ),
             api_key_configured=bool(cfg.openrouter_api_key),
-            base_url="https://openrouter.ai/api/v1",
+            base_url=cfg.openrouter_base_url,
+            default_model=cfg.openrouter_default_model,
             daily_request_limit=(
                 cfg.ai_openrouter_daily_request_limit
                 or cfg.ai_provider_daily_request_limit
@@ -1108,15 +1340,17 @@ def build_ai_gateway(
         ProviderRuntimeConfig(
             provider_id=AIProviderId.GEMINI,
             enabled=(
-                AIProviderId.GEMINI.value in enabled_providers
+                cfg.gemini_enabled
+                or AIProviderId.GEMINI.value in enabled_providers
                 or cfg.ai_provider.strip().lower() == AIProviderId.GEMINI.value
             ),
             api_key_configured=bool(cfg.gemini_api_key),
             base_url="https://generativelanguage.googleapis.com/v1beta",
+            default_model=cfg.gemini_default_model,
             daily_request_limit=(
                 cfg.ai_gemini_daily_request_limit or cfg.ai_provider_daily_request_limit
             ),
-            notes="Google Gemini REST adapter (multimodal OCR & semantic embeddings).",
+            notes="Google Gemini SDK adapter (text, multimodal OCR, & semantic embeddings).",
         ),
     )
 

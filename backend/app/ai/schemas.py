@@ -18,7 +18,10 @@ from app.ai.enums import (
     EvidenceStrength,
     InventoryAssistanceState,
     Modality,
+    ModelAvailabilityStatus,
+    ModelType,
     NeedDraftReadinessState,
+    PricingStatus,
 )
 
 _PROHIBITED_AUTHORITY_CLAIMS_RE = re.compile(
@@ -46,10 +49,20 @@ class CapabilityProfile(BaseModel):
     input_modalities: tuple[Modality, ...] = (Modality.TEXT,)
     output_modalities: tuple[Modality, ...] = (Modality.TEXT,)
     supports_structured_json: bool = False
+    supports_response_format_json: bool = True
     supports_embeddings: bool = False
+    supports_tool_calling: bool = False
+    supports_reasoning: bool = False
     max_input_tokens: int = Field(default=8192, ge=1)
     max_output_tokens: int = Field(default=1024, ge=1)
+    context_limit: int | None = Field(default=None, ge=1)
     supports_streaming: bool = False
+    reasoning_field: str | None = None
+    supported_extra_params: tuple[str, ...] = ()
+
+    @property
+    def supports_vision(self) -> bool:
+        return Modality.IMAGE in self.input_modalities
 
     def supports_all_modalities(
         self,
@@ -70,22 +83,61 @@ class CapabilityProfile(BaseModel):
 
 
 class ModelSpec(BaseModel):
-    """Configuration and free-tier eligibility metadata for a specific model."""
+    """Configuration, capabilities, and zero-billing metadata for a specific model."""
 
     model_config = ConfigDict(frozen=True)
 
     model_id: str
     provider_id: AIProviderId
+    display_name: str = ""
+    model_family: str = ""
+    model_type: ModelType = ModelType.LLM
     capabilities: CapabilityProfile
+    supported_tasks: tuple[str, ...] = ()
+    availability_status: ModelAvailabilityStatus = ModelAvailabilityStatus.AVAILABLE
+    pricing_status: PricingStatus | None = None
     is_free_tier_approved: bool = False
     is_paid: bool = True
     is_deprecated: bool = False
+    last_verified_at: str | None = None
+    source_reference: str = ""
+    default_parameters: dict[str, Any] = Field(default_factory=dict)
+    deployment_scope: str = "hosted"
     allowed_data_classifications: tuple[DataClassification, ...] = (
         DataClassification.PUBLIC,
         DataClassification.INTERNAL_OPERATIONAL,
         DataClassification.MINIMIZED_NON_PII,
     )
     notes: str = ""
+
+    @model_validator(mode="after")
+    def _reconcile_pricing_and_availability(self) -> ModelSpec:
+        if not self.display_name:
+            object.__setattr__(self, "display_name", self.model_id)
+        if self.is_deprecated:
+            object.__setattr__(
+                self, "availability_status", ModelAvailabilityStatus.DEPRECATED
+            )
+            object.__setattr__(self, "pricing_status", PricingStatus.NOT_AVAILABLE)
+            object.__setattr__(self, "is_free_tier_approved", False)
+            return self
+        if self.pricing_status is None:
+            if self.is_paid:
+                object.__setattr__(self, "pricing_status", PricingStatus.PAID)
+            elif self.is_free_tier_approved:
+                object.__setattr__(self, "pricing_status", PricingStatus.VERIFIED_FREE)
+            else:
+                object.__setattr__(self, "pricing_status", PricingStatus.UNKNOWN)
+            return self
+        if self.pricing_status == PricingStatus.VERIFIED_FREE:
+            object.__setattr__(self, "is_paid", False)
+            object.__setattr__(self, "is_free_tier_approved", True)
+        elif self.pricing_status == PricingStatus.PAID:
+            object.__setattr__(self, "is_paid", True)
+            object.__setattr__(self, "is_free_tier_approved", False)
+        else:
+            object.__setattr__(self, "is_free_tier_approved", False)
+        return self
 
 
 class RetryPolicy(BaseModel):
@@ -130,6 +182,7 @@ class TaskConfig(BaseModel):
     requires_human_review: bool = True
     requires_context_verification: bool = False
     allows_mock_in_production: bool = False
+    allow_fallback: bool = True
     enabled: bool = True
 
 
@@ -708,7 +761,9 @@ class AIRequest(BaseModel):
     user_ai_assist_enabled: bool | None = None
     organization_id: UUID | None = None
     correlation_id: str | None = Field(default=None, max_length=64)
+    preferred_provider: AIProviderId | None = None
     preferred_model: str | None = Field(default=None, max_length=128)
+    allow_fallback: bool = True
 
 
 class AIUsageSummary(BaseModel):
@@ -756,6 +811,29 @@ class ProviderHealthStatus(BaseModel):
     requests_today: int = 0
     daily_limit: int = 0
     quota_exhausted: bool = False
+    default_model: str | None = None
+    available_models: list[str] = Field(default_factory=list)
+    last_health_check: str | None = None
+    last_error_category: AIErrorCategory | None = None
+    base_url: str | None = None
+
+
+class ModelRegistryStatusItem(BaseModel):
+    """Non-secret status view of a single registered AI model."""
+
+    provider_id: AIProviderId
+    model_id: str
+    display_name: str
+    model_type: ModelType = ModelType.LLM
+    input_modalities: list[Modality] = Field(default_factory=list)
+    output_modalities: list[Modality] = Field(default_factory=list)
+    availability_status: ModelAvailabilityStatus = ModelAvailabilityStatus.AVAILABLE
+    pricing_status: PricingStatus = PricingStatus.UNKNOWN
+    is_default_for_provider: bool = False
+    requests_today: int = 0
+    in_cooldown: bool = False
+    context_limit: int | None = None
+    last_verified_at: str | None = None
 
 
 class TaskAvailabilityItem(BaseModel):
@@ -794,4 +872,7 @@ class AIGatewayStatusResponse(BaseModel):
     multi_instance_accounting_scope: str = "per_process_in_memory"
     configured_provider_categories: list[str] = Field(default_factory=list)
     providers: list[ProviderHealthStatus] = Field(default_factory=list)
+    model_registry_count: int = 0
+    verified_free_model_count: int = 0
+    models: list[ModelRegistryStatusItem] = Field(default_factory=list)
     tasks: list[TaskAvailabilityItem] = Field(default_factory=list)

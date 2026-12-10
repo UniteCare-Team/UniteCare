@@ -325,6 +325,7 @@ class Settings(BaseSettings):
         "cors_allowed_origins",
         "ai_enabled_providers",
         "ai_allowed_models",
+        "ai_disabled_models",
         "ai_enabled_tasks",
         "ai_disabled_tasks",
         "ai_nvidia_nim_allowed_models",
@@ -698,10 +699,39 @@ class Settings(BaseSettings):
             "UNITECARE_AI_ENABLED_PROVIDERS", "AI_ENABLED_PROVIDERS"
         ),
     )
+    groq_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GROQ_ENABLED", "UNITECARE_GROQ_ENABLED"),
+    )
+    gemini_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("GEMINI_ENABLED", "UNITECARE_GEMINI_ENABLED"),
+    )
+    openrouter_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "OPENROUTER_ENABLED", "UNITECARE_OPENROUTER_ENABLED"
+        ),
+    )
+    nvidia_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "NVIDIA_ENABLED",
+            "UNITECARE_NVIDIA_ENABLED",
+            "NVIDIA_NIM_ENABLED",
+            "UNITECARE_NVIDIA_NIM_ENABLED",
+        ),
+    )
     ai_allowed_models: str | list[str] = Field(
         default_factory=list,
         validation_alias=AliasChoices(
             "UNITECARE_AI_ALLOWED_MODELS", "AI_ALLOWED_MODELS"
+        ),
+    )
+    ai_disabled_models: str | list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_DISABLED_MODELS", "AI_DISABLED_MODELS"
         ),
     )
     ai_nvidia_nim_allowed_models: str | list[str] = Field(
@@ -748,6 +778,15 @@ class Settings(BaseSettings):
         default_factory=dict,
         validation_alias=AliasChoices(
             "UNITECARE_AI_TASK_MODEL_OVERRIDES", "AI_TASK_MODEL_OVERRIDES"
+        ),
+    )
+    ai_task_routing: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_TASK_ROUTING",
+            "AI_TASK_ROUTING",
+            "UNITECARE_AI_MODEL_ROUTING",
+            "AI_MODEL_ROUTING",
         ),
     )
     ai_provider_daily_request_limit: int = Field(
@@ -855,14 +894,87 @@ class Settings(BaseSettings):
     ai_openrouter_site_url: str | None = Field(
         default=None,
         validation_alias=AliasChoices(
-            "UNITECARE_AI_OPENROUTER_SITE_URL", "AI_OPENROUTER_SITE_URL"
+            "OPENROUTER_HTTP_REFERER",
+            "UNITECARE_OPENROUTER_HTTP_REFERER",
+            "UNITECARE_AI_OPENROUTER_SITE_URL",
+            "AI_OPENROUTER_SITE_URL",
         ),
     )
-    ai_openrouter_app_name: str = Field(
-        default="UniteCare",
+    ai_openrouter_app_name: str | None = Field(
+        default=None,
         validation_alias=AliasChoices(
-            "UNITECARE_AI_OPENROUTER_APP_NAME", "AI_OPENROUTER_APP_NAME"
+            "OPENROUTER_APP_TITLE",
+            "UNITECARE_OPENROUTER_APP_TITLE",
+            "UNITECARE_AI_OPENROUTER_APP_NAME",
+            "AI_OPENROUTER_APP_NAME",
         ),
+    )
+    groq_base_url: str = Field(
+        default="https://api.groq.com/openai/v1",
+        validation_alias=AliasChoices("GROQ_BASE_URL", "UNITECARE_GROQ_BASE_URL"),
+    )
+    groq_default_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "GROQ_DEFAULT_MODEL", "UNITECARE_GROQ_DEFAULT_MODEL"
+        ),
+    )
+    gemini_default_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "GEMINI_DEFAULT_MODEL", "UNITECARE_GEMINI_DEFAULT_MODEL"
+        ),
+    )
+    openrouter_base_url: str = Field(
+        default="https://openrouter.ai/api/v1",
+        validation_alias=AliasChoices(
+            "OPENROUTER_BASE_URL", "UNITECARE_OPENROUTER_BASE_URL"
+        ),
+    )
+    openrouter_default_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "OPENROUTER_DEFAULT_MODEL", "UNITECARE_OPENROUTER_DEFAULT_MODEL"
+        ),
+    )
+    nvidia_base_url: str = Field(
+        default="https://integrate.api.nvidia.com/v1",
+        validation_alias=AliasChoices(
+            "NVIDIA_BASE_URL",
+            "UNITECARE_NVIDIA_BASE_URL",
+            "NVIDIA_NIM_BASE_URL",
+            "UNITECARE_NVIDIA_NIM_BASE_URL",
+        ),
+    )
+    nvidia_default_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "NVIDIA_DEFAULT_MODEL",
+            "UNITECARE_NVIDIA_DEFAULT_MODEL",
+            "NVIDIA_NIM_DEFAULT_MODEL",
+            "UNITECARE_NVIDIA_NIM_DEFAULT_MODEL",
+        ),
+    )
+    # Isolated configuration boundary for any future self-hosted NVIDIA NIM endpoint
+    nvidia_self_hosted_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "NVIDIA_SELF_HOSTED_ENABLED", "UNITECARE_NVIDIA_SELF_HOSTED_ENABLED"
+        ),
+    )
+    nvidia_self_hosted_base_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "NVIDIA_SELF_HOSTED_BASE_URL", "UNITECARE_NVIDIA_SELF_HOSTED_BASE_URL"
+        ),
+    )
+    nvidia_self_hosted_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "NVIDIA_SELF_HOSTED_API_KEY", "UNITECARE_NVIDIA_SELF_HOSTED_API_KEY"
+        ),
+        repr=False,
+        exclude=True,
     )
 
     # Optional Zero-Cost AI / Semantic / OCR Provider Settings (server-side only)
@@ -903,7 +1015,10 @@ class Settings(BaseSettings):
     nvidia_nim_api_key: str | None = Field(
         default=None,
         validation_alias=AliasChoices(
-            "NVIDIA_NIM_API_KEY", "UNITECARE_NVIDIA_NIM_API_KEY"
+            "NVIDIA_API_KEY",
+            "UNITECARE_NVIDIA_API_KEY",
+            "NVIDIA_NIM_API_KEY",
+            "UNITECARE_NVIDIA_NIM_API_KEY",
         ),
         repr=False,
         exclude=True,
@@ -965,6 +1080,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Zero-billing policy violation: AI_ALLOW_BILLING_UPGRADE and "
                 "AI_ALLOW_AUTOMATIC_CREDIT_PURCHASE must remain false."
+            )
+        if self.nvidia_self_hosted_enabled and not (
+            self.nvidia_self_hosted_base_url
+            and self.nvidia_self_hosted_base_url.strip()
+        ):
+            raise ValueError(
+                "Configuration error: NVIDIA_SELF_HOSTED_BASE_URL must be configured "
+                "explicitly when NVIDIA_SELF_HOSTED_ENABLED=true."
             )
         return self
 
