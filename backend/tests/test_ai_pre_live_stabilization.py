@@ -485,14 +485,14 @@ def test_bug2_audio_speech_remains_disabled_and_single_task_activation_is_isolat
         ai_multilingual_translation_enabled=True,
         ai_audio_speech_processing_enabled=True,  # even if toggled, task.enabled=False keeps it disabled
         ai_allow_mock_provider=False,
-        ai_enabled_providers=["groq"],
-        groq_api_key="gsk-dummy-test-key-no-http",
+        ai_enabled_providers=["gemini"],
+        gemini_api_key="AIzaDummy-test-key-no-http",
     )
     gw = build_ai_gateway(settings=cfg)
     status = gw.get_status(user_ai_assist_enabled=True)
     by_id = {t.task_id: t for t in status.tasks}
 
-    # Only multilingual_translation (plus flagless text_summarization) is available on Groq
+    # Only multilingual_translation is available on Gemini when only its flag is True
     assert by_id[TaskIdentifier.MULTILINGUAL_TRANSLATION.value].enabled is True
     assert by_id[TaskIdentifier.MULTILINGUAL_TRANSLATION.value].available is True
 
@@ -504,6 +504,8 @@ def test_bug2_audio_speech_remains_disabled_and_single_task_activation_is_isolat
         TaskIdentifier.FIELD_REPORT_UNDERSTANDING,
         TaskIdentifier.INVENTORY_ASSISTANCE,
         TaskIdentifier.SEMANTIC_EMBEDDING,
+        TaskIdentifier.TEXT_SUMMARIZATION,
+        TaskIdentifier.IMAGE_DOCUMENT_OCR,
         TaskIdentifier.AUDIO_SPEECH_PROCESSING,
     ):
         assert by_id[other_task.value].enabled is False
@@ -570,10 +572,10 @@ def test_bug3_every_allowed_provider_has_eligible_free_tier_model_in_task_candid
             )
 
 
-def test_bug3_groq_only_configuration_supports_all_groq_eligible_tasks_without_overrides() -> (
+def test_bug3_gemini_and_cloudflare_configuration_supports_eligible_tasks_without_overrides() -> (
     None
 ):
-    """Groq-only setup makes every Groq-eligible enabled task available without manual overrides."""
+    """Gemini-only setup makes every Gemini-eligible enabled task available without manual overrides."""
     cfg = Settings(
         _env_file=None,
         environment="test",
@@ -584,17 +586,25 @@ def test_bug3_groq_only_configuration_supports_all_groq_eligible_tasks_without_o
         ai_ngo_document_field_report_understanding_enabled=True,
         ai_inventory_assistance_enabled=True,
         ai_multilingual_translation_enabled=True,
+        ai_text_summarization_enabled=True,
+        ai_image_document_ocr_enabled=True,
         semantic_matching_enabled=True,
         ai_allow_mock_provider=False,
-        ai_enabled_providers=["groq"],
-        ai_allowed_models=["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
-        groq_api_key="gsk-dummy-groq-only-test-key",
+        ai_enabled_providers=["gemini", "cloudflare_workers_ai"],
+        ai_allowed_models=[
+            "gemini-2.5-flash-lite",
+            "gemini-embedding-001",
+            "@cf/meta/llama-3.1-8b-instruct-fast",
+        ],
+        gemini_api_key="AIzaDummyGeminiTestKey",
+        cloudflare_account_id="1234567890abcdef1234567890abcdef",
+        cloudflare_ai_api_token="cf-dummy-token",
     )
     gw = build_ai_gateway(settings=cfg)
     status = gw.get_status(user_ai_assist_enabled=True)
     by_id = {t.task_id: t for t in status.tasks}
 
-    groq_eligible_tasks = (
+    gemini_eligible_tasks = (
         TaskIdentifier.NEED_MATCHING_VERIFICATION,
         TaskIdentifier.NEED_CLUSTERING_VERIFICATION,
         TaskIdentifier.NEED_DRAFT_ASSISTANCE,
@@ -603,20 +613,16 @@ def test_bug3_groq_only_configuration_supports_all_groq_eligible_tasks_without_o
         TaskIdentifier.INVENTORY_ASSISTANCE,
         TaskIdentifier.MULTILINGUAL_TRANSLATION,
         TaskIdentifier.TEXT_SUMMARIZATION,
+        TaskIdentifier.IMAGE_DOCUMENT_OCR,
+        TaskIdentifier.SEMANTIC_EMBEDDING,
     )
-    for task_id in groq_eligible_tasks:
+    for task_id in gemini_eligible_tasks:
         assert by_id[task_id.value].available is True, (
-            f"Expected {task_id.value} available under Groq-only config, got "
+            f"Expected {task_id.value} available under active verified-free config, got "
             f"reason={by_id[task_id.value].unavailable_reason}"
         )
 
-    # Gemini-only multimodal/embedding tasks and deferred audio stay unavailable on Groq-only
-    for non_groq_task in (
-        TaskIdentifier.IMAGE_DOCUMENT_OCR,
-        TaskIdentifier.SEMANTIC_EMBEDDING,
-        TaskIdentifier.AUDIO_SPEECH_PROCESSING,
-    ):
-        assert by_id[non_groq_task.value].available is False
+    assert by_id[TaskIdentifier.AUDIO_SPEECH_PROCESSING.value].available is False
 
 
 # =============================================================================

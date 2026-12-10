@@ -55,14 +55,15 @@ GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 DEFAULT_GEMINI_APPROVED_MODELS: frozenset[str] = frozenset(
     {
-        "gemini-flash-latest",
-        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
         "gemini-embedding-001",
     }
 )
 
 DEPRECATED_GEMINI_MODELS: frozenset[str] = frozenset(
     {
+        "gemini-2.5-flash",
+        "models/gemini-2.5-flash",
         "gemini-2.0-flash",
         "gemini-1.5-flash",
         "gemini-1.5-pro",
@@ -71,6 +72,14 @@ DEPRECATED_GEMINI_MODELS: frozenset[str] = frozenset(
         "models/text-embedding-004",
         "embedding-001",
         "models/embedding-001",
+    }
+)
+
+# Pinned Gemini 2.5 models documented to accept `thinking_budget=0` in ThinkingConfig.
+_THINKING_BUDGET_SUPPORTED_MODELS: frozenset[str] = frozenset(
+    {
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
     }
 )
 
@@ -122,6 +131,55 @@ class GeminiProviderAdapter(AIProviderAdapter):
         if self._api_key and self._api_key in cleaned:
             cleaned = cleaned.replace(self._api_key, "***")
         return sanitize_ai_error_message(cleaned)
+
+    @staticmethod
+    def _supports_thinking_budget(
+        request: ProviderCallRequest, bare_model: str
+    ) -> bool:
+        if request.task.requires_embeddings:
+            return False
+        if (
+            request.model_spec is not None
+            and "thinking_budget"
+            in request.model_spec.capabilities.supported_extra_params
+        ):
+            return True
+        return bare_model in _THINKING_BUDGET_SUPPORTED_MODELS
+
+    @classmethod
+    def _should_disable_thinking(
+        cls, request: ProviderCallRequest, bare_model: str
+    ) -> bool:
+        """Disable thinking tokens on bounded/structured requests for supported models."""
+        if not cls._supports_thinking_budget(request, bare_model):
+            return False
+        return (
+            request.max_output_tokens <= 256
+            or request.task.task_id == "controlled_smoke_test"
+            or request.task.requires_structured_json
+        )
+
+    def _raise_for_empty_text(
+        self,
+        *,
+        bare_model: str,
+        finish_reason: str,
+        has_reasoning: bool,
+        thought_tokens: int,
+    ) -> None:
+        if finish_reason == "MAX_TOKENS" or thought_tokens > 0 or has_reasoning:
+            raise AIValidationError(
+                "Gemini generateContent exhausted output token budget (MAX_TOKENS / thinking tokens) before producing visible text.",
+                error_category=AIErrorCategory.OUTPUT_VALIDATION_ERROR,
+                provider_id=self.provider_id.value,
+                model_id=bare_model,
+            )
+        raise AIValidationError(
+            "Gemini generateContent returned empty text content.",
+            error_category=AIErrorCategory.OUTPUT_VALIDATION_ERROR,
+            provider_id=self.provider_id.value,
+            model_id=bare_model,
+        )
 
     def _normalize_and_validate_model(self, model_id: str) -> str:
         raw = (model_id or "").strip()
@@ -545,6 +603,8 @@ class GeminiProviderAdapter(AIProviderAdapter):
             "maxOutputTokens": request.max_output_tokens,
             "temperature": 0.1,
         }
+        if self._should_disable_thinking(request, bare_model):
+            gen_config["thinkingConfig"] = {"thinkingBudget": 0}
         if request.task.requires_structured_json and not is_ocr_task:
             gen_config["responseMimeType"] = "application/json"
 
@@ -603,14 +663,6 @@ class GeminiProviderAdapter(AIProviderAdapter):
             if isinstance(p, dict) and p.get("text") and p.get("thought") is not True
         ).strip()
 
-        if not text_out:
-            raise AIValidationError(
-                "Gemini generateContent returned empty text content.",
-                error_category=AIErrorCategory.OUTPUT_VALIDATION_ERROR,
-                provider_id=self.provider_id.value,
-                model_id=bare_model,
-            )
-
         usage = (
             data.get("usageMetadata")
             if isinstance(data.get("usageMetadata"), dict)
@@ -619,6 +671,14 @@ class GeminiProviderAdapter(AIProviderAdapter):
         in_tokens = max(0, int(usage.get("promptTokenCount") or 0))
         out_tokens = max(0, int(usage.get("candidatesTokenCount") or 0))
         thought_tokens = max(0, int(usage.get("thoughtsTokenCount") or 0))
+
+        if not text_out:
+            self._raise_for_empty_text(
+                bare_model=bare_model,
+                finish_reason=finish_reason,
+                has_reasoning=has_reasoning,
+                thought_tokens=thought_tokens,
+            )
 
         return self._finalize_generate_result(
             request=request,
@@ -677,6 +737,10 @@ class GeminiProviderAdapter(AIProviderAdapter):
             "max_output_tokens": request.max_output_tokens,
             "temperature": 0.1,
         }
+        if self._should_disable_thinking(request, bare_model):
+            config_kwargs["thinking_config"] = genai_types.ThinkingConfig(
+                thinking_budget=0
+            )
         if request.task.requires_structured_json and not is_ocr_task:
             config_kwargs["response_mime_type"] = "application/json"
 
@@ -764,14 +828,6 @@ class GeminiProviderAdapter(AIProviderAdapter):
             if getattr(p, "text", None) and getattr(p, "thought", False) is not True
         ).strip()
 
-        if not text_out:
-            raise AIValidationError(
-                "Gemini generateContent returned empty text content.",
-                error_category=AIErrorCategory.OUTPUT_VALIDATION_ERROR,
-                provider_id=self.provider_id.value,
-                model_id=bare_model,
-            )
-
         usage = getattr(response, "usage_metadata", None)
         in_tokens = max(
             0, int(getattr(usage, "prompt_token_count", 0) or 0) if usage else 0
@@ -782,6 +838,14 @@ class GeminiProviderAdapter(AIProviderAdapter):
         thought_tokens = max(
             0, int(getattr(usage, "thoughts_token_count", 0) or 0) if usage else 0
         )
+
+        if not text_out:
+            self._raise_for_empty_text(
+                bare_model=bare_model,
+                finish_reason=finish_reason,
+                has_reasoning=has_reasoning,
+                thought_tokens=thought_tokens,
+            )
 
         return self._finalize_generate_result(
             request=request,

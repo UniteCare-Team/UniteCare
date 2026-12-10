@@ -135,6 +135,9 @@ class ModelSpec(BaseModel):
         elif self.pricing_status == PricingStatus.PAID:
             object.__setattr__(self, "is_paid", True)
             object.__setattr__(self, "is_free_tier_approved", False)
+        elif self.pricing_status == PricingStatus.TRIAL_ONLY:
+            object.__setattr__(self, "is_paid", False)
+            object.__setattr__(self, "is_free_tier_approved", False)
         else:
             object.__setattr__(self, "is_free_tier_approved", False)
         return self

@@ -417,7 +417,7 @@ def test_nvidia_nim_adapter_request_parsing_errors_and_no_secret_leak(
         captured["timeout"] = timeout
         return _FakeHTTPResponse(
             {
-                "model": "meta/llama-3.1-8b-instruct",
+                "model": "nvidia/nemotron-3-nano-30b-a3b",
                 "choices": [
                     {
                         "message": {
@@ -431,7 +431,7 @@ def test_nvidia_nim_adapter_request_parsing_errors_and_no_secret_leak(
 
     monkeypatch.setattr(urllib.request, "urlopen", _fake_ok)
     adapter = NvidiaNimProviderAdapter(api_key=secret_key)
-    res = adapter.invoke(_sample_summary_call_req("meta/llama-3.1-8b-instruct"))
+    res = adapter.invoke(_sample_summary_call_req("nvidia/nemotron-3-nano-30b-a3b"))
 
     assert captured["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
     assert captured["auth"] == f"Bearer {secret_key}"
@@ -452,7 +452,7 @@ def test_nvidia_nim_adapter_request_parsing_errors_and_no_secret_leak(
         ),
     )
     with pytest.raises(AIRateLimitError) as rl_exc:
-        adapter.invoke(_sample_summary_call_req("meta/llama-3.1-8b-instruct"))
+        adapter.invoke(_sample_summary_call_req("nvidia/nemotron-3-nano-30b-a3b"))
     assert rl_exc.value.retry_after_seconds == 45.0
     assert secret_key not in rl_exc.value.safe_message
 
@@ -463,7 +463,7 @@ def test_nvidia_nim_adapter_request_parsing_errors_and_no_secret_leak(
         lambda *_a, **_kw: (_ for _ in ()).throw(_make_http_error(401, "Unauthorized")),
     )
     with pytest.raises(AIProviderExecutionError) as auth_exc:
-        adapter.invoke(_sample_summary_call_req("meta/llama-3.1-8b-instruct"))
+        adapter.invoke(_sample_summary_call_req("nvidia/nemotron-3-nano-30b-a3b"))
     assert auth_exc.value.error_category == AIErrorCategory.PERMANENT_ERROR
     assert auth_exc.value.retryable is False
 
@@ -474,7 +474,7 @@ def test_nvidia_nim_adapter_request_parsing_errors_and_no_secret_leak(
         lambda *_a, **_kw: (_ for _ in ()).throw(TimeoutError("read timed out")),
     )
     with pytest.raises(AITimeoutError):
-        adapter.invoke(_sample_summary_call_req("meta/llama-3.1-8b-instruct"))
+        adapter.invoke(_sample_summary_call_req("nvidia/nemotron-3-nano-30b-a3b"))
 
     # Malformed JSON
     monkeypatch.setattr(
@@ -483,7 +483,7 @@ def test_nvidia_nim_adapter_request_parsing_errors_and_no_secret_leak(
         lambda *_a, **_kw: _FakeHTTPResponse("{not-valid-json"),
     )
     with pytest.raises(AIValidationError):
-        adapter.invoke(_sample_summary_call_req("meta/llama-3.1-8b-instruct"))
+        adapter.invoke(_sample_summary_call_req("nvidia/nemotron-3-nano-30b-a3b"))
 
 
 def test_groq_adapter_request_parsing_tpm_413_and_reset_headers(monkeypatch) -> None:
@@ -495,7 +495,7 @@ def test_groq_adapter_request_parsing_tpm_413_and_reset_headers(monkeypatch) -> 
         captured["auth"] = req.get_header("Authorization")
         return _FakeHTTPResponse(
             {
-                "model": "llama-3.3-70b-versatile",
+                "model": "openai/gpt-oss-120b",
                 "choices": [
                     {
                         "message": {
@@ -509,7 +509,7 @@ def test_groq_adapter_request_parsing_tpm_413_and_reset_headers(monkeypatch) -> 
 
     monkeypatch.setattr(urllib.request, "urlopen", _fake_ok)
     adapter = GroqProviderAdapter(api_key=secret_key)
-    res = adapter.invoke(_sample_summary_call_req("llama-3.3-70b-versatile"))
+    res = adapter.invoke(_sample_summary_call_req("openai/gpt-oss-120b"))
     assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert captured["auth"] == f"Bearer {secret_key}"
     assert res.input_tokens == 50 and res.output_tokens == 20
@@ -527,7 +527,7 @@ def test_groq_adapter_request_parsing_tpm_413_and_reset_headers(monkeypatch) -> 
         ),
     )
     with pytest.raises(AIRateLimitError) as tpm_exc:
-        adapter.invoke(_sample_summary_call_req("llama-3.3-70b-versatile"))
+        adapter.invoke(_sample_summary_call_req("openai/gpt-oss-120b"))
     assert tpm_exc.value.retry_after_seconds == 90.0
     assert secret_key not in tpm_exc.value.safe_message
 
@@ -557,11 +557,13 @@ def test_cloudflare_workers_ai_adapter_envelope_quota_and_safety(monkeypatch) ->
 
     monkeypatch.setattr(urllib.request, "urlopen", _fake_ok)
     adapter = CloudflareWorkersAIAdapter(account_id=account_id, api_token=secret_token)
-    res = adapter.invoke(_sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct"))
+    res = adapter.invoke(
+        _sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct-fast")
+    )
 
     assert (
         captured["url"]
-        == f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/meta/llama-3.1-8b-instruct"
+        == f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/meta/llama-3.1-8b-instruct-fast"
     )
     assert captured["auth"] == f"Bearer {secret_token}"
     assert res.structured_output is not None
@@ -573,11 +575,13 @@ def test_cloudflare_workers_ai_adapter_envelope_quota_and_safety(monkeypatch) ->
         account_id="../etc/passwd", api_token=secret_token
     )
     with pytest.raises(AIConfigurationError):
-        bad_acct.invoke(_sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct"))
+        bad_acct.invoke(_sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct-fast"))
 
-    # Unapproved / non-@cf model rejected
+    # Unapproved / deprecated model rejected
     with pytest.raises(AIBillingPolicyError):
         adapter.invoke(_sample_summary_call_req("@cf/meta/unapproved-model"))
+    with pytest.raises(AIConfigurationError):
+        adapter.invoke(_sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct"))
 
     # Daily neuron quota exhaustion inside envelope -> AIQuotaExceededError
     monkeypatch.setattr(
@@ -593,7 +597,7 @@ def test_cloudflare_workers_ai_adapter_envelope_quota_and_safety(monkeypatch) ->
         ),
     )
     with pytest.raises(AIQuotaExceededError):
-        adapter.invoke(_sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct"))
+        adapter.invoke(_sample_summary_call_req("@cf/meta/llama-3.1-8b-instruct-fast"))
 
 
 def test_openrouter_free_adapter_forbids_paid_fallback_and_unverified_routes(
@@ -608,7 +612,7 @@ def test_openrouter_free_adapter_forbids_paid_fallback_and_unverified_routes(
         captured["referer"] = req.get_header("Http-referer")
         return _FakeHTTPResponse(
             {
-                "model": "meta-llama/llama-3.3-70b-instruct:free",
+                "model": "test/verified-free-model:free",
                 "choices": [
                     {
                         "message": {
@@ -622,11 +626,11 @@ def test_openrouter_free_adapter_forbids_paid_fallback_and_unverified_routes(
 
     monkeypatch.setattr(urllib.request, "urlopen", _fake_ok)
     adapter = OpenRouterFreeProviderAdapter(
-        api_key=secret_key, site_url="https://unitecare.org"
+        api_key=secret_key,
+        site_url="https://unitecare.org",
+        allowed_models=["test/verified-free-model:free"],
     )
-    res = adapter.invoke(
-        _sample_summary_call_req("meta-llama/llama-3.3-70b-instruct:free")
-    )
+    res = adapter.invoke(_sample_summary_call_req("test/verified-free-model:free"))
     assert captured["url"] == "https://openrouter.ai/api/v1/chat/completions"
     assert captured["body"]["provider"] == {"allow_fallbacks": False}
     assert "models" not in captured["body"]
@@ -651,9 +655,7 @@ def test_openrouter_free_adapter_forbids_paid_fallback_and_unverified_routes(
         ),
     )
     with pytest.raises(AIBillingPolicyError):
-        adapter.invoke(
-            _sample_summary_call_req("meta-llama/llama-3.3-70b-instruct:free")
-        )
+        adapter.invoke(_sample_summary_call_req("test/verified-free-model:free"))
 
     # Silent upstream reroute to a different paid model is rejected
     monkeypatch.setattr(
@@ -667,9 +669,7 @@ def test_openrouter_free_adapter_forbids_paid_fallback_and_unverified_routes(
         ),
     )
     with pytest.raises(AIBillingPolicyError):
-        adapter.invoke(
-            _sample_summary_call_req("meta-llama/llama-3.3-70b-instruct:free")
-        )
+        adapter.invoke(_sample_summary_call_req("test/verified-free-model:free"))
 
 
 def test_gemini_adapter_uses_header_auth_supports_ocr_and_embeddings(
@@ -721,7 +721,7 @@ def test_gemini_adapter_uses_header_auth_supports_ocr_and_embeddings(
         ProviderCallRequest(
             request_id="req-ocr",
             task=ocr_task,
-            model_id="gemini-2.5-flash",
+            model_id="gemini-2.5-flash-lite",
             minimized_payload={"instruction": "Transcribe accurately."},
             attachments=(
                 MultimodalAttachment(
@@ -783,7 +783,7 @@ def test_gateway_provider_fallback_when_primary_in_cooldown_or_quota_exhausted(
 
     def _fake_urlopen(req: urllib.request.Request, timeout: float):
         calls.append(req.full_url)
-        if "nvidia.com" in req.full_url:
+        if "generativelanguage.googleapis.com" in req.full_url:
             raise _make_http_error(429, "rate limited", {"Retry-After": "120"})
         if "cloudflare.com" in req.full_url:
             return _FakeHTTPResponse(
@@ -807,8 +807,9 @@ def test_gateway_provider_fallback_when_primary_in_cooldown_or_quota_exhausted(
         cfg = Settings(
             environment="test",
             ai_enabled=True,
-            ai_enabled_providers="nvidia_nim,cloudflare_workers_ai",
-            nvidia_nim_api_key="nvapi-test-key",
+            ai_text_summarization_enabled=True,
+            ai_enabled_providers="gemini,cloudflare_workers_ai",
+            gemini_api_key="AIzaSy-test-key-fallback",
             cloudflare_account_id="1234567890abcdef1234567890abcdef",
             cloudflare_ai_api_token="cf-test-token",
             ai_provider_daily_request_limit=10,
@@ -830,7 +831,7 @@ def test_gateway_provider_fallback_when_primary_in_cooldown_or_quota_exhausted(
         assert res1.fallback_used is True
         assert res1.provenance["accounting_scope"] == "database_persistent"
 
-        # Second call skips NVIDIA NIM directly (persisted OPEN cooldown) and hits Cloudflare
+        # Second call skips Gemini directly (persisted OPEN cooldown) and hits Cloudflare
         calls.clear()
         res2 = gw.execute(
             AIRequest(
@@ -843,17 +844,17 @@ def test_gateway_provider_fallback_when_primary_in_cooldown_or_quota_exhausted(
         )
         assert res2.success is True
         assert res2.provider_id == AIProviderId.CLOUDFLARE_WORKERS_AI
-        assert all("nvidia.com" not in u for u in calls)
+        assert all("generativelanguage.googleapis.com" not in u for u in calls)
 
-        # Status accurately reports NVIDIA NIM in cooldown without making external calls
+        # Status accurately reports Gemini in cooldown without making external calls
         status = gw.get_status(user_ai_assist_enabled=True)
         assert status.multi_instance_accounting_scope == "database_persistent"
         assert status.external_ai_available is True
-        nim_status = next(
-            p for p in status.providers if p.provider_id == AIProviderId.NVIDIA_NIM
+        gemini_status = next(
+            p for p in status.providers if p.provider_id == AIProviderId.GEMINI
         )
-        assert nim_status.cooldown_state == CooldownState.OPEN
-        assert nim_status.operational_available is False
+        assert gemini_status.cooldown_state == CooldownState.OPEN
+        assert gemini_status.operational_available is False
     finally:
         engine.dispose()
 
@@ -918,8 +919,9 @@ def test_intake_ocr_prefers_local_tesseract_and_routes_external_via_gateway(
     cfg = Settings(
         environment="test",
         ai_enabled=True,
+        ai_image_document_ocr_enabled=True,
         ai_provider="gemini",
-        ai_model="gemini-2.5-flash",
+        ai_model="gemini-2.5-flash-lite",
         gemini_api_key="AIzaSy-test-key-ocr",
     )
 
@@ -1087,9 +1089,10 @@ def test_api_intake_extract_enforces_user_ai_preference_and_status_reflects_quot
         environment="test",
         database_url="sqlite://",
         ai_enabled=True,
+        ai_image_document_ocr_enabled=True,
         ai_enabled_providers=["gemini"],
         ai_provider="gemini",
-        ai_model="gemini-2.5-flash",
+        ai_model="gemini-2.5-flash-lite",
         gemini_api_key="AIzaSy-api-status-secret-999",
         ai_provider_daily_request_limit=5,
         ai_task_daily_request_limit=5,

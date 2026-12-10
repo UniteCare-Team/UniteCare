@@ -33,13 +33,16 @@ from app.ai.providers.openai_compatible import (
 
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
-# Explicitly verified free-model routes only (never unrestricted routers)
-DEFAULT_OPENROUTER_APPROVED_FREE_MODELS: frozenset[str] = frozenset(
+# Free OpenRouter endpoints known to be deprecated/removed upstream (always blocked)
+DEPRECATED_OPENROUTER_FREE_MODELS: frozenset[str] = frozenset(
     {
         "nvidia/nemotron-3-super-120b-a12b:free",
         "meta-llama/llama-3.3-70b-instruct:free",
     }
 )
+
+# Empty by default until an active zero-billing :free route is verified live
+DEFAULT_OPENROUTER_APPROVED_FREE_MODELS: frozenset[str] = frozenset()
 
 _FORBIDDEN_UNRESTRICTED_ROUTERS: frozenset[str] = frozenset(
     {
@@ -90,6 +93,16 @@ class OpenRouterFreeProviderAdapter(OpenAICompatibleAdapter):
 
     def _validate_model_allowed(self, model_id: str) -> None:
         normalized = (model_id or "").strip()
+        if normalized in DEPRECATED_OPENROUTER_FREE_MODELS:
+            from app.ai.enums import AIErrorCategory
+            from app.ai.exceptions import AIConfigurationError
+
+            raise AIConfigurationError(
+                f"OpenRouter free model '{model_id}' has been retired or removed from the free tier.",
+                error_category=AIErrorCategory.NO_ELIGIBLE_MODEL,
+                provider_id=self.provider_id.value,
+                model_id=model_id,
+            )
         if normalized.lower() in _FORBIDDEN_UNRESTRICTED_ROUTERS:
             raise AIBillingPolicyError(
                 f"OpenRouter unrestricted router '{model_id}' is forbidden under zero-billing policy.",

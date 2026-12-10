@@ -661,6 +661,20 @@ class Settings(BaseSettings):
             "AI_AUDIO_SPEECH_PROCESSING_ENABLED",
         ),
     )
+    ai_text_summarization_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_TEXT_SUMMARIZATION_ENABLED",
+            "AI_TEXT_SUMMARIZATION_ENABLED",
+        ),
+    )
+    ai_image_document_ocr_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_IMAGE_DOCUMENT_OCR_ENABLED",
+            "AI_IMAGE_DOCUMENT_OCR_ENABLED",
+        ),
+    )
     ai_impact_summarization_enabled: bool = Field(
         default=False,
         validation_alias=AliasChoices(
@@ -720,6 +734,15 @@ class Settings(BaseSettings):
             "UNITECARE_NVIDIA_ENABLED",
             "NVIDIA_NIM_ENABLED",
             "UNITECARE_NVIDIA_NIM_ENABLED",
+        ),
+    )
+    cloudflare_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "CLOUDFLARE_ENABLED",
+            "UNITECARE_CLOUDFLARE_ENABLED",
+            "CLOUDFLARE_WORKERS_AI_ENABLED",
+            "UNITECARE_CLOUDFLARE_WORKERS_AI_ENABLED",
         ),
     )
     ai_allowed_models: str | list[str] = Field(
@@ -953,6 +976,15 @@ class Settings(BaseSettings):
             "UNITECARE_NVIDIA_DEFAULT_MODEL",
             "NVIDIA_NIM_DEFAULT_MODEL",
             "UNITECARE_NVIDIA_NIM_DEFAULT_MODEL",
+        ),
+    )
+    cloudflare_default_model: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "CLOUDFLARE_DEFAULT_MODEL",
+            "UNITECARE_CLOUDFLARE_DEFAULT_MODEL",
+            "CLOUDFLARE_WORKERS_AI_DEFAULT_MODEL",
+            "UNITECARE_CLOUDFLARE_WORKERS_AI_DEFAULT_MODEL",
         ),
     )
     # Isolated configuration boundary for any future self-hosted NVIDIA NIM endpoint

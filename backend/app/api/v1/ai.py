@@ -28,11 +28,8 @@ from app.sessions.dependencies import get_current_principal
 router = APIRouter()
 
 STAGING_SMOKE_TEST_ALLOWLIST: dict[AIProviderId, str] = {
-    AIProviderId.GROQ: "llama-3.3-70b-versatile",
-    AIProviderId.GEMINI: "gemini-2.5-flash",
-    AIProviderId.OPENROUTER: "meta-llama/llama-3.3-70b-instruct:free",
-    AIProviderId.NVIDIA_NIM: "meta/llama-3.1-8b-instruct",
-    AIProviderId.CLOUDFLARE_WORKERS_AI: "@cf/meta/llama-3.1-8b-instruct",
+    AIProviderId.GEMINI: "gemini-2.5-flash-lite",
+    AIProviderId.CLOUDFLARE_WORKERS_AI: "@cf/meta/llama-3.1-8b-instruct-fast",
 }
 STAGING_SMOKE_TEST_PROMPT = "Respond with exactly: OK"
 
