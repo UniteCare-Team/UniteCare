@@ -660,6 +660,13 @@ class Settings(BaseSettings):
             "AI_AUDIO_SPEECH_PROCESSING_ENABLED",
         ),
     )
+    ai_impact_summarization_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "UNITECARE_AI_IMPACT_SUMMARIZATION_ENABLED",
+            "AI_IMPACT_SUMMARIZATION_ENABLED",
+        ),
+    )
     ai_allow_paid_models: bool = Field(
         default=False,
         validation_alias=AliasChoices(

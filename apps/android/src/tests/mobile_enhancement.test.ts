@@ -365,3 +365,143 @@ test('Urgency slider scale maps 1:1 to backend enums, AI extraction never overwr
   assert.equal(payload.observed_at, '2026-12-08T09:30:00Z');
   assert.ok(ApiClient);
 });
+
+test('Volunteer mobile service lists assigned deliveries, reports partial/failed outcomes, and uploads private evidence without self-verifying', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    calls.push({ url, method: init?.method || 'GET', body });
+
+    if (url.endsWith('/me/deliveries')) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: 'dlv-m1',
+              delivery_code: 'DLV-20261210-MOB1',
+              need_id: 'need-1',
+              collaboration_id: 'collab-1',
+              organization_id: 'org-1',
+              category: 'disaster_relief',
+              resource_name: 'Clean Water Kits',
+              unit: 'kits',
+              expected_quantity: 50,
+              dispatched_quantity: 50,
+              verified_delivered_quantity: 0,
+              status: 'dispatched',
+              additional_evidence_requested: false,
+              created_by_user_id: 'coord-1',
+              version: 2,
+              created_at: '2026-12-10T00:00:00Z',
+              updated_at: '2026-12-10T00:00:00Z',
+              evidence_count: 0,
+              evidence_items: [],
+              can_dispatch: false,
+              can_report: true,
+              can_verify: false,
+              can_reverse: false,
+              can_cancel: false,
+              can_upload_evidence: true,
+            },
+          ],
+          total: 1,
+          counts_by_status: { dispatched: 1 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.endsWith('/deliveries/dlv-m1/evidence')) {
+      return new Response(
+        JSON.stringify({
+          id: 'ev-1',
+          delivery_id: 'dlv-m1',
+          uploaded_by_user_id: 'u-vol-1',
+          evidence_kind: 'receipt_acknowledgement',
+          file_name: 'receipt.pdf',
+          mime_type: 'application/pdf',
+          file_size_bytes: 128,
+          checksum_sha256: 'abc123',
+          review_status: 'pending',
+          created_at: '2026-12-10T00:10:00Z',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const parsed = body ? (JSON.parse(body) as { outcome?: string; reported_delivered_quantity?: number }) : {};
+    return new Response(
+      JSON.stringify({
+        id: 'dlv-m1',
+        delivery_code: 'DLV-20261210-MOB1',
+        need_id: 'need-1',
+        collaboration_id: 'collab-1',
+        organization_id: 'org-1',
+        category: 'disaster_relief',
+        resource_name: 'Clean Water Kits',
+        unit: 'kits',
+        expected_quantity: 50,
+        dispatched_quantity: 50,
+        reported_delivered_quantity: parsed.reported_delivered_quantity ?? 30,
+        verified_delivered_quantity: 0,
+        reported_outcome: parsed.outcome ?? 'partial',
+        status: parsed.outcome === 'failed' ? 'failed' : 'delivered_awaiting_verification',
+        additional_evidence_requested: false,
+        created_by_user_id: 'coord-1',
+        version: 3,
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T00:20:00Z',
+        evidence_count: 1,
+        evidence_items: [],
+        can_dispatch: false,
+        can_report: false,
+        can_verify: false,
+        can_reverse: false,
+        can_cancel: false,
+        can_upload_evidence: false,
+        verifications: [],
+        audit_logs: [],
+        impact_records: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const auth = new MobileAuthService({
+    baseUrl: 'https://api.unitecare.test/api/v1',
+    secureStorage: new MemorySecureSessionStorage(),
+    fetchFn: mockFetch,
+  });
+
+  const listed = await auth.listMyDeliveries();
+  assert.equal(listed.items.length, 1);
+  assert.equal(listed.items[0].can_verify, false);
+
+  const ev = await auth.uploadMyDeliveryEvidence('dlv-m1', {
+    evidence_kind: 'receipt_acknowledgement',
+    file_name: 'receipt.pdf',
+    mime_type: 'application/pdf',
+    content_base64: 'JVBERi0xLjQK',
+  });
+  assert.equal(ev.review_status, 'pending');
+
+  const partial = await auth.reportMyDelivery('dlv-m1', {
+    outcome: 'partial',
+    reported_delivered_quantity: 30,
+    report_notes: 'Remaining 20 held due to flooded bridge.',
+    expected_version: 2,
+  });
+  assert.equal(partial.status, 'delivered_awaiting_verification');
+  assert.equal(partial.verified_delivered_quantity, 0);
+  assert.equal(partial.can_verify, false);
+
+  const failed = await auth.reportMyDelivery('dlv-m1', {
+    outcome: 'failed',
+    reported_delivered_quantity: 0,
+    report_notes: 'Site evacuated prior to arrival.',
+    expected_version: 2,
+  });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.verified_delivered_quantity, 0);
+});

@@ -35,6 +35,7 @@ export const WORKSPACE_ROUTES = [
   '/needs/reporter-submissions',
   '/needs/active',
   '/assignments',
+  '/deliveries',
   '/achievements',
   '/membership-requests',
   '/administrators',
@@ -233,6 +234,11 @@ export function isRouteAuthorizedForRoles(pathname: string, roles: string[]): bo
   // Volunteer assignment coordination
   if (clean === '/assignments' || clean.startsWith('/assignments/')) {
     return normalizedRoles.some((r) => ASSIGNMENT_COORDINATOR_ROLES.has(r));
+  }
+
+  // Assistance delivery, verification & verified impact workspace
+  if (clean === '/deliveries' || clean.startsWith('/deliveries/')) {
+    return normalizedRoles.some((r) => OPERATIONAL_STAFF_ROLES.has(r));
   }
 
   // Needs Officer Workspace routes

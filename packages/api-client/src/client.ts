@@ -52,6 +52,8 @@ import type {
   AssignmentCompleteInput,
   AssignmentProgressUpdateInput,
   AssignmentReassignInput,
+  AssistanceDeliveryDetailDTO,
+  AssistanceDeliveryDTO,
   AvailabilityStatusResponse,
   AvailabilityUpdateInput,
   Branch,
@@ -67,6 +69,17 @@ import type {
   CollaborationStatus,
   CollaborationUpdateInput,
   CorrectionRequestPayload,
+  DeliveryCancelInput,
+  DeliveryCreateInput,
+  DeliveryDispatchInput,
+  DeliveryEvidenceReviewInput,
+  DeliveryEvidenceSummaryDTO,
+  DeliveryEvidenceUploadInput,
+  DeliveryListResponse,
+  DeliveryReportInput,
+  DeliveryReversalInput,
+  DeliveryStatus,
+  DeliveryVerifyInput,
   DocumentReplaceRequest,
   DocumentResponse,
   DocumentSignedUrlResponse,
@@ -92,6 +105,8 @@ import type {
   GovernancePolicyDTO,
   GroupSubmissionRelation,
   InitiateTransferRequest,
+  ImpactAISummaryRequest,
+  ImpactAISummaryResponse,
   IntegratedMembershipRequestCreate,
   InventoryAssistanceResponse,
   InventoryCatalogResponse,
@@ -119,6 +134,7 @@ import type {
   NeedDraftUpdateInput,
   NeedEvidenceAttachmentSummary,
   NeedEvidenceUploadInput,
+  NeedImpactSummaryResponse,
   NeedInquiryResponseInput,
   NeedPoolListResponse,
   NeedReleaseInput,
@@ -3787,6 +3803,189 @@ export class ApiClient {
   ai = {
     getStatus: (): Promise<AIGatewayStatusDTO> => {
       return this.request<AIGatewayStatusDTO>('/ai/status');
+    },
+  };
+
+  // ============================================================================
+  // MT-07 Increment 3: Stages F & G — Assistance Delivery, Verification & Impact
+  // ============================================================================
+
+  public readonly deliveries = {
+    listOrganizationDeliveries: (
+      organizationId: string,
+      params?: {
+        status?: DeliveryStatus | string;
+        need_id?: string;
+        collaboration_id?: string;
+        branch_id?: string;
+      }
+    ): Promise<DeliveryListResponse> => {
+      const sp = new URLSearchParams();
+      if (params?.status && params.status !== 'all') sp.set('status', params.status);
+      if (params?.need_id) sp.set('need_id', params.need_id);
+      if (params?.collaboration_id) sp.set('collaboration_id', params.collaboration_id);
+      if (params?.branch_id) sp.set('branch_id', params.branch_id);
+      const qs = sp.toString() ? `?${sp.toString()}` : '';
+      return this.request<DeliveryListResponse>(
+        `/organizations/${organizationId}/deliveries${qs}`
+      );
+    },
+
+    createOrganizationDelivery: (
+      organizationId: string,
+      payload: DeliveryCreateInput,
+      idempotencyKey?: string
+    ): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(
+        `/organizations/${organizationId}/deliveries`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+          headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+        }
+      );
+    },
+
+    listMyDeliveries: (params?: {
+      status?: DeliveryStatus | string;
+    }): Promise<DeliveryListResponse> => {
+      const sp = new URLSearchParams();
+      if (params?.status && params.status !== 'all') sp.set('status', params.status);
+      const qs = sp.toString() ? `?${sp.toString()}` : '';
+      return this.request<DeliveryListResponse>(`/me/deliveries${qs}`);
+    },
+
+    getDetail: (deliveryId: string): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(`/deliveries/${deliveryId}`);
+    },
+
+    dispatch: (
+      deliveryId: string,
+      payload: DeliveryDispatchInput
+    ): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(
+        `/deliveries/${deliveryId}/dispatch`,
+        'POST',
+        payload
+      );
+    },
+
+    report: (
+      deliveryId: string,
+      payload: DeliveryReportInput
+    ): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(
+        `/deliveries/${deliveryId}/report`,
+        'POST',
+        payload
+      );
+    },
+
+    uploadEvidence: (
+      deliveryId: string,
+      payload: DeliveryEvidenceUploadInput
+    ): Promise<DeliveryEvidenceSummaryDTO> => {
+      return this.request<DeliveryEvidenceSummaryDTO>(
+        `/deliveries/${deliveryId}/evidence`,
+        'POST',
+        payload
+      );
+    },
+
+    getEvidenceFileUrl: (
+      deliveryId: string,
+      evidenceId: string,
+      download = false
+    ): string => {
+      const qs = download ? '?download=true' : '';
+      return this.buildUrl(`/deliveries/${deliveryId}/evidence/${evidenceId}/file${qs}`);
+    },
+
+    fetchEvidenceFile: (
+      deliveryId: string,
+      evidenceId: string,
+      options?: { download?: boolean; signal?: AbortSignal }
+    ): Promise<BinaryDocumentResponse> => {
+      return this.fetchBinary(`/deliveries/${deliveryId}/evidence/${evidenceId}/file`, {
+        params: options?.download ? { download: true } : undefined,
+        signal: options?.signal,
+      });
+    },
+
+    reviewEvidence: (
+      deliveryId: string,
+      evidenceId: string,
+      payload: DeliveryEvidenceReviewInput
+    ): Promise<DeliveryEvidenceSummaryDTO> => {
+      return this.request<DeliveryEvidenceSummaryDTO>(
+        `/deliveries/${deliveryId}/evidence/${evidenceId}/review`,
+        'POST',
+        payload
+      );
+    },
+
+    verify: (
+      deliveryId: string,
+      payload: DeliveryVerifyInput
+    ): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(
+        `/deliveries/${deliveryId}/verify`,
+        'POST',
+        payload
+      );
+    },
+
+    cancel: (
+      deliveryId: string,
+      payload: DeliveryCancelInput
+    ): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(
+        `/deliveries/${deliveryId}/cancel`,
+        'POST',
+        payload
+      );
+    },
+
+    reverse: (
+      deliveryId: string,
+      payload: DeliveryReversalInput
+    ): Promise<AssistanceDeliveryDetailDTO> => {
+      return this.request<AssistanceDeliveryDetailDTO>(
+        `/deliveries/${deliveryId}/reverse`,
+        'POST',
+        payload
+      );
+    },
+
+    getImpactSummary: (params?: {
+      organization_id?: string;
+      branch_id?: string;
+      need_id?: string;
+      collaboration_id?: string;
+      category?: string;
+      date_from?: string;
+      date_to?: string;
+    }): Promise<NeedImpactSummaryResponse> => {
+      const sp = new URLSearchParams();
+      if (params?.organization_id) sp.set('organization_id', params.organization_id);
+      if (params?.branch_id) sp.set('branch_id', params.branch_id);
+      if (params?.need_id) sp.set('need_id', params.need_id);
+      if (params?.collaboration_id) sp.set('collaboration_id', params.collaboration_id);
+      if (params?.category) sp.set('category', params.category);
+      if (params?.date_from) sp.set('date_from', params.date_from);
+      if (params?.date_to) sp.set('date_to', params.date_to);
+      const qs = sp.toString() ? `?${sp.toString()}` : '';
+      return this.request<NeedImpactSummaryResponse>(`/deliveries/impact/summary${qs}`);
+    },
+
+    summarizeImpact: (
+      payload: ImpactAISummaryRequest
+    ): Promise<ImpactAISummaryResponse> => {
+      return this.request<ImpactAISummaryResponse>(
+        '/deliveries/impact/ai-summary',
+        'POST',
+        payload
+      );
     },
   };
 }

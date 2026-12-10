@@ -98,6 +98,7 @@ def pg_migrated_db(
         "0022_ai_cluster_context_verification",
         "0023_mt07_multi_ngo_contribution_lifecycle",
         "0024_mt07_volunteer_assignment_coordination",
+        "0025_mt07_assistance_delivery_and_impact",
     }
     with pg_engine.begin() as conn:
         has_alembic = conn.execute(

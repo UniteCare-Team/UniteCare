@@ -3750,3 +3750,341 @@ export interface MultilingualTranslateResponse {
   stale_reason?: string | null;
   provenance: Record<string, unknown>;
 }
+
+// ============================================================================
+// MT-07 Increment 3: Stages F & G — Assistance Delivery, Verification & Impact
+// ============================================================================
+
+export type DeliveryStatus =
+  | 'draft'
+  | 'dispatched'
+  | 'delivered_awaiting_verification'
+  | 'partially_delivered'
+  | 'verified'
+  | 'failed'
+  | 'disputed'
+  | 'cancelled';
+
+export type DeliveryReportedOutcome = 'full' | 'partial' | 'failed';
+
+export type DeliveryEvidenceKind =
+  | 'confirmation_document'
+  | 'photograph'
+  | 'receipt_acknowledgement'
+  | 'other';
+
+export type DeliveryEvidenceReviewStatus = 'pending' | 'accepted' | 'rejected';
+
+export type DeliveryVerificationDecision =
+  | 'approve_full'
+  | 'approve_partial'
+  | 'reject'
+  | 'mark_disputed'
+  | 'request_evidence'
+  | 'reversed'
+  | 'corrected';
+
+export interface DeliveryCreateInput {
+  need_id: string;
+  collaboration_id: string;
+  volunteer_assignment_id?: string | null;
+  branch_id?: string | null;
+  resource_name: string;
+  unit: string;
+  expected_quantity: number;
+  dispatch_immediately?: boolean;
+  dispatched_quantity?: number | null;
+  delivery_notes?: string | null;
+}
+
+export interface DeliveryDispatchInput {
+  dispatched_quantity: number;
+  dispatch_notes?: string | null;
+  expected_version?: number | null;
+}
+
+export interface DeliveryReportInput {
+  outcome: DeliveryReportedOutcome;
+  reported_delivered_quantity: number;
+  report_notes?: string | null;
+  expected_version?: number | null;
+}
+
+export interface DeliveryEvidenceUploadInput {
+  evidence_kind?: DeliveryEvidenceKind;
+  file_name: string;
+  mime_type: string;
+  content_base64: string;
+  caption?: string | null;
+}
+
+export interface DeliveryEvidenceReviewInput {
+  decision: 'accept' | 'reject';
+  reason?: string | null;
+}
+
+export interface DeliveryVerifyInput {
+  decision:
+    | 'approve_full'
+    | 'approve_partial'
+    | 'reject'
+    | 'mark_disputed'
+    | 'request_evidence';
+  verified_quantity?: number | null;
+  notes?: string | null;
+  reviewed_evidence_ids?: string[];
+  expected_version?: number | null;
+}
+
+export interface DeliveryCancelInput {
+  reason: string;
+  expected_version?: number | null;
+}
+
+export interface DeliveryReversalInput {
+  reason: string;
+  resulting_status?:
+    | 'disputed'
+    | 'failed'
+    | 'delivered_awaiting_verification'
+    | 'verified'
+    | 'partially_delivered';
+  corrected_verified_quantity?: number | null;
+  expected_version?: number | null;
+}
+
+export interface DeliveryEvidenceSummaryDTO {
+  id: string;
+  delivery_id: string;
+  uploaded_by_user_id: string;
+  uploaded_by_name?: string | null;
+  evidence_kind: DeliveryEvidenceKind;
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  checksum_sha256: string;
+  caption?: string | null;
+  review_status: DeliveryEvidenceReviewStatus;
+  reviewed_by_user_id?: string | null;
+  reviewed_at?: string | null;
+  rejection_reason?: string | null;
+  created_at: string;
+}
+
+export interface DeliveryVerificationDTO {
+  id: string;
+  delivery_id: string;
+  verifier_user_id: string;
+  verifier_name?: string | null;
+  verifier_role: string;
+  decision: DeliveryVerificationDecision;
+  previous_status: DeliveryStatus;
+  resulting_status: DeliveryStatus;
+  verified_quantity: number;
+  notes?: string | null;
+  reviewed_evidence_ids: string[];
+  created_at: string;
+}
+
+export interface DeliveryAuditLogDTO {
+  id: string;
+  delivery_id: string;
+  need_id: string;
+  collaboration_id: string;
+  organization_id: string;
+  branch_id?: string | null;
+  actor_user_id: string;
+  actor_name?: string | null;
+  actor_role: string;
+  action: string;
+  from_state?: string | null;
+  to_state?: string | null;
+  reason?: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface NeedImpactRecordDTO {
+  id: string;
+  need_id: string;
+  need_title?: string | null;
+  collaboration_id: string;
+  delivery_id: string;
+  delivery_code?: string | null;
+  verification_id: string;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  category: string;
+  resource_name: string;
+  unit: string;
+  verified_quantity: number;
+  is_partial: boolean;
+  delivered_at: string;
+  verified_at: string;
+  verified_by_user_id: string;
+  verified_by_name?: string | null;
+  is_reversed: boolean;
+  reversed_at?: string | null;
+  reversed_by_user_id?: string | null;
+  reversal_reason?: string | null;
+  supersedes_record_id?: string | null;
+  created_at: string;
+}
+
+export interface AssistanceDeliveryDTO {
+  id: string;
+  delivery_code: string;
+  need_id: string;
+  need_title?: string | null;
+  collaboration_id: string;
+  volunteer_assignment_id?: string | null;
+  volunteer_assignment_title?: string | null;
+  assigned_volunteer_name?: string | null;
+  organization_id: string;
+  organization_name?: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  category: string;
+  resource_name: string;
+  unit: string;
+  expected_quantity: number;
+  dispatched_quantity: number;
+  reported_delivered_quantity?: number | null;
+  verified_delivered_quantity: number;
+  reported_outcome?: DeliveryReportedOutcome | null;
+  status: DeliveryStatus;
+  additional_evidence_requested: boolean;
+  evidence_request_note?: string | null;
+  delivery_notes?: string | null;
+  dispatch_notes?: string | null;
+  report_notes?: string | null;
+  cancellation_reason?: string | null;
+  dispute_reason?: string | null;
+  created_by_user_id: string;
+  dispatched_by_user_id?: string | null;
+  reported_by_user_id?: string | null;
+  verified_by_user_id?: string | null;
+  cancelled_by_user_id?: string | null;
+  dispatch_timestamp?: string | null;
+  delivery_report_timestamp?: string | null;
+  verification_timestamp?: string | null;
+  cancelled_at?: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  evidence_count: number;
+  evidence_items: DeliveryEvidenceSummaryDTO[];
+  can_dispatch: boolean;
+  can_report: boolean;
+  can_verify: boolean;
+  can_reverse: boolean;
+  can_cancel: boolean;
+  can_upload_evidence: boolean;
+}
+
+export interface AssistanceDeliveryDetailDTO extends AssistanceDeliveryDTO {
+  verifications: DeliveryVerificationDTO[];
+  audit_logs: DeliveryAuditLogDTO[];
+  impact_records: NeedImpactRecordDTO[];
+}
+
+export interface DeliveryListResponse {
+  items: AssistanceDeliveryDTO[];
+  total: number;
+  counts_by_status: Record<string, number>;
+}
+
+export interface ImpactAggregateByNeed {
+  need_id: string;
+  need_title: string;
+  category: string;
+  verified_deliveries_count: number;
+  total_verified_quantity: number;
+  reported_affected_people_estimate?: number | null;
+  reported_affected_families_estimate?: number | null;
+}
+
+export interface ImpactAggregateByOrg {
+  organization_id: string;
+  organization_name: string;
+  verified_deliveries_count: number;
+  total_verified_quantity: number;
+}
+
+export interface ImpactAggregateByBranch {
+  branch_id?: string | null;
+  branch_name: string;
+  organization_id: string;
+  verified_deliveries_count: number;
+  total_verified_quantity: number;
+}
+
+export interface ImpactAggregateByContribution {
+  collaboration_id: string;
+  need_id: string;
+  organization_id: string;
+  organization_name: string;
+  committed_quantities: Record<string, number>;
+  verified_quantities: Record<string, number>;
+  verified_deliveries_count: number;
+}
+
+export interface ImpactAggregateByCategory {
+  category: string;
+  resource_name: string;
+  unit: string;
+  verified_deliveries_count: number;
+  total_verified_quantity: number;
+}
+
+export interface ImpactAggregateByPeriod {
+  period: string;
+  verified_deliveries_count: number;
+  total_verified_quantity: number;
+}
+
+export interface NeedImpactSummaryResponse {
+  total_verified_deliveries_count: number;
+  partial_verified_deliveries_count: number;
+  total_verified_quantity: number;
+  excluded_counts: Record<string, number>;
+  need_affected_counts_note: string;
+  by_need: ImpactAggregateByNeed[];
+  by_organization: ImpactAggregateByOrg[];
+  by_branch: ImpactAggregateByBranch[];
+  by_contribution: ImpactAggregateByContribution[];
+  by_category: ImpactAggregateByCategory[];
+  by_period: ImpactAggregateByPeriod[];
+  records: NeedImpactRecordDTO[];
+}
+
+export interface ImpactAISummaryRequest {
+  need_id?: string | null;
+  organization_id?: string | null;
+  branch_id?: string | null;
+  collaboration_id?: string | null;
+  category?: string | null;
+  date_from?: string | null;
+  date_to?: string | null;
+  max_highlights?: number;
+}
+
+export interface ImpactAISummaryResponse {
+  ai_generated: boolean;
+  fallback_used: boolean;
+  ai_enabled: boolean;
+  provider_id: string;
+  model_id?: string | null;
+  state: string;
+  human_review_required: boolean;
+  publishable_without_review: boolean;
+  summary: string;
+  key_points: string[];
+  source_impact_record_ids: string[];
+  verified_deliveries_count: number;
+  excluded_unverified_count: number;
+  privacy_redactions_applied: string[];
+  warnings: string[];
+}

@@ -10,6 +10,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.auth_otp import router as auth_otp_router
 from app.api.v1.auth_session import router as auth_session_router
 from app.api.v1.branches import router as branches_router
+from app.api.v1.deliveries import router as deliveries_router
 from app.api.v1.governance import router as governance_router
 from app.api.v1.health import router as health_router
 from app.api.v1.lifecycle import router as lifecycle_router
@@ -54,6 +55,9 @@ router.include_router(volunteers_router, tags=["Volunteer Onboarding"])
 
 # Needs & Multi-NGO Collaboration Workflow
 router.include_router(needs_router, prefix="/needs", tags=["Community Needs"])
+
+# MT-07 Increment 3: Assistance Delivery, Evidence, Verification & Impact Records
+router.include_router(deliveries_router, tags=["Assistance Deliveries & Impact"])
 
 # WP7: Needs Officer Workspace
 router.include_router(

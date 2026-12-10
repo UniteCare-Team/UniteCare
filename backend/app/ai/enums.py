@@ -199,6 +199,7 @@ class TaskIdentifier(StrEnum):
     INVENTORY_ASSISTANCE = "inventory_assistance"
     MULTILINGUAL_TRANSLATION = "multilingual_translation"
     TEXT_SUMMARIZATION = "text_summarization"
+    IMPACT_SUMMARIZATION = "impact_summarization"
     IMAGE_DOCUMENT_OCR = "image_document_ocr"
     AUDIO_SPEECH_PROCESSING = "audio_speech_processing"
     SEMANTIC_EMBEDDING = "semantic_embedding"

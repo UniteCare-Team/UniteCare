@@ -18,9 +18,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ForbiddenError,
   type ActiveNeedItem,
+  type AssistanceDeliveryDTO,
   type AssignmentCompletionEvidenceItem,
   type AvailabilityStatusResponse,
   type CollaborationStatus,
+  type DeliveryReportedOutcome,
+  type DeliveryStatus,
   type VolunteerAssignmentStatus,
   type VolunteerTaskAssignmentDTO,
 } from '@unitecare/api-client';
@@ -37,6 +40,7 @@ import {
   type BadgeTone,
 } from '../../components/MobileUI';
 import {
+  ExpoAttachmentFileReader,
   formatFileSize,
   pickPhotoFromLibrary,
   pickSupportingDocument,
@@ -72,6 +76,30 @@ function urgencyTone(urgency: string): BadgeTone {
   return 'success';
 }
 
+function deliveryStatusBadge(status: DeliveryStatus): {
+  label: string;
+  tone: BadgeTone;
+} {
+  switch (status) {
+    case 'draft':
+      return { label: 'Awaiting Dispatch', tone: 'neutral' };
+    case 'dispatched':
+      return { label: 'Dispatched (In Field)', tone: 'primary' };
+    case 'delivered_awaiting_verification':
+      return { label: 'Reported — Awaiting Review', tone: 'warning' };
+    case 'partially_delivered':
+      return { label: 'Partial Delivery Verified', tone: 'info' };
+    case 'verified':
+      return { label: 'Verified Delivered', tone: 'success' };
+    case 'failed':
+      return { label: 'Failed Delivery', tone: 'danger' };
+    case 'disputed':
+      return { label: 'Disputed', tone: 'danger' };
+    case 'cancelled':
+      return { label: 'Cancelled', tone: 'neutral' };
+  }
+}
+
 export function VolunteerAssignmentsScreen() {
   const { user, authService, refreshProfile, handleApiError } = useAuth();
   const { t } = useLocale();
@@ -104,14 +132,29 @@ export function VolunteerAssignmentsScreen() {
   const [collabProgressInput, setCollabProgressInput] = useState('');
   const [collabNotesInput, setCollabNotesInput] = useState('');
 
+  // Assigned assistance deliveries (Stage F volunteer reporting & evidence)
+  const [myDeliveries, setMyDeliveries] = useState<AssistanceDeliveryDTO[]>([]);
+  const [reportingDelivery, setReportingDelivery] = useState<AssistanceDeliveryDTO | null>(null);
+  const [deliveryOutcome, setDeliveryOutcome] = useState<DeliveryReportedOutcome>('full');
+  const [deliveryQtyInput, setDeliveryQtyInput] = useState('');
+  const [deliveryReportNotes, setDeliveryReportNotes] = useState('');
+
   const loadAll = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await authService.listMyVolunteerAssignments();
+      const [res, deliveriesRes] = await Promise.all([
+        authService.listMyVolunteerAssignments(),
+        authService.listMyDeliveries().catch(() => ({
+          items: [],
+          total: 0,
+          counts_by_status: {},
+        })),
+      ]);
       setAssignments(res.items ?? []);
       setAvailability(res.availability);
+      setMyDeliveries(deliveriesRes.items ?? []);
 
       if (user.canViewNeedsPool) {
         try {
@@ -257,6 +300,71 @@ export function VolunteerAssignmentsScreen() {
       ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to attach evidence file.');
+    }
+  };
+
+  const handleSubmitDeliveryReport = async (delivery: AssistanceDeliveryDTO) => {
+    const qty = Number(deliveryQtyInput);
+    if (Number.isNaN(qty) || qty < 0) {
+      setError('Enter a valid delivered quantity.');
+      return;
+    }
+    setActionBusy(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const updated = await authService.reportMyDelivery(delivery.id, {
+        outcome: deliveryOutcome,
+        reported_delivered_quantity: qty,
+        report_notes: deliveryReportNotes.trim() || null,
+        expected_version: delivery.version,
+      });
+      setReportingDelivery(null);
+      setDeliveryReportNotes('');
+      setSuccessMsg(
+        updated.status === 'failed'
+          ? `Recorded failed delivery report for ${updated.delivery_code}. NGO coordinators have been notified.`
+          : `Delivery report submitted for ${updated.delivery_code}. Status is Awaiting Officer Verification before counting toward verified impact.`
+      );
+      await loadAll();
+    } catch (err) {
+      if (!handleApiError(err)) {
+        setError(err instanceof Error ? err.message : 'Unable to submit delivery report.');
+      }
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleUploadDeliveryEvidence = async (
+    deliveryId: string,
+    source: 'library' | 'document'
+  ) => {
+    setActionBusy(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const picked =
+        source === 'library' ? await pickPhotoFromLibrary() : await pickSupportingDocument();
+      if (!picked) return;
+      const contentBase64 = await new ExpoAttachmentFileReader().readBase64(picked.uri);
+      await authService.uploadMyDeliveryEvidence(deliveryId, {
+        evidence_kind: source === 'library' ? 'photograph' : 'confirmation_document',
+        file_name: picked.fileName,
+        mime_type: picked.mimeType,
+        content_base64: contentBase64,
+        caption: 'Volunteer field delivery evidence',
+      });
+      setSuccessMsg(
+        `Uploaded private delivery evidence (${picked.fileName}). An NGO officer must review and verify your delivery.`
+      );
+      await loadAll();
+    } catch (err) {
+      if (!handleApiError(err)) {
+        setError(err instanceof Error ? err.message : 'Unable to upload delivery evidence.');
+      }
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -775,6 +883,121 @@ export function VolunteerAssignmentsScreen() {
             );
           })
         )}
+
+        {/* Assigned Assistance Deliveries Section (Stage F Volunteer Reporting) */}
+        {myDeliveries.length > 0 ? (
+          <View style={styles.ngoSection}>
+            <Text style={styles.sectionHeading}>Assigned Assistance Deliveries</Text>
+            {myDeliveries.map((dlv) => {
+              const dlvBadge = deliveryStatusBadge(dlv.status);
+              const isReportingThis = reportingDelivery?.id === dlv.id;
+              return (
+                <SectionCard
+                  key={dlv.id}
+                  title={`${dlv.delivery_code} · ${dlv.resource_name}`}
+                  subtitle={`${dlv.need_title || dlv.need_id} · Expected: ${dlv.expected_quantity} ${dlv.unit}`}
+                  rightElement={<StatusBadge label={dlvBadge.label} tone={dlvBadge.tone} />}
+                >
+                  <Text style={styles.bodyText}>
+                    Dispatched: {dlv.dispatched_quantity} {dlv.unit}
+                    {dlv.reported_delivered_quantity != null
+                      ? ` · Reported: ${dlv.reported_delivered_quantity} ${dlv.unit}`
+                      : ''}
+                    {dlv.verified_delivered_quantity > 0
+                      ? ` · Verified: ${dlv.verified_delivered_quantity} ${dlv.unit}`
+                      : ''}
+                  </Text>
+                  {dlv.additional_evidence_requested && dlv.evidence_request_note ? (
+                    <AlertBanner
+                      tone="warning"
+                      message={`Officer requested additional evidence: ${dlv.evidence_request_note}`}
+                    />
+                  ) : null}
+                  {dlv.status === 'delivered_awaiting_verification' ? (
+                    <Text style={styles.deadlineText}>
+                      Awaiting independent NGO officer verification before counting toward impact.
+                    </Text>
+                  ) : null}
+                  {dlv.can_upload_evidence && !user?.isRestricted ? (
+                    <View style={styles.evidenceBtnRow}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => void handleUploadDeliveryEvidence(dlv.id, 'library')}
+                        style={styles.evidenceChip}
+                      >
+                        <Text style={styles.evidenceChipText}>Attach Photo Evidence</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => void handleUploadDeliveryEvidence(dlv.id, 'document')}
+                        style={styles.evidenceChip}
+                      >
+                        <Text style={styles.evidenceChipText}>Attach Receipt PDF</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                  {dlv.can_report && !isReportingThis && !user?.isRestricted ? (
+                    <MobileButton
+                      label="Report Delivery Outcome"
+                      onPress={() => {
+                        setReportingDelivery(dlv);
+                        setDeliveryOutcome('full');
+                        setDeliveryQtyInput(String(dlv.dispatched_quantity));
+                        setDeliveryReportNotes('');
+                      }}
+                    />
+                  ) : null}
+                  {isReportingThis ? (
+                    <View style={styles.editBox}>
+                      <ChipSelector
+                        label="Delivery Outcome"
+                        selected={deliveryOutcome}
+                        onSelect={(val) => {
+                          setDeliveryOutcome(val);
+                          if (val === 'failed') setDeliveryQtyInput('0');
+                        }}
+                        options={[
+                          { value: 'full', label: 'Full Delivery' },
+                          { value: 'partial', label: 'Partial Delivery' },
+                          { value: 'failed', label: 'Failed Delivery' },
+                        ]}
+                      />
+                      <FormField
+                        label={`Delivered Quantity (${dlv.unit})`}
+                        value={deliveryQtyInput}
+                        onChangeText={setDeliveryQtyInput}
+                        keyboardType="numeric"
+                      />
+                      <FormField
+                        label="Delivery Outcome Notes (no beneficiary PII)"
+                        value={deliveryReportNotes}
+                        onChangeText={setDeliveryReportNotes}
+                        multiline
+                        numberOfLines={2}
+                      />
+                      <View style={styles.editActions}>
+                        <View style={styles.half}>
+                          <MobileButton
+                            label={t('cancel')}
+                            variant="outline"
+                            onPress={() => setReportingDelivery(null)}
+                          />
+                        </View>
+                        <View style={styles.half}>
+                          <MobileButton
+                            label="Submit Report"
+                            loading={actionBusy}
+                            onPress={() => void handleSubmitDeliveryReport(dlv)}
+                          />
+                        </View>
+                      </View>
+                    </View>
+                  ) : null}
+                </SectionCard>
+              );
+            })}
+          </View>
+        ) : null}
 
         {/* Secondary NGO Active Commitments Section for Dual-Role Officers/Staff */}
         {ngoCommitments.length > 0 ? (

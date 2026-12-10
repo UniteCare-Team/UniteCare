@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, pool
 import app.ai.models
 import app.auth.models
 import app.auth.otp.models
+import app.deliveries.models
 import app.governance.models
 import app.identity.models
 import app.lifecycle.models
