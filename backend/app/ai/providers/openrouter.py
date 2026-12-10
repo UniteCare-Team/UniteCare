@@ -1,4 +1,4 @@
-"""Live OpenRouter explicit free-route adapter behind AIProviderAdapter (Phase 2).
+"""Live OpenRouter explicit free-route adapter behind AIProviderAdapter.
 
 Endpoint: https://openrouter.ai/api/v1/chat/completions
 
@@ -6,19 +6,22 @@ Strict zero-billing & free-route guarantees:
 - Uses backend-only `OPENROUTER_API_KEY`.
 - A `:free` suffix alone is NEVER treated as sufficient proof of eligibility:
   models must be explicitly present in BOTH the approved free-route allowlist AND
-  `ModelRegistry` with `is_free_tier_approved=True` and `is_paid=False`.
+  `ModelRegistry` with `pricing_status == PricingStatus.VERIFIED_FREE`.
 - Rejects unrestricted meta-routers (`openrouter/free`, `openrouter/auto`).
 - Injects `"provider": {"allow_fallbacks": false}` on every request and never sends
   a `models` fallback array so OpenRouter cannot silently fail over to a paid route.
 - Inspects the returned `model` field and rejects any unexpected/non-allowlisted
   routed model with `AIBillingPolicyError`.
 - Rejects HTTP 402 (route became paid / insufficient credit) with `AIBillingPolicyError`.
+- Never hardcodes `HTTP-Referer` or `X-Title`; sends them only when configured.
 """
 
 from __future__ import annotations
 
 import urllib.error
 from typing import Any
+
+import httpx2
 
 from app.ai.enums import AIProviderId
 from app.ai.exceptions import AIBillingPolicyError
@@ -33,6 +36,7 @@ OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 # Explicitly verified free-model routes only (never unrestricted routers)
 DEFAULT_OPENROUTER_APPROVED_FREE_MODELS: frozenset[str] = frozenset(
     {
+        "nvidia/nemotron-3-super-120b-a12b:free",
         "meta-llama/llama-3.3-70b-instruct:free",
     }
 )
@@ -55,7 +59,8 @@ class OpenRouterFreeProviderAdapter(OpenAICompatibleAdapter):
         base_url: str = OPENROUTER_DEFAULT_BASE_URL,
         allowed_models: frozenset[str] | set[str] | list[str] | None = None,
         site_url: str | None = None,
-        app_name: str = "UniteCare",
+        app_name: str | None = None,
+        http_client: httpx2.Client | None = None,
     ) -> None:
         effective_allowed = (
             frozenset(m.strip() for m in allowed_models if str(m).strip())
@@ -76,10 +81,11 @@ class OpenRouterFreeProviderAdapter(OpenAICompatibleAdapter):
 
         super().__init__(
             provider_id=AIProviderId.OPENROUTER,
-            base_url=base_url,
+            base_url=base_url or OPENROUTER_DEFAULT_BASE_URL,
             api_key=api_key,
             allowed_models=safe_allowed,
             extra_headers=extra_headers,
+            http_client=http_client,
         )
 
     def _validate_model_allowed(self, model_id: str) -> None:
@@ -105,10 +111,42 @@ class OpenRouterFreeProviderAdapter(OpenAICompatibleAdapter):
 
     def _build_request_body(self, request: ProviderCallRequest) -> dict[str, Any]:
         body = super()._build_request_body(request)
-        # Strictly forbid automatic paid provider fallbacks on OpenRouter
-        body["provider"] = {"allow_fallbacks": False}
+        # Strictly forbid automatic paid provider fallbacks on OpenRouter.
+        # Pass via extra_body so OpenAI SDK forwards the custom OpenRouter field cleanly.
+        extra_body = dict(body.get("extra_body") or {})
+        extra_body["provider"] = {"allow_fallbacks": False}
+        body["extra_body"] = extra_body
         body.pop("models", None)
         return body
+
+    def _handle_status_code_error(
+        self,
+        *,
+        status_code: int,
+        headers: Any,
+        body_lower: str,
+        request: ProviderCallRequest,
+        cause: Exception | None = None,
+    ) -> None:
+        if status_code == 402 or (
+            status_code in (400, 403)
+            and any(
+                kw in body_lower
+                for kw in ("credits", "payment", "paid", "billing", "insufficient")
+            )
+        ):
+            raise AIBillingPolicyError(
+                f"OpenRouter rejected route '{request.model_id}' as requiring credits or paid billing (HTTP {status_code}).",
+                provider_id=self.provider_id.value,
+                model_id=request.model_id,
+            ) from cause
+        super()._handle_status_code_error(
+            status_code=status_code,
+            headers=headers,
+            body_lower=body_lower,
+            request=request,
+            cause=cause,
+        )
 
     def _handle_http_error(
         self, exc: urllib.error.HTTPError, request: ProviderCallRequest

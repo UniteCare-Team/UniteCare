@@ -157,6 +157,62 @@ class AIProviderId(StrEnum):
     OPENROUTER = "openrouter"
 
 
+_PROVIDER_ALIASES: dict[str, AIProviderId] = {
+    "mock": AIProviderId.MOCK,
+    "local": AIProviderId.LOCAL_DETERMINISTIC,
+    "gemini": AIProviderId.GEMINI,
+    "google": AIProviderId.GEMINI,
+    "google_gemini": AIProviderId.GEMINI,
+    "nvidia": AIProviderId.NVIDIA_NIM,
+    "nvidia_nim": AIProviderId.NVIDIA_NIM,
+    "nvidia_catalog": AIProviderId.NVIDIA_NIM,
+    "groq": AIProviderId.GROQ,
+    "cloudflare": AIProviderId.CLOUDFLARE_WORKERS_AI,
+    "cloudflare_workers_ai": AIProviderId.CLOUDFLARE_WORKERS_AI,
+    "openrouter": AIProviderId.OPENROUTER,
+}
+
+
+def normalize_provider_id(raw: str | AIProviderId | None) -> AIProviderId | None:
+    """Normalize provider identifier aliases (e.g. 'nvidia' -> AIProviderId.NVIDIA_NIM)."""
+    if raw is None:
+        return None
+    if isinstance(raw, AIProviderId):
+        return raw
+    cleaned = str(raw).strip().lower()
+    if not cleaned:
+        return None
+    return _PROVIDER_ALIASES.get(cleaned)
+
+
+class PricingStatus(StrEnum):
+    """Zero-billing verification state for registered models."""
+
+    VERIFIED_FREE = "verified_free"
+    PAID = "paid"
+    UNKNOWN = "unknown"
+    NOT_AVAILABLE = "not_available"
+
+
+class ModelAvailabilityStatus(StrEnum):
+    """Curated operational availability state for a registered model."""
+
+    AVAILABLE = "available"
+    REQUIRES_VERIFICATION = "requires_verification"
+    UNAVAILABLE = "unavailable"
+    DEPRECATED = "deprecated"
+
+
+class ModelType(StrEnum):
+    """High-level model category for capability and routing validation."""
+
+    LLM = "llm"
+    VLM = "vlm"
+    EMBEDDING = "embedding"
+    AUDIO = "audio"
+    OTHER = "other"
+
+
 class AIErrorCategory(StrEnum):
     """Structured failure categories for predictable degradation to manual workflows."""
 

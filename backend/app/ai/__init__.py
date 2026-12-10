@@ -13,9 +13,13 @@ from app.ai.enums import (
     InventoryAssistanceState,
     MatchEligibilityState,
     Modality,
+    ModelAvailabilityStatus,
+    ModelType,
     MultilingualTranslationState,
     NeedDraftReadinessState,
+    PricingStatus,
     TaskIdentifier,
+    normalize_provider_id,
 )
 from app.ai.exceptions import (
     AIBillingPolicyError,
@@ -59,12 +63,18 @@ from app.ai.schemas import (
     InventoryRecommendedEntry,
     MatchingVerificationInput,
     MatchingVerificationOutput,
+    ModelRegistryStatusItem,
     ModelSpec,
     NeedDraftAssistanceInput,
     NeedDraftAssistanceOutput,
     TaskConfig,
     TranslationInput,
     TranslationOutput,
+)
+from app.ai.smoke_test import (
+    SmokeTestRequest,
+    SmokeTestResult,
+    run_controlled_provider_smoke_test,
 )
 
 __all__ = [
@@ -112,16 +122,22 @@ __all__ = [
     "MatchingVerificationInput",
     "MatchingVerificationOutput",
     "Modality",
+    "ModelAvailabilityStatus",
     "ModelRegistry",
+    "ModelRegistryStatusItem",
     "ModelSpec",
+    "ModelType",
     "MultilingualTranslationState",
     "NeedDraftAssistanceInput",
     "NeedDraftAssistanceOutput",
     "NeedDraftReadinessState",
     "PersistentCooldownManager",
     "PersistentUsageAccountant",
+    "PricingStatus",
     "PrivacyInspectionResult",
     "PrivacyPolicyEnforcer",
+    "SmokeTestRequest",
+    "SmokeTestResult",
     "TaskConfig",
     "TaskIdentifier",
     "TaskRegistry",
@@ -133,4 +149,6 @@ __all__ = [
     "build_ai_gateway",
     "build_default_model_registry",
     "build_default_task_registry",
+    "normalize_provider_id",
+    "run_controlled_provider_smoke_test",
 ]

@@ -7,7 +7,11 @@ from app.ai.enums import (
     AIProviderId,
     DataClassification,
     Modality,
+    ModelAvailabilityStatus,
+    ModelType,
+    PricingStatus,
     TaskIdentifier,
+    normalize_provider_id,
 )
 from app.ai.schemas import (
     AudioSpeechInput,
@@ -53,15 +57,47 @@ class ModelRegistry:
 
     def __init__(self) -> None:
         self._models: dict[str, ModelSpec] = {}
+        self._by_provider_model: dict[tuple[str, str], ModelSpec] = {}
 
     def register(self, spec: ModelSpec) -> None:
-        self._models[spec.model_id] = spec
+        self._by_provider_model[(spec.provider_id.value, spec.model_id)] = spec
+        if spec.model_id not in self._models:
+            self._models[spec.model_id] = spec
 
-    def get(self, model_id: str) -> ModelSpec | None:
-        return self._models.get(model_id)
+    def get(
+        self,
+        model_id: str,
+        provider_id: AIProviderId | str | None = None,
+    ) -> ModelSpec | None:
+        raw = (model_id or "").strip()
+        if not raw:
+            return None
+        if "::" in raw and provider_id is None:
+            prov_part, model_part = raw.split("::", 1)
+            norm = normalize_provider_id(prov_part)
+            if norm is not None:
+                return self._by_provider_model.get((norm.value, model_part.strip()))
+        if provider_id is not None:
+            norm = normalize_provider_id(provider_id)
+            if norm is None:
+                return None
+            return self._by_provider_model.get((norm.value, raw))
+        return self._models.get(raw)
 
-    def list_models(self) -> list[ModelSpec]:
-        return list(self._models.values())
+    def list_models(
+        self,
+        provider_id: AIProviderId | str | None = None,
+    ) -> list[ModelSpec]:
+        if provider_id is not None:
+            norm = normalize_provider_id(provider_id)
+            if norm is None:
+                return []
+            return [
+                spec
+                for spec in self._by_provider_model.values()
+                if spec.provider_id == norm
+            ]
+        return list(self._by_provider_model.values())
 
 
 class TaskRegistry:
@@ -185,15 +221,25 @@ def build_default_model_registry() -> ModelRegistry:
         ModelSpec(
             model_id="llama-3.3-70b-versatile",
             provider_id=AIProviderId.GROQ,
+            display_name="Llama 3.3 70B Versatile (Groq)",
+            model_family="llama-3.3",
+            model_type=ModelType.LLM,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_streaming=True,
                 max_input_tokens=32768,
                 max_output_tokens=2048,
+                context_limit=131072,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://console.groq.com/docs/models",
             notes="Groq free-tier reasoning/verification model.",
         )
     )
@@ -201,54 +247,301 @@ def build_default_model_registry() -> ModelRegistry:
         ModelSpec(
             model_id="llama-3.1-8b-instant",
             provider_id=AIProviderId.GROQ,
+            display_name="Llama 3.1 8B Instant (Groq)",
+            model_family="llama-3.1",
+            model_type=ModelType.LLM,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_streaming=True,
                 max_input_tokens=16384,
                 max_output_tokens=1024,
+                context_limit=131072,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://console.groq.com/docs/models",
             notes="Groq free-tier fast summarization/translation model.",
         )
     )
     registry.register(
         ModelSpec(
-            model_id="meta/llama-3.1-8b-instruct",
-            provider_id=AIProviderId.NVIDIA_NIM,
+            model_id="openai/gpt-oss-120b",
+            provider_id=AIProviderId.GROQ,
+            display_name="OpenAI GPT-OSS 120B (Groq)",
+            model_family="gpt-oss",
+            model_type=ModelType.LLM,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 supports_structured_json=True,
-                max_input_tokens=16384,
-                max_output_tokens=1024,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=32768,
+                max_output_tokens=4096,
+                context_limit=131072,
+                reasoning_field="reasoning",
+                supported_extra_params=("reasoning_effort",),
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
-            notes="NVIDIA NIM developer free-tier model (prototyping/dev/research).",
+            last_verified_at="2026-12-10",
+            source_reference="https://console.groq.com/docs/models",
+            notes="Groq free-tier candidate (30 RPM / 1000 RPD / 8000 TPM / 200k TPD, no credit card).",
+        )
+    )
+
+    # NVIDIA API Catalog models (all served through ONE NVIDIA_API_KEY and ONE base URL)
+    registry.register(
+        ModelSpec(
+            model_id="meta/llama-3.1-8b-instruct",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="Meta Llama 3.1 8B Instruct (NVIDIA Catalog)",
+            model_family="llama-3.1",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_streaming=True,
+                max_input_tokens=16384,
+                max_output_tokens=1024,
+                context_limit=131072,
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/meta/llama-3_1-8b-instruct",
+            deployment_scope="hosted_catalog",
+            notes="NVIDIA API Catalog free developer tier (prototyping/dev/research).",
         )
     )
     registry.register(
         ModelSpec(
             model_id="meta/llama-3.3-70b-instruct",
             provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="Meta Llama 3.3 70B Instruct (NVIDIA Catalog)",
+            model_family="llama-3.3",
+            model_type=ModelType.LLM,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_streaming=True,
                 max_input_tokens=32768,
                 max_output_tokens=2048,
+                context_limit=131072,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
-            notes="NVIDIA NIM developer free-tier reasoning model (prototyping/dev/research).",
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/meta/llama-3_3-70b-instruct",
+            deployment_scope="hosted_catalog",
+            notes="NVIDIA API Catalog free developer tier reasoning model.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="nvidia/nemotron-3-nano-30b-a3b",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="NVIDIA Nemotron 3 Nano 30B A3B",
+            model_family="nemotron-3",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_response_format_json=False,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=65536,
+                max_output_tokens=4096,
+                context_limit=262144,
+                reasoning_field="reasoning_content",
+                supported_extra_params=("enable_thinking",),
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/nvidia/nemotron-3-nano-30b-a3b",
+            deployment_scope="hosted_catalog",
+            notes="Hybrid Mamba-2 + MoE fast model; prompt-enforced JSON recommended (response_format disabled).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="nvidia/nemotron-3-super-120b-a12b",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="NVIDIA Nemotron 3 Super 120B A12B",
+            model_family="nemotron-3",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_response_format_json=True,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=65536,
+                max_output_tokens=4096,
+                context_limit=1048576,
+                reasoning_field="reasoning_content",
+                supported_extra_params=("enable_thinking",),
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/nvidia/nemotron-3-super-120b-a12b",
+            deployment_scope="hosted_catalog",
+            notes="Hybrid LatentMoE reasoning model on NVIDIA API Catalog free developer tier.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="nvidia/nemotron-3.5-super-vl-120b-a12b",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="NVIDIA Nemotron 3.5 Super VL 120B A12B",
+            model_family="nemotron-3.5-vl",
+            model_type=ModelType.VLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(
+                    Modality.TEXT,
+                    Modality.STRUCTURED_JSON,
+                    Modality.IMAGE,
+                ),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_response_format_json=False,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=65536,
+                max_output_tokens=4096,
+                context_limit=1048576,
+                reasoning_field="reasoning_content",
+            ),
+            availability_status=ModelAvailabilityStatus.REQUIRES_VERIFICATION,
+            pricing_status=PricingStatus.UNKNOWN,
+            is_free_tier_approved=False,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b",
+            deployment_scope="hosted_catalog",
+            notes="VLM extension point (text+image; video unverified/deferred); requires account/free-tier verification before live enablement.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="openai/gpt-oss-20b",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="OpenAI GPT-OSS 20B (NVIDIA Catalog)",
+            model_family="gpt-oss",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=32768,
+                max_output_tokens=4096,
+                context_limit=131072,
+                reasoning_field="reasoning_content",
+                supported_extra_params=("reasoning_effort",),
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/openai/gpt-oss-20b",
+            deployment_scope="hosted_catalog",
+            notes="NVIDIA API Catalog hosted MoE reasoning model (Apache 2.0).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="openai/gpt-oss-120b",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="OpenAI GPT-OSS 120B (NVIDIA Catalog)",
+            model_family="gpt-oss",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=32768,
+                max_output_tokens=4096,
+                context_limit=131072,
+                reasoning_field="reasoning_content",
+                supported_extra_params=("reasoning_effort",),
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/openai/gpt-oss-120b",
+            deployment_scope="hosted_catalog",
+            notes="NVIDIA API Catalog hosted 120B MoE reasoning model (Apache 2.0).",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="deepseek-ai/deepseek-v4-flash",
+            provider_id=AIProviderId.NVIDIA_NIM,
+            display_name="DeepSeek V4 Flash (Deprecated on NVIDIA Catalog)",
+            model_family="deepseek-v4",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT,),
+                output_modalities=(Modality.TEXT,),
+                supports_structured_json=False,
+                max_input_tokens=65536,
+                max_output_tokens=4096,
+                context_limit=1048576,
+            ),
+            availability_status=ModelAvailabilityStatus.DEPRECATED,
+            pricing_status=PricingStatus.NOT_AVAILABLE,
+            is_free_tier_approved=False,
+            is_paid=False,
+            is_deprecated=True,
+            last_verified_at="2026-12-10",
+            source_reference="https://build.nvidia.com/deepseek-ai/deepseek-v4-flash",
+            deployment_scope="hosted_catalog",
+            notes="Deprecated/transitioned on NVIDIA Build; blocked from live execution.",
         )
     )
     registry.register(
         ModelSpec(
             model_id="@cf/meta/llama-3.1-8b-instruct",
             provider_id=AIProviderId.CLOUDFLARE_WORKERS_AI,
+            display_name="Llama 3.1 8B Instruct (Cloudflare Workers AI)",
+            model_family="llama-3.1",
+            model_type=ModelType.LLM,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
@@ -256,15 +549,21 @@ def build_default_model_registry() -> ModelRegistry:
                 max_input_tokens=8192,
                 max_output_tokens=1024,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
+            last_verified_at="2026-12-10",
             notes="Candidate Cloudflare Workers AI free daily neuron tier model (Phase 2).",
         )
     )
     registry.register(
         ModelSpec(
-            model_id="gemini-2.5-flash",
+            model_id="gemini-flash-latest",
             provider_id=AIProviderId.GEMINI,
+            display_name="Gemini Flash Latest (Google AI Studio)",
+            model_family="gemini-flash",
+            model_type=ModelType.VLM,
             capabilities=CapabilityProfile(
                 input_modalities=(
                     Modality.TEXT,
@@ -274,11 +573,51 @@ def build_default_model_registry() -> ModelRegistry:
                 ),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
                 max_input_tokens=65536,
                 max_output_tokens=2048,
+                context_limit=1048576,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://ai.google.dev/gemini-api/docs/models",
+            notes="Dynamic Gemini Flash free-tier alias; synthetic data only until privacy/terms review.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="gemini-2.5-flash",
+            provider_id=AIProviderId.GEMINI,
+            display_name="Gemini 2.5 Flash (Google AI Studio)",
+            model_family="gemini-2.5",
+            model_type=ModelType.VLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(
+                    Modality.TEXT,
+                    Modality.STRUCTURED_JSON,
+                    Modality.IMAGE,
+                    Modality.DOCUMENT_PDF,
+                ),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=65536,
+                max_output_tokens=2048,
+                context_limit=1048576,
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://ai.google.dev/gemini-api/docs/models",
             notes="Candidate Gemini free-tier multimodal model subject to privacy/terms review.",
         )
     )
@@ -286,6 +625,9 @@ def build_default_model_registry() -> ModelRegistry:
         ModelSpec(
             model_id="gemini-embedding-001",
             provider_id=AIProviderId.GEMINI,
+            display_name="Gemini Embedding 001",
+            model_family="gemini-embedding",
+            model_type=ModelType.EMBEDDING,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT,),
                 output_modalities=(Modality.EMBEDDING,),
@@ -294,25 +636,66 @@ def build_default_model_registry() -> ModelRegistry:
                 max_input_tokens=2048,
                 max_output_tokens=1,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://ai.google.dev/gemini-api/docs/models",
             notes="Existing optional semantic embedding model in backend/app/core/config.py.",
+        )
+    )
+    registry.register(
+        ModelSpec(
+            model_id="nvidia/nemotron-3-super-120b-a12b:free",
+            provider_id=AIProviderId.OPENROUTER,
+            display_name="NVIDIA Nemotron 3 Super 120B A12B (OpenRouter :free)",
+            model_family="nemotron-3",
+            model_type=ModelType.LLM,
+            capabilities=CapabilityProfile(
+                input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
+                supports_structured_json=True,
+                supports_response_format_json=False,
+                supports_tool_calling=True,
+                supports_reasoning=True,
+                supports_streaming=True,
+                max_input_tokens=65536,
+                max_output_tokens=2048,
+                context_limit=262144,
+                reasoning_field="reasoning",
+            ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
+            is_free_tier_approved=True,
+            is_paid=False,
+            last_verified_at="2026-12-10",
+            source_reference="https://openrouter.ai/models",
+            notes="OpenRouter explicit zero-cost ':free' route ($0.00 input / $0.00 output).",
         )
     )
     registry.register(
         ModelSpec(
             model_id="meta-llama/llama-3.3-70b-instruct:free",
             provider_id=AIProviderId.OPENROUTER,
+            display_name="Llama 3.3 70B Instruct (OpenRouter :free)",
+            model_family="llama-3.3",
+            model_type=ModelType.LLM,
             capabilities=CapabilityProfile(
                 input_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
                 supports_structured_json=True,
+                supports_streaming=True,
                 max_input_tokens=32768,
                 max_output_tokens=2048,
             ),
+            availability_status=ModelAvailabilityStatus.AVAILABLE,
+            pricing_status=PricingStatus.VERIFIED_FREE,
             is_free_tier_approved=True,
             is_paid=False,
-            notes="Candidate OpenRouter explicit ':free' route only.",
+            last_verified_at="2026-12-10",
+            source_reference="https://openrouter.ai/models",
+            notes="Candidate OpenRouter explicit ':free' route only (verify live route availability before use).",
         )
     )
 
@@ -387,12 +770,14 @@ def build_default_task_registry() -> TaskRegistry:
             fallback_models=(
                 "meta/llama-3.1-8b-instruct",
                 "meta-llama/llama-3.3-70b-instruct:free",
+                "gemini-flash-latest",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
                 AIProviderId.GROQ,
                 AIProviderId.NVIDIA_NIM,
                 AIProviderId.OPENROUTER,
+                AIProviderId.GEMINI,
                 AIProviderId.MOCK,
             ),
             prompt_template=(
@@ -442,12 +827,14 @@ def build_default_task_registry() -> TaskRegistry:
             fallback_models=(
                 "meta/llama-3.1-8b-instruct",
                 "meta-llama/llama-3.3-70b-instruct:free",
+                "gemini-flash-latest",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
                 AIProviderId.GROQ,
                 AIProviderId.NVIDIA_NIM,
                 AIProviderId.OPENROUTER,
+                AIProviderId.GEMINI,
                 AIProviderId.MOCK,
             ),
             prompt_template=(
@@ -598,12 +985,16 @@ def build_default_task_registry() -> TaskRegistry:
             fallback_models=(
                 "llama-3.3-70b-versatile",
                 "@cf/meta/llama-3.1-8b-instruct",
+                "gemini-flash-latest",
+                "nvidia/nemotron-3-super-120b-a12b:free",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
                 AIProviderId.NVIDIA_NIM,
                 AIProviderId.CLOUDFLARE_WORKERS_AI,
                 AIProviderId.GROQ,
+                AIProviderId.GEMINI,
+                AIProviderId.OPENROUTER,
                 AIProviderId.MOCK,
             ),
             prompt_template=(
@@ -696,12 +1087,16 @@ def build_default_task_registry() -> TaskRegistry:
             fallback_models=(
                 "@cf/meta/llama-3.1-8b-instruct",
                 "llama-3.1-8b-instant",
+                "gemini-flash-latest",
+                "nvidia/nemotron-3-super-120b-a12b:free",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
                 AIProviderId.NVIDIA_NIM,
                 AIProviderId.CLOUDFLARE_WORKERS_AI,
                 AIProviderId.GROQ,
+                AIProviderId.GEMINI,
+                AIProviderId.OPENROUTER,
                 AIProviderId.MOCK,
             ),
             max_input_bytes=24576,
@@ -821,12 +1216,14 @@ def build_default_task_registry() -> TaskRegistry:
             fallback_models=(
                 "meta/llama-3.1-8b-instruct",
                 "meta-llama/llama-3.3-70b-instruct:free",
+                "gemini-flash-latest",
                 MOCK_TEXT_STRUCTURED_MODEL,
             ),
             allowed_providers=(
                 AIProviderId.GROQ,
                 AIProviderId.NVIDIA_NIM,
                 AIProviderId.OPENROUTER,
+                AIProviderId.GEMINI,
                 AIProviderId.MOCK,
             ),
             prompt_template=(

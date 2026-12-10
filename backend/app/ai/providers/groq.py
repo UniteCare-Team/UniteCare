@@ -1,4 +1,4 @@
-"""Live Groq provider adapter behind UniteCare's AIProviderAdapter interface (Phase 2).
+"""Live Groq provider adapter behind UniteCare's AIProviderAdapter interface.
 
 Endpoint family: https://api.groq.com/openai/v1
 Free-tier policy notes:
@@ -10,6 +10,8 @@ Free-tier policy notes:
 
 from __future__ import annotations
 
+import httpx2
+
 from app.ai.enums import AIProviderId
 from app.ai.providers.openai_compatible import OpenAICompatibleAdapter
 
@@ -20,6 +22,7 @@ DEFAULT_GROQ_APPROVED_MODELS: frozenset[str] = frozenset(
     {
         "llama-3.3-70b-versatile",
         "llama-3.1-8b-instant",
+        "openai/gpt-oss-120b",
     }
 )
 
@@ -33,6 +36,7 @@ class GroqProviderAdapter(OpenAICompatibleAdapter):
         api_key: str | None,
         base_url: str = GROQ_DEFAULT_BASE_URL,
         allowed_models: frozenset[str] | set[str] | list[str] | None = None,
+        http_client: httpx2.Client | None = None,
     ) -> None:
         effective_allowed = (
             frozenset(m.strip() for m in allowed_models if str(m).strip())
@@ -41,7 +45,8 @@ class GroqProviderAdapter(OpenAICompatibleAdapter):
         )
         super().__init__(
             provider_id=AIProviderId.GROQ,
-            base_url=base_url,
+            base_url=base_url or GROQ_DEFAULT_BASE_URL,
             api_key=api_key,
             allowed_models=effective_allowed,
+            http_client=http_client,
         )
