@@ -8,11 +8,11 @@ from fastapi.testclient import TestClient
 
 from app.ai.dependencies import get_ai_gateway
 from app.ai.smoke_test import SmokeTestResult
+from app.api.v1 import ai as ai_api
 from app.auth.dependencies import get_audit_logger
 from app.core.config import Settings
 from app.database.session import get_db
 from app.identity.enums import AuthAssuranceLevel, RoleCode
-from app.api.v1 import ai as ai_api
 from app.main import app
 from app.sessions.dependencies import get_current_principal
 
