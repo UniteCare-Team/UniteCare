@@ -259,6 +259,7 @@ class VolunteerTaskAssignmentCreateRequest(BaseModel):
     assigned_user_id: UUID
     branch_id: UUID | None = None
     need_id: UUID | None = None
+    collaboration_id: UUID | None = None
     title: str = Field(..., min_length=3, max_length=200)
     description: str = Field(..., min_length=10, max_length=5000)
     instructions: str | None = Field(default=None, max_length=3000)
@@ -297,6 +298,21 @@ class AssignmentCompleteRequest(BaseModel):
     )
 
 
+class AssignmentCancelRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    reason: str = Field(..., min_length=5, max_length=1000)
+
+
+class AssignmentReassignRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    new_assigned_user_id: UUID
+    branch_id: UUID | None = None
+    reason: str = Field(..., min_length=5, max_length=1000)
+    instructions: str | None = Field(default=None, max_length=3000)
+
+
 class VolunteerTaskAssignmentResponse(BaseModel):
     id: UUID
     organization_id: UUID
@@ -304,7 +320,11 @@ class VolunteerTaskAssignmentResponse(BaseModel):
     branch_id: UUID | None = None
     branch_name: str | None = None
     need_id: UUID | None = None
+    need_title: str | None = None
+    collaboration_id: UUID | None = None
     assigned_user_id: UUID
+    assigned_user_name: str | None = None
+    assigned_member_code: str | None = None
     assigned_by_user_id: UUID | None = None
     title: str
     description: str
@@ -329,8 +349,25 @@ class VolunteerTaskAssignmentResponse(BaseModel):
     completed_at: datetime | None = None
     declined_at: datetime | None = None
     decline_reason: str | None = None
+    cancelled_at: datetime | None = None
+    cancelled_by_user_id: UUID | None = None
+    cancellation_reason: str | None = None
+    reassigned_from_assignment_id: UUID | None = None
+    reassignment_reason: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class OrganizationAssignmentListResponse(BaseModel):
+    items: list[VolunteerTaskAssignmentResponse] = Field(default_factory=list)
+    total: int = 0
+    counts_by_status: dict[str, int] = Field(default_factory=dict)
+    can_manage_assignments: bool = False
+
+
+class OrganizationAssignmentDetailResponse(BaseModel):
+    assignment: VolunteerTaskAssignmentResponse
+    audit_history: list[MemberAuditLogResponse] = Field(default_factory=list)
 
 
 class VolunteerTaskAssignmentActionResponse(BaseModel):

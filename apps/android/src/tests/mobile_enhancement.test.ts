@@ -163,6 +163,36 @@ test('MobileAuthService supports Donor OTP registration, Profile editing, Assign
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
+    if (url.endsWith('/me/volunteer-assignments/a-1/progress')) {
+      return new Response(
+        JSON.stringify({
+          assignment: {
+            id: 'a-1',
+            organization_id: 'org-1',
+            assigned_user_id: 'u-vol-1',
+            collaboration_id: 'collab-1',
+            title: 'Medical Camp Triage',
+            description: 'Assist triage desk',
+            required_skills: ['First Aid'],
+            urgency: 'high',
+            status: 'in_progress',
+            progress_percent: 10,
+            progress_notes: 'Started field assignment execution.',
+            reassignment_reason: 'Covered shift for unavailable volunteer',
+            completion_evidence: [],
+            created_at: '2026-12-08T00:00:00Z',
+            updated_at: '2026-12-08T00:00:00Z',
+          },
+          availability: {
+            is_available: false,
+            is_locked: true,
+            lock_reason: 'Active assignment',
+            active_assignments_count: 1,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
     if (url.endsWith('/me/volunteer-assignments/a-1/complete')) {
       return new Response(
         JSON.stringify({
@@ -217,6 +247,18 @@ test('MobileAuthService supports Donor OTP registration, Profile editing, Assign
   const accepted = await auth.acceptMyAssignment('a-1');
   assert.equal(accepted.availability.is_available, false);
   assert.equal(accepted.availability.is_locked, true);
+
+  const started = await auth.updateMyAssignmentProgress('a-1', {
+    status: 'in_progress',
+    progress_percent: 10,
+    progress_notes: 'Started field assignment execution.',
+  });
+  assert.equal(started.assignment.status, 'in_progress');
+  assert.equal(started.assignment.collaboration_id, 'collab-1');
+  assert.equal(
+    started.assignment.reassignment_reason,
+    'Covered shift for unavailable volunteer'
+  );
 
   const completed = await auth.completeMyAssignment('a-1', {
     completion_notes: 'Completed triage shift',

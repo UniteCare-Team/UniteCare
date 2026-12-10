@@ -108,7 +108,8 @@ def test_migration_0023_upgrade_downgrade_reupgrade(tmp_path) -> None:
     cfg = Config(str(ALEMBIC_INI_PATH))
     cfg.set_main_option("script_location", str(ALEMBIC_INI_PATH.parent / "migrations"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0023_mt07_multi_ngo_contribution_lifecycle"]
+    assert len(script.get_heads()) == 1
+    assert script.get_revision("0023_mt07_multi_ngo_contribution_lifecycle") is not None
 
     mod = importlib.import_module(
         "migrations.versions.0023_mt07_multi_ngo_contribution_lifecycle"

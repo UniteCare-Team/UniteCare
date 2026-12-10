@@ -25,9 +25,11 @@ from app.database.session import get_db
 from app.identity.contracts import AuthenticatedPrincipal
 from app.members.encryption import GovernmentIDStorageError
 from app.members.schemas import (
+    AssignmentCancelRequest,
     AssignmentCompleteRequest,
     AssignmentDeclineRequest,
     AssignmentProgressUpdateRequest,
+    AssignmentReassignRequest,
     AvailabilityStatusResponse,
     AvailabilityUpdateRequest,
     FieldSubmissionCreateRequest,
@@ -41,6 +43,8 @@ from app.members.schemas import (
     MemberSummaryResponse,
     MemberUpdateRequest,
     MobileMembershipRequestCreate,
+    OrganizationAssignmentDetailResponse,
+    OrganizationAssignmentListResponse,
     RecoveryAuthorizeRequest,
     RecoveryAuthorizeResponse,
     RequestCorrectionPayload,
@@ -322,6 +326,58 @@ def complete_my_volunteer_assignment(
         _raise_http(exc)
 
 
+@router.get(
+    "/organizations/{organization_id}/assignments",
+    response_model=OrganizationAssignmentListResponse,
+    summary="List volunteer assignments within authorized organization and branch scope",
+)
+def list_organization_volunteer_assignments(
+    organization_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    need_id: Annotated[UUID | None, Query()] = None,
+    collaboration_id: Annotated[UUID | None, Query()] = None,
+    branch_id: Annotated[UUID | None, Query()] = None,
+    assigned_user_id: Annotated[UUID | None, Query()] = None,
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+) -> OrganizationAssignmentListResponse:
+    try:
+        data = service.list_organization_assignments(
+            principal=principal,
+            organization_id=organization_id,
+            need_id=need_id,
+            collaboration_id=collaboration_id,
+            branch_id=branch_id,
+            assigned_user_id=assigned_user_id,
+            status_filter=status_filter,
+        )
+        return OrganizationAssignmentListResponse(**data)
+    except MemberDomainError as exc:
+        _raise_http(exc)
+
+
+@router.get(
+    "/organizations/{organization_id}/assignments/{assignment_id}",
+    response_model=OrganizationAssignmentDetailResponse,
+    summary="Get volunteer assignment details and audit history",
+)
+def get_organization_volunteer_assignment(
+    organization_id: UUID,
+    assignment_id: UUID,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+) -> OrganizationAssignmentDetailResponse:
+    try:
+        data = service.get_organization_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assignment_id=assignment_id,
+        )
+        return OrganizationAssignmentDetailResponse(**data)
+    except MemberDomainError as exc:
+        _raise_http(exc)
+
+
 @router.post(
     "/organizations/{organization_id}/assignments",
     response_model=VolunteerTaskAssignmentResponse,
@@ -342,6 +398,7 @@ def create_organization_volunteer_assignment(
             assigned_user_id=payload.assigned_user_id,
             branch_id=payload.branch_id,
             need_id=payload.need_id,
+            collaboration_id=payload.collaboration_id,
             title=payload.title,
             description=payload.description,
             instructions=payload.instructions,
@@ -355,6 +412,64 @@ def create_organization_volunteer_assignment(
             coordinator_name=payload.coordinator_name,
             coordinator_phone=payload.coordinator_phone,
             coordinator_email=payload.coordinator_email,
+        )
+        db.commit()
+        return VolunteerTaskAssignmentResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.post(
+    "/organizations/{organization_id}/assignments/{assignment_id}/cancel",
+    response_model=VolunteerTaskAssignmentResponse,
+    summary="Cancel a volunteer assignment with an audit reason",
+)
+def cancel_organization_volunteer_assignment(
+    organization_id: UUID,
+    assignment_id: UUID,
+    payload: AssignmentCancelRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentResponse:
+    try:
+        data = service.cancel_organization_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assignment_id=assignment_id,
+            reason=payload.reason,
+        )
+        db.commit()
+        return VolunteerTaskAssignmentResponse(**data)
+    except MemberDomainError as exc:
+        db.rollback()
+        _raise_http(exc)
+
+
+@router.post(
+    "/organizations/{organization_id}/assignments/{assignment_id}/reassign",
+    response_model=VolunteerTaskAssignmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Reassign a volunteer assignment non-destructively while preserving history",
+)
+def reassign_organization_volunteer_assignment(
+    organization_id: UUID,
+    assignment_id: UUID,
+    payload: AssignmentReassignRequest,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    service: Annotated[MemberService, Depends(get_member_service)],
+    db: Annotated[Session, Depends(get_db)],
+) -> VolunteerTaskAssignmentResponse:
+    try:
+        data = service.reassign_organization_assignment(
+            principal=principal,
+            organization_id=organization_id,
+            assignment_id=assignment_id,
+            new_assigned_user_id=payload.new_assigned_user_id,
+            branch_id=payload.branch_id,
+            reason=payload.reason,
+            instructions=payload.instructions,
         )
         db.commit()
         return VolunteerTaskAssignmentResponse(**data)

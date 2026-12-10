@@ -26,7 +26,7 @@ _NEW_STATUS_CHECK = "status IN ('requested', 'accepted', 'in_progress', 'complet
 def _is_offline_mode() -> bool:
     try:
         return context.is_offline_mode()
-    except (NameError, AttributeError):
+    except NameError, AttributeError:
         return False
 
 
@@ -34,7 +34,7 @@ def _is_postgresql() -> bool:
     if _is_offline_mode():
         try:
             return context.get_context().dialect.name == "postgresql"
-        except (NameError, AttributeError):
+        except NameError, AttributeError:
             return False
     return op.get_bind().dialect.name == "postgresql"
 
@@ -46,6 +46,21 @@ def _existing_columns(table_name: str) -> set[str]:
     if not inspector.has_table(table_name):
         return set()
     return {col["name"] for col in inspector.get_columns(table_name)}
+
+
+def _foreign_key_names_for_column(
+    table_name: str, column_name: str, default_name: str
+) -> list[str]:
+    if _is_offline_mode():
+        return [default_name]
+    inspector = sa.inspect(op.get_bind())
+    if not inspector.has_table(table_name):
+        return []
+    return [
+        fk["name"]
+        for fk in inspector.get_foreign_keys(table_name)
+        if fk.get("name") and column_name in (fk.get("constrained_columns") or [])
+    ]
 
 
 def upgrade() -> None:
@@ -116,6 +131,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     existing = _existing_columns("need_collaborations")
     is_pg = _is_postgresql()
+    fk_cancelled_by = _foreign_key_names_for_column(
+        "need_collaborations",
+        "cancelled_by_user_id",
+        "fk_need_collaborations_cancelled_by_user_id",
+    )
 
     if not _is_offline_mode():
         op.execute(
@@ -136,11 +156,12 @@ def downgrade() -> None:
         if "cancellation_reason" in existing:
             op.drop_column("need_collaborations", "cancellation_reason")
         if "cancelled_by_user_id" in existing:
-            op.drop_constraint(
-                "fk_need_collaborations_cancelled_by_user_id",
-                "need_collaborations",
-                type_="foreignkey",
-            )
+            for fk_name in fk_cancelled_by:
+                op.drop_constraint(
+                    fk_name,
+                    "need_collaborations",
+                    type_="foreignkey",
+                )
             op.drop_column("need_collaborations", "cancelled_by_user_id")
         if "cancelled_at" in existing:
             op.drop_column("need_collaborations", "cancelled_at")
@@ -153,10 +174,8 @@ def downgrade() -> None:
             if "cancellation_reason" in existing:
                 batch_op.drop_column("cancellation_reason")
             if "cancelled_by_user_id" in existing:
-                batch_op.drop_constraint(
-                    "fk_need_collaborations_cancelled_by_user_id",
-                    type_="foreignkey",
-                )
+                for fk_name in fk_cancelled_by:
+                    batch_op.drop_constraint(fk_name, type_="foreignkey")
                 batch_op.drop_column("cancelled_by_user_id")
             if "cancelled_at" in existing:
                 batch_op.drop_column("cancelled_at")

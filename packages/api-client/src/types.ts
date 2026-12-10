@@ -2945,7 +2945,11 @@ export interface VolunteerTaskAssignmentDTO {
   branch_id?: string | null;
   branch_name?: string | null;
   need_id?: string | null;
+  need_title?: string | null;
+  collaboration_id?: string | null;
   assigned_user_id: string;
+  assigned_user_name?: string | null;
+  assigned_member_code?: string | null;
   assigned_by_user_id?: string | null;
   title: string;
   description: string;
@@ -2970,8 +2974,25 @@ export interface VolunteerTaskAssignmentDTO {
   completed_at?: string | null;
   declined_at?: string | null;
   decline_reason?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by_user_id?: string | null;
+  cancellation_reason?: string | null;
+  reassigned_from_assignment_id?: string | null;
+  reassignment_reason?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface OrganizationAssignmentListResponse {
+  items: VolunteerTaskAssignmentDTO[];
+  total: number;
+  counts_by_status: Record<string, number>;
+  can_manage_assignments: boolean;
+}
+
+export interface OrganizationAssignmentDetailResponse {
+  assignment: VolunteerTaskAssignmentDTO;
+  audit_history: MemberAuditLogDTO[];
 }
 
 export interface VolunteerTaskAssignmentActionResponse {
@@ -2989,6 +3010,7 @@ export interface VolunteerTaskAssignmentCreateInput {
   assigned_user_id: string;
   branch_id?: string | null;
   need_id?: string | null;
+  collaboration_id?: string | null;
   title: string;
   description: string;
   instructions?: string | null;
@@ -3013,6 +3035,17 @@ export interface AssignmentProgressUpdateInput {
 export interface AssignmentCompleteInput {
   completion_notes?: string | null;
   completion_evidence?: AssignmentCompletionEvidenceItem[];
+}
+
+export interface AssignmentCancelInput {
+  reason: string;
+}
+
+export interface AssignmentReassignInput {
+  new_assigned_user_id: string;
+  branch_id?: string | null;
+  reason: string;
+  instructions?: string | null;
 }
 
 export interface EligibleVolunteerBranchDTO {
