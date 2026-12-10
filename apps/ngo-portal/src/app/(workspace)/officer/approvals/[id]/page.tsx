@@ -267,6 +267,7 @@ export default function OfficerApprovalDetailPage({
                   detail.city,
                   detail.district,
                   detail.state_province,
+                  detail.pin_code ? `PIN ${detail.pin_code}` : null,
                   detail.country_code,
                 ]
                   .filter(Boolean)

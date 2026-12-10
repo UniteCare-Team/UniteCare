@@ -95,6 +95,7 @@ export function NeedDraftEditor({
   const [city, setCity] = useState(initialDraft?.city || '');
   const [district, setDistrict] = useState(initialDraft?.district || '');
   const [stateProvince, setStateProvince] = useState(initialDraft?.state_province || '');
+  const [pinCode, setPinCode] = useState(initialDraft?.pin_code || '');
   const [countryCode, setCountryCode] = useState(initialDraft?.country_code || 'IN');
   const [urgency, setUrgency] = useState<NeedUrgency>(initialDraft?.urgency || 'medium');
   const [category, setCategory] = useState<NeedCategory>(
@@ -145,6 +146,24 @@ export function NeedDraftEditor({
   const [aiProvenance, setAiProvenance] = useState<Record<string, unknown> | null>(
     initialDraft?.ai_provenance || null
   );
+  const [suggestedFields, setSuggestedFields] = useState<string[]>(() => {
+    const rawProv = initialDraft?.ai_provenance;
+    const suggested =
+      rawProv && Array.isArray(rawProv.suggested_fields)
+        ? (rawProv.suggested_fields as string[])
+        : [];
+    const edited =
+      rawProv && Array.isArray(rawProv.human_edited_fields)
+        ? new Set(rawProv.human_edited_fields as string[])
+        : new Set<string>();
+    return suggested.filter((f) => !edited.has(f));
+  });
+  const [humanEditedFields, setHumanEditedFields] = useState<string[]>(() => {
+    const rawProv = initialDraft?.ai_provenance;
+    return rawProv && Array.isArray(rawProv.human_edited_fields)
+      ? (rawProv.human_edited_fields as string[])
+      : [];
+  });
   const [aiAssistResult, setAiAssistResult] = useState<NeedDraftAiAssistResponse | null>(null);
   const [pendingAiSuggestion, setPendingAiSuggestion] =
     useState<NeedDraftAiAssistResponse | null>(null);
@@ -157,9 +176,12 @@ export function NeedDraftEditor({
     city: string;
     district: string;
     stateProvince: string;
+    pinCode: string;
     countryCode: string;
     requiredResources: NeedResourceRequirement[];
     aiProvenance: Record<string, unknown> | null;
+    suggestedFields: string[];
+    humanEditedFields: string[];
   } | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
@@ -246,10 +268,20 @@ export function NeedDraftEditor({
     return () => window.removeEventListener('beforeunload', handler);
   }, [isDirty]);
 
+  const markFieldEdited = (fieldKey: string) => {
+    setIsDirty(true);
+    setSuggestedFields((prev) =>
+      prev.includes(fieldKey) ? prev.filter((f) => f !== fieldKey) : prev
+    );
+    setHumanEditedFields((prev) =>
+      prev.includes(fieldKey) ? prev : [...prev, fieldKey]
+    );
+  };
+
   const handlePrimaryCategoryChange = (nextCategory: NeedCategory) => {
     setCategory(nextCategory);
     setPrimaryCategoryManuallySet(true);
-    setIsDirty(true);
+    markFieldEdited('category');
   };
 
   const handleToggleSkill = (cat: SkillCatalogCategoryItem, skillCode: string) => {
@@ -391,6 +423,20 @@ export function NeedDraftEditor({
       errs.title = 'Title is required (at least 3 characters).';
     }
 
+    const trimmedPin = pinCode.trim();
+    const normalizedCountry = (countryCode.trim() || 'IN').toUpperCase();
+    if (trimmedPin) {
+      if (normalizedCountry === 'IN' && !/^[1-9][0-9]{5}$/.test(trimmedPin)) {
+        errs.pin_code =
+          'Indian PIN code must be a 6-digit number not starting with 0 (e.g., 743370), or leave blank if unknown.';
+      } else if (
+        normalizedCountry !== 'IN' &&
+        !/^[A-Za-z0-9][A-Za-z0-9 -]{1,14}[A-Za-z0-9]$/.test(trimmedPin)
+      ) {
+        errs.pin_code = 'Postal code must be 3 to 16 alphanumeric characters.';
+      }
+    }
+
     // Validate skill counts:
     // - Always reject invalid/negative/zero/decimal entries even when saving a draft.
     // - Require every selected skill to have an explicit positive whole number before submission.
@@ -452,6 +498,7 @@ export function NeedDraftEditor({
     city: city.trim(),
     district: district.trim() || null,
     state_province: stateProvince.trim(),
+    pin_code: pinCode.trim() || null,
     country_code: countryCode.trim().toUpperCase() || 'IN',
     urgency,
     category,
@@ -481,7 +528,14 @@ export function NeedDraftEditor({
     contact_phone: contactPhone.trim() || null,
     contact_email: contactEmail.trim() || null,
     is_sensitive_or_high_impact: isSensitive,
-    ai_provenance: aiProvenance,
+    ai_provenance: aiProvenance
+      ? {
+          ...aiProvenance,
+          human_edited:
+            Boolean(aiProvenance.human_edited) || humanEditedFields.length > 0,
+          human_edited_fields: humanEditedFields,
+        }
+      : null,
   });
 
   const effectiveGroupId = initialDraft?.assessment_group_id || initialGroupId || null;
@@ -534,7 +588,7 @@ export function NeedDraftEditor({
     ]);
     setResName('');
     setResQty('1');
-    setIsDirty(true);
+    markFieldEdited('required_resources');
   };
 
   const handleUpdateResource = (
@@ -544,45 +598,92 @@ export function NeedDraftEditor({
     setRequiredResources((prev) =>
       prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
     );
-    setIsDirty(true);
+    markFieldEdited('required_resources');
   };
 
   const handleRemoveResource = (idx: number) => {
     setRequiredResources((prev) => prev.filter((_, i) => i !== idx));
-    setIsDirty(true);
+    markFieldEdited('required_resources');
   };
 
   const applySuggestionFields = (
     suggestion: NeedDraftAiAssistResponse,
     onlyEmpty: boolean
   ) => {
-    if (!onlyEmpty || !title.trim()) setTitle(suggestion.suggested_title);
-    if (!onlyEmpty || !description.trim()) setDescription(suggestion.problem_summary);
-    if (!onlyEmpty || !primaryCategoryManuallySet) {
+    const populated: string[] = [];
+    const canFill = (fieldKey: string, currentlyEmpty: boolean) =>
+      !onlyEmpty || (currentlyEmpty && !humanEditedFields.includes(fieldKey));
+
+    if (suggestion.suggested_title && canFill('title', !title.trim())) {
+      setTitle(suggestion.suggested_title);
+      populated.push('title');
+    }
+    if (suggestion.problem_summary && canFill('description', !description.trim())) {
+      setDescription(suggestion.problem_summary);
+      populated.push('description');
+    }
+    if (
+      canFill('category', !primaryCategoryManuallySet)
+    ) {
       setCategory(suggestion.category);
       setPrimaryCategoryManuallySet(true);
+      populated.push('category');
     }
-    if (!onlyEmpty) setUrgency(suggestion.urgency);
-    if (suggestion.locality && (!onlyEmpty || !locality.trim())) {
+    if (!onlyEmpty || !humanEditedFields.includes('urgency')) {
+      if (!onlyEmpty) {
+        setUrgency(suggestion.urgency);
+        populated.push('urgency');
+      }
+    }
+    if (suggestion.locality && canFill('locality', !locality.trim())) {
       setLocality(suggestion.locality);
+      populated.push('locality');
     }
-    if (suggestion.city && (!onlyEmpty || !city.trim())) setCity(suggestion.city);
-    if (suggestion.district && (!onlyEmpty || !district.trim())) {
+    if (suggestion.city && canFill('city', !city.trim())) {
+      setCity(suggestion.city);
+      populated.push('city');
+    }
+    if (suggestion.district && canFill('district', !district.trim())) {
       setDistrict(suggestion.district);
+      populated.push('district');
     }
-    if (suggestion.state_province && (!onlyEmpty || !stateProvince.trim())) {
+    if (suggestion.state_province && canFill('state_province', !stateProvince.trim())) {
       setStateProvince(suggestion.state_province);
+      populated.push('state_province');
+    }
+    if (suggestion.pin_code && canFill('pin_code', !pinCode.trim())) {
+      setPinCode(suggestion.pin_code);
+      populated.push('pin_code');
     }
     if (suggestion.country_code && (!onlyEmpty || !countryCode.trim())) {
       setCountryCode(suggestion.country_code);
     }
-    if (!onlyEmpty || requiredResources.length === 0) {
+    if (
+      (suggestion.recommended_resources || []).length > 0 &&
+      canFill('required_resources', requiredResources.length === 0)
+    ) {
+      setRequiredResources(suggestion.recommended_resources || []);
+      populated.push('required_resources');
+    } else if (!onlyEmpty) {
       setRequiredResources(suggestion.recommended_resources || []);
     }
     if (suggestion.relevant_time_window && (!onlyEmpty || !timeframeLabel.trim())) {
       setTimeframeLabel(suggestion.relevant_time_window);
     }
-    setAiProvenance(suggestion.ai_provenance);
+
+    if (!onlyEmpty) {
+      setSuggestedFields(populated);
+      setHumanEditedFields((prev) => prev.filter((f) => !populated.includes(f)));
+    } else {
+      setSuggestedFields((prev) => Array.from(new Set([...prev, ...populated])));
+    }
+
+    setAiProvenance({
+      ...suggestion.ai_provenance,
+      suggested_fields: !onlyEmpty
+        ? populated
+        : Array.from(new Set([...suggestedFields, ...populated])),
+    });
     setAiAssistResult(suggestion);
     setPendingAiSuggestion(null);
     setIsDirty(true);
@@ -603,14 +704,18 @@ export function NeedDraftEditor({
       setCity(preAiSnapshot.city);
       setDistrict(preAiSnapshot.district);
       setStateProvince(preAiSnapshot.stateProvince);
+      setPinCode(preAiSnapshot.pinCode);
       setCountryCode(preAiSnapshot.countryCode);
       setRequiredResources(preAiSnapshot.requiredResources);
       setAiProvenance(preAiSnapshot.aiProvenance);
+      setSuggestedFields(preAiSnapshot.suggestedFields);
+      setHumanEditedFields(preAiSnapshot.humanEditedFields);
       setAiAssistResult(null);
       setPreAiSnapshot(null);
       setBannerSuccess('AI suggestion rejected and previous draft fields restored.');
     } else {
       setAiAssistResult(null);
+      setSuggestedFields([]);
       setBannerSuccess('AI suggestion dismissed. Continue editing manually.');
     }
   };
@@ -651,9 +756,12 @@ export function NeedDraftEditor({
           city,
           district,
           stateProvince,
+          pinCode,
           countryCode,
           requiredResources,
           aiProvenance,
+          suggestedFields,
+          humanEditedFields,
         });
         applySuggestionFields(suggestion, false);
         setBannerSuccess(
@@ -755,6 +863,37 @@ export function NeedDraftEditor({
     );
     return match?.label || CATEGORY_LABELS[category] || category;
   }, [category, skillCatalog]);
+
+  const isDeterministicFallbackMode = Boolean(
+    (aiAssistResult && !aiAssistResult.external_ai_used) ||
+      (aiProvenance && aiProvenance.external_ai_used === false)
+  );
+
+  const renderFieldReviewBadge = (fieldKey: string) => {
+    if (suggestedFields.includes(fieldKey)) {
+      return (
+        <span
+          data-testid={`field-suggested-badge-${fieldKey}`}
+          className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-semibold"
+        >
+          {isDeterministicFallbackMode
+            ? 'Fallback Suggested — Review Required'
+            : 'Suggested — Review Required'}
+        </span>
+      );
+    }
+    if (humanEditedFields.includes(fieldKey) && (aiProvenance || aiAssistResult)) {
+      return (
+        <span
+          data-testid={`field-edited-badge-${fieldKey}`}
+          className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-semibold"
+        >
+          Edited by Officer
+        </span>
+      );
+    }
+    return null;
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -998,6 +1137,16 @@ export function NeedDraftEditor({
                       </button>
                     )}
                   </div>
+                  {isDeterministicFallbackMode && (
+                    <div
+                      data-testid="draft-deterministic-fallback-notice"
+                      className="p-2.5 rounded-lg bg-slate-50 border border-slate-300 text-[11px] text-slate-700"
+                    >
+                      AI assistance is unavailable. Some fields were prepared using deterministic
+                      fallback from linked field reports. Please review and edit all suggested
+                      information before submission.
+                    </div>
+                  )}
                   {aiAssistResult?.evidence_summary && (
                     <p className="text-[11px] text-slate-700">
                       <strong>Evidence summary:</strong> {aiAssistResult.evidence_summary}
@@ -1062,6 +1211,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-title" className="block font-semibold text-slate-700 mb-1">
                 1. Title <span className="text-rose-600">*</span>
+                {renderFieldReviewBadge('title')}
               </label>
               <input
                 id="need-title"
@@ -1070,7 +1220,7 @@ export function NeedDraftEditor({
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('title');
                 }}
                 placeholder="Clear, concise title of the formal Community Need"
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
@@ -1083,6 +1233,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-description" className="block font-semibold text-slate-700 mb-1">
                 2. Description <span className="text-rose-600">*</span>
+                {renderFieldReviewBadge('description')}
               </label>
               <textarea
                 id="need-description"
@@ -1091,7 +1242,7 @@ export function NeedDraftEditor({
                 value={description}
                 onChange={(e) => {
                   setDescription(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('description');
                 }}
                 placeholder="Explain what is needed, why it is needed, and verified context from field evidence..."
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
@@ -1110,7 +1261,7 @@ export function NeedDraftEditor({
                   persistedStaleReason={initialDraft?.translation_stale_reason || null}
                   onCopyOrUseTranslation={(translated) => {
                     setDescription(translated);
-                    setIsDirty(true);
+                    markFieldEdited('description');
                   }}
                 />
               </div>
@@ -1151,6 +1302,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-locality" className="block font-semibold text-slate-700 mb-1">
                 Locality / Ward
+                {renderFieldReviewBadge('locality')}
               </label>
               <input
                 id="need-locality"
@@ -1158,7 +1310,7 @@ export function NeedDraftEditor({
                 value={locality}
                 onChange={(e) => {
                   setLocality(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('locality');
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
               />
@@ -1166,6 +1318,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-city" className="block font-semibold text-slate-700 mb-1">
                 City <span className="text-rose-600">*</span>
+                {renderFieldReviewBadge('city')}
               </label>
               <input
                 id="need-city"
@@ -1174,7 +1327,7 @@ export function NeedDraftEditor({
                 value={city}
                 onChange={(e) => {
                   setCity(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('city');
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
               />
@@ -1185,6 +1338,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-district" className="block font-semibold text-slate-700 mb-1">
                 District
+                {renderFieldReviewBadge('district')}
               </label>
               <input
                 id="need-district"
@@ -1192,7 +1346,7 @@ export function NeedDraftEditor({
                 value={district}
                 onChange={(e) => {
                   setDistrict(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('district');
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
               />
@@ -1200,6 +1354,7 @@ export function NeedDraftEditor({
             <div>
               <label htmlFor="need-state" className="block font-semibold text-slate-700 mb-1">
                 State / Province <span className="text-rose-600">*</span>
+                {renderFieldReviewBadge('state_province')}
               </label>
               <input
                 id="need-state"
@@ -1208,12 +1363,47 @@ export function NeedDraftEditor({
                 value={stateProvince}
                 onChange={(e) => {
                   setStateProvince(e.target.value);
-                  setIsDirty(true);
+                  markFieldEdited('state_province');
                 }}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300"
               />
               {inlineErrors.state_province && (
                 <p className="text-rose-600 mt-1 text-[11px]">{inlineErrors.state_province}</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="need-pin-code" className="block font-semibold text-slate-700 mb-1">
+                PIN / Postal Code
+                {renderFieldReviewBadge('pin_code')}
+              </label>
+              <input
+                id="need-pin-code"
+                data-testid="draft-pin-code-input"
+                type="text"
+                inputMode="numeric"
+                maxLength={16}
+                value={pinCode}
+                onChange={(e) => {
+                  setPinCode(e.target.value);
+                  markFieldEdited('pin_code');
+                  setInlineErrors((prev) => {
+                    if (!prev.pin_code) return prev;
+                    const next = { ...prev };
+                    delete next.pin_code;
+                    return next;
+                  });
+                }}
+                placeholder="6-digit Indian PIN code (e.g., 743370)"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300"
+              />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Optional. Enter only if known — format validation does not verify the physical
+                address.
+              </p>
+              {inlineErrors.pin_code && (
+                <p data-testid="draft-pin-code-error" className="text-rose-600 mt-1 text-[11px]">
+                  {inlineErrors.pin_code}
+                </p>
               )}
             </div>
             {context && context.accessible_branches.length > 0 && (
@@ -1260,27 +1450,41 @@ export function NeedDraftEditor({
 
         {/* Section 4: Visual Urgency Slider */}
         <section className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3 text-xs">
+          {(suggestedFields.includes('urgency') ||
+            (humanEditedFields.includes('urgency') && (aiProvenance || aiAssistResult))) && (
+            <div className="flex items-center justify-end">
+              {renderFieldReviewBadge('urgency')}
+            </div>
+          )}
           <UrgencySlider
             value={urgency}
             onChange={(nextUrgency) => {
               setUrgency(nextUrgency);
-              setIsDirty(true);
+              markFieldEdited('urgency');
             }}
           />
         </section>
 
         {/* Section 5: Unified Required Categories & Skills Two-Panel Selector */}
-        <CategorySkillSelector
-          catalog={skillCatalog}
-          primaryCategory={category}
-          onPrimaryCategoryChange={handlePrimaryCategoryChange}
-          selectedSkills={selectedSkills}
-          onToggleSkill={handleToggleSkill}
-          onChangeSkillCount={handleChangeSkillCount}
-          onRemoveSkill={handleRemoveSkill}
-          showValidationErrors={showSkillValidation}
-          sectionError={inlineErrors.skills || null}
-        />
+        <div className="space-y-1.5">
+          {(suggestedFields.includes('category') ||
+            (humanEditedFields.includes('category') && (aiProvenance || aiAssistResult))) && (
+            <div className="flex items-center justify-end text-xs">
+              {renderFieldReviewBadge('category')}
+            </div>
+          )}
+          <CategorySkillSelector
+            catalog={skillCatalog}
+            primaryCategory={category}
+            onPrimaryCategoryChange={handlePrimaryCategoryChange}
+            selectedSkills={selectedSkills}
+            onToggleSkill={handleToggleSkill}
+            onChangeSkillCount={handleChangeSkillCount}
+            onRemoveSkill={handleRemoveSkill}
+            showValidationErrors={showSkillValidation}
+            sectionError={inlineErrors.skills || null}
+          />
+        </div>
 
         {/* Supplies / Resource Quantities & Units (Officer Editable) */}
         <section
@@ -1291,6 +1495,7 @@ export function NeedDraftEditor({
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 6. Recommended Supply Quantities &amp; Units
+                {renderFieldReviewBadge('required_resources')}
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Verify and adjust material items, quantities, and units before approval (distinct
@@ -1804,8 +2009,16 @@ export function NeedDraftEditor({
 
                 <div className="p-3 rounded-lg border border-slate-200 space-y-1">
                   <p className="text-[11px] font-semibold text-slate-500">Location</p>
-                  <p className="font-semibold text-slate-900">
-                    {[addressLine, locality, city, district, stateProvince, countryCode]
+                  <p data-testid="preview-location-text" className="font-semibold text-slate-900">
+                    {[
+                      addressLine,
+                      locality,
+                      city,
+                      district,
+                      stateProvince,
+                      pinCode.trim() ? `PIN ${pinCode.trim()}` : null,
+                      countryCode,
+                    ]
                       .filter(Boolean)
                       .join(', ') || 'Location not specified yet'}
                   </p>
@@ -1963,8 +2176,16 @@ export function NeedDraftEditor({
             {aiProvenance && (
                 <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
                   <p className="font-semibold">
-                    AI Assistance Used — Confirm Officer Verification
+                    {isDeterministicFallbackMode
+                      ? 'Deterministic Fallback Suggestions Used — Confirm Officer Verification'
+                      : 'AI Assistance Used — Confirm Officer Verification'}
                   </p>
+                  {suggestedFields.length > 0 && (
+                    <p data-testid="preview-unreviewed-suggested-fields" className="text-[11px]">
+                      Suggested fields not yet edited manually: {suggestedFields.join(', ')}. Verify
+                      each value before submitting.
+                    </p>
+                  )}
                   {aiAssistResult?.verification_warnings &&
                     aiAssistResult.verification_warnings.length > 0 && (
                       <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
