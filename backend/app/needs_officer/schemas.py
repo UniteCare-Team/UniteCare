@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -54,6 +55,32 @@ from app.needs_officer.enums import (
 
 class BaseOfficerSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+_INDIAN_PIN_CODE_RE = re.compile(r"^[1-9][0-9]{5}$")
+_GENERIC_POSTAL_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{1,14}[A-Za-z0-9]$")
+
+
+def validate_optional_pin_code(
+    pin_code: str | None,
+    country_code: str | None = "IN",
+) -> str | None:
+    """Validate optional postal / Indian PIN code without fabricating missing values."""
+    if pin_code is None:
+        return None
+    cleaned = pin_code.strip()
+    if not cleaned:
+        return None
+    cc = (country_code or "IN").strip().upper()
+    if cc == "IN":
+        if not _INDIAN_PIN_CODE_RE.match(cleaned):
+            raise ValueError(
+                "Indian PIN code must be a 6-digit number not starting with 0 (e.g., 743370)."
+            )
+        return cleaned
+    if not _GENERIC_POSTAL_CODE_RE.match(cleaned):
+        raise ValueError("Postal code must be 3 to 16 alphanumeric characters.")
+    return cleaned
 
 
 # =============================================================================
@@ -915,6 +942,7 @@ class NeedDraftCreateRequest(BaseOfficerSchema):
     city: str = Field(default="", max_length=100)
     district: str | None = Field(default=None, max_length=100)
     state_province: str = Field(default="", max_length=100)
+    pin_code: str | None = Field(default=None, max_length=16)
     country_code: str = Field(default="IN", min_length=2, max_length=2)
 
     # 4 & 5. Urgency & Category
@@ -946,6 +974,7 @@ class NeedDraftCreateRequest(BaseOfficerSchema):
     def _sanitize_manpower(self) -> NeedDraftCreateRequest:
         if not self.manpower_required:
             self.min_manpower_required = None
+        self.pin_code = validate_optional_pin_code(self.pin_code, self.country_code)
         return self
 
 
@@ -961,6 +990,7 @@ class NeedDraftUpdateRequest(BaseOfficerSchema):
     city: str | None = Field(default=None, max_length=100)
     district: str | None = Field(default=None, max_length=100)
     state_province: str | None = Field(default=None, max_length=100)
+    pin_code: str | None = Field(default=None, max_length=16)
     country_code: str | None = Field(default=None, min_length=2, max_length=2)
 
     urgency: NeedUrgency | None = None
@@ -979,6 +1009,14 @@ class NeedDraftUpdateRequest(BaseOfficerSchema):
     contact_email: str | None = Field(default=None, max_length=320)
     is_sensitive_or_high_impact: bool | None = None
     ai_provenance: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _validate_pin_code(self) -> NeedDraftUpdateRequest:
+        if self.pin_code is not None:
+            self.pin_code = validate_optional_pin_code(
+                self.pin_code, self.country_code or "IN"
+            )
+        return self
 
 
 class NeedDraftAiAssistRequest(BaseOfficerSchema):
@@ -1007,6 +1045,7 @@ class NeedDraftAiAssistResponse(BaseModel):
     city: str = ""
     district: str | None = None
     state_province: str = ""
+    pin_code: str | None = None
     country_code: str = "IN"
     recommended_resources: list[ResourceRequirementSchema] = Field(default_factory=list)
     evidence_summary: str
@@ -1091,6 +1130,7 @@ class NeedDraftDetailResponse(NeedDraftListItem):
     description: str
     address_line: str | None = None
     district: str | None = None
+    pin_code: str | None = None
     country_code: str
     required_skills: list[SkillRequirementSchema] = Field(default_factory=list)
     manpower_required: bool = False

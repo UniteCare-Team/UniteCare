@@ -2322,6 +2322,7 @@ export interface NeedDraftDetail extends NeedDraftListItem {
   description: string;
   address_line?: string | null;
   district?: string | null;
+  pin_code?: string | null;
   country_code: string;
   required_skills: SkillRequirementInput[];
   manpower_required: boolean;
@@ -2365,6 +2366,7 @@ export interface NeedDraftCreateInput {
   city?: string;
   district?: string | null;
   state_province?: string;
+  pin_code?: string | null;
   country_code?: string;
   urgency?: NeedUrgency;
   category?: NeedCategory;
@@ -2428,6 +2430,7 @@ export interface NeedDraftAiAssistResponse {
   city: string;
   district?: string | null;
   state_province: string;
+  pin_code?: string | null;
   country_code: string;
   recommended_resources: NeedResourceRequirement[];
   evidence_summary: string;

@@ -72,6 +72,9 @@ export function MultilingualTranslationPanel({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<MultilingualTranslateResponse | null>(null);
   const [appliedFingerprint, setAppliedFingerprint] = useState<string | null>(null);
+  const [manualTranslation, setManualTranslation] = useState<string>('');
+  const [manualTranslationApplied, setManualTranslationApplied] = useState<boolean>(false);
+  const [showManualEditor, setShowManualEditor] = useState<boolean>(false);
 
   const trimmedSource = sourceText.trim();
   const isClientStale = Boolean(
@@ -83,12 +86,25 @@ export function MultilingualTranslationPanel({
     effectiveStale && result
       ? 'stale_translation'
       : result?.translation_state || 'ai_unavailable';
+  const hasActualAiTranslation = Boolean(
+    result &&
+      result.translated_text &&
+      result.translated_text.trim().length > 0 &&
+      result.translation_state === 'translated_for_human_review'
+  );
+  const translatedMatchesOriginal = Boolean(
+    hasActualAiTranslation &&
+      result?.translated_text?.trim() === result?.original_text.trim() &&
+      result?.detected_source_language !== result?.target_language
+  );
+  const isValidAiTranslation = hasActualAiTranslation && !translatedMatchesOriginal;
 
   const handleTranslate = async () => {
     if (!aiAssistEnabled || disabled || !trimmedSource) return;
     setLoading(true);
     setError(null);
     setAppliedFingerprint(null);
+    setManualTranslationApplied(false);
     try {
       const response = await apiClient.needsOfficer.translateOperationalText({
         need_id: needId || undefined,
@@ -100,6 +116,16 @@ export function MultilingualTranslationPanel({
         content_kind: contentKind,
       });
       setResult(response);
+      if (
+        response.translated_text &&
+        response.translated_text.trim().length > 0 &&
+        response.translation_state === 'translated_for_human_review'
+      ) {
+        setManualTranslation(response.translated_text);
+      } else {
+        // Keep manual translation empty when AI did not produce a translation — never insert status notices
+        setManualTranslation('');
+      }
     } catch (err) {
       setError(
         getSafeUserErrorMessage(
@@ -183,9 +209,82 @@ export function MultilingualTranslationPanel({
       </div>
 
       {!aiAssistEnabled && (
-        <p className="text-[11px] text-slate-600">
-          AI translation assistance is disabled for your account or environment. Original text stays preserved.
-        </p>
+        <div
+          data-testid="translation-disabled-notice"
+          className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600"
+        >
+          <span>
+            AI translation is unavailable (disabled for your account or environment). Original text
+            remains untouched.
+          </span>
+          {onCopyOrUseTranslation && !disabled && (
+            <button
+              type="button"
+              data-testid="toggle-manual-translation-btn"
+              onClick={() => setShowManualEditor((prev) => !prev)}
+              className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold"
+            >
+              {showManualEditor ? 'Hide Manual Translation' : 'Enter Manual Translation'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!result && showManualEditor && onCopyOrUseTranslation && !disabled && (
+        <div
+          data-testid="manual-translation-standalone-panel"
+          className="space-y-2 pt-2 border-t border-slate-200"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <div className="rounded border border-slate-200 bg-white p-2.5 space-y-1">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                Original Text (Preserved)
+              </p>
+              <p
+                data-testid="translation-original-text"
+                className="text-slate-800 whitespace-pre-wrap leading-relaxed"
+              >
+                {trimmedSource || 'No source text entered yet.'}
+              </p>
+            </div>
+            <div className="rounded border border-slate-300 bg-white p-2.5 space-y-1.5">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-700">
+                Manual Translation (Human Entered)
+              </p>
+              <textarea
+                rows={3}
+                aria-label="Manual human translation"
+                data-testid="manual-translation-input"
+                value={manualTranslation}
+                onChange={(e) => {
+                  setManualTranslation(e.target.value);
+                  setManualTranslationApplied(false);
+                }}
+                placeholder="Type your human translation here (original text is preserved until you confirm)..."
+                className="w-full px-2 py-1.5 rounded border border-slate-300 text-slate-900 text-xs"
+              />
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  data-testid="use-manual-translation-btn"
+                  disabled={!manualTranslation.trim()}
+                  onClick={() => {
+                    onCopyOrUseTranslation(manualTranslation.trim());
+                    setManualTranslationApplied(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-semibold disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                  <span>
+                    {manualTranslationApplied
+                      ? 'Manual Translation Applied'
+                      : 'Use Manual Translation in Draft'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {persistedStale && !result && (
@@ -255,24 +354,102 @@ export function MultilingualTranslationPanel({
               </p>
             </div>
 
-            <div className="rounded border border-teal-200 bg-white p-2.5 space-y-1">
-              <p className="text-[10px] font-bold uppercase tracking-wide text-teal-800">
-                AI-Assisted Translation (Human Review Required)
+            <div
+              className={`rounded border bg-white p-2.5 space-y-1.5 ${
+                isValidAiTranslation ? 'border-teal-200' : 'border-slate-300'
+              }`}
+            >
+              <p
+                data-testid="translation-result-heading"
+                className={`text-[10px] font-bold uppercase tracking-wide ${
+                  isValidAiTranslation ? 'text-teal-800' : 'text-slate-600'
+                }`}
+              >
+                {isValidAiTranslation
+                  ? 'AI-Assisted Translation (Human Review Required)'
+                  : 'Translation Unavailable — Manual Entry Optional'}
               </p>
-              {result.translated_text ? (
-                <p
-                  data-testid="translation-translated-text"
-                  className="text-slate-900 whitespace-pre-wrap leading-relaxed"
-                >
-                  {result.translated_text}
-                </p>
+              {isValidAiTranslation ? (
+                <div className="space-y-1.5">
+                  <p
+                    data-testid="translation-translated-text"
+                    className="text-slate-900 whitespace-pre-wrap leading-relaxed"
+                  >
+                    {result.translated_text}
+                  </p>
+                  {onCopyOrUseTranslation && !disabled && (
+                    <div className="pt-1 border-t border-slate-100 space-y-1">
+                      <label
+                        htmlFor={`edit-tr-${needId || submissionId || 'ctx'}`}
+                        className="block text-[10px] font-semibold text-slate-600"
+                      >
+                        Review / Edit Translated Text Before Applying (Original Remains Separate)
+                      </label>
+                      <textarea
+                        id={`edit-tr-${needId || submissionId || 'ctx'}`}
+                        rows={2}
+                        data-testid="manual-translation-input"
+                        value={manualTranslation}
+                        onChange={(e) => {
+                          setManualTranslation(e.target.value);
+                          setAppliedFingerprint(null);
+                        }}
+                        className="w-full px-2 py-1 rounded border border-slate-300 text-slate-900 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
               ) : (
-                <p
-                  data-testid="translation-unavailable-text"
-                  className="text-slate-600 italic"
-                >
-                  No translation produced ({result.ai_availability_state}). Review the preserved original text manually.
-                </p>
+                <div className="space-y-2">
+                  <p
+                    data-testid="translation-unavailable-text"
+                    className="text-slate-600 text-[11px]"
+                  >
+                    No AI translation was generated ({result.ai_availability_state}). The original
+                    text has not been translated or modified.
+                  </p>
+                  {onCopyOrUseTranslation && !disabled && (
+                    <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                      <label
+                        htmlFor={`manual-tr-${needId || submissionId || 'ctx'}`}
+                        className="block text-[10px] font-semibold text-slate-700"
+                      >
+                        Manual Translation (Human Entered — Optional)
+                      </label>
+                      <textarea
+                        id={`manual-tr-${needId || submissionId || 'ctx'}`}
+                        rows={3}
+                        data-testid="manual-translation-input"
+                        value={manualTranslation}
+                        onChange={(e) => {
+                          setManualTranslation(e.target.value);
+                          setManualTranslationApplied(false);
+                        }}
+                        placeholder="Enter a manual translation if needed..."
+                        className="w-full px-2 py-1.5 rounded border border-slate-300 text-slate-900 text-xs"
+                      />
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          data-testid="use-manual-translation-btn"
+                          disabled={!manualTranslation.trim()}
+                          onClick={() => {
+                            onCopyOrUseTranslation(manualTranslation.trim());
+                            setManualTranslationApplied(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                          <span>
+                            {manualTranslationApplied
+                              ? 'Manual Translation Applied'
+                              : 'Use Manual Translation in Draft'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -303,7 +480,7 @@ export function MultilingualTranslationPanel({
           )}
 
           {onCopyOrUseTranslation &&
-            result.translated_text &&
+            isValidAiTranslation &&
             !effectiveStale &&
             result.translation_state === 'translated_for_human_review' && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -314,7 +491,9 @@ export function MultilingualTranslationPanel({
                   type="button"
                   data-testid="use-translation-btn"
                   onClick={() => {
-                    onCopyOrUseTranslation(result.translated_text || '');
+                    onCopyOrUseTranslation(
+                      manualTranslation.trim() || result.translated_text || ''
+                    );
                     setAppliedFingerprint(result.source_context_fingerprint || 'applied');
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-[11px] font-semibold"

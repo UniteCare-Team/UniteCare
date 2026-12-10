@@ -5630,6 +5630,7 @@ class NeedsOfficerService:
             description=need.description,
             address_line=need.address_line,
             district=need.district,
+            pin_code=need.pin_code,
             country_code=need.country_code,
             required_skills=[
                 SkillRequirementSchema(**item) for item in (need.required_skills or [])
@@ -5820,6 +5821,7 @@ class NeedsOfficerService:
             city=payload.city.strip(),
             district=payload.district.strip() if payload.district else None,
             state_province=payload.state_province.strip(),
+            pin_code=payload.pin_code,
             country_code=payload.country_code.strip().upper(),
             required_resources=[r.model_dump() for r in payload.required_resources],
             required_skills=normalized_skills,
@@ -5993,6 +5995,15 @@ class NeedsOfficerService:
             need.state_province = payload.state_province.strip()
         if payload.country_code is not None:
             need.country_code = payload.country_code.strip().upper()
+        if "pin_code" in payload.model_fields_set:
+            from app.needs_officer.schemas import validate_optional_pin_code
+
+            try:
+                need.pin_code = validate_optional_pin_code(
+                    payload.pin_code, need.country_code
+                )
+            except ValueError as exc:
+                raise NeedsOfficerValidationError(str(exc)) from exc
         if payload.urgency is not None:
             need.urgency = payload.urgency.value
         if payload.category is not None:
@@ -6041,6 +6052,7 @@ class NeedsOfficerService:
                 "city",
                 "district",
                 "state_province",
+                "pin_code",
                 "urgency",
                 "category",
                 "required_resources",
@@ -6303,7 +6315,7 @@ class NeedsOfficerService:
                 if baseline_qty > 0:
                     recommended_resources.append(
                         ResourceRequirementSchema(
-                            name="Emergency Food Ration Kits (AI suggested baseline from reported count)",
+                            name="Emergency Food Ration Kits",
                             quantity=baseline_qty,
                             unit="kits",
                         )
@@ -6314,7 +6326,7 @@ class NeedsOfficerService:
                 if baseline_qty > 0:
                     recommended_resources.append(
                         ResourceRequirementSchema(
-                            name="Essential Medical Support Packs (AI suggested baseline from reported count)",
+                            name="Essential Medical Support Packs",
                             quantity=baseline_qty,
                             unit="packs",
                         )
@@ -6359,10 +6371,8 @@ class NeedsOfficerService:
             if group is not None and group.title.strip()
             else primary_sub.title.strip()
         )
-        problem_summary = (
-            "[AI-suggested draft summary — requires human verification]\n"
-            + "\n".join(summary_lines[:6])
-        )
+        # Keep problem_summary strictly operational need content — never embed AI status/review notices.
+        problem_summary = "\n".join(summary_lines[:6])
         evidence_summary = (
             f"Synthesized from {len(subs)} non-PII field report(s); "
             f"{total_attachments} attachment(s) on file; "
@@ -6371,6 +6381,12 @@ class NeedsOfficerService:
         baseline_locality = (
             group.locality if group and group.locality else primary_sub.locality
         )
+        raw_baseline_pin = (
+            group.primary_pin_code
+            if group and group.primary_pin_code
+            else primary_sub.pin_code
+        )
+        baseline_pin_code = (raw_baseline_pin or "").strip() or None
 
         # Optional regeneration cooldown tracking when regenerating for an existing draft
         previous_generated_at: datetime | None = None
@@ -6409,9 +6425,7 @@ class NeedsOfficerService:
         )
         if p6_notes:
             problem_summary = (
-                problem_summary
-                + "\n[Officer-reviewed Phase 6 extraction notes]\n"
-                + "\n".join(f"- {n}" for n in p6_notes[:5])
+                problem_summary + "\n" + "\n".join(f"- {n}" for n in p6_notes[:5])
             )
         if p6_conflicts:
             deterministic_conflicts = list(
@@ -6452,6 +6466,25 @@ class NeedsOfficerService:
                 else f"draft-assist-{str(primary_sub.id)[:8]}"
             ),
         )
+        populated_suggested_fields = [
+            "title",
+            "description",
+            "category",
+            "urgency",
+        ]
+        if draft_result.locality:
+            populated_suggested_fields.append("locality")
+        if primary_sub.city and primary_sub.city.strip():
+            populated_suggested_fields.append("city")
+        if primary_sub.district and primary_sub.district.strip():
+            populated_suggested_fields.append("district")
+        if primary_sub.state_province and primary_sub.state_province.strip():
+            populated_suggested_fields.append("state_province")
+        if baseline_pin_code:
+            populated_suggested_fields.append("pin_code")
+        if draft_result.recommended_resources:
+            populated_suggested_fields.append("required_resources")
+
         provenance = {
             **draft_result.provenance_fields,
             "user_ai_assist_enabled": user_ai_assist_enabled,
@@ -6461,14 +6494,7 @@ class NeedsOfficerService:
             "assessment_group_id": str(group.id) if group else None,
             "source_submission_ids": [str(s.id) for s in subs],
             "uncertain_fields": sorted(uncertain_fields),
-            "suggested_fields": [
-                "title",
-                "description",
-                "category",
-                "urgency",
-                "locality",
-                "required_resources",
-            ],
+            "suggested_fields": populated_suggested_fields,
         }
         deterministic_baseline = {
             "suggested_title": suggested_title,
@@ -6476,6 +6502,7 @@ class NeedsOfficerService:
             "category": dominant_cat.value,
             "urgency": highest_urg.value,
             "locality": baseline_locality,
+            "pin_code": baseline_pin_code,
             "recommended_resources": [r.model_dump() for r in recommended_resources],
         }
 
@@ -6510,6 +6537,7 @@ class NeedsOfficerService:
             city=primary_sub.city,
             district=primary_sub.district,
             state_province=primary_sub.state_province,
+            pin_code=baseline_pin_code,
             country_code=primary_sub.country_code or "IN",
             recommended_resources=draft_result.recommended_resources,
             evidence_summary=evidence_summary,

@@ -1762,3 +1762,103 @@ test('needsOfficer translation client handles languages, success, disabled, stal
     client.needsOfficer.translateOperationalText({ need_id: 'need-1', target_language: 'hi' })
   );
 });
+
+test('BUG-MT05-04: NeedDraft create, update, assist, and approval preserve optional pin_code', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (init?.body && typeof init.body === 'string') {
+      bodies.push(JSON.parse(init.body));
+    }
+    if (url.endsWith('/api/v1/needs-officer/drafts/assist')) {
+      return new Response(
+        JSON.stringify({
+          suggested_title: 'Gosaba Ration Kits',
+          problem_summary: '35 families need dry food rations.',
+          category: 'food_and_nutrition',
+          urgency: 'high',
+          locality: 'Gosaba',
+          city: 'South 24 Parganas',
+          district: 'South 24 Parganas',
+          state_province: 'West Bengal',
+          pin_code: '743370',
+          country_code: 'IN',
+          recommended_resources: [],
+          evidence_summary: 'Synthesized from 1 report.',
+          source_report_references: [],
+          uncertain_fields: [],
+          verification_warnings: [],
+          ai_provenance: { external_ai_used: false },
+          external_ai_used: false,
+          ai_availability_state: 'ai_disabled',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        id: 'draft-pin-1',
+        title: 'Gosaba Ration Kits',
+        description: '35 families need dry food rations.',
+        category: 'food_and_nutrition',
+        urgency: 'high',
+        workflow_status: 'draft',
+        locality: 'Gosaba',
+        city: 'South 24 Parganas',
+        district: 'South 24 Parganas',
+        state_province: 'West Bengal',
+        pin_code: '743370',
+        country_code: 'IN',
+        required_skills: [],
+        manpower_required: false,
+        required_resources: [],
+        is_sensitive_or_high_impact: false,
+        required_approvals_count: 1,
+        policy_label: 'Standard',
+        fields_requiring_confirmation: [],
+        source_submissions_count: 1,
+        source_submissions: [],
+        approval_history: [],
+        audit_history: [],
+        created_by_name: 'Officer',
+        missing_required_fields: [],
+        created_at: '2026-12-10T00:00:00Z',
+        updated_at: '2026-12-10T00:00:00Z',
+        completed_approvals_count: 0,
+        can_caller_approve_now: true,
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const client = new ApiClient({
+    baseUrl: 'https://api.unitecare.test',
+    fetchFn: mockFetch,
+    getAuthToken: () => 'token-officer',
+  });
+
+  const assisted = await client.needsOfficer.assistDraftWithAi({
+    source_submission_ids: ['sub-1'],
+  });
+  assert.equal(assisted.pin_code, '743370');
+
+  const created = await client.needsOfficer.createDraft({
+    title: 'Gosaba Ration Kits',
+    description: '35 families need dry food rations.',
+    city: 'South 24 Parganas',
+    state_province: 'West Bengal',
+    pin_code: '743370',
+    country_code: 'IN',
+  });
+  assert.equal(created.pin_code, '743370');
+  assert.equal(bodies[1].pin_code, '743370');
+
+  const updated = await client.needsOfficer.updateDraft('draft-pin-1', {
+    pin_code: '743371',
+  });
+  assert.equal(updated.pin_code, '743370');
+  assert.equal(bodies[2].pin_code, '743371');
+
+  const approval = await client.needsOfficer.getApproval('draft-pin-1');
+  assert.equal(approval.pin_code, '743370');
+});
