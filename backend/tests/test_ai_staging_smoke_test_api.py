@@ -7,7 +7,6 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.ai.dependencies import get_ai_gateway
-from app.ai.enums import AIErrorCategory
 from app.ai.smoke_test import SmokeTestResult
 from app.auth.dependencies import get_audit_logger
 from app.core.config import Settings
