@@ -189,6 +189,7 @@ class PricingStatus(StrEnum):
     """Zero-billing verification state for registered models."""
 
     VERIFIED_FREE = "verified_free"
+    TRIAL_ONLY = "trial_only"
     PAID = "paid"
     UNKNOWN = "unknown"
     NOT_AVAILABLE = "not_available"

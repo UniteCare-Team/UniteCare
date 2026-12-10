@@ -39,9 +39,6 @@ from app.ai.schemas import (
     ModelSpec,
     MultimodalAttachment,
     RetryPolicy,
-    SummarizationInput,
-    SummarizationOutput,
-    TaskConfig,
 )
 from app.core.config import Settings
 
@@ -50,6 +47,8 @@ def _base_test_settings(**overrides: object) -> Settings:
     params: dict[str, object] = {
         "environment": "test",
         "ai_enabled": True,
+        "ai_text_summarization_enabled": True,
+        "ai_image_document_ocr_enabled": True,
         "ai_allow_mock_provider": True,
         "ai_allow_paid_models": False,
         "ai_allow_billing_upgrade": False,
@@ -360,26 +359,23 @@ def test_timeout_retry_bounds_cooldown_and_quota_exhaustion() -> None:
     accountant = UsageAccountant()
 
     tasks = build_default_task_registry()
+    base_sum = tasks.get(TaskIdentifier.TEXT_SUMMARIZATION.value)
+    assert base_sum is not None
     tasks.register(
-        TaskConfig(
-            task_id="test_retry_task",
-            purpose="Test bounded retries and cooldowns",
-            required_input_modalities=(Modality.TEXT,),
-            required_output_modalities=(Modality.TEXT, Modality.STRUCTURED_JSON),
-            requires_structured_json=True,
-            input_schema=SummarizationInput,
-            output_schema=SummarizationOutput,
-            primary_model=MOCK_TEXT_STRUCTURED_MODEL,
-            fallback_models=(),
-            allowed_providers=(AIProviderId.MOCK,),
-            retry_policy=RetryPolicy(
-                max_retries=1,
-                initial_backoff_seconds=0.0,
-                max_backoff_seconds=0.0,
-                retryable_categories=(AIErrorCategory.TIMEOUT,),
-            ),
-            cooldown_seconds=60,
-            max_daily_requests=3,
+        base_sum.model_copy(
+            update={
+                "primary_model": MOCK_TEXT_STRUCTURED_MODEL,
+                "fallback_models": (),
+                "allowed_providers": (AIProviderId.MOCK,),
+                "retry_policy": RetryPolicy(
+                    max_retries=1,
+                    initial_backoff_seconds=0.0,
+                    max_backoff_seconds=0.0,
+                    retryable_categories=(AIErrorCategory.TIMEOUT,),
+                ),
+                "cooldown_seconds": 60,
+                "max_daily_requests": 3,
+            }
         )
     )
 
@@ -420,7 +416,7 @@ def test_timeout_retry_bounds_cooldown_and_quota_exhaustion() -> None:
     )
     retry_ok = gw.execute(
         AIRequest(
-            task_id="test_retry_task",
+            task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Field observation text for retry verification."},
         )
     )
@@ -435,7 +431,7 @@ def test_timeout_retry_bounds_cooldown_and_quota_exhaustion() -> None:
     )
     rl_resp = gw.execute(
         AIRequest(
-            task_id="test_retry_task",
+            task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Field observation text for rate limit test."},
         )
     )
@@ -446,7 +442,7 @@ def test_timeout_retry_bounds_cooldown_and_quota_exhaustion() -> None:
     # Subsequent call sees OPEN circuit / cooldown without invoking provider
     cd_resp = gw.execute(
         AIRequest(
-            task_id="test_retry_task",
+            task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Field observation text during cooldown."},
         )
     )
@@ -458,7 +454,7 @@ def test_timeout_retry_bounds_cooldown_and_quota_exhaustion() -> None:
     cooldowns.reset()
     quota_resp = gw.execute(
         AIRequest(
-            task_id="test_retry_task",
+            task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Field observation text after quota exhausted."},
         )
     )

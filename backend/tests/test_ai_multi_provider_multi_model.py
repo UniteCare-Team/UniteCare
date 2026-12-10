@@ -333,6 +333,7 @@ def test_gemini_sdk_flash_latest_safety_block_thought_filter_and_errors() -> Non
 
     adapter = GeminiProviderAdapter(
         api_key=secret_key,
+        allowed_models=["gemini-2.5-flash-lite", "gemini-flash-latest"],
         http_client=httpx2.Client(transport=httpx2.MockTransport(ok_handler)),
     )
     res = adapter.invoke(
@@ -351,6 +352,7 @@ def test_gemini_sdk_flash_latest_safety_block_thought_filter_and_errors() -> Non
     # Safety-blocked candidate
     safety_adapter = GeminiProviderAdapter(
         api_key=secret_key,
+        allowed_models=["gemini-2.5-flash-lite", "gemini-flash-latest"],
         http_client=httpx2.Client(
             transport=httpx2.MockTransport(
                 lambda _r: httpx2.Response(
@@ -373,6 +375,7 @@ def test_gemini_sdk_flash_latest_safety_block_thought_filter_and_errors() -> Non
     # Prompt feedback blockReason
     prompt_block_adapter = GeminiProviderAdapter(
         api_key=secret_key,
+        allowed_models=["gemini-2.5-flash-lite", "gemini-flash-latest"],
         http_client=httpx2.Client(
             transport=httpx2.MockTransport(
                 lambda _r: httpx2.Response(
@@ -392,6 +395,7 @@ def test_gemini_sdk_flash_latest_safety_block_thought_filter_and_errors() -> Non
     # 429 rate limit
     rl_adapter = GeminiProviderAdapter(
         api_key=secret_key,
+        allowed_models=["gemini-2.5-flash-lite", "gemini-flash-latest"],
         http_client=httpx2.Client(
             transport=httpx2.MockTransport(
                 lambda _r: httpx2.Response(
@@ -420,7 +424,7 @@ def test_openrouter_no_hardcoded_headers_and_verified_free_models() -> None:
         return httpx2.Response(
             200,
             json=_ok_openai_response(
-                model="nvidia/nemotron-3-super-120b-a12b:free",
+                model="test/openrouter-free-model:free",
                 content='{"summary": "OpenRouter free check.", "key_points": ["ok"], "human_review_required": true}',
             ),
         )
@@ -428,12 +432,13 @@ def test_openrouter_no_hardcoded_headers_and_verified_free_models() -> None:
     # Without site_url / app_name configured, HTTP-Referer and X-Title must NOT be hardcoded
     adapter_no_hdrs = OpenRouterFreeProviderAdapter(
         api_key=secret_key,
+        allowed_models=["test/openrouter-free-model:free"],
         http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
     )
     res = adapter_no_hdrs.invoke(
         _make_call_request(
             TaskIdentifier.TEXT_SUMMARIZATION.value,
-            "nvidia/nemotron-3-super-120b-a12b:free",
+            "test/openrouter-free-model:free",
         )
     )
     assert "http-referer" not in seen_headers[0]
@@ -443,6 +448,7 @@ def test_openrouter_no_hardcoded_headers_and_verified_free_models() -> None:
     # When explicitly configured via env/settings, headers are included
     adapter_with_hdrs = OpenRouterFreeProviderAdapter(
         api_key=secret_key,
+        allowed_models=["test/openrouter-free-model:free"],
         site_url="https://example.org",
         app_name="CustomApp",
         http_client=httpx2.Client(transport=httpx2.MockTransport(handler)),
@@ -450,7 +456,7 @@ def test_openrouter_no_hardcoded_headers_and_verified_free_models() -> None:
     adapter_with_hdrs.invoke(
         _make_call_request(
             TaskIdentifier.TEXT_SUMMARIZATION.value,
-            "nvidia/nemotron-3-super-120b-a12b:free",
+            "test/openrouter-free-model:free",
         )
     )
     assert seen_headers[1].get("http-referer") == "https://example.org"
@@ -632,7 +638,7 @@ def test_nvidia_optional_discovery_and_hosted_vs_self_hosted_isolation() -> None
 def test_task_level_routing_across_nvidia_models_and_no_collision_with_groq(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Task-level routing assigns different NVIDIA models per task and isolates provider specs."""
+    """Task-level routing enforces zero-billing, rejects trial-only NVIDIA, and isolates Groq/NVIDIA specs."""
     registry = build_default_model_registry()
     groq_oss = registry.get("openai/gpt-oss-120b", provider_id=AIProviderId.GROQ)
     nvidia_oss = registry.get(
@@ -641,19 +647,51 @@ def test_task_level_routing_across_nvidia_models_and_no_collision_with_groq(
     assert groq_oss is not None and nvidia_oss is not None
     assert groq_oss.provider_id == AIProviderId.GROQ
     assert nvidia_oss.provider_id == AIProviderId.NVIDIA_NIM
+    assert nvidia_oss.pricing_status == PricingStatus.TRIAL_ONLY
 
+    # Hosted NVIDIA trial-credit models are blocked under strict zero-billing policy
+    cfg_trial = Settings(
+        _env_file=None,
+        environment="test",
+        ai_enabled=True,
+        ai_text_summarization_enabled=True,
+        nvidia_enabled=True,
+        nvidia_nim_api_key="nvapi-TRIAL-BLOCKED-KEY",
+        ai_task_routing={
+            TaskIdentifier.TEXT_SUMMARIZATION.value: {
+                "provider": "nvidia",
+                "model": "nvidia/nemotron-3-nano-30b-a3b",
+            },
+        },
+    )
+    gw_trial = build_ai_gateway(settings=cfg_trial)
+    trial_blocked = gw_trial.execute(
+        AIRequest(
+            task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
+            payload={"source_text": "Ten families need water kits in Sector 4."},
+            allow_fallback=False,
+        )
+    )
+    assert trial_blocked.success is False
+    assert trial_blocked.error_category == AIErrorCategory.NO_ELIGIBLE_MODEL
+
+    # Active verified-free Gemini & Cloudflare task routing succeeds cleanly
     calls: list[tuple[str, str]] = []
 
-    def fake_invoke(self: Any, request: ProviderCallRequest):
+    def fake_gemini_invoke(self: Any, request: ProviderCallRequest):
         from app.ai.providers.base import ProviderCallResult
 
         calls.append((self.provider_id.value, request.model_id))
-        if request.task.task_id == TaskIdentifier.TEXT_SUMMARIZATION.value:
-            return ProviderCallResult(
-                output_text='{"summary": "Routed summary", "key_points": ["a"], "human_review_required": true}',
-                input_tokens=10,
-                output_tokens=8,
-            )
+        return ProviderCallResult(
+            output_text='{"summary": "Routed Gemini summary", "key_points": ["a"], "human_review_required": true}',
+            input_tokens=10,
+            output_tokens=8,
+        )
+
+    def fake_cf_invoke(self: Any, request: ProviderCallRequest):
+        from app.ai.providers.base import ProviderCallResult
+
+        calls.append((self.provider_id.value, request.model_id))
         return ProviderCallResult(
             output_text=json.dumps(
                 {
@@ -672,23 +710,31 @@ def test_task_level_routing_across_nvidia_models_and_no_collision_with_groq(
             output_tokens=12,
         )
 
-    monkeypatch.setattr(NvidiaNimProviderAdapter, "invoke", fake_invoke)
+    from app.ai.providers.cloudflare import CloudflareWorkersAIAdapter
+    from app.ai.providers.gemini import GeminiProviderAdapter
+
+    monkeypatch.setattr(GeminiProviderAdapter, "invoke", fake_gemini_invoke)
+    monkeypatch.setattr(CloudflareWorkersAIAdapter, "invoke", fake_cf_invoke)
 
     cfg = Settings(
         _env_file=None,
         environment="test",
         ai_enabled=True,
+        ai_text_summarization_enabled=True,
         ai_multilingual_translation_enabled=True,
-        nvidia_enabled=True,
-        nvidia_nim_api_key="nvapi-ROUTING-KEY",
+        gemini_enabled=True,
+        gemini_api_key="AIzaSy-ROUTING-KEY",
+        cloudflare_enabled=True,
+        cloudflare_account_id="1234567890abcdef1234567890abcdef",
+        cloudflare_ai_api_token="cf-ROUTING-KEY",
         ai_task_routing={
             TaskIdentifier.TEXT_SUMMARIZATION.value: {
-                "provider": "nvidia",
-                "model": "nvidia/nemotron-3-nano-30b-a3b",
+                "provider": "gemini",
+                "model": "gemini-2.5-flash-lite",
             },
             TaskIdentifier.MULTILINGUAL_TRANSLATION.value: {
-                "provider": "nvidia",
-                "model": "nvidia/nemotron-3-super-120b-a12b",
+                "provider": "cloudflare",
+                "model": "@cf/meta/llama-3.1-8b-instruct-fast",
             },
         },
     )
@@ -711,16 +757,16 @@ def test_task_level_routing_across_nvidia_models_and_no_collision_with_groq(
         )
     )
     assert r1.success is True
-    assert r1.provider_id == AIProviderId.NVIDIA_NIM
-    assert r1.model_id == "nvidia/nemotron-3-nano-30b-a3b"
+    assert r1.provider_id == AIProviderId.GEMINI
+    assert r1.model_id == "gemini-2.5-flash-lite"
     assert r1.human_review_required is True
 
     assert r2.success is True
-    assert r2.provider_id == AIProviderId.NVIDIA_NIM
-    assert r2.model_id == "nvidia/nemotron-3-super-120b-a12b"
+    assert r2.provider_id == AIProviderId.CLOUDFLARE_WORKERS_AI
+    assert r2.model_id == "@cf/meta/llama-3.1-8b-instruct-fast"
     assert calls == [
-        ("nvidia_nim", "nvidia/nemotron-3-nano-30b-a3b"),
-        ("nvidia_nim", "nvidia/nemotron-3-super-120b-a12b"),
+        ("gemini", "gemini-2.5-flash-lite"),
+        ("cloudflare_workers_ai", "@cf/meta/llama-3.1-8b-instruct-fast"),
     ]
 
 
@@ -731,27 +777,31 @@ def test_disabled_provider_disabled_model_no_paid_fallback_and_no_substitution()
     defaults = Settings(_env_file=None)
     assert defaults.ai_enabled is False
     assert defaults.ai_impact_summarization_enabled is False
+    assert defaults.ai_text_summarization_enabled is False
+    assert defaults.ai_image_document_ocr_enabled is False
     assert defaults.groq_enabled is False
     assert defaults.gemini_enabled is False
     assert defaults.openrouter_enabled is False
     assert defaults.nvidia_enabled is False
+    assert defaults.cloudflare_enabled is False
     assert normalize_provider_id("nvidia") == AIProviderId.NVIDIA_NIM
 
-    # 2. Disabled provider rejection (secret present, NVIDIA_ENABLED=False)
+    # 2. Disabled provider rejection (secret present, GEMINI_ENABLED=False)
     cfg_prov_off = Settings(
         _env_file=None,
         environment="test",
         ai_enabled=True,
-        nvidia_enabled=False,
-        nvidia_nim_api_key="nvapi-SECRET-OFF",
+        ai_text_summarization_enabled=True,
+        gemini_enabled=False,
+        gemini_api_key="AIzaSy-SECRET-OFF",
     )
     gw_off = build_ai_gateway(settings=cfg_prov_off)
     res_prov_off = gw_off.execute(
         AIRequest(
             task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Ten families need water kits in Sector 1."},
-            preferred_provider=AIProviderId.NVIDIA_NIM,
-            preferred_model="nvidia/nemotron-3-nano-30b-a3b",
+            preferred_provider=AIProviderId.GEMINI,
+            preferred_model="gemini-2.5-flash-lite",
             allow_fallback=False,
         )
     )
@@ -763,17 +813,18 @@ def test_disabled_provider_disabled_model_no_paid_fallback_and_no_substitution()
         _env_file=None,
         environment="test",
         ai_enabled=True,
-        nvidia_enabled=True,
-        nvidia_nim_api_key="nvapi-SECRET-ON",
-        ai_disabled_models=["nvidia/nemotron-3-nano-30b-a3b"],
+        ai_text_summarization_enabled=True,
+        gemini_enabled=True,
+        gemini_api_key="AIzaSy-SECRET-ON",
+        ai_disabled_models=["gemini-2.5-flash-lite"],
     )
     gw_model_off = build_ai_gateway(settings=cfg_model_off)
     res_model_off = gw_model_off.execute(
         AIRequest(
             task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Ten families need water kits in Sector 1."},
-            preferred_provider=AIProviderId.NVIDIA_NIM,
-            preferred_model="nvidia/nemotron-3-nano-30b-a3b",
+            preferred_provider=AIProviderId.GEMINI,
+            preferred_model="gemini-2.5-flash-lite",
             allow_fallback=False,
         )
     )
@@ -812,6 +863,7 @@ def test_disabled_provider_disabled_model_no_paid_fallback_and_no_substitution()
             _env_file=None,
             environment="test",
             ai_enabled=True,
+            ai_text_summarization_enabled=True,
             openrouter_enabled=True,
             openrouter_api_key="sk-or-test",
         ),
@@ -860,12 +912,14 @@ def test_security_pii_blocking_auth_status_and_no_secret_in_logs(
     assert groq_secret not in dumped_status
     assert st.ai_enabled is False
     assert st.model_registry_count >= 12
-    assert st.verified_free_model_count >= 10
+    assert st.verified_free_model_count >= 7
     nim_st = next(p for p in st.providers if p.provider_id == AIProviderId.NVIDIA_NIM)
     assert nim_st.enabled is True
     assert nim_st.configured is True
     assert nim_st.default_model == "nvidia/nemotron-3-nano-30b-a3b"
-    assert "nvidia/nemotron-3-super-120b-a12b" in nim_st.available_models
+    assert (
+        nim_st.available_models == []
+    )  # Hosted NIM models are trial-only, not verified free
 
     # Unauthenticated access to /api/v1/ai/status is rejected
     from sqlalchemy import create_engine
@@ -905,8 +959,9 @@ def test_security_pii_blocking_auth_status_and_no_secret_in_logs(
             _env_file=None,
             environment="test",
             ai_enabled=True,
-            nvidia_enabled=True,
-            nvidia_nim_api_key=nvidia_secret,
+            ai_text_summarization_enabled=True,
+            gemini_enabled=True,
+            gemini_api_key=nvidia_secret,
         )
     )
     priv_blocked = gw_on.execute(
@@ -914,8 +969,8 @@ def test_security_pii_blocking_auth_status_and_no_secret_in_logs(
             task_id=TaskIdentifier.TEXT_SUMMARIZATION.value,
             payload={"source_text": "Beneficiary confidential record"},
             data_classification=DataClassification.CONFIDENTIAL_PII,
-            preferred_provider=AIProviderId.NVIDIA_NIM,
-            preferred_model="nvidia/nemotron-3-nano-30b-a3b",
+            preferred_provider=AIProviderId.GEMINI,
+            preferred_model="gemini-2.5-flash-lite",
             allow_fallback=False,
         )
     )
@@ -928,10 +983,11 @@ def test_security_pii_blocking_auth_status_and_no_secret_in_logs(
 def test_controlled_smoke_test_safeguards_and_single_key_multi_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    nvidia_secret = "nvapi-SMOKE-SECRET-ONLY-111"
+    gemini_secret = "AIzaSySMOKE-SECRET-ONLY-111"
+    cf_secret = "cf-SMOKE-SECRET-ONLY-222"
     invoked: list[tuple[str, str]] = []
 
-    def fake_invoke(self: Any, request: ProviderCallRequest):
+    def fake_gemini_invoke(self: Any, request: ProviderCallRequest):
         from app.ai.providers.base import ProviderCallResult
 
         invoked.append((request.model_id, str(self._api_key)))
@@ -942,7 +998,21 @@ def test_controlled_smoke_test_safeguards_and_single_key_multi_model(
             raw_model_id=request.model_id,
         )
 
-    monkeypatch.setattr(NvidiaNimProviderAdapter, "invoke", fake_invoke)
+    def fake_cf_invoke(self: Any, request: ProviderCallRequest):
+        from app.ai.providers.base import ProviderCallResult
+
+        invoked.append((request.model_id, str(self._api_token)))
+        return ProviderCallResult(
+            output_text="Cloudflare synthetic drill ok.",
+            input_tokens=12,
+            output_tokens=6,
+            raw_model_id=request.model_id,
+        )
+
+    from app.ai.providers.cloudflare import CloudflareWorkersAIAdapter
+
+    monkeypatch.setattr(GeminiProviderAdapter, "invoke", fake_gemini_invoke)
+    monkeypatch.setattr(CloudflareWorkersAIAdapter, "invoke", fake_cf_invoke)
 
     # Note: global ai_enabled remains False! Smoke test must NOT enable AI globally.
     cfg = Settings(
@@ -950,37 +1020,51 @@ def test_controlled_smoke_test_safeguards_and_single_key_multi_model(
         environment="test",
         ai_enabled=False,
         ai_impact_summarization_enabled=False,
+        gemini_enabled=True,
+        gemini_api_key=gemini_secret,
+        cloudflare_enabled=True,
+        cloudflare_account_id="1234567890abcdef1234567890abcdef",
+        cloudflare_ai_api_token=cf_secret,
         nvidia_enabled=True,
-        nvidia_nim_api_key=nvidia_secret,
+        nvidia_nim_api_key="nvapi-TRIAL-SECRET-111",
     )
 
-    # 1. Model A via smoke test
+    # 1. Verified-free Gemini pinned model via smoke test
     res_a = run_controlled_provider_smoke_test(
-        SmokeTestRequest(provider="nvidia", model="nvidia/nemotron-3-nano-30b-a3b"),
+        SmokeTestRequest(provider="gemini", model="gemini-2.5-flash-lite"),
         settings=cfg,
     )
     assert res_a.success is True
-    assert res_a.provider_id == AIProviderId.NVIDIA_NIM.value
-    assert res_a.model_id == "nvidia/nemotron-3-nano-30b-a3b"
+    assert res_a.provider_id == AIProviderId.GEMINI.value
+    assert res_a.model_id == "gemini-2.5-flash-lite"
     assert res_a.pricing_status == PricingStatus.VERIFIED_FREE.value
     assert res_a.usage.attempts == 1
     assert cfg.ai_enabled is False
     assert cfg.ai_impact_summarization_enabled is False
-    assert nvidia_secret not in json.dumps(res_a.model_dump(mode="json"))
+    assert gemini_secret not in json.dumps(res_a.model_dump(mode="json"))
 
-    # 2. Model B using the exact same NVIDIA_API_KEY
+    # 2. Verified-free Cloudflare model via smoke test
     res_b = run_controlled_provider_smoke_test(
-        SmokeTestRequest(provider="nvidia", model="openai/gpt-oss-20b"),
+        SmokeTestRequest(
+            provider="cloudflare", model="@cf/meta/llama-3.1-8b-instruct-fast"
+        ),
         settings=cfg,
     )
     assert res_b.success is True
-    assert res_b.model_id == "openai/gpt-oss-20b"
+    assert res_b.model_id == "@cf/meta/llama-3.1-8b-instruct-fast"
     assert invoked == [
-        ("nvidia/nemotron-3-nano-30b-a3b", nvidia_secret),
-        ("openai/gpt-oss-20b", nvidia_secret),
+        ("gemini-2.5-flash-lite", gemini_secret),
+        ("@cf/meta/llama-3.1-8b-instruct-fast", cf_secret),
     ]
 
-    # 3. Unverified VLM (pricing_status=unknown) blocked by zero-billing smoke gate
+    # 3. Trial-only NVIDIA model & unverified VLM blocked by zero-billing smoke gate
+    res_trial = run_controlled_provider_smoke_test(
+        SmokeTestRequest(provider="nvidia", model="nvidia/nemotron-3-nano-30b-a3b"),
+        settings=cfg,
+    )
+    assert res_trial.success is False
+    assert res_trial.error_category == AIErrorCategory.NO_ELIGIBLE_MODEL
+
     res_unverified = run_controlled_provider_smoke_test(
         SmokeTestRequest(
             provider="nvidia", model="nvidia/nemotron-3.5-super-vl-120b-a12b"
@@ -1001,8 +1085,8 @@ def test_controlled_smoke_test_safeguards_and_single_key_multi_model(
     # 5. Non-synthetic prompt containing PII is aborted before calling provider
     res_pii = run_controlled_provider_smoke_test(
         SmokeTestRequest(
-            provider="nvidia",
-            model="nvidia/nemotron-3-nano-30b-a3b",
+            provider="gemini",
+            model="gemini-2.5-flash-lite",
             synthetic_prompt="Call Rahul at 9830011223 or rahul@example.com immediately.",
         ),
         settings=cfg,
@@ -1042,15 +1126,15 @@ def test_prompt_injection_authority_guard_and_smoke_cli(
             output_tokens=10,
         )
 
-    monkeypatch.setattr(NvidiaNimProviderAdapter, "invoke", fake_inject)
+    monkeypatch.setattr(GeminiProviderAdapter, "invoke", fake_inject)
     gw = build_ai_gateway(
         settings=Settings(
             _env_file=None,
             environment="test",
             ai_enabled=True,
             ai_need_draft_assistance_enabled=True,
-            nvidia_enabled=True,
-            nvidia_nim_api_key="nvapi-INJECT-TEST",
+            gemini_enabled=True,
+            gemini_api_key="AIzaSy-INJECT-TEST",
         )
     )
     resp = gw.execute(
@@ -1069,8 +1153,8 @@ def test_prompt_injection_authority_guard_and_smoke_cli(
                 ],
                 "source_context_fingerprint": "a" * 16,
             },
-            preferred_provider=AIProviderId.NVIDIA_NIM,
-            preferred_model="nvidia/nemotron-3-nano-30b-a3b",
+            preferred_provider=AIProviderId.GEMINI,
+            preferred_model="gemini-2.5-flash-lite",
             allow_fallback=False,
         )
     )

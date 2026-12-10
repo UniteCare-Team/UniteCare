@@ -89,6 +89,8 @@ _TASK_SETTINGS_FLAGS: dict[str, str] = {
     ),
     TaskIdentifier.INVENTORY_ASSISTANCE.value: "ai_inventory_assistance_enabled",
     TaskIdentifier.MULTILINGUAL_TRANSLATION.value: "ai_multilingual_translation_enabled",
+    TaskIdentifier.TEXT_SUMMARIZATION.value: "ai_text_summarization_enabled",
+    TaskIdentifier.IMAGE_DOCUMENT_OCR.value: "ai_image_document_ocr_enabled",
     TaskIdentifier.AUDIO_SPEECH_PROCESSING.value: "ai_audio_speech_processing_enabled",
     TaskIdentifier.SEMANTIC_EMBEDDING.value: "semantic_matching_enabled",
     TaskIdentifier.IMPACT_SUMMARIZATION.value: "ai_impact_summarization_enabled",
@@ -151,18 +153,14 @@ class UnifiedAIGateway:
         if task.task_id in disabled:
             return False
         flag_attr = _TASK_SETTINGS_FLAGS.get(task.task_id)
-        if flag_attr is not None:
-            # Deferred/registry-disabled tasks (e.g. audio_speech_processing) stay
-            # disabled unless both the task definition and dedicated flag are enabled.
-            if not task.enabled:
-                return False
-            return bool(getattr(self._settings, flag_attr, False))
-        enabled_override = {
-            t.strip() for t in self._settings.ai_enabled_tasks if t.strip()
-        }
-        if task.task_id in enabled_override:
-            return True
-        return task.enabled
+        if flag_attr is None:
+            # Fail closed when a task lacks an explicit safety flag mapping.
+            return False
+        # Deferred/registry-disabled tasks (e.g. audio_speech_processing) stay
+        # disabled unless both the task definition and dedicated flag are enabled.
+        if not task.enabled:
+            return False
+        return bool(getattr(self._settings, flag_attr, False))
 
     def _fail_response(
         self,
@@ -221,6 +219,16 @@ class UnifiedAIGateway:
             )
 
         spec = self._models.get(model_id, provider_id=provider_id)
+        if (
+            provider_id is None
+            and task.allowed_providers
+            and (spec is None or spec.provider_id not in task.allowed_providers)
+        ):
+            for allowed_prov in task.allowed_providers:
+                candidate_spec = self._models.get(model_id, provider_id=allowed_prov)
+                if candidate_spec is not None:
+                    spec = candidate_spec
+                    break
         if spec is None:
             return (
                 None,
@@ -1320,11 +1328,17 @@ def build_ai_gateway(
         ),
         ProviderRuntimeConfig(
             provider_id=AIProviderId.CLOUDFLARE_WORKERS_AI,
-            enabled=AIProviderId.CLOUDFLARE_WORKERS_AI.value in enabled_providers,
+            enabled=(
+                cfg.cloudflare_enabled
+                or AIProviderId.CLOUDFLARE_WORKERS_AI.value in enabled_providers
+                or cfg.ai_provider.strip().lower()
+                in ("cloudflare", AIProviderId.CLOUDFLARE_WORKERS_AI.value)
+            ),
             api_key_configured=bool(
                 cfg.cloudflare_ai_api_token and cfg.cloudflare_account_id
             ),
             base_url="https://api.cloudflare.com/client/v4",
+            default_model=cfg.cloudflare_default_model,
             daily_request_limit=(
                 cfg.ai_cloudflare_daily_request_limit
                 or cfg.ai_provider_daily_request_limit

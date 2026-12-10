@@ -17,11 +17,17 @@ from app.ai.providers.openai_compatible import OpenAICompatibleAdapter
 
 GROQ_DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 
-# Explicitly verified Groq free-tier allowlisted models (configurable via settings)
-DEFAULT_GROQ_APPROVED_MODELS: frozenset[str] = frozenset(
+# Groq models retired / shut down on Free & Developer tiers (2026-08-16)
+DEPRECATED_GROQ_MODELS: frozenset[str] = frozenset(
     {
         "llama-3.3-70b-versatile",
         "llama-3.1-8b-instant",
+    }
+)
+
+# Active Groq catalog candidates; pricing/plan eligibility still requires operator verification
+DEFAULT_GROQ_APPROVED_MODELS: frozenset[str] = frozenset(
+    {
         "openai/gpt-oss-120b",
     }
 )
@@ -50,3 +56,17 @@ class GroqProviderAdapter(OpenAICompatibleAdapter):
             allowed_models=effective_allowed,
             http_client=http_client,
         )
+
+    def _validate_model_allowed(self, model_id: str) -> None:
+        normalized = (model_id or "").strip()
+        if normalized in DEPRECATED_GROQ_MODELS:
+            from app.ai.enums import AIErrorCategory
+            from app.ai.exceptions import AIConfigurationError
+
+            raise AIConfigurationError(
+                f"Groq model '{model_id}' has been retired/deprecated on Free and Developer tiers.",
+                error_category=AIErrorCategory.NO_ELIGIBLE_MODEL,
+                provider_id=self.provider_id.value,
+                model_id=model_id,
+            )
+        super()._validate_model_allowed(normalized)

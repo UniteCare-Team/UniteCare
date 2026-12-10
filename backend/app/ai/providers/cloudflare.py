@@ -45,9 +45,16 @@ from app.ai.providers.openai_compatible import (
 CLOUDFLARE_API_BASE_URL = "https://api.cloudflare.com/client/v4"
 _ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
-DEFAULT_CLOUDFLARE_APPROVED_MODELS: frozenset[str] = frozenset(
+DEPRECATED_CLOUDFLARE_MODELS: frozenset[str] = frozenset(
     {
         "@cf/meta/llama-3.1-8b-instruct",
+        "@cf/meta/llama-3.1-8b-instruct-fp8",
+    }
+)
+
+DEFAULT_CLOUDFLARE_APPROVED_MODELS: frozenset[str] = frozenset(
+    {
+        "@cf/meta/llama-3.1-8b-instruct-fast",
     }
 )
 
@@ -89,6 +96,14 @@ class CloudflareWorkersAIAdapter(AIProviderAdapter):
             raise AIConfigurationError(
                 "Cloudflare Workers AI account ID format is invalid.",
                 error_category=AIErrorCategory.PROVIDER_NOT_CONFIGURED,
+                provider_id=self.provider_id.value,
+                model_id=request.model_id,
+            )
+
+        if (request.model_id or "").strip() in DEPRECATED_CLOUDFLARE_MODELS:
+            raise AIConfigurationError(
+                f"Cloudflare Workers AI model '{request.model_id}' is deprecated and blocked by policy.",
+                error_category=AIErrorCategory.NO_ELIGIBLE_MODEL,
                 provider_id=self.provider_id.value,
                 model_id=request.model_id,
             )

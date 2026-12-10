@@ -14,10 +14,12 @@ Safety invariants:
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.ai.accounting import UsageEvent
 from app.ai.enums import (
     AIErrorCategory,
     AIProviderId,
@@ -89,6 +91,15 @@ def run_controlled_provider_smoke_test(
     Does NOT mutate `settings.ai_enabled` or operational task flags.
     """
     cfg = settings or get_settings()
+    if cfg.is_production:
+        return SmokeTestResult(
+            success=False,
+            provider_id=request.provider.strip(),
+            model_id=request.model.strip(),
+            error_category=AIErrorCategory.PROVIDER_NOT_CONFIGURED,
+            error_message="Controlled AI smoke tests are forbidden in production environments.",
+        )
+
     gw = gateway or build_ai_gateway(settings=cfg)
 
     provider_id = normalize_provider_id(request.provider)
@@ -280,6 +291,26 @@ def run_controlled_provider_smoke_test(
         model_spec=spec,
     )
 
+    reserved, reserve_reason = gw.accountant.reserve_quota(
+        provider_id=provider_id,
+        task_id=smoke_task.task_id,
+        provider_daily_limit=prov_cfg.daily_request_limit,
+        task_daily_limit=min(
+            smoke_task.max_daily_requests, cfg.ai_task_daily_request_limit
+        ),
+        model_id=spec.model_id,
+        request_id=call_req.request_id,
+    )
+    if not reserved:
+        return SmokeTestResult(
+            success=False,
+            provider_id=provider_id.value,
+            model_id=spec.model_id,
+            pricing_status=spec.pricing_status.value,
+            error_category=AIErrorCategory.QUOTA_EXHAUSTED,
+            error_message=reserve_reason or "Free-tier daily quota exhausted.",
+        )
+
     started = time.perf_counter()
     try:
         res = adapter.invoke(call_req)
@@ -289,6 +320,20 @@ def run_controlled_provider_smoke_test(
             preview = "[structured output received]"
         if len(preview) > 160:
             preview = preview[:157] + "..."
+        gw.accountant.record_event(
+            UsageEvent(
+                timestamp=datetime.now(UTC),
+                request_id=call_req.request_id,
+                task_id=smoke_task.task_id,
+                provider_id=provider_id,
+                model_id=spec.model_id,
+                success=True,
+                latency_ms=latency_ms,
+                input_tokens=res.input_tokens,
+                output_tokens=res.output_tokens,
+            ),
+            count_against_quota=False,
+        )
         return SmokeTestResult(
             success=True,
             provider_id=provider_id.value,
@@ -305,6 +350,20 @@ def run_controlled_provider_smoke_test(
         )
     except AIGatewayError as exc:
         latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        gw.accountant.record_event(
+            UsageEvent(
+                timestamp=datetime.now(UTC),
+                request_id=call_req.request_id,
+                task_id=smoke_task.task_id,
+                provider_id=provider_id,
+                model_id=spec.model_id,
+                success=False,
+                latency_ms=latency_ms,
+                rate_limited=(exc.error_category == AIErrorCategory.RATE_LIMITED),
+                error_category=exc.error_category,
+            ),
+            count_against_quota=False,
+        )
         return SmokeTestResult(
             success=False,
             provider_id=provider_id.value,
@@ -316,6 +375,19 @@ def run_controlled_provider_smoke_test(
         )
     except Exception as exc:  # noqa: BLE001
         latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        gw.accountant.record_event(
+            UsageEvent(
+                timestamp=datetime.now(UTC),
+                request_id=call_req.request_id,
+                task_id=smoke_task.task_id,
+                provider_id=provider_id,
+                model_id=spec.model_id,
+                success=False,
+                latency_ms=latency_ms,
+                error_category=AIErrorCategory.TRANSIENT_ERROR,
+            ),
+            count_against_quota=False,
+        )
         return SmokeTestResult(
             success=False,
             provider_id=provider_id.value,

@@ -24,11 +24,9 @@ from app.ai.providers.openai_compatible import OpenAICompatibleAdapter
 
 NVIDIA_NIM_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
-# Default verified open-weight models eligible on NVIDIA API Catalog developer free tier
+# Active NVIDIA API Catalog / NIM endpoints (hosted accounts use finite trial credits)
 DEFAULT_NVIDIA_NIM_APPROVED_MODELS: frozenset[str] = frozenset(
     {
-        "meta/llama-3.1-8b-instruct",
-        "meta/llama-3.3-70b-instruct",
         "nvidia/nemotron-3-nano-30b-a3b",
         "nvidia/nemotron-3-super-120b-a12b",
         "openai/gpt-oss-20b",
@@ -36,9 +34,11 @@ DEFAULT_NVIDIA_NIM_APPROVED_MODELS: frozenset[str] = frozenset(
     }
 )
 
-# Models known to be deprecated/retired on build.nvidia.com (always blocked)
+# Models deprecated on build.nvidia.com serverless catalog or retired (always blocked)
 DEPRECATED_NVIDIA_MODELS: frozenset[str] = frozenset(
     {
+        "meta/llama-3.1-8b-instruct",
+        "meta/llama-3.3-70b-instruct",
         "deepseek-ai/deepseek-v4-flash",
     }
 )

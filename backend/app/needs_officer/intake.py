@@ -196,7 +196,13 @@ def _try_local_tesseract_ocr(raw: bytes, file_name: str) -> str | None:
 
 
 _DEPRECATED_VISION_MODELS: frozenset[str] = frozenset(
-    {"gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro-vision"}
+    {
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-1.5-flash",
+        "gemini-1.5-pro",
+        "gemini-pro-vision",
+    }
 )
 
 _RESTRICTED_IDENTITY_FILENAME_RE = re.compile(
@@ -228,7 +234,11 @@ def _try_gemini_vision_ocr(
     gateway: UnifiedAIGateway | None = None,
 ) -> tuple[str | None, dict[str, Any] | None]:
     """Route optional external Vision OCR strictly through the Unified AI Gateway."""
-    if not settings.ai_enabled or user_ai_assist_enabled is False:
+    if (
+        not settings.ai_enabled
+        or not settings.ai_image_document_ocr_enabled
+        or user_ai_assist_enabled is False
+    ):
         return None, None
 
     configured_model = (settings.ai_model or "").strip()
