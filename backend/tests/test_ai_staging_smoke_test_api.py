@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.ai.dependencies import get_ai_gateway
@@ -69,11 +71,14 @@ def test_staging_smoke_test_requires_platform_admin_and_aal2(monkeypatch) -> Non
         app.dependency_overrides.clear()
 
 
-def test_staging_smoke_test_rejects_non_staging(monkeypatch) -> None:
+@pytest.mark.parametrize("env_name", ["development", "test", "production"])
+def test_staging_smoke_test_rejects_non_staging(monkeypatch, env_name: str) -> None:
     monkeypatch.setattr(
         ai_api,
         "get_settings",
-        lambda: Settings(environment="production", ai_enabled=False),
+        lambda: SimpleNamespace(
+            is_staging=False, environment=env_name, ai_enabled=False
+        ),
     )
     app.dependency_overrides[get_current_principal] = lambda: _principal(
         RoleCode.PLATFORM_ADMIN, AuthAssuranceLevel.AAL2
